@@ -389,7 +389,8 @@ export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=
   if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===1&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
  } catch {}
  if(rawSourceText===null){try{const base=blueprintKey(binding.blueprintId,binding.contentHash);rawSourceText=binding.rawSourceHash?await storage.getItem(base+":raw-source:"+binding.rawSourceHash):await storage.getItem(base+":raw-source");}catch{}}
- if(!suppliedIndex){try{suppliedIndex={resolvedImages:JSON.parse(await storage.getItem(blueprintKey(binding.blueprintId,binding.contentHash)+":resolved-images:v1")||"[]")};}catch{}}\n const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
+ if(!suppliedIndex){try{suppliedIndex={resolvedImages:JSON.parse(await storage.getItem(blueprintKey(binding.blueprintId,binding.contentHash)+":resolved-images:v1")||"[]")};}catch{}}
+ const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
  await storage.setItem(key,JSON.stringify(index));
  return index;
 }
