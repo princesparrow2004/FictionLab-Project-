@@ -32,6 +32,9 @@ test("real FictionLab export envelope schema preserves string scenario root and 
     assert.equal(envelope.properties.scenarioRoot.properties.scenario.type, "string");
     for (const key of Object.keys(fixture)) assert.ok(envelope.properties[key] || envelope.additionalProperties === true, key);
     assert.equal(fixture.fullLoreAndCharacters.length, 275);
+    assert.equal(envelope.properties.resolvedImages.type, "array");
+    assert.ok(Array.isArray(fixture.resolvedImages));
+    assert.ok(fixture.resolvedImages.every(image => typeof image.label === "string" && typeof image.url === "string"));
     assert.equal(new Set(fixture.fullLoreAndCharacters.map(piece => piece.type)).size, 11);
     assert.equal(Object.keys(fixture.resolvedImages).length, 154);
     assert.equal(fixture.fullLoreAndCharacters.reduce((n, piece) => n + piece.linkedPieces.length, 0), 129);
