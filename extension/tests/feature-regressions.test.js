@@ -2,7 +2,7 @@ import test from "node:test";
 import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState, isDateLikeTrigger } from "../lore-engine.js";
+import { parseDateTrigger, extractStoryDate, extractAutoHeaderStoryDate, evaluateScenario, createInitialState, isDateLikeTrigger } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, bindScenarioBlueprintAtomically, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES, unwrapScenarioExport } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
@@ -988,4 +988,121 @@ test("runtime UI keeps date controls and file inputs synchronized on lifecycle p
     assert.match(source, /binding\.rawSourceHash\)throw new Error\("This scenario binding has no preserved raw-source hash/);
     assert.match(source, /showInspectPopup\(getContext\(\), report\)[\s\S]*catch \(error\)/);
     assert.doesNotMatch(source, /function escapeViewerText/);
+});
+
+
+test("auto-header Date labels are line-anchored while emoji and markdown labels remain supported", () => {
+
+    assert.equal(extractAutoHeaderStoryDate([{is_user:false,mes:"Letter | Date: 4 May 1920"}]), null);
+
+    assert.equal(extractAutoHeaderStoryDate([{is_user:false,mes:"Date: 4 May 1920"}]), "1920-05-04");
+
+    assert.equal(extractAutoHeaderStoryDate([{is_user:false,mes:"📅 **Date:** 4 May 1920"}]), "1920-05-04");
+
+});
+
+test("MESSAGE_RECEIVED refreshes the live story date", async () => {
+
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+
+    const guards = source.slice(source.indexOf("function bindChatGuards"), source.indexOf("jQuery(async () =>"));
+
+    assert.match(guards, /\["MESSAGE_RECEIVED", "MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"\]/);
+
+    assert.match(guards, /events\?\.on\?\.\(eventName, refreshStoryDate\)/);
+
+});
+
+test("past date-only events can be recalled by cleaned titles, including article-free matches", () => {
+
+    const piece = {id:"past-event",type:"event",title:"Event: The Winter Ball",triggers:["2 Sep 1912","3 Sep 1912"],hidden:true};
+
+    const state = {...createInitialState("past"),currentStoryDate:"1913-06-20"};
+
+    const mentioned = evaluateScenario({lorePieces:[piece]},[{is_user:true,mes:"I remember a winter ball from years ago."}],state);
+
+    const absent = evaluateScenario({lorePieces:[piece]},[{is_user:true,mes:"The weather is pleasant."}],state);
+
+    assert.deepEqual(mentioned.activated.map(x=>x.id),["past-event"]);
+
+    assert.deepEqual(absent.activated,[]);
+
+});
+
+test("concealed future and undiscovered hidden lore never enters activated or discovery state", () => {
+
+    const source = {lorePieces:[{id:"future",type:"event",title:"Event: The Winter Ball",triggers:["winter ball"],pinned:true},{id:"hidden",type:"secret",title:"Secret: Silver Key",triggers:["silver key"],hidden:true,pinned:true}]};
+
+    const state = {...createInitialState("future"),currentStoryDate:"1912-09-02"};
+
+    const result = evaluateScenario(source,[{is_user:true,mes:"The winter ball and silver key are mentioned."}],state);
+
+    assert.deepEqual(result.activated,[]);
+
+    assert.deepEqual(result.concealed.map(x=>x.id),["future","hidden"]);
+
+    assert.ok(result.trace.filter(x=>x.concealed).every(x=>x.status==="concealed"));
+
+    assert.deepEqual(state.discoveredIds,[]);
+
+});
+
+test("concealed mode respects disabled IDs and explicit variant/type filters", () => {
+
+    const source={lorePieces:[{id:"disabled",type:"event",title:"Event: Winter Ball",triggers:["winter ball"]},{id:"variant",type:"intimacy",title:"Intimacy: Secret",triggers:["secret"]}]};
+
+    const state={...createInitialState("filters"),currentStoryDate:"1912-09-02",stateOverlay:{disabledIds:["disabled"],activeVariantIds:["other"],variantSelectionEnabled:true}};
+
+    const result=evaluateScenario(source,[{is_user:true,mes:"winter ball secret"}],state,{typeFilters:["event","intimacy"]});
+
+    assert.deepEqual(result.concealed,[]);
+
+    assert.match(result.trace.find(x=>x.id==="disabled").reason,/disabledIds/);
+
+    assert.match(result.trace.find(x=>x.id==="variant").reason,/variant not selected/);
+
+});
+
+test("concealed links are one hop and concealed parents never cascade", () => {
+
+    const source={lorePieces:[{id:"active",title:"Active",triggers:["open"],linkedPieces:["future-parent"]},{id:"future-parent",type:"event",title:"Event: Future Parent",triggers:["future parent"],linkedPieces:["grandchild"]},{id:"grandchild",type:"event",title:"Event: Grandchild",triggers:["grandchild"],hidden:true}]};
+
+    const state={...createInitialState("links"),currentStoryDate:"1912-09-02"};
+
+    const result=evaluateScenario(source,[{is_user:true,mes:"open"}],state);
+
+    assert.deepEqual(result.activated.map(x=>x.id),["active"]);
+
+    assert.deepEqual(result.concealed.map(x=>x.id),["future-parent"]);
+
+});
+
+test("blocked mode rejects future and undiscovered hidden lore even when pinned", () => {
+
+    const source={lorePieces:[{id:"future",type:"event",title:"Event: Winter Ball",triggers:["winter ball"],pinned:true},{id:"hidden",type:"secret",title:"Secret: Silver Key",triggers:["silver key"],hidden:true,pinned:true}]};
+
+    const state={...createInitialState("blocked"),currentStoryDate:"1912-09-02"};
+
+    const result=evaluateScenario(source,[{is_user:true,mes:"winter ball silver key"}],state,{futureLoreMode:"blocked",mode:"full-scenario"});
+
+    assert.deepEqual(result.activated,[]);assert.deepEqual(result.concealed,[]);
+
+});
+
+test("concealed lore is separately injected with scan disabled and removed before active lore at cap", async () => {
+
+    const {injectPromptSections}=await import("../prompt-assembler.js");
+
+    const result=assemblePrompt({lorePieces:[]},{activated:[{id:"active",title:"Active",content:"A".repeat(80),weight:1}],concealed:[{id:"low",title:"Low",content:"x".repeat(90),weight:1},{id:"high",title:"High",content:"y".repeat(90),weight:9}]},{cap:130,capUnit:"characters"});
+
+    assert.deepEqual(result.omittedIds,["low","high"]);
+
+    assert.deepEqual(result.includedIds,["active"]);
+
+    const calls=[];injectPromptSections((...args)=>calls.push(args),{lore:"active",concealedLore:"secret"},"FictionLab",{scan:true});
+
+    const concealed=calls.find(call=>call[0]==="FictionLab:concealed-lore");
+
+    assert.ok(concealed);assert.equal(concealed[4],false);assert.equal(concealed[2],1);assert.equal(concealed[3],1);
+
 });
