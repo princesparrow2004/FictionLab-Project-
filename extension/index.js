@@ -46,11 +46,23 @@ function loadBlueprintFromStorage() {
     }
 }
 
+function deepFreeze(value) {
+    if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+    return value;
+}
+
+async function sha256Hex(file) {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function setBlueprint(source) {
     if (!source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
-    blueprint = structuredClone(source);
+    blueprint = deepFreeze(structuredClone(source));
     localStorage.setItem(BLUEPRINT_KEY, JSON.stringify(blueprint));
     renderStatus();
 }
@@ -120,7 +132,22 @@ function mountDrawer() {
                 || files.find(file => file.name === "source.json")
                 || (files.length === 1 && files[0].name.endsWith(".json") ? files[0] : null);
             if (!sourceFile) throw new Error("Select a package folder containing raw/source.json, or select a source.json fixture.");
-            const parsed = JSON.parse(await sourceFile.text());
+            const sourceText = await sourceFile.text();
+            const parsed = JSON.parse(sourceText);
+            const isPackageFolder = files.some(file => (file.webkitRelativePath || "").endsWith("manifest.json"));
+            if (isPackageFolder) {
+                const manifestFile = files.find(file => (file.webkitRelativePath || "").endsWith("manifest.json"));
+                const manifest = JSON.parse(await manifestFile.text());
+                const record = manifest.files?.rawSource;
+                if (manifest.packageSchemaVersion !== "1.0.0" || record?.path !== "raw/source.json") {
+                    throw new Error("Unsupported or malformed canonical package manifest.");
+                }
+                if (record.sizeBytes !== sourceFile.size || String(record.sha256).toLowerCase() !== await sha256Hex(sourceFile)) {
+                    throw new Error("raw/source.json size/checksum does not match manifest.json.");
+                }
+            } else if (files.length > 1 || !sourceFile) {
+                throw new Error("Select one raw/source.json fixture or a complete canonical package folder.");
+            }
             if (epoch !== chatEpoch) return;
             setBlueprint(parsed);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario loaded. Start a generation to evaluate lore.";
