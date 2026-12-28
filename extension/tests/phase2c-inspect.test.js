@@ -44,8 +44,7 @@ test("separates activation status from prompt retention status", () => {
     assert.match(text, /FIRED \| a .*score: 900/);
     assert.match(text, /FIRED \(concealed\) \| b .*score: 600/);
     assert.match(text, /FIRED \| c .*score: 350/);
-    assert.match(text, /SKIPPED \(1\): d/);
-});
+    assert.match(text, /SKIPPED \\(1\\):/);\n    assert.match(text, \/- SKIP \\[d\\] Skipped — no match\/);\n});
 test("preserves established inspect report lines", () => {
     const text = formatInspectTrace(evaluation, prompt);
     assert.match(text, /^FictionLab activation trace/m);

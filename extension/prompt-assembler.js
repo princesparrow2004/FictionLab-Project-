@@ -21,12 +21,20 @@ export function assemblePrompt(source, result, options = {}) {
         || a.sourceIndex - b.sourceIndex
     );
     const concealed = [...(result.concealed || [])].map(wrap);
-    const render = records => records.map(item => renderEntry(item.piece)).join("\n\n");
+    const render = (records, includeScheduledWarnings = false) => records.map(item => {
+        const piece = item.piece;
+        const dateMatched = piece.matchedBy?.includes("date") || piece.activationSource?.type === "date";
+        const isNewsBulletin = /^\\s*News\\s*:/i.test(String(piece.title || ""));
+        const scheduledWarning = includeScheduledWarnings && dateMatched && !isNewsBulletin && piece.pastDated !== true
+            ? "SCHEDULED: until the story reaches its DATE/time, nothing in it has happened. Do not narrate or reveal its outcomes.\\n"
+            : "";
+        return scheduledWarning + renderEntry(piece);
+    }).join("\\n\\n");
     const concealedText = records => records.length
         ? "CONCEALED SECRET / FUTURE EVENT. For consistency only. Characters do not know this; do not reveal it unless the story uncovers it.\n\n" + render(records)
         : "";
     const lengthOf = (activeRecords, concealedRecords) =>
-        [customInstructions, backStory, render(activeRecords), concealedText(concealedRecords)].filter(Boolean).join("\n\n").length;
+        [customInstructions, backStory, render(activeRecords, true), concealedText(concealedRecords)].filter(Boolean).join("\n\n").length;
     const usedFor = characters => unit === "tokens" ? Math.ceil(characters / 4) : characters;
     const activeKept = [...active];
     const concealedKept = [...concealed];
@@ -50,13 +58,13 @@ export function assemblePrompt(source, result, options = {}) {
         trimCollection(concealedKept, concealed);
         trimCollection(activeKept, active);
     }
-    const lore = render(activeKept);
+    const lore = render(activeKept, true);
     const concealedLore = concealedText(concealedKept);
     const usedCharacters = lengthOf(activeKept, concealedKept);
     const used = usedFor(usedCharacters);
     const pinnedActive = activeKept.filter(item => item.piece.pinned === true);
     const pinnedConcealed = concealedKept.filter(item => item.piece.pinned === true);
-    const pinnedChars = [customInstructions, backStory, render(pinnedActive), concealedText(pinnedConcealed)]
+    const pinnedChars = [customInstructions, backStory, render(pinnedActive, true), concealedText(pinnedConcealed)]
         .filter(Boolean).join("\n\n").length;
     const pinnedUsed = usedFor(pinnedChars);
     const pinnedExceedsCap = cap > 0 && pinnedUsed > cap;
