@@ -411,6 +411,7 @@ function bindChatGuards(context) {
         const eventEpoch = chatEpoch;
         clearFictionLabPrompts(nextContext);
         const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
+        activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
         if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
         blueprint = resolution.source ? deepFreeze(resolution.source) : null;
         blueprintLoadError = resolution.error || "";
@@ -436,6 +437,7 @@ jQuery(async () => {
     bindChatGuards(context);
     try {
         const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
+        activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
         blueprint = resolution.source ? deepFreeze(resolution.source) : null;
         blueprintLoadError = resolution.error || "";
         blueprintChatKey = activeChatKey;
