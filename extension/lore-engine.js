@@ -59,18 +59,18 @@ function isDateLikeTrigger(value) {
 function dateGate(piece, state, dateGatingActive) {
     const candidates = triggerValues(piece.triggers).filter(isDateLikeTrigger);
     if (!dateGatingActive || candidates.length === 0) {
-        return { ok: true, reason: dateGatingActive ? null : "date gating off: no currentStoryDate or date extractor configured; plain trigger matching applies" };
+        return { ok: true, hasDateTriggers: false, reason: dateGatingActive ? null : "date gating off: no currentStoryDate or date extractor configured; plain trigger matching applies" };
     }
     const story = validIsoDate(state.currentStoryDate);
-    if (!story) return { ok: false, reason: "blocked: story date could not be parsed while date gating is active" };
+    if (!story) return { ok: false, hasDateTriggers: true, reason: "blocked: story date could not be parsed while date gating is active" };
     const parsed = candidates.map(parseDateTrigger);
-    if (parsed.some(value => !value)) return { ok: false, reason: "blocked: a date-like trigger could not be parsed by the configured calendar adapter" };
+    if (parsed.some(value => !value)) return { ok: false, hasDateTriggers: true, reason: "blocked: a date-like trigger could not be parsed by the configured calendar adapter" };
     const ordered = parsed.sort((a,b) => a.start.iso.localeCompare(b.start.iso));
     const earliest = ordered[0].start.iso;
-    if (story.iso < earliest) return { ok: false, reason: `blocked: story date is before earliest trigger date (${earliest})` };
+    if (story.iso < earliest) return { ok: false, hasDateTriggers: true, reason: `blocked: story date is before earliest trigger date (${earliest})` };
     const current = ordered.find(item => story.iso >= item.start.iso && story.iso <= item.end.iso);
-    if (current) return { ok: true, reason: `date trigger active: ${current.label} on ${story.iso}`, dateMatched: true };
-    return { ok: true, reason: "date trigger window has passed or is not current; deterministic non-date triggers may still match", dateMatched: false };
+    if (current) return { ok: true, hasDateTriggers: true, reason: `date trigger active: ${current.label} on ${story.iso}`, dateMatched: true };
+    return { ok: true, hasDateTriggers: true, reason: "date trigger window has passed or is not current; deterministic non-date triggers may still match", dateMatched: false };
 }
 
 function phraseMatch(text, phrase) {
@@ -146,14 +146,14 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     }
 
     if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates" };
-    if (piece.pinned === true) return { ok: true, reason: "pinned; passed date/state/type gates" };
+    if (piece.pinned === true && !(dateGatingActive && date.hasDateTriggers && !date.dateMatched && triggerValues(piece.triggers).every(isDateLikeTrigger))) return { ok: true, reason: "pinned; passed date/state/type gates" };
     if (mode === "full-scenario") return { ok: true, reason: "Full-Scenario; passed date/state/type gates" };
 
     const triggers = triggerValues(piece.triggers);
     if (date.dateMatched) return { ok: true, reason: date.reason };
     const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger)) : triggers;
     const hit = nonDateTriggers.find(trigger => messages.some(text => exactTriggerMatch(text, trigger)));
-    if (hit !== undefined) return { ok: true, reason: `exact trigger match: ${JSON.stringify(hit)}` };
+    if (hit !== undefined) return { ok: true, reason: `${dateGatingActive ? "" : "date gating off; " }exact trigger match: ${JSON.stringify(hit)}` };
     const base = date.reason || "";
     return { ok: false, reason: base ? `${base}; no deterministic trigger matched` : (piece.smartActivation === false
         ? "no strict keyword/date trigger matched (semantic retrieval disabled)"
