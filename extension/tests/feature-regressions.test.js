@@ -1023,8 +1023,14 @@ test("past date-only events can be recalled by cleaned titles, including article
 
     const absent = evaluateScenario({lorePieces:[piece]},[{is_user:true,mes:"The weather is pleasant."}],state);
 
-    assert.deepEqual(mentioned.activated.map(x=>x.id),["past-event"]);
+    assert.deepEqual(mentioned.activated,[]);
     assert.deepEqual(mentioned.concealed,[]);
+    assert.equal(mentioned.trace[0].reason,"blocked: hidden until discovered");
+
+    const discoveredState = {...state,discoveredIds:["past-event"]};
+    const discovered = evaluateScenario({lorePieces:[piece]},[{is_user:true,mes:"I remember a winter ball from years ago."}],discoveredState);
+    assert.deepEqual(discovered.activated.map(x=>x.id),["past-event"]);
+    assert.deepEqual(discovered.concealed,[]);
 
     assert.deepEqual(absent.activated,[]);
 
@@ -1040,7 +1046,8 @@ test("concealed future and undiscovered hidden lore never enters activated or di
 
     assert.deepEqual(result.activated,[]);
 
-    assert.deepEqual(result.concealed.map(x=>x.id),["future","hidden"]);
+    assert.deepEqual(result.concealed.map(x=>x.id),["future"]);
+    assert.equal(result.trace.find(x=>x.id==="hidden").reason,"blocked: hidden until discovered");
 
     assert.ok(result.trace.filter(x=>x.concealed).every(x=>x.status==="concealed"));
 

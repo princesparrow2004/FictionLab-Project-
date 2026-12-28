@@ -318,13 +318,15 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
     if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok: false, reason: "blocked: intimacy variant not selected in explicit stateOverlay" };
 
+    const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
+    if (hiddenLocked) return { ok: false, reason: "blocked: hidden until discovered" };
+
     const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\s*:/i.test(String(piece.title || "").trim());
     const date = isEvent ? eventDateGate(piece, state, dateGatingActive, options) : dateGate(piece, state, dateGatingActive, options);
     const future = date.future === true;
     const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
     const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
-    const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
-    if (!date.ok && !(future && futureLoreMode === "concealed" && (!isEvent || mode === "linked"))) return date;
+    if (!date.ok && !(future && futureLoreMode === "concealed")) return date;
 
     const triggers = triggerValues(piece.triggers);
     const nonDateTriggers = dateGatingActive
@@ -336,9 +338,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
         if (match) { hit = { trigger, messageIndex: match.index }; break; }
     }
     const titleHit = titleTriggerHit(piece, messages);
-    if (date.dateMatched) return hiddenLocked
-        ? { ok: false, reason: "blocked: hidden until discovered" }
-        : { ok: true, reason: date.reason, activationSource: { type: "date", trigger: date.reason } };
+    if (date.dateMatched) return { ok: true, reason: date.reason, activationSource: { type: "date", trigger: date.reason } };
 
     if (isEvent && future) {
         if (futureLoreMode === "blocked") return date;
