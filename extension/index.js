@@ -283,7 +283,8 @@ function mountDrawer() {
                         const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\//, "");
                         if (relative && relative !== "manifest.json" && !relative.split("/").includes("__MACOSX")) packageFiles.set(relative, file);
                     }
-                    const integrity = await validateCanonicalPackage(manifest, packageFiles);\n                    const indexPath = manifest?.files?.normalizedIndex?.path;\n                    if (indexPath && packageFiles.has(indexPath)) { const value = packageFiles.get(indexPath); suppliedIndex = JSON.parse(typeof value.text === "function" ? await value.text() : new TextDecoder().decode(value)); }
+                    const integrity = await validateCanonicalPackage(manifest, packageFiles);
+                    const indexPath = manifest?.files?.normalizedIndex?.path;\n                    if (indexPath && packageFiles.has(indexPath)) { const value = packageFiles.get(indexPath); suppliedIndex = JSON.parse(typeof value.text === "function" ? await value.text() : new TextDecoder().decode(value)); }
                     if (!integrity.valid) throw new Error("Canonical package integrity validation failed: " + integrity.errors.join("; "));
                     for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
                 } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
