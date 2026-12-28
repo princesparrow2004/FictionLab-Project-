@@ -47,6 +47,20 @@ test("separates activation status from prompt retention status", () => {
     assert.match(text, /SKIPPED \(1\):/);
     assert.match(text, /- SKIP \[d\] Skipped — no match/);
 });
+test("preserves established inspect report lines", () => {
+    const text = formatInspectTrace(evaluation, prompt);
+    assert.match(text, /^FictionLab activation trace/m);
+    assert.match(text, /FIRED \| a \| Pinned \| always \| source: pinned/);
+    assert.match(text, /FIRED \(concealed\) \| b \| Future \| future date \| source: 2027-01-01/);
+    assert.match(text, /STORY DATE: 2026-04-03 \| source: manual/);
+    assert.match(text, /DATE GATING: active/);
+    assert.match(text, /BUDGET:/);
+    assert.match(text, /OMITTED BY CAP \(1\): c/);
+    assert.ok(text.indexOf("FIRED |") < text.indexOf("FIRED (concealed)"));
+    assert.ok(text.indexOf("SKIPPED (") > text.indexOf("FIRED (concealed)"));
+    assert.match(text, /- SKIP \[d\] Skipped — no match/);
+    assert.equal((text.match(/SCORE TRACE/g) || []).length, 0);
+});
 test("handles missing prompt assembly and empty evaluations", () => {
     assert.match(formatInspectTrace({ trace: [] }), /FictionLab activation trace/);
     assert.equal(formatInspectTrace(null), "FictionLab: no generation has been evaluated yet.");

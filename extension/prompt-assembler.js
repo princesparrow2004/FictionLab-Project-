@@ -24,14 +24,14 @@ export function assemblePrompt(source, result, options = {}) {
     const render = (records, includeScheduledWarnings = false) => records.map(item => {
         const piece = item.piece;
         const dateMatched = piece.matchedBy?.includes("date") || piece.activationSource?.type === "date";
-        const isNewsBulletin = /^\s*News\s*:/i.test(String(piece.title || ""));
+        const isNewsBulletin = /^\\s*News\\s*:/i.test(String(piece.title || ""));
         const scheduledWarning = includeScheduledWarnings && dateMatched && !isNewsBulletin && piece.pastDated !== true
-            ? "SCHEDULED: until the story reaches its DATE/time, nothing in it has happened. Do not narrate or reveal its outcomes.\n"
+            ? "SCHEDULED: until the story reaches its DATE/time, nothing in it has happened. Do not narrate or reveal its outcomes.\\n"
             : "";
         return scheduledWarning + renderEntry(piece);
-    }).join("\n\n");
+    }).join("\\n\\n");
     const concealedText = records => records.length
-        ? "NOT YET HAPPENED / SECRET. For consistency only. Characters do not know this. Never state or confirm it.\n\n" + render(records)
+        ? "CONCEALED SECRET / FUTURE EVENT. For consistency only. Characters do not know this; do not reveal it unless the story uncovers it.\n\n" + render(records)
         : "";
     const lengthOf = (activeRecords, concealedRecords) =>
         [customInstructions, backStory, render(activeRecords, true), concealedText(concealedRecords)].filter(Boolean).join("\n\n").length;
