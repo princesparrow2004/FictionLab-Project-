@@ -39,6 +39,8 @@ The exporter must not bypass authentication, subscription/access controls, priva
 
 - [ ] Create the canonical package wrapper described in the shared package format document.
 - [ ] Capture supported scenario export files without rewriting their source payload into `raw/source.json`.
+- [ ] Extract only the target scenario object into `raw/source.json`; omit unrelated cached site feeds, recommendation lists, account-wide data, and other scenarios that may appear alongside it in a captured response.
+- [ ] Preserve `hiddenFields` as source metadata. Do not use it as an instruction to strip accessible scenario instructions, lore, or other authorized fields required for local execution; retain those fields in the target scenario object.
 - [ ] Preserve all original files and directory relationships inside the canonical package where appropriate; record source paths in manifest metadata.
 - [ ] Add a manifest with schema version, exporter version, source format/version when known, timestamps, file list, sizes, media types, and checksums.
 - [ ] Preserve source IDs and record ordering.
