@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, bindScenarioBlueprintAtomically, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
-import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
+import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
     for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
@@ -794,4 +794,157 @@ test("legacy date source is inferred as manual or regex", () => {
     assert.equal(manual.currentStoryDateSource, "manual");
     assert.equal(regex.currentStoryDate, "1912-09-03");
     assert.equal(regex.currentStoryDateSource, "regex");
+});
+
+
+test("prompt budget counts custom instructions and computes token usage from exact combined characters", () => {
+    const source = { customInstructions: "custom", backStory: "story", lorePieces: [] };
+    const result = assemblePrompt(source, { activated: [
+        { id: "small", title: "Small", content: "x" },
+        { id: "large", title: "Large", content: "1234567" }
+    ] }, { cap: 0, capUnit: "tokens" });
+    const combined = ["custom", "story", result.lore].filter(Boolean).join("\\n\\n");
+    assert.equal(result.customInstructions, "custom");
+    assert.equal(result.budget.usedCharacters, combined.length);
+    assert.equal(result.budget.approximateTokens, Math.ceil(combined.length / 4));
+    assert.equal(result.budget.used, Math.ceil(combined.length / 4));
+});
+
+test("non-pinned lore is weight-sorted before a nonzero prompt cap", () => {
+    const result = assemblePrompt({ lorePieces: [] }, { activated: [
+        { id: "low", title: "Low", content: "low", weight: 1 },
+        { id: "high", title: "High", content: "high", weight: 10 }
+    ] }, { cap: "[High]\\nhigh".length, capUnit: "characters" });
+    assert.deepEqual(result.includedIds, ["high"]);
+    assert.deepEqual(result.omittedIds, ["low"]);
+});
+
+test("pinned budget warning includes backStory and retains all pinned content", () => {
+    const result = assemblePrompt({ backStory: "long static background" }, { activated: [
+        { id: "pinned", title: "Pinned", content: "always", pinned: true }
+    ] }, { cap: 3, capUnit: "characters" });
+    assert.equal(result.includedIds[0], "pinned");
+    assert.equal(result.budget.pinnedExceedsCap, true);
+});
+
+test("resolveScenarioBlueprint persists chat-state migration metadata", async () => {
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const source = { id: "migration-persist", lorePieces: [] };
+    const oldContext = { chatId: "before-rename", chatMetadata: {} };
+    await bindScenarioBlueprint(oldContext, source, storage);
+    const context = { chatId: "after-rename", chatMetadata: oldContext.chatMetadata, saveCount: 0,
+        async saveMetadata() { this.saveCount++; } };
+    context.chatMetadata.functionlabPlaythroughState = { schemaVersion: 1, chatId: "before-rename", currentStoryDate: "1912-09-02", discoveredIds: [], stateOverlay: {} };
+    const resolved = await resolveScenarioBlueprint(context, storage);
+    assert.equal(resolved.source.id, source.id);
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId, "after-rename");
+    assert.equal(context.chatMetadata.functionlabPlaythroughState.chatId, "after-rename");
+    assert.equal(context.saveCount, 1);
+});
+
+test("canonical package requires exact core paths and safely normalizes encoded asset paths", async () => {
+    const raw = JSON.stringify({ id: "encoded-paths", lorePieces: [{ id: "one", type: "lore" }] });
+    const index = JSON.stringify({ lorePieces: [{ sourceId: "one" }] });
+    const asset = "image";
+    const makeRecord = async (path, value) => ({ path, sizeBytes: new TextEncoder().encode(value).length, sha256: await sha256Hex(value), role: "portrait" });
+    const manifest = { packageSchemaVersion: "1.0.0", packageId: "encoded", createdAt: "2026-12-28T00:00:00Z", source: { platform: "fictionlab" },
+        files: { rawSource: await makeRecord("raw/source.json", raw), normalizedIndex: await makeRecord("normalized/index.json", index),
+            assets: [await makeRecord("assets/portrait%20one.webp", asset)] } };
+    const files = new Map([["raw/source.json", raw], ["normalized/index.json", index], ["assets/portrait%20one.webp", asset]]);
+    const valid = await validateCanonicalPackage(manifest, files);
+    assert.equal(valid.valid, true, valid.errors.join("; "));
+    const wrongCore = structuredClone(manifest);
+    wrongCore.files.rawSource.path = "raw/other.json";
+    const invalidCore = await validateCanonicalPackage(wrongCore, files);
+    assert.ok(invalidCore.errors.some(error => /rawSource.path must be raw\/source.json/.test(error)));
+    const unsafe = structuredClone(manifest);
+    unsafe.files.assets = ["assets/%00bad.webp", "assets/%0Aline.webp", " assets/space.webp", "assets/trailing.webp "]
+        .map(path => ({ path, sizeBytes: 0, sha256: "0".repeat(64), role: "portrait" }));
+    const invalidPaths = await validateCanonicalPackage(unsafe, files);
+    assert.ok(invalidPaths.errors.filter(error => /Unsafe package path/.test(error)).length >= 4);
+});
+
+test("canonical validation reports duplicate lore IDs only once", async () => {
+    const raw = JSON.stringify({ id: "duplicates", lorePieces: [{ id: "same", type: "lore" }, { id: "same", type: "event" }] });
+    const index = JSON.stringify({ lorePieces: [] });
+    const bytes = value => new TextEncoder().encode(value);
+    const manifest = { packageSchemaVersion: "1.0.0", packageId: "duplicate", createdAt: "2026-12-28T00:00:00Z", source: { platform: "fictionlab" },
+        files: { rawSource: { path: "raw/source.json", sizeBytes: bytes(raw).length, sha256: await sha256Hex(raw) },
+            normalizedIndex: { path: "normalized/index.json", sizeBytes: bytes(index).length, sha256: await sha256Hex(index) }, assets: [] } };
+    const result = await validateCanonicalPackage(manifest, new Map([["raw/source.json", raw], ["normalized/index.json", index]]));
+    assert.equal(result.errors.filter(error => /Duplicate lore ID/.test(error)).length, 1);
+});
+
+test("normalized search index extracts values from trigger objects", () => {
+    const index = buildNormalizedSearchIndex({ id: "object-triggers", lorePieces: [{ id: "one", triggers: [
+        { value: "Silver Key" }, { trigger: "Moon Gate" }, { text: "Hidden Path" }
+    ] }] });
+    assert.deepEqual(Object.keys(index.byTrigger).sort(), ["hidden path", "moon gate", "silver key"]);
+    assert.equal(Object.hasOwn(index.byTrigger, "[object object]"), false);
+});
+
+test("scenario export unwrapping skips homepage feed containers inside apiPackets", () => {
+    const feedScenario = { id: "feed-not-scenario", lorePieces: [{ id: "feed" }] };
+    const actualScenario = { id: "actual-scenario", lorePieces: [{ id: "real" }] };
+    const payload = { apiPackets: [
+        { data: { featured: [{ scenario: feedScenario }] } },
+        { data: { data: actualScenario } }
+    ] };
+    assert.equal(unwrapScenarioExport(payload), actualScenario);
+});
+
+test("restore rejects duplicate lore IDs before any storage write", async () => {
+    const source = { id: "restore-duplicates", lorePieces: [{ id: "same" }, { id: "same" }] };
+    const rawSourceText = JSON.stringify(source);
+    const rawSourceHash = await sha256Hex(rawSourceText);
+    const sourceContentHash = await sha256Hex(JSON.stringify(source));
+    const backup = { format: "fictionlab-chat-backup", schemaVersion: 1, rawSourceText, rawSourceHash, sourceContentHash,
+        binding: { blueprintId: source.id, contentHash: sourceContentHash, chatId: "origin" },
+        playthroughState: { schemaVersion: 1, chatId: "origin", discoveredIds: [], stateOverlay: {} } };
+    let writes = 0;
+    const storage = { getItem: async () => null, setItem: async () => { writes++; }, removeItem: async () => {} };
+    await assert.rejects(restoreScenarioBackup({ chatId: "target", chatMetadata: {} }, backup, storage, { confirmed: true }), /Duplicate lore ID/);
+    assert.equal(writes, 0);
+});
+
+test("adapter date pattern edits preserve regex flags, group, and normalization", () => {
+    const existing = { dateExtractor: { pattern: "old", flags: "im", group: 2, normalize: { "next": "1912-09-02" } }, scanDepth: 24 };
+    assert.deepEqual(mergeDateExtractorConfig(existing, " new pattern "), {
+        pattern: "new pattern", flags: "im", group: 2, normalize: { "next": "1912-09-02" }
+    });
+    assert.equal(mergeDateExtractorConfig(existing, ""), null);
+});
+
+test("avatar cache preload partial failure does not block visible image refresh", async () => {
+    const images = [
+        { src: "/thumbnail?type=avatar&file=partial.png", getAttribute() { return this.src; }, setAttribute(_key, value) { this.src = value; } },
+        { src: "/characters/partial.png", getAttribute() { return this.src; }, setAttribute(_key, value) { this.src = value; } }
+    ];
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+        const result = await refreshScenarioAvatarImages({ context: { getThumbnailUrl: () => "/thumbnail?type=avatar&file=partial.png" },
+            character: { avatar: "partial.png" }, document: { querySelectorAll: () => images },
+            fetchImpl: async url => { if (url.startsWith("/thumbnail")) throw new Error("thumbnail unavailable"); return { ok: true }; }, cacheBust: 456 });
+        assert.match(images[0].src, /flcb=456/);
+        assert.match(images[1].src, /flcb=456/);
+        assert.ok(result.fullUrl.includes("/characters/partial.png"));
+    } finally { console.warn = originalWarn; }
+});
+
+test("runtime UI keeps date controls and file inputs synchronized on lifecycle paths", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const chat = source.slice(source.indexOf("function bindChatGuards"), source.indexOf("jQuery(async () =>"));
+    const restore = source.slice(source.indexOf('drawer.querySelector("#fl-backup-import")'), source.indexOf('drawer.querySelector("#fl-viewer-type")'));
+    assert.match(chat, /lastEvaluation = null/);
+    assert.match(chat, /readChatState\(nextContext\)\.currentStoryDate/);
+    assert.match(source, /initialDateControl\.value = readChatState\(context\)\.currentStoryDate/);
+    assert.match(restore, /lastEvaluation=null/);
+    assert.match(restore, /renderAdapterControls\(\)/);
+    assert.match(restore, /#fl-story-date/);
+    assert.match(source, /await loadFiles\(\[\.\.\.\(event\.target\.files \|\| \[\]\)\]\); } finally { event\.target\.value = ""/);
+    assert.match(chat, /resolveStoryDateForEvaluation\(current\.chat \|\| \[\], state/);
+    assert.match(source, /binding\.rawSourceHash\)throw new Error\("This scenario binding has no preserved raw-source hash/);
+    assert.match(source, /showInspectPopup\(getContext\(\), report\)[\s\S]*catch \(error\)/);
+    assert.doesNotMatch(source, /function escapeViewerText/);
 });
