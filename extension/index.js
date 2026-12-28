@@ -16,10 +16,10 @@ let lastEvaluation = null;
 let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
-let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: false };
+let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: false, futureLoreMode: "concealed" };
 function getExtensionSettings(context=getContext()){context.extensionSettings||={};context.extensionSettings.fictionlab||={};return context.extensionSettings.fictionlab;}
 function persistSettings(){const context=getContext();const root=context.extensionSettings||(context.extensionSettings={});writeFictionLabSettings(root,{...settings,adapters:root.fictionlab?.adapters||{}});const save=context.saveSettingsDebounced||globalThis.saveSettingsDebounced;if(typeof save==="function")save.call(context);}
-function loadSettings(context=getContext()){const x=readFictionLabSettings(context.extensionSettings||{});settings={mode:x.mode,cap:x.cap,capUnit:x.capUnit,scanDepth:x.scanDepth,scanGreetingForTriggers:x.scanGreetingForTriggers};}
+function loadSettings(context=getContext()){const x=readFictionLabSettings(context.extensionSettings||{});settings={mode:x.mode,cap:x.cap,capUnit:x.capUnit,scanDepth:x.scanDepth,scanGreetingForTriggers:x.scanGreetingForTriggers,futureLoreMode:x.futureLoreMode};}
 
 function getBlueprintStorage() {
     if (!blueprintStorage) blueprintStorage = createBlueprintStorage({ localforage: window.SillyTavern?.libs?.localforage });
@@ -32,6 +32,7 @@ function clearFictionLabPrompts(context = getContext()) {
         setPrompt(`${EXTENSION_NAME}:custom-instructions`, "", 1, 1, true, 0);
         setPrompt(`${EXTENSION_NAME}:lore`, "", 1, 2, true, 0);
         setPrompt(`${EXTENSION_NAME}:backstory`, "", 1, 3, true, 0);
+        setPrompt(`${EXTENSION_NAME}:concealed-lore`, "", 1, 1, false, 0);
     }
 }
 
@@ -115,7 +116,7 @@ function inspectText() {
         else if (row.activated && source?.type === "linked") provenance = ` | source: linked from "${source.parentTitle || source.parentId}"`;
         else if (row.activated && source?.type === "date") provenance = ` | source: ${source.trigger}`;
         else if (row.activated && source?.type === "full-scenario") provenance = " | source: Full-Scenario";
-        return `${row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}${provenance}`;
+        return `${row.concealed ? "FIRED (concealed)" : row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}${provenance}`;
     });
     const omitted = lastEvaluation.prompt?.omittedIds || [];
     rows.push(`STORY DATE: ${lastEvaluation.currentStoryDate || "none"} | source: ${lastEvaluation.currentStoryDateSource || "none"}`);
@@ -257,6 +258,7 @@ function mountDrawer() {
           <summary>Advanced &amp; Debug Overrides</summary>
           <div class="fl-advanced-content">
             <label>Current story date <input id="fl-story-date" type="date" /></label>
+            <label>Future &amp; secret lore <select id="fl-future-lore-mode"><option value="concealed">Future &amp; secret lore: Concealed consistency context (default)</option><option value="blocked">Future &amp; secret lore: Strictly blocked until reached/unlocked</option></select></label>
             <label>Date extractor regex (optional, latest messages)
               <input id="fl-date-pattern" type="text" placeholder="Date: (\\d{4}-\\d{2}-\\d{2})" />
             </label>
@@ -457,7 +459,7 @@ globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor(
         const result = evaluateScenario(blueprint, chat || [], state, {
             mode: settings.mode, scanDepth, dateExtractor: adapterConfig.dateExtractor || null,
             dateTriggerMap: adapterConfig.dateTriggerMap || {},
-            scanGreetingForTriggers: settings.scanGreetingForTriggers
+            scanGreetingForTriggers: settings.scanGreetingForTriggers, futureLoreMode: settings.futureLoreMode
         });
         if (state.currentStoryDate !== result.currentStoryDate || state.currentStoryDateSource !== result.currentStoryDateSource) {
             state.currentStoryDate = result.currentStoryDate;
@@ -529,7 +531,7 @@ function bindChatGuards(context) {
         }
         renderStatus();
     };
-    for (const name of ["MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"]) {
+    for (const name of ["MESSAGE_RECEIVED", "MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"]) {
         const eventName = types[name] || name;
         try { events?.on?.(eventName, refreshStoryDate); } catch { /* message event availability differs by ST version */ }
     }
