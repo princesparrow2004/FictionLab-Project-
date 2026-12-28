@@ -395,7 +395,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     const triggers=triggerValues(piece.triggers);
     const nonDateTriggers=dateGatingActive
         ? (isEvent ? (date.nonDateTriggers || []) : triggers.filter(trigger=>!isDateLikeTrigger(trigger) && !Object.hasOwn(options.dateTriggerMap || {},trigger)))
-        : triggers.filter(trigger=>!isDateLikeTrigger(trigger));
+        : triggers;
     const triggerHits=[];
     for (const trigger of nonDateTriggers) {
         const match=messages.find(message=>exactTriggerMatch(message.text,trigger));

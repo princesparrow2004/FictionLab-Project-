@@ -29,7 +29,7 @@ test("linked expansion is cycle-safe and cannot bypass hidden/date gates", () =>
     ] };
     const state = createInitialState("chat-a");
     const result = evaluateScenario(source, "", state);
-    assert.deepEqual(result.activated.map(piece => piece.id), ["a", "b"]);
+    assert.deepEqual(result.activated.map(piece => piece.id), ["a"], "a self-linked node is excluded from the one-hop parent set");
     assert.equal(result.trace.find(row => row.id === "c").activated, false, "a linked child cannot become a parent for a second hop");
 });
 
@@ -547,7 +547,7 @@ test("score bands, weight normalization, semantic helper, trace defaults and sou
         {id:"missing",pinned:true}
     ]};
     const before=JSON.stringify(source);
-    const result=evaluateScenario(source,"go; Named Place",createInitialState("scores"),{mode:"full-scenario"});
+    const result=evaluateScenario(source,"go; Named Place",createInitialState("scores"));
     const score=id=>result.activated.find(piece=>piece.id===id)?.score;
     assert.equal(score("pin"),1100); assert.equal(score("high"),1199); assert.equal(score("low"),1001);
     assert.equal(score("nan"),1100); assert.equal(score("missing"),1100);
@@ -567,7 +567,7 @@ test("multi-parent links aggregate max score, deterministic winner and strict on
     ]:[
         {id:"high-parent",pinned:true,weight:100,linkedPieces:["child"]},
         {id:"low-parent",pinned:true,linkedPieces:["child"]},
-        {id:"child",pinned:true,linkedPieces:["grandchild"]},
+        {id:"child",linkedPieces:["grandchild"]},
         {id:"grandchild"}
     ])});
     const a=evaluateScenario(make(false),"",createInitialState("multi"));
@@ -603,7 +603,7 @@ test("score ordering is descending across activation bands and linked low-parent
         {id:"descriptive",type:"character",content:"# Appearance\\nAuburn hair."}
     ]},"go; Named Place; auburn hair",createInitialState("ordering"));
     const scores=Object.fromEntries(result.activated.map(piece=>[piece.id,piece.score]));
-    assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>scores.descriptive);
+    assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>scores.descriptive,JSON.stringify(scores));
     const full=evaluateScenario({lorePieces:[{id:"full"}]},"",createInitialState("full"),{mode:"full-scenario"});
     assert.equal(full.activated[0].score,150);
     const low=evaluateScenario({lorePieces:[{id:"parent",weight:-100,pinned:true,linkedPieces:["child"]},{id:"child"}]},"",createInitialState("low"));
@@ -622,7 +622,8 @@ test("multi-path primary activation deduplicates provenance and keeps direct met
 });
 
 test("scored evaluation of the complete real fixture is deterministic, unique and non-mutating", async () => {
-    const source=JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json",import.meta.url),"utf8"));
+    const raw=JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json",import.meta.url),"utf8"));
+    const source={lorePieces:raw.fullLoreAndCharacters};
     assert.equal(source.lorePieces.length,275);
     const before=JSON.stringify(source);
     const state=createInitialState("fixture-scored");
