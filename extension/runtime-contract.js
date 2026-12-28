@@ -285,7 +285,8 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         if (Number(record.sizeBytes) !== bytes.byteLength) errors.push("Package file size mismatch: " + path);
         if (record.sha256 && String(record.sha256).toLowerCase() !== await sha256Hex(bytes)) errors.push("Package file SHA-256 mismatch: " + path);
     }
-    const isOsJunkFile = path => /(?:^|\\/)(?:\\.DS_Store|Thumbs\\.db)$/i.test(String(path));\n    for (const path of files.keys()) if (path !== "manifest.json" && !isOsJunkFile(path) && !seenPaths.has(path)) errors.push("Unlisted package file: " + path);
+    const isOsJunkFile = path => /(?:^|\\/)(?:\\.DS_Store|Thumbs\\.db)$/i.test(String(path));
+    for (const path of files.keys()) if (path !== "manifest.json" && !isOsJunkFile(path) && !seenPaths.has(path)) errors.push("Unlisted package file: " + path);
     let source = null, normalized = null;
     const rawRecord = manifest?.files?.rawSource;
     if (rawRecord && files.has(rawRecord.path)) {
@@ -297,7 +298,11 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         try { normalized = JSON.parse(typeof files.get(indexRecord.path) === "string" ? files.get(indexRecord.path) : new TextDecoder().decode(files.get(indexRecord.path))); }
         catch { errors.push("normalized/index.json is not valid JSON."); }
     }
-    if (source && !Array.isArray(source.lorePieces)) errors.push("Canonical raw source must contain lorePieces.");\n    if (source?.lorePieces) {\n        const duplicateIds = findDuplicateLoreIds(source);\n        if (duplicateIds.length) errors.push("Duplicate lore ID(s): " + duplicateIds.join(", "));\n    }
+    if (source && !Array.isArray(source.lorePieces)) errors.push("Canonical raw source must contain lorePieces.");
+    if (source?.lorePieces) {
+        const duplicateIds = findDuplicateLoreIds(source);
+        if (duplicateIds.length) errors.push("Duplicate lore ID(s): " + duplicateIds.join(", "));
+    }
     if (source?.lorePieces) {
         const ids = new Set();
         for (const piece of source.lorePieces) {
