@@ -57,12 +57,12 @@ function exactTriggerMatch(message, trigger) {
     // Do not trim: leading/trailing whitespace is part of boundary-trigger semantics.
     const haystack = String(message || "").toLocaleLowerCase();
     const needle = String(trigger).toLocaleLowerCase();
-    if (/^\\d/u.test(needle)) {
+    if (/^\d/u.test(needle)) {
         // Numeric-leading triggers must not match inside a larger number (2 Sep != 12 Sep).
         let index = haystack.indexOf(needle);
         while (index !== -1) {
             const before = index > 0 ? haystack[index - 1] : "";
-            if (!before || !/\\d/u.test(before)) return true;
+            if (!before || !/\d/u.test(before)) return true;
             index = haystack.indexOf(needle, index + 1);
         }
         return false;
@@ -77,7 +77,7 @@ export function extractStoryDate(message, config) {
         if (!match) return null;
         const group = Number.isInteger(config.group) && config.group >= 0 ? config.group : 1;
         const value = match[group] ?? (group === 1 ? match[0] : null);
-        return typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(value) ? value : null;
+        return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
     } catch {
         return null;
     }
