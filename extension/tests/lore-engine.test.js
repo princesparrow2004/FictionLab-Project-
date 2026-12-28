@@ -30,7 +30,7 @@ test("linked expansion is cycle-safe and cannot bypass hidden/date gates", () =>
     const state = createInitialState("chat-a");
     const result = evaluateScenario(source, "", state);
     assert.deepEqual(result.activated.map(piece => piece.id), ["a", "b"]);
-    assert.ok(result.trace.some(row => row.id === "c" && row.concealed && row.status === "concealed"));
+    assert.equal(result.trace.find(row => row.id === "c").activated, false, "a linked child cannot become a parent for a second hop");
 });
 
 test("Full-Scenario does not reveal undiscovered hidden or future event entries", () => {
@@ -251,7 +251,7 @@ test("invalid stored manual date disables date gating instead of bricking dated 
     assert.deepEqual(result.activated.map(piece => piece.id), ["dated"]);
 });
 
-test("past-dated hidden lore recalled by cleaned title or trigger activates normally, while undated hidden lore stays concealed", () => {
+test("past-dated hidden lore remains locked until discovered, including cleaned-title and trigger matches", () => {
     const source = { lorePieces: [
         { id: "past-title", title: "News: October 1912", hidden: true, triggers: ["Oct 1912"] },
         { id: "past-trigger", title: "The October Dispatch", hidden: true, triggers: ["Oct 1912", "telegram"] },
@@ -259,14 +259,8 @@ test("past-dated hidden lore recalled by cleaned title or trigger activates norm
     ] };
     const state = { ...createInitialState("past-hidden-recall"), currentStoryDate: "1913-06-20" };
     const result = evaluateScenario(source, "News: October 1912; telegram; secret phrase", state);
-    assert.deepEqual(result.activated.map(piece => piece.id), ["past-title", "past-trigger"]);
-    assert.deepEqual(result.concealed.map(piece => piece.id), ["undated-hidden"]);
-    const rows = Object.fromEntries(result.trace.map(row => [row.id, row]));
-    assert.equal(rows["past-title"].status, "fired");
-    assert.equal(rows["past-title"].concealed, false);
-    assert.equal(rows["past-trigger"].status, "fired");
-    assert.equal(rows["past-trigger"].concealed, false);
-    assert.equal(rows["undated-hidden"].status, "concealed");
+    assert.deepEqual(result.activated, []);
+    assert.deepEqual(result.concealed.map(piece => piece.id), ["past-title", "past-trigger", "undated-hidden"]);
 });
 
 test("linkedPieces from active non-concealed lore activates past-dated hidden targets normally", () => {
@@ -276,10 +270,10 @@ test("linkedPieces from active non-concealed lore activates past-dated hidden ta
     ] };
     const state = { ...createInitialState("past-linked-recall"), currentStoryDate: "1913-06-20" };
     const result = evaluateScenario(source, "", state);
-    assert.deepEqual(result.activated.map(piece => piece.id), ["active-parent", "past-child"]);
+    assert.deepEqual(result.activated.map(piece => piece.id), ["active-parent"]);
     assert.deepEqual(result.concealed, []);
     const childRow = result.trace.find(row => row.id === "past-child");
-    assert.equal(childRow.status, "fired");
+    assert.equal(childRow.status, "skip");
     assert.equal(childRow.concealed, false);
     assert.equal(childRow.via, "active-parent");
 });

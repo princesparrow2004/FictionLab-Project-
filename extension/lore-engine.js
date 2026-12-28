@@ -324,7 +324,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
     const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
     const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
-    if (!date.ok && !(future && futureLoreMode === "concealed" && !isEvent)) return date;
+    if (!date.ok && !(future && futureLoreMode === "concealed" && (!isEvent || mode === "linked"))) return date;
 
     const triggers = triggerValues(piece.triggers);
     const nonDateTriggers = dateGatingActive
