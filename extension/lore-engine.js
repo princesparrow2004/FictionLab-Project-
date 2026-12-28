@@ -71,7 +71,7 @@ function evaluatePiece(piece, message, state, mode) {
     if (!date.ok) return date;
 
     const activeVariants = state.stateOverlay?.activeVariantIds;
-    if (piece.type === "intimacy" && Array.isArray(activeVariants) && activeVariants.length && !activeVariants.map(asId).includes(id)) {
+    if (piece.type === "intimacy" && Array.isArray(activeVariants) && !activeVariants.map(asId).includes(id)) {
         return { ok: false, reason: "blocked: intimacy variant not selected in stateOverlay.activeVariantIds" };
     }
 
