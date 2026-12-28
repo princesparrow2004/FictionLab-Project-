@@ -403,6 +403,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-cap").addEventListener("change", event => { settings.cap = Math.max(0, Number(event.target.value) || 0); persistSettings(); });
     drawer.querySelector("#fl-cap-unit").addEventListener("change", event => { settings.capUnit = event.target.value; persistSettings(); });
     drawer.querySelector("#fl-scan-greeting").addEventListener("change", event => { settings.scanGreetingForTriggers = event.target.checked; persistSettings(); });
+    drawer.querySelector("#fl-future-lore-mode").addEventListener("change", event => { settings.futureLoreMode = event.target.value === "blocked" ? "blocked" : "concealed"; persistSettings(); });
     drawer.querySelector("#fl-inspect-button").addEventListener("click", () => {
         drawer.querySelector("#fl-runtime-trace").textContent = inspectText();
     });
@@ -411,6 +412,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-cap-unit").value = settings.capUnit;
     drawer.querySelector("#fl-scan-depth").value = String(settings.scanDepth);
     drawer.querySelector("#fl-scan-greeting").checked = settings.scanGreetingForTriggers;
+    drawer.querySelector("#fl-future-lore-mode").value = settings.futureLoreMode;
     renderStatus();
     renderScenarioCard();
     renderBlueprintViewer(drawer);
