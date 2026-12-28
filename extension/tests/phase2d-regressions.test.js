@@ -16,7 +16,7 @@ test("hidden entries stay out of viewer and concealed prompt warns about secrets
     assert.deepEqual(getVisibleBlueprintRecords(source, { ...createInitialState("viewer"), discoveredIds: ["secret"] }).map(x => x.id), ["secret", "public"]);
     const prompt = assemblePrompt({}, { activated: [], concealed: [{ id: "secret", title: "Secret", content: "hidden text" }] });
     assert.match(prompt.concealedLore, /NOT YET HAPPENED \/ SECRET/);
-    assert.match(prompt.concealedLore, /do not reveal it unless the story uncovers it/i);
+    assert.match(prompt.concealedLore, /Never state or confirm it\./i);
 });
 
 test("hidden entries activate normally on a currently matching date even in blocked mode", () => {
