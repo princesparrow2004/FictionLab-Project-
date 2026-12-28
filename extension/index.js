@@ -142,7 +142,7 @@ function renderBlueprintViewer(drawer=document) {
     const root=drawer.querySelector("#fl-viewer-records"),typeSelect=drawer.querySelector("#fl-viewer-type");
     if(!root)return;
     root.replaceChildren();
-    if(!blueprint){const empty=document.createElement("p");empty.textContent=blueprintLoadError?"Scenario unavailable. "+blueprintLoadError:"No scenario is bound to this chat.";root.append(empty);return;}
+    if(!blueprint){const empty=document.createElement("p");empty.textContent=blueprintLoadError?"Scenario unavailable. Please re-import this scenario.":"No scenario is bound to this chat.";root.append(empty);return;}
     if(!typeSelect)return;
     const state=readChatState(getContext()),discovered=new Set(state.discoveredIds||[]);
     const records=getVisibleBlueprintRecords(blueprint,state);
