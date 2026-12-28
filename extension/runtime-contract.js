@@ -150,7 +150,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         if (typeof options.rawSourceText === "string") {
             await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
         }
-        await storage.setItem(key + ":normalized-index:v1", JSON.stringify(buildNormalizedSearchIndex(source, options.rawSourceText)));
+        const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, options.normalizedIndex);\n        await storage.setItem(key + ":normalized-index:v1", JSON.stringify(normalizedIndex));\n        if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
     } catch (error) {
         throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
     }
@@ -386,7 +386,7 @@ export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=
   if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===1&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
  } catch {}
  if(rawSourceText===null){try{const base=blueprintKey(binding.blueprintId,binding.contentHash);rawSourceText=binding.rawSourceHash?await storage.getItem(base+":raw-source:"+binding.rawSourceHash):await storage.getItem(base+":raw-source");}catch{}}
- const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
+ if(!suppliedIndex){try{suppliedIndex={resolvedImages:JSON.parse(await storage.getItem(blueprintKey(binding.blueprintId,binding.contentHash)+":resolved-images:v1")||"[]")};}catch{}}\n const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
  await storage.setItem(key,JSON.stringify(index));
  return index;
 }
