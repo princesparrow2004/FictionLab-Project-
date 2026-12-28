@@ -8,7 +8,12 @@ export function createFictionLabGenerateInterceptor({
     return async function functionLabGenerateInterceptor(chat, contextSize, abort, type) {
         const context = getContext();
         const binding = context?.chatMetadata?.functionlabScenarioBinding;
-        const cardBinding = context?.characters?.[context?.characterId]?.data?.extensions?.fictionlab;
+        let hostCard = context?.characters?.[context?.characterId];
+        if (!binding && hostCard?.shallow && typeof context?.unshallowCharacter === "function") {
+            try { await context.unshallowCharacter(context.characterId); hostCard = context?.characters?.[context?.characterId]; }
+            catch { /* unresolved card binding is treated as an ordinary chat */ }
+        }
+        const cardBinding = hostCard?.data?.extensions?.fictionlab;
         // Ordinary SillyTavern chats are outside FictionLab's scope. A Host Card binding
         // also marks a branched/renamed chat as FictionLab-owned when metadata was reset.
         if (!binding && !cardBinding?.blueprintId) return;
