@@ -37,3 +37,16 @@ test("generation interceptor allows chats with no scenario binding to generate n
     assert.equal(abortCalled, false);
     assert.deepEqual(calls, []);
 });
+
+test("generation interceptor recognizes a scenario bound only to the Host Character Card", async () => {
+    const calls = [];
+    const context = { chatId: "branch-chat", characterId: 0, chatMetadata: {},
+        characters: [{ data: { extensions: { fictionlab: { blueprintId: "scenario", contentHash: "hash" } } } }] };
+    const interceptor = createFictionLabGenerateInterceptor({
+        getContext: () => context, getStorage: () => ({}),
+        resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] }, error: null }),
+        onReady: () => calls.push("ready")
+    });
+    await interceptor([], 1000, () => calls.push("abort"), "normal");
+    assert.deepEqual(calls, ["ready"]);
+});
