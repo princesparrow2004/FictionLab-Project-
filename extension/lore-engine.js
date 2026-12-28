@@ -1,5 +1,9 @@
 const KNOWN_TYPES = new Set(["rule", "character", "intimacy", "location", "faction", "item", "lore", "secret", "monster", "starts", "event"]);
-
+const MONTHS = new Map([
+    ["jan",1],["january",1],["feb",2],["february",2],["mar",3],["march",3],["apr",4],["april",4],
+    ["may",5],["jun",6],["june",6],["jul",7],["july",7],["aug",8],["august",8],
+    ["sep",9],["sept",9],["september",9],["oct",10],["october",10],["nov",11],["november",11],["dec",12],["december",12]
+]);
 const asId = value => value === null || value === undefined ? "" : String(value);
 const asText = value => typeof value === "string" ? value : "";
 
@@ -8,33 +12,65 @@ function triggerValues(value) {
     if (!Array.isArray(value)) return [];
     return value.flatMap(item => {
         if (typeof item === "string") return [item];
-        if (item && typeof item === "object") {
-            return [item.value, item.trigger, item.text].filter(v => typeof v === "string");
-        }
+        if (item && typeof item === "object") return [item.value, item.trigger, item.text].filter(v => typeof v === "string");
         return [];
     });
 }
 
-function dateTokens(piece) {
-    const values = [piece.title, piece.description, piece.content, ...triggerValues(piece.triggers)];
-    return values.flatMap(value => (asText(value).match(/\b\d{4}-\d{2}-\d{2}\b/g) || []));
+function validIsoDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return null;
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+        ? { year, month, day, iso: value } : null;
 }
 
-function isSpoilerGated(piece) {
-    return piece.type === "event" || /^news\s*:/i.test(asText(piece.title));
+function iso(year, month, day) {
+    const value = `${String(year).padStart(4,"0")}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+    return validIsoDate(value);
 }
 
-function dateEligible(piece, state) {
-    if (!isSpoilerGated(piece)) return { ok: true, reason: null };
-    const dates = dateTokens(piece).sort();
-    if (!dates.length) return { ok: true, reason: null };
-    const storyDate = asText(state.currentStoryDate);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(storyDate)) {
-        return { ok: false, reason: "blocked: currentStoryDate is unset or invalid for dated spoiler content" };
+function monthRange(year, month) {
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return { kind: "month", start: iso(year, month, 1), end: iso(year, month, lastDay), label: `${year}-${String(month).padStart(2,"0")}` };
+}
+
+export function parseDateTrigger(value) {
+    const text = String(value || "").trim();
+    const fullIso = validIsoDate(text);
+    if (fullIso) return { kind: "day", start: fullIso, end: fullIso, label: fullIso };
+    let match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+    if (!match) match = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/) && [null, RegExp.$2, RegExp.$1, RegExp.$3];
+    if (match && MONTHS.has(String(match[2]).toLowerCase())) {
+        const date = iso(Number(match[3]), MONTHS.get(String(match[2]).toLowerCase()), Number(match[1]));
+        return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
-    const future = dates.find(date => date > storyDate);
-    if (future) return { ok: false, reason: `blocked: future-dated spoiler (${future} > ${storyDate})` };
-    return { ok: true, reason: `date eligible on ${storyDate}` };
+    match = text.match(/^([A-Za-z]+)\s+(\d{4})$/);
+    if (match && MONTHS.has(match[1].toLowerCase())) return monthRange(Number(match[2]), MONTHS.get(match[1].toLowerCase()));
+    return null;
+}
+
+function isDateLikeTrigger(value) {
+    const text = String(value || "").trim();
+    return /^\d{4}-\d{1,2}-\d{1,2}$/.test(text)
+        || /^(?:\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2},?\s+\d{4}|[A-Za-z]+\s+\d{4})$/i.test(text);
+}
+
+function dateGate(piece, state, dateGatingActive) {
+    const candidates = triggerValues(piece.triggers).filter(isDateLikeTrigger);
+    if (!dateGatingActive || candidates.length === 0) {
+        return { ok: true, reason: dateGatingActive ? null : "date gating off: no currentStoryDate or date extractor configured; plain trigger matching applies" };
+    }
+    const story = validIsoDate(state.currentStoryDate);
+    if (!story) return { ok: false, reason: "blocked: story date could not be parsed while date gating is active" };
+    const parsed = candidates.map(parseDateTrigger);
+    if (parsed.some(value => !value)) return { ok: false, reason: "blocked: a date-like trigger could not be parsed by the configured calendar adapter" };
+    const ordered = parsed.sort((a,b) => a.start.iso.localeCompare(b.start.iso));
+    const earliest = ordered[0].start.iso;
+    if (story.iso < earliest) return { ok: false, reason: `blocked: story date is before earliest trigger date (${earliest})` };
+    const current = ordered.find(item => story.iso >= item.start.iso && story.iso <= item.end.iso);
+    if (current) return { ok: true, reason: `date trigger active: ${current.label} on ${story.iso}`, dateMatched: true };
+    return { ok: true, reason: "date trigger window has passed or is not current; deterministic non-date triggers may still match", dateMatched: false };
 }
 
 function phraseMatch(text, phrase) {
@@ -54,11 +90,9 @@ function phraseMatch(text, phrase) {
 
 function exactTriggerMatch(message, trigger) {
     if (!trigger.length) return false;
-    // Do not trim: leading/trailing whitespace is part of boundary-trigger semantics.
     const haystack = String(message || "").toLocaleLowerCase();
     const needle = String(trigger).toLocaleLowerCase();
     if (/^\d/u.test(needle)) {
-        // Numeric-leading triggers must not match inside a larger number (2 Sep != 12 Sep).
         let index = haystack.indexOf(needle);
         while (index !== -1) {
             const before = index > 0 ? haystack[index - 1] : "";
@@ -73,74 +107,77 @@ function exactTriggerMatch(message, trigger) {
 export function extractStoryDate(message, config) {
     if (!config || typeof config.pattern !== "string" || !config.pattern) return null;
     try {
-        const match = String(message || "").match(new RegExp(config.pattern, config.flags || ""));
+        const flags = String(config.flags || "").replace(/[gy]/g, "");
+        const match = String(message || "").match(new RegExp(config.pattern, flags));
         if (!match) return null;
         const group = Number.isInteger(config.group) && config.group >= 0 ? config.group : 1;
         const selected = match[group] ?? match[0];
-        const date = String(selected).match(/\d{4}-\d{2}-\d{2}/)?.[0];
-        return date || null;
+        const normalized = typeof config.normalize === "object" && config.normalize
+            ? config.normalize[String(selected)] : selected;
+        return validIsoDate(String(normalized || "").match(/\d{4}-\d{2}-\d{2}/)?.[0] || "")?.iso || null;
     } catch {
         return null;
     }
 }
 
-function evaluatePiece(piece, message, state, mode) {
+function scanMessages(message, options) {
+    if (Array.isArray(message)) {
+        const depth = Math.max(1, Math.floor(Number(options.scanDepth) || 12));
+        return message.slice(-depth).map(item => String(item?.mes ?? item?.content ?? "")).filter(Boolean);
+    }
+    return [String(message || "")];
+}
+
+function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) {
     const id = asId(piece.id);
     if (!id) return { ok: false, reason: "blocked: lore piece has no stable id" };
-    if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) {
-        return { ok: false, reason: "blocked by per-chat stateOverlay.disabledIds" };
-    }
-    if (piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id)) {
-        return { ok: false, reason: "blocked: hidden until discovered/unlocked in this chat" };
-    }
-    const date = dateEligible(piece, state);
+    if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) return { ok: false, reason: "blocked by per-chat stateOverlay.disabledIds" };
+
+    const date = dateGate(piece, state, dateGatingActive);
     if (!date.ok) return date;
 
+    const typeFilters = Array.isArray(options.typeFilters) ? options.typeFilters : null;
+    if (typeFilters && !typeFilters.includes(piece.type)) return { ok: false, reason: `blocked by explicit type filter (${piece.type})` };
+
     const activeVariants = state.stateOverlay?.activeVariantIds;
-    if (piece.type === "intimacy" && Array.isArray(activeVariants) && !activeVariants.map(asId).includes(id)) {
-        return { ok: false, reason: "blocked: intimacy variant not selected in stateOverlay.activeVariantIds" };
+    const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
+    if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) {
+        return { ok: false, reason: "blocked: intimacy variant not selected in explicit stateOverlay" };
     }
 
-    if (mode === "linked") return { ok: true, reason: "linked record; passed spoiler/state gates" };
-    if (piece.pinned === true) return { ok: true, reason: "pinned; passed spoiler/state gates" };
-    if (mode === "full-scenario") return { ok: true, reason: "Full-Scenario; passed spoiler/state gates" };
+    if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates" };
+    if (piece.pinned === true) return { ok: true, reason: "pinned; passed date/state/type gates" };
+    if (mode === "full-scenario") return { ok: true, reason: "Full-Scenario; passed date/state/type gates" };
 
     const triggers = triggerValues(piece.triggers);
-    const dateTrigger = triggers.find(t => /^\d{4}-\d{2}-\d{2}$/.test(t));
-    if (dateTrigger && state.currentStoryDate >= dateTrigger) {
-        return { ok: true, reason: `date trigger reached: ${dateTrigger}` };
-    }
-    const hit = triggers.find(trigger => exactTriggerMatch(message, trigger));
+    if (date.dateMatched) return { ok: true, reason: date.reason };
+    const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger)) : triggers;
+    const hit = nonDateTriggers.find(trigger => messages.some(text => exactTriggerMatch(text, trigger)));
     if (hit !== undefined) return { ok: true, reason: `exact trigger match: ${JSON.stringify(hit)}` };
-    return { ok: false, reason: piece.smartActivation === false
+    const base = date.reason || "";
+    return { ok: false, reason: base ? `${base}; no deterministic trigger matched` : (piece.smartActivation === false
         ? "no strict keyword/date trigger matched (semantic retrieval disabled)"
-        : "no deterministic trigger matched (semantic retrieval is not part of Thin-Slice MVP)" };
+        : "no deterministic trigger matched (semantic retrieval is not part of Thin-Slice MVP)") };
 }
 
 export function createInitialState(chatId = "") {
-    return {
-        schemaVersion: 1,
-        chatId: asId(chatId),
-        currentStoryDate: "",
-        discoveredIds: [],
-        stateOverlay: { disabledIds: [], activeVariantIds: [], values: {} }
-    };
+    return { schemaVersion: 1, chatId: asId(chatId), currentStoryDate: "", discoveredIds: [],
+        stateOverlay: { disabledIds: [], activeVariantIds: [], variantSelectionEnabled: false, values: {} } };
 }
 
 export function evaluateScenario(source, message, state, options = {}) {
     const pieces = Array.isArray(source?.lorePieces) ? source.lorePieces : [];
     const mode = options.mode === "full-scenario" ? "full-scenario" : "full-match";
+    const messages = scanMessages(message, options);
+    const dateGatingActive = !!(state?.currentStoryDate || options.dateExtractorConfigured);
     const byId = new Map(pieces.map(piece => [asId(piece.id), piece]));
     const activated = new Map();
     const trace = [];
-
     for (const piece of pieces) {
-        const result = evaluatePiece(piece, message, state, mode);
+        const result = evaluatePiece(piece, messages, state || createInitialState(), mode, options, dateGatingActive);
         trace.push({ id: asId(piece.id), title: asText(piece.title), activated: result.ok, reason: result.reason, via: "direct" });
         if (result.ok) activated.set(asId(piece.id), piece);
     }
-
-    // Expand links breadth-first. Each linked record is rechecked for spoiler and state locks.
     const queue = [...activated.values()];
     const expanded = new Set(activated.keys());
     while (queue.length) {
@@ -154,24 +191,16 @@ export function evaluateScenario(source, message, state, options = {}) {
                 trace.push({ id, title: "", activated: false, reason: "linkedPieces target not found", via: asId(parent.id) });
                 continue;
             }
-            const gate = evaluatePiece(linked, "", state, "linked");
-            // Linked records are pulled by relation, not by their own trigger; all spoiler/state gates still apply.
+            const gate = evaluatePiece(linked, [], state || createInitialState(), "linked", options, dateGatingActive);
             if (gate.ok) {
-                activated.set(id, linked);
-                queue.push(linked);
-                trace.push({ id, title: asText(linked.title), activated: true, reason: "linked from an active piece; spoiler/state gates passed", via: asId(parent.id) });
-            } else {
-                trace.push({ id, title: asText(linked.title), activated: false, reason: gate.reason, via: asId(parent.id) });
-            }
+                activated.set(id, linked); queue.push(linked);
+                trace.push({ id, title: asText(linked.title), activated: true, reason: "linked from active piece; date/state/type gates passed", via: asId(parent.id) });
+            } else trace.push({ id, title: asText(linked.title), activated: false, reason: gate.reason, via: asId(parent.id) });
         }
     }
-
-    return {
-        activated: [...activated.values()],
-        trace,
+    return { activated: [...activated.values()], trace,
         counts: { total: pieces.length, activated: activated.size, blocked: trace.filter(item => !item.activated).length },
-        mode
-    };
+        mode, dateGatingActive };
 }
 
 export function matchCharacterIdentity(message, bridge) {
@@ -182,17 +211,13 @@ export function matchCharacterIdentity(message, bridge) {
         const matchedBy = candidates.find(candidate => phraseMatch(text, candidate));
         if (matchedBy) matches.push({ sourceId: character.sourceId, fullTitle: character.fullTitle, matchedBy });
     }
-    return matches.length === 1
-        ? { status: "matched", character: matches[0] }
-        : matches.length > 1
-            ? { status: "ambiguous", matches }
-            : { status: "unmatched", matches: [] };
+    return matches.length === 1 ? { status: "matched", character: matches[0] }
+        : matches.length > 1 ? { status: "ambiguous", matches } : { status: "unmatched", matches: [] };
 }
 
 export function characterBridge(source, adapterConfig = {}) {
     const chars = (source?.lorePieces || []).filter(piece => piece.type === "character");
-    const overrides = adapterConfig?.dialogueTagOverrides && typeof adapterConfig.dialogueTagOverrides === "object"
-        ? adapterConfig.dialogueTagOverrides : {};
+    const overrides = adapterConfig?.dialogueTagOverrides && typeof adapterConfig.dialogueTagOverrides === "object" ? adapterConfig.dialogueTagOverrides : {};
     const firstNames = new Map();
     for (const piece of chars) {
         const first = asText(piece.title).trim().split(/\s+/)[0]?.toLocaleLowerCase();
@@ -201,18 +226,12 @@ export function characterBridge(source, adapterConfig = {}) {
     return chars.map(piece => {
         const title = asText(piece.title).trim();
         const firstName = title.split(/\s+/)[0] || "";
-        return {
-            sourceId: asId(piece.id),
-            fullTitle: title,
-            dialogueTag: typeof overrides[asId(piece.id)] === "string"
-                ? overrides[asId(piece.id)]
-                : (firstName ? `[${firstName}]` : ""),
-            triggers: piece.triggers ?? [],
-            avatarURL: piece.avatarURL ?? null,
+        return { sourceId: asId(piece.id), fullTitle: title,
+            dialogueTag: typeof overrides[asId(piece.id)] === "string" ? overrides[asId(piece.id)] : (firstName ? `[${firstName}]` : ""),
+            triggers: piece.triggers ?? [], avatarURL: piece.avatarURL ?? null,
             aliases: Array.isArray(piece.aliases) ? piece.aliases.filter(v => typeof v === "string") : [],
-            firstNameCollision: firstName ? (firstNames.get(firstName.toLocaleLowerCase()) || []).length > 1 : false
-        };
+            firstNameCollision: firstName ? (firstNames.get(firstName.toLocaleLowerCase()) || []).length > 1 : false };
     });
 }
 
-export { KNOWN_TYPES, triggerValues, dateEligible, exactTriggerMatch };
+export { KNOWN_TYPES, triggerValues, exactTriggerMatch, isDateLikeTrigger };
