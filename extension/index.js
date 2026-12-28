@@ -124,7 +124,7 @@ function renderScenarioCard() {
     const characters = blueprint.lorePieces.filter(piece => String(piece.type || "").toLowerCase() === "character").length;
     document.getElementById("fl-scenario-title").textContent = title;
     document.getElementById("fl-scenario-summary").textContent = `${blueprint.lorePieces.length} lore / character records · ${characters} characters`;
-    const cover = blueprint.mainImage || blueprint.avatarURL || "";
+    const cover = resolveScenarioCoverUrl(blueprint);
     const wrap = document.getElementById("fl-scenario-cover-wrap");
     const image = document.getElementById("fl-scenario-cover");
     if (cover) {
@@ -278,6 +278,10 @@ function mountDrawer() {
     drawer.querySelector("#fl-inspect-button").addEventListener("click", () => {
         drawer.querySelector("#fl-runtime-trace").textContent = inspectText();
     });
+    drawer.querySelector("#fl-mode").value = settings.mode;
+    drawer.querySelector("#fl-cap").value = String(settings.cap);
+    drawer.querySelector("#fl-cap-unit").value = settings.capUnit;
+    drawer.querySelector("#fl-scan-depth").value = String(settings.scanDepth);
     renderStatus();
     renderScenarioCard();
 }
@@ -365,8 +369,9 @@ function bindChatGuards(context) {
 
 jQuery(async () => {
     // Mount first: storage initialization or IndexedDB reads must never hide the controls.
-    mountDrawer();
     const context = getContext();
+    loadSettings(context);
+    mountDrawer();
     activeChatKey = getChatKey(context);
     registerInspectCommand(context);
     bindChatGuards(context);
