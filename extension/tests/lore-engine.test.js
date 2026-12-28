@@ -271,10 +271,10 @@ test("linkedPieces from active non-concealed lore activates past-dated hidden ta
     const state = { ...createInitialState("past-linked-recall"), currentStoryDate: "1913-06-20" };
     const result = evaluateScenario(source, "", state);
     assert.deepEqual(result.activated.map(piece => piece.id), ["active-parent"]);
-    assert.deepEqual(result.concealed, []);
+    assert.deepEqual(result.concealed.map(piece => piece.id), ["past-child"]);
     const childRow = result.trace.find(row => row.id === "past-child");
-    assert.equal(childRow.status, "skip");
-    assert.equal(childRow.concealed, false);
+    assert.equal(childRow.status, "concealed");
+    assert.equal(childRow.concealed, true);
     assert.equal(childRow.via, "active-parent");
 });
 
