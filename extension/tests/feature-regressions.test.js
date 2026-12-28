@@ -1116,14 +1116,15 @@ test("concealed lore is separately injected with scan disabled and removed befor
 
 test("Host Character Card update writes V2 data fields and verifies the unshallowed read-back before binding", async () => {
     const fields = { first_mes: "New greeting", description: "New description", personality: "New personality", scenario: "New scenario", mes_example: "New example" };
-    const character = { avatar: "host-v2.png", data: Object.fromEntries(Object.keys(fields).map(key => [key, "old "+key])) };
+    const character = { avatar: "host-v2.png", first_mes: "old legacy greeting", data: Object.fromEntries(Object.keys(fields).map(key => [key, "old "+key])) };
+    let persistedCard;
     const context = {
         characters: [{ avatar: character.avatar, shallow: true }],
         getRequestHeaders() { return { "X-CSRF-Token": "test" }; },
         async getCharacters() { this.characters = [{ avatar: character.avatar, shallow: true }]; },
         async unshallowCharacter(index) {
             assert.equal(index, 0);
-            this.characters[index] = { avatar: character.avatar, shallow: false, data: structuredClone(character.data) };
+            this.characters[index] = { avatar: character.avatar, shallow: false, ...structuredClone(persistedCard) };
         }
     };
     let requestBody;
@@ -1134,11 +1135,9 @@ test("Host Character Card update writes V2 data fields and verifies the unshallo
         requestBody = JSON.parse(options.body);
         assert.deepEqual(requestBody.data, fields);
         for (const [key, value] of Object.entries(fields)) assert.equal(requestBody[key], value);
-        // Emulate merge-attributes followed by readFromV2, where data.* overrides top-level values.
+        // Emulate merge-attributes and readFromV2: the persisted V2 data overrides legacy top-level values.
         const merged = { ...character, ...requestBody, data: { ...character.data, ...requestBody.data } };
-        const reread = { ...merged, ...merged.data };
-        character.data = merged.data;
-        context.characters[0] = { avatar: character.avatar, shallow: false, data: structuredClone(reread) };
+        persistedCard = { ...merged, ...merged.data };
         return { ok: true, status: 200 };
     } });
     assert.equal(context.characters[0].data.first_mes, "New greeting", "re-read greeting must be the new greeting");
