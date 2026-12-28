@@ -22,18 +22,18 @@ The exporter must not bypass authentication, subscription/access controls, priva
 
 ## Phase E0 — Format and workflow discovery
 
-- [ ] Document FictionLab's supported scenario export/save workflows using current user-facing documentation.
-- [ ] Collect authorized sample exports covering small and complex scenarios.
-- [ ] Inventory package files, manifests, JSON documents, and asset directories.
-- [ ] Identify which data is included in scenario exports versus chat exports or separate saves.
-- [ ] Record schema versions, top-level keys, IDs, nullability, and field types.
-- [ ] Identify lore records, trigger fields, links, parent/child relations, conditions, priorities, and placement metadata where present.
-- [ ] Identify character, NPC, location, faction, item, scene, and instruction structures where present.
-- [ ] Identify asset references and whether assets are embedded or external.
-- [ ] Identify portrait/ICA asset records, stable character IDs, explicit mapping fields, multiple-portrait structures, and alias fields where present; do not invent mappings when absent.
-- [ ] Record fields whose meaning remains unknown; do not guess.
+- [x] Document FictionLab's supported scenario export/save workflows using current user-facing documentation.
+- [x] Collect authorized sample exports covering small and complex scenarios.
+- [x] Inventory package files, manifests, JSON documents, and asset directories.
+- [x] Identify which data is included in scenario exports versus chat exports or separate saves.
+- [x] Record schema versions, top-level keys, IDs, nullability, and field types.
+- [x] Identify lore records, trigger fields, links, parent/child relations, conditions, priorities, and placement metadata where present.
+- [x] Identify character, NPC, location, faction, item, scene, and instruction structures where present.
+- [x] Identify asset references and whether assets are embedded or external.
+- [x] Identify portrait/ICA asset records, stable character IDs, explicit mapping fields, multiple-portrait structures, and alias fields where present; do not invent mappings when absent.
+- [x] Record fields whose meaning remains unknown; do not guess.
 
-**Exit criteria:** a documented schema map based on real authorized fixtures, with uncertain fields clearly marked.
+**Exit criteria:** <strong>Complete.</strong> The verified FictionLab API export schema is documented in the shared canonical schema, including scenario root fields, lore piece fields/types, trigger preservation, and nullable avatarURL. Unknown fields remain permitted and preserved.
 
 ## Phase E1 — Export capture and package preservation
 
@@ -43,6 +43,8 @@ The exporter must not bypass authentication, subscription/access controls, priva
 - [ ] Add a manifest with schema version, exporter version, source format/version when known, timestamps, file list, sizes, media types, and checksums.
 - [ ] Preserve source IDs and record ordering.
 - [ ] Preserve unknown JSON keys and nested structures.
+- [ ] Sanitize every captured `apiPackets[].url` before writing `raw/source.json` or `manifest.json`: remove the complete query string and fragment, strip embedded URL credentials, and never retain the original unsanitized value in logs or fallback metadata.
+- [ ] Exclude cookies, authorization headers, API keys, bearer tokens, and session identifiers from exported packet metadata.
 - [ ] Include associated portraits and other assets only when supplied by the authorized export.
 - [ ] Record portrait/ICA asset paths and explicit character associations in manifest/index metadata without assuming a source naming convention.
 - [ ] Preserve multiple portraits per character and source ordering/selection metadata where available.
@@ -102,6 +104,7 @@ The exporter must not bypass authentication, subscription/access controls, priva
 - [ ] Provide warnings for data that the source export does not contain.
 - [ ] Support repeat exports and explicit versioned backups.
 - [ ] Keep logs free of API keys, cookies, session tokens, and private credentials.
+- [ ] Add regression coverage proving packet URL query parameters (including `?token=...` and unknown session parameters) and fragments are removed before raw-source and manifest serialization.
 - [ ] Document supported FictionLab export versions and known limitations.
 - [ ] Add regression fixtures before supporting new source schema versions.
 
@@ -143,6 +146,8 @@ The exporter must not bypass authentication, subscription/access controls, priva
 | Capture method | Supported, authorized exports and user-accessible data |
 | Canonical output | Versioned package preserving raw source |
 | Shared schema | One manifest schema consumed by exporter and runtime |
+| Verified source schema | Scenario root fields and lorePieces fields/types are defined in the shared schema; unknown fields remain allowed |
+| API packet URL security | Strip query strings/fragments and embedded credentials before raw-source/manifest serialization; never export request secrets |
 | Unknown fields | Preserve unchanged |
 | Missing data | Report; never invent or silently omit |
 | Portrait assets | Preserve supplied assets and explicit identity mappings |
