@@ -355,7 +355,7 @@ function valuesAsStrings(value) {
  if(typeof value==="string")return value.split(/[\n,;]+/).map(item=>item.trim()).filter(Boolean);
  return [];
 }
-export function buildNormalizedSearchIndex(source, rawSourceText = null) {
+export function buildNormalizedSearchIndex(source, rawSourceText = null, suppliedIndex = null) {
  const records=Array.isArray(source?.lorePieces)?source.lorePieces:[];
  const byId={},byType={},byTrigger={},relationships={};
  const normalizedRecords=records.map((piece,index)=>{
@@ -374,19 +374,19 @@ export function buildNormalizedSearchIndex(source, rawSourceText = null) {
   try {const envelope=JSON.parse(rawSourceText);if(Array.isArray(envelope?.resolvedImages))resolvedImages=envelope.resolvedImages;else if(Array.isArray(envelope?.resolvedImages?.items))resolvedImages=envelope.resolvedImages.items;}
   catch {}
  }
- if(!resolvedImages.length&&Array.isArray(source?.resolvedImages))resolvedImages=source.resolvedImages;
+ if(!resolvedImages.length&&Array.isArray(source?.resolvedImages))resolvedImages=source.resolvedImages;\n if(!resolvedImages.length&&Array.isArray(suppliedIndex?.resolvedImages))resolvedImages=suppliedIndex.resolvedImages;
  const imageByLabel={};
  for(const image of resolvedImages){const label=String(image?.label??image?.name??"");if(label)(imageByLabel[label.toLocaleLowerCase()]||=[]).push(String(image?.url??""));}
  return {schemaVersion:1,sourceId:String(source?.id??source?.displayName??""),recordCount:normalizedRecords.length,lorePieces:normalizedRecords,byId,byType,byTrigger,relationships,resolvedImages,imageByLabel};
 }
-export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=createBlueprintStorage(),rawSourceText=null) {
+export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=createBlueprintStorage(),rawSourceText=null,suppliedIndex=null) {
  const key=blueprintKey(binding.blueprintId,binding.contentHash)+":normalized-index:v1";
  try {
   const existing=await storage.getItem(key);
   if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===1&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
  } catch {}
  if(rawSourceText===null){try{const base=blueprintKey(binding.blueprintId,binding.contentHash);rawSourceText=binding.rawSourceHash?await storage.getItem(base+":raw-source:"+binding.rawSourceHash):await storage.getItem(base+":raw-source");}catch{}}
- const index=buildNormalizedSearchIndex(source,rawSourceText);
+ const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
  await storage.setItem(key,JSON.stringify(index));
  return index;
 }
