@@ -1,16 +1,31 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage } from "./runtime-contract.js";
 
 const EXTENSION_NAME = "FunctionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
 let blueprint = null;
+let blueprintLoadError = "";
+let blueprintStorage = null;
 let blueprintChatKey = "";
 let lastEvaluation = null;
 let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
 let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12 };
+
+function getBlueprintStorage() {
+    if (!blueprintStorage) blueprintStorage = createBlueprintStorage({ localforage: window.SillyTavern?.libs?.localforage });
+    return blueprintStorage;
+}
+
+function clearFunctionLabPrompts(context = getContext()) {
+    const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
+    if (typeof setPrompt === "function") {
+        setPrompt(`${EXTENSION_NAME}:custom-instructions`, "", 1, 1, true, 0);
+        setPrompt(`${EXTENSION_NAME}:lore`, "", 1, 2, true, 0);
+    }
+}
 
 function getContext() {
     return window.SillyTavern?.getContext?.() || {};
@@ -50,8 +65,9 @@ async function setBlueprint(source) {
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
     const context = getContext();
-    bindScenarioBlueprint(context, source);
+    await bindScenarioBlueprint(context, source, getBlueprintStorage());
     await persistChatState(context);
+    blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
     blueprintChatKey = getChatKey(context);
     renderStatus();
@@ -98,7 +114,7 @@ function renderStatus() {
     const status = document.getElementById("fl-runtime-status");
     if (status) status.textContent = blueprint
         ? `Loaded for this chat: ${blueprint.displayName || blueprint.id || "scenario"} · ${blueprint.lorePieces.length} lore pieces`
-        : "No scenario bound to this chat.";
+         : (blueprintLoadError || "No scenario bound to this chat.");
 }
 
 function renderAdapterControls() {
@@ -179,6 +195,9 @@ function mountDrawer() {
             await setBlueprint(parsed);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario bound to this chat. Start a generation to evaluate lore.";
         } catch (error) {
+            console.error("[FunctionLab] Scenario import/storage failed:", error);
+            blueprintLoadError = error.message;
+            renderStatus();
             drawer.querySelector("#fl-runtime-trace").textContent = error.message;
         }
     };
@@ -224,11 +243,16 @@ globalThis.functionLabGenerateInterceptor = async function(chat, contextSize, ab
         chatEpoch++;
     }
     const capturedChatEpoch = chatEpoch;
-    const activeBlueprint = resolveScenarioBlueprint(context);
-    blueprint = activeBlueprint ? deepFreeze(activeBlueprint) : null;
+    const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
+    blueprint = resolution.source ? deepFreeze(resolution.source) : null;
+    blueprintLoadError = resolution.error || "";
     blueprintChatKey = thisChat;
     renderStatus();
-    if (!blueprint) return;
+    if (!blueprint) {
+        clearFunctionLabPrompts(context);
+        if (blueprintLoadError) console.error("[FunctionLab] " + blueprintLoadError);
+        return;
+    }
     const state = readChatState(context);
     const adapterConfig = getScenarioAdapterConfig(blueprint);
     const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
@@ -252,18 +276,17 @@ globalThis.functionLabGenerateInterceptor = async function(chat, contextSize, ab
 function bindChatGuards(context) {
     const events = context.eventSource;
     const types = context.event_types || {};
-    const onChange = () => {
+    const onChange = async () => {
         chatEpoch++;
         interceptorEpoch++;
         const nextContext = getContext();
         activeChatKey = getChatKey(nextContext);
-        blueprint = resolveScenarioBlueprint(nextContext);
+        clearFunctionLabPrompts(nextContext);
+        const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
+        blueprint = resolution.source ? deepFreeze(resolution.source) : null;
+        blueprintLoadError = resolution.error || "";
         blueprintChatKey = activeChatKey;
-        const setPrompt = nextContext.setExtensionPrompt || globalThis.setExtensionPrompt;
-        if (typeof setPrompt === "function") {
-            setPrompt(`${EXTENSION_NAME}:custom-instructions`, "", 1, 1, true, 0);
-            setPrompt(`${EXTENSION_NAME}:lore`, "", 1, 2, true, 0);
-        }
+        if (blueprintLoadError) console.error("[FunctionLab] " + blueprintLoadError);
         renderStatus();
         renderAdapterControls();
     };
@@ -276,8 +299,11 @@ function bindChatGuards(context) {
 jQuery(async () => {
     const context = getContext();
     activeChatKey = getChatKey(context);
-    blueprint = resolveScenarioBlueprint(context);
+    const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
+    blueprint = resolution.source ? deepFreeze(resolution.source) : null;
+    blueprintLoadError = resolution.error || "";
     blueprintChatKey = activeChatKey;
+    if (blueprintLoadError) console.error("[FunctionLab] " + blueprintLoadError);
     mountDrawer();
     registerInspectCommand(context);
     bindChatGuards(context);
