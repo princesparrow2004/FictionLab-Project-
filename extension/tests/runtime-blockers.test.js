@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateScenario, createInitialState, extractStoryDate } from "../lore-engine.js";
+import { evaluateScenario, createInitialState, extractStoryDate, extractLatestStoryDate } from "../lore-engine.js";
 import { injectPromptSections, assemblePrompt } from "../prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
 
@@ -96,7 +96,7 @@ test("date extractor scans newest message first and returns normalized ISO", () 
         { is_user: false, mes: "Date: 1912-09-02" },
         { is_user: true, mes: "Date: 1912-09-03" }
     ];
-    const found = chat.slice(-3).reverse().map(m => extractStoryDate(m.mes, { pattern: "Date: (\\d{4}-\\d{2}-\\d{2})" })).find(Boolean);
+    const found = extractLatestStoryDate(chat, { pattern: "Date: (\\d{4}-\\d{2}-\\d{2})" }, 3);
     assert.equal(found, "1912-09-03");
 });
 
