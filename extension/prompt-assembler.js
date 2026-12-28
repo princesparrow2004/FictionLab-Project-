@@ -9,7 +9,7 @@ export function assemblePrompt(source, result, options = {}) {
     const included = [], omittedIds = [], blocks = [];
     const backStory = typeof source.backStory === "string" ? source.backStory.trim() : "";
     const backStoryCost = backStory ? estimateCost(backStory, unit) : 0;
-    let used = backStoryCost, pinnedUsed = backStoryCost;
+    let used = backStoryCost, pinnedUsed = 0;
     const activated = [...(result.activated || [])].sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true));
     for (const piece of activated) {
         const block = renderEntry(piece);
