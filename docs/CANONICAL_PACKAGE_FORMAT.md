@@ -161,3 +161,10 @@ The canonical package owns original supplied asset bytes. ICA may maintain manag
 - A runtime must reject unsupported major wrapper versions clearly, not partially import them.
 - Normalized indexes may be regenerated; raw source and original assets must remain preserved.
 - Exporter and runtime must run the same manifest fixtures and package-integrity regression suite.
+
+
+### Story-date recall and future/hidden lore mode
+
+Automatic assistant-header `Date:` labels are anchored to the beginning of a header line (after optional `📅`, whitespace, and Markdown emphasis markers). Mid-line labels after text or a pipe are ignored; bare-date first pipe segments remain supported. Past-dated lore can be recalled through deterministic non-date triggers or cleaned title candidates: generic category prefixes such as `Event:` are removed, and a leading English article (`The`, `A`, `An`) is also ignored for matching.
+
+The extension setting `futureLoreMode` defaults to `concealed`; `blocked` preserves strict blocking. In concealed mode, future-dated and undiscovered-hidden entries are never included merely because they are pinned or Full-Scenario is selected. A deterministic direct trigger/title match, or a one-hop link from an active entry, may retain them in a separate consistency-only section. Concealed parents never cascade, and concealed lore does not mutate `discoveredIds`. The section is injected at IN_CHAT position 1, Depth 1, System role 0 with `scan = false` to prevent concealed text from activating SillyTavern World Info.
