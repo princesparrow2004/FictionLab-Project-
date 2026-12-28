@@ -146,7 +146,7 @@ async function inflateZipEntry(compressed,options={}) {
  const DS=options.DecompressionStream||globalThis.DecompressionStream;
  if(typeof DS==="function") {
   try { const stream=new Blob([compressed]).stream().pipeThrough(new DS("deflate-raw")); return new Uint8Array(await new Response(stream).arrayBuffer()); }
-  catch(error) { throw new Error("ZIP deflate extraction failed: "+(error?.message||String(error))); }
+  catch(error) { const inflater=options.inflateRawSync||globalThis.SillyTavern?.libs?.inflateRawSync||globalThis.window?.SillyTavern?.libs?.inflateRawSync; if(typeof inflater==="function")return new Uint8Array(inflater(compressed)); throw new Error("ZIP deflate extraction failed: "+(error?.message||String(error))); }
  }
  const inflater=options.inflateRawSync||globalThis.SillyTavern?.libs?.fflate?.inflateSync||globalThis.window?.SillyTavern?.libs?.fflate?.inflateSync;
  if(typeof inflater==="function")return new Uint8Array(inflater(compressed));
