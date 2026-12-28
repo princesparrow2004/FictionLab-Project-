@@ -1,0 +1,10 @@
+{
+  "display_name": "FunctionLab Scenario Runtime",
+  "loading_order": 20,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "FunctionLab",
+  "version": "0.1.0",
+  "homePage": "https://github.com/princesparrow2004/FunctionLab-Project-",
+  "generate_interceptor": "functionLabGenerateInterceptor"
+}
