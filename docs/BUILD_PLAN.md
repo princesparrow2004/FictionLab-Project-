@@ -54,17 +54,17 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 ## Phase 1 — Lossless importer and immutable scenario blueprint
 
 ### Checklist
-- [ ] Build an import wizard for authorized scenario export files.
-- [ ] Validate archive paths, file sizes, JSON syntax, and manifest consistency before import.
+- [x] Build an import wizard for authorized scenario export files.
+- [x] Validate archive paths, file sizes, JSON syntax, and manifest consistency before import.
 - [ ] Validate the canonical manifest and every declared package file.
 - [ ] Preserve the complete original JSON payload and original asset files.
 - [ ] Store a source checksum, import timestamp, source/version metadata when present, and import warnings.
-- [ ] Keep unknown fields and unknown nested structures intact.
-- [ ] Create a normalized read/index model separately from the immutable source payload.
-- [ ] Bind the imported blueprint to a SillyTavern host character/card without flattening the source into the card.
-- [ ] Support re-import as a new version or explicit replacement; never silently overwrite.
-- [ ] Add backup, restore, and integrity verification.
-- [ ] Add a read-only blueprint viewer for inspecting imported structure.
+- [x] Keep unknown fields and unknown nested structures intact.
+- [x] Create a normalized read/index model separately from the immutable source payload.
+- [x] Bind the imported blueprint to a SillyTavern host character/card without flattening the source into the card.
+- [x] Support re-import as a new version or explicit replacement; never silently overwrite.
+- [x] Add backup, restore, and integrity verification.
+- [x] Add a read-only blueprint viewer for inspecting imported structure.
 
 ### Acceptance criteria
 - Import → export round-trip preserves all source keys, values, ordering where semantically relevant, and assets.
@@ -79,8 +79,8 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 - [ ] Unknown future fields.
 - [ ] Duplicate IDs and broken references.
 - [ ] Malformed JSON/archive and path traversal attempts.
-- [ ] Re-import same package and changed package.
-- [ ] Checksum and byte/content round-trip verification.
+- [x] Re-import same package and changed package.
+- [x] Checksum and byte/content round-trip verification.
 - [ ] Missing, duplicate, and mismatched portrait asset references.
 
 ## Phase 2 — Lore data model and retrieval engine
