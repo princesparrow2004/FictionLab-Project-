@@ -423,7 +423,8 @@ test("real FictionLab export retains exact raw wrapper while selecting only the 
     await bindScenarioBlueprint(context, source, storage, { rawSourceText: rawText });
     const binding = context.chatMetadata.functionlabScenarioBinding;
     const key = "functionlab.blueprints.v2:" + encodeURIComponent(binding.blueprintId) + ":" + binding.contentHash;
-    assert.equal(await storage.getItem(key + ":raw-source"), rawText);
+    assert.equal(binding.rawSourceHash, await sha256Hex(rawText));
+    assert.equal(await storage.getItem(key + ":raw-source:" + binding.rawSourceHash), rawText);
     const active = JSON.parse(await storage.getItem(key));
     assert.equal(active.lorePieces.length, 275);
     assert.equal(active.resolvedImages, undefined);
