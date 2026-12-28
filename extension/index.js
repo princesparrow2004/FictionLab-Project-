@@ -2,7 +2,7 @@ import { createInitialState, evaluateScenario, characterBridge, extractLatestSto
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
-import { selectScenarioImportFiles, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
+import { selectScenarioImportFiles, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -137,21 +137,6 @@ function renderScenarioCard() {
     }
 }
 
-function resolveScenarioCoverUrl(source) {
-    const cover = source?.mainImage || source?.avatarURL || source?.cover;
-    const path = typeof cover === "object" ? (cover.url || cover.path || cover.src) : cover;
-    if (!path) return "";
-    if (/^https?:\/\//i.test(path)) return path;
-    const metadata = source?.assetMetadata || source?.exportMeta?.assetMetadata || source?.resolvedImages?.metadata || {};
-    const base = metadata.cdnBaseUrl || metadata.baseUrl || metadata.origin || metadata.assetBaseUrl
-        || source?.exportMeta?.cdnBaseUrl || source?.exportMeta?.assetBaseUrl || source?.assets?.baseUrl;
-    if (!base) return "";
-    try {
-        return new URL(String(path).replace(/^\/+/, ""), base.endsWith("/") ? base : base + "/").href;
-    } catch {
-        return "";
-    }
-}
 async function createHostScenarioCharacter(context,source){const id=String(source.id??source.displayName);const filename=getUniqueScenarioAvatarFilename(context.characters||[],id);const form=new FormData();form.append("ch_name",String(source.displayName||source.title||id));form.append("file_name",filename);form.append("first_mes",String(source.customGreeting||""));form.append("description",String(source.description||""));form.append("personality",String(source.personality||""));form.append("scenario",String(source.scenario||""));form.append("mes_example",String(source.mes_example||""));form.append("creator_notes","Created by FictionLab. Scenario ID: "+id);form.append("fav","false");const url=resolveScenarioCoverUrl(source);if(url)try{const response=await fetch(url);if(!response.ok)throw new Error("Cover download returned "+response.status);const blob=await response.blob();const ext=blob.type==="image/jpeg"?"jpg":blob.type==="image/webp"?"webp":"png";form.append("avatar",new File([blob],filename+"."+ext,{type:blob.type||"image/png"}));}catch(error){console.warn("[FictionLab] Cover download failed; SillyTavern will use its default avatar.",error);}const headers=typeof context.getRequestHeaders==="function"?context.getRequestHeaders({omitContentType:true}):(typeof globalThis.getRequestHeaders==="function"?globalThis.getRequestHeaders({omitContentType:true}):{});const response=await fetch("/api/characters/create",{method:"POST",headers,body:form,cache:"no-cache"});if(!response.ok)throw new Error("SillyTavern could not create the Host Character Card ("+response.status+").");const avatar=(await response.text()).trim();const refresh=context.getCharacters||globalThis.getCharacters;if(typeof refresh==="function")await refresh.call(context);const latest=getContext();const index=(latest.characters||[]).findIndex(ch=>ch.avatar===avatar);if(index<0)throw new Error("Created Host Character Card was not returned in the character list.");return index;}
 async function writeScenarioCharacterBinding(context,characterId,source){const value={scenarioId:String(source.id??source.displayName),blueprintId:String(source.id??source.displayName),updatedAt:Date.now()};const write=context.writeExtensionField||globalThis.writeExtensionField;if(typeof write!=="function")throw new Error("SillyTavern character extension-field API is unavailable.");await write.call(context,characterId,"fictionlab",value);}
 async function startScenarioChat(){const source=blueprint;if(!source)throw new Error("Import a scenario before starting a scenario chat.");const scenarioId=String(source.id??source.displayName??"");if(!scenarioId)throw new Error("Scenario has no stable ID.");const result=await startScenarioChatWithSource(source,{getContext,findCharacter:async(context,value)=>findScenarioCharacterAfterUnshallow(context,String(value.id??value.displayName)),createCharacter:createHostScenarioCharacter,writeCharacterBinding:writeScenarioCharacterBinding,selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprint,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
@@ -200,8 +185,8 @@ function mountDrawer() {
           </div>
           <div class="fl-scenario-card-body">
             <h3 id="fl-scenario-title">Scenario</h3>
-            <p id="fl-scenario-summary"></p>
-            <button id="fl-start-scenario-button" class="menu_button" type="button">Start New Scenario Chat</button>
+            <p id="fl-scenario-summary"></p>\n            <p id="fl-cover-status" role="status" aria-live="polite"></p>
+            <button id="fl-start-scenario-button" class="menu_button" type="button">Start New Scenario Chat</button>\n            <button id="fl-set-cover-button" class="menu_button" type="button">Set cover from scenario</button>
           </div>
         </div>
         <div class="fl-status-block">
@@ -275,7 +260,17 @@ function mountDrawer() {
     drawer.querySelector("#fl-import-folder-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-folder").click());
     drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
     drawer.querySelector("#fl-runtime-source").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
-    drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });
+    drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });\n    drawer.querySelector("#fl-set-cover-button").addEventListener("click", () => { void setScenarioCoverForCharacter(blueprint, {
+        getContext,
+        unshallowCharacter: async (context,index) => context.unshallowCharacter(index),
+        findCharacterByScenarioId: (context,id) => findScenarioCharacterAfterUnshallow(context,id),
+        confirmReplace: character => Promise.resolve(globalThis.confirm("Replace the picture for "+(character.name||character.avatar)+" with this scenario cover?")),
+        fetchImage: async url => { const response=await fetch(url,{mode:"cors",cache:"no-cache"}); if(!response.ok)throw new Error("Cover request failed ("+response.status+")."); return await response.blob(); },
+        getRequestHeaders: () => { const fn=getContext().getRequestHeaders||globalThis.getRequestHeaders; if(typeof fn!=="function")throw new Error("SillyTavern request headers are unavailable."); const headers={...fn.call(getContext())}; delete headers["Content-Type"]; delete headers["content-type"]; return headers; },
+        uploadAvatar: async ({character,blob,headers}) => { const form=new FormData(); const filename=String(character.avatar||"").split("/").pop(); form.append("avatar",new File([blob],filename||"scenario-cover.png",{type:blob.type||"image/png"})); form.append("avatar_url",filename); form.append("ch_name",String(character.name||"")); const response=await fetch("/api/characters/edit-avatar",{method:"POST",headers,body:form,cache:"no-cache"}); if(!response.ok)throw new Error("SillyTavern avatar upload failed ("+response.status+")."); return response; },
+        refreshAvatar: async ({context,character}) => { const refresh=context.getCharacters||globalThis.getCharacters; if(typeof refresh==="function")await refresh.call(context); const stamp=Date.now(); const avatar=String(character.avatar||""); document.querySelectorAll("#left_menu [src], #character_list [src], .character_select [src]").forEach(image=>{const current=image.getAttribute("src")||""; if(current.includes(avatar)){const clean=current.split("?")[0];image.setAttribute("src",clean+"?flcb="+stamp);}}); const preview=document.getElementById("fl-scenario-cover"); if(preview&&blueprint)preview.src=resolveScenarioCoverUrl(blueprint)+"?flcb="+stamp; },
+        showStatus: message => { const node=drawer.querySelector("#fl-cover-status"); if(node)node.textContent=message; const status=drawer.querySelector("#fl-runtime-status"); if(status)status.textContent=message; if(typeof toastr!=="undefined")toastr.info(message,"FictionLab"); }
+    }); });
     drawer.querySelector("#fl-story-date").addEventListener("change", event => { void setStoryDate(event.target.value); });
     drawer.querySelector("#fl-date-pattern").addEventListener("change", saveDrawerAdapterConfig);
     drawer.querySelector("#fl-scan-depth").addEventListener("change", () => { settings.scanDepth=Math.max(1,Math.min(200,Number(drawer.querySelector("#fl-scan-depth").value)||12));persistSettings();saveDrawerAdapterConfig(); });
