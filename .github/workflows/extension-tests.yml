@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "extension/**"
+      - "schema/**"
+      - "schema/**"
       - ".github/workflows/extension-tests.yml"
   pull_request:
     paths:
