@@ -187,8 +187,9 @@ test("fl-inspect command uses the SillyTavern context text popup and returns the
     assert.match(command, /showInspectPopup\(getContext\(\), report\)/);
     assert.match(command, /return report/);
     assert.doesNotMatch(command, /sendSystemMessage/);
-    assert.match(source, /context\?\.callGenericPopup/);
-    assert.match(source, /context\?\.POPUP_TYPE\?\.TEXT/);
+    const popupHelper = await readFile(new URL("../inspect-ui.js", import.meta.url), "utf8");
+    assert.match(popupHelper, /context\?\.callGenericPopup/);
+    assert.match(popupHelper, /context\?\.POPUP_TYPE\?\.TEXT/);
 });
 
 test("extension settings round-trip mode, cap, cap unit, and adapter configuration", () => {
