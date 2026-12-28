@@ -75,6 +75,14 @@ function setStoryDate(value) {
     persistChatState(context);
 }
 
+function setActiveVariants(ids) {
+    const context = getContext();
+    const state = readChatState(context);
+    state.stateOverlay ||= { disabledIds: [], activeVariantIds: [], values: {} };
+    state.stateOverlay.activeVariantIds = ids.map(value => value.trim()).filter(Boolean);
+    persistChatState(context);
+}
+
 function discoverId(id, discovered) {
     const context = getContext();
     const state = readChatState(context);
@@ -115,6 +123,8 @@ function mountDrawer() {
         <label>Current story date <input id="fl-story-date" type="date" /></label>
         <label>Discover / unlock lore ID <input id="fl-discover-id" type="text" placeholder="Lore piece ID" /></label>
         <button id="fl-discover-button" class="menu_button">Unlock ID in this chat</button>
+        <label>Active intimacy/variant IDs (comma-separated) <input id="fl-variants" type="text" placeholder="variant-id-1, variant-id-2" /></label>
+        <button id="fl-variants-button" class="menu_button">Apply state overlay</button>
         <label>Mode <select id="fl-mode"><option value="full-match">Unlimited / Full-Match</option><option value="full-scenario">Full-Scenario</option></select></label>
         <label>Cap (0 = unlimited) <input id="fl-cap" type="number" min="0" value="0" /></label>
         <button id="fl-inspect-button" class="menu_button">Show activation trace</button>
@@ -158,6 +168,9 @@ function mountDrawer() {
     drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
     drawer.querySelector("#fl-runtime-source").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
     drawer.querySelector("#fl-story-date").addEventListener("change", event => setStoryDate(event.target.value));
+    drawer.querySelector("#fl-variants-button").addEventListener("click", () => {
+        setActiveVariants(drawer.querySelector("#fl-variants").value.split(","));
+    });
     drawer.querySelector("#fl-discover-button").addEventListener("click", () => {
         const id = drawer.querySelector("#fl-discover-id").value.trim();
         if (id) discoverId(id, true);
