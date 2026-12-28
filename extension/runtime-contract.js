@@ -150,6 +150,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         if (typeof options.rawSourceText === "string") {
             await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
         }
+        await storage.setItem(key + ":normalized-index:v1", JSON.stringify(buildNormalizedSearchIndex(source, options.rawSourceText)));
     } catch (error) {
         throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
     }
@@ -180,7 +181,8 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
                 chatId: metadata.functionlabPlaythroughState?.chatId || getChatKey(context),
                 characterId: characterId ?? null,
                 characterAvatar: context.characters?.[characterId]?.avatar ?? null,
-                blueprintId: String(cardBlueprintId), contentHash: String(card.contentHash),\n                ...(typeof card.rawSourceHash === "string" ? { rawSourceHash: card.rawSourceHash } : {})
+                blueprintId: String(cardBlueprintId), contentHash: String(card.contentHash),
+                ...(typeof card.rawSourceHash === "string" ? { rawSourceHash: card.rawSourceHash } : {})
             };
         }
     }
@@ -210,7 +212,8 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
         if (!source || String(source.id ?? source.displayName ?? "") !== String(binding.blueprintId)) {
             return { source: null, error: "Stored FictionLab scenario data does not match this chat. Please re-import this scenario." };
         }
-        await loadOrRebuildNormalizedSearchIndex(source, binding, storage);\n        return { source, error: null };
+        await loadOrRebuildNormalizedSearchIndex(source, binding, storage);
+        return { source, error: null };
     } catch (error) {
         return { source: null, error: `Could not load FictionLab scenario data: ${error?.message || error}. Please re-import this scenario; lore injection is disabled.` };
     }
