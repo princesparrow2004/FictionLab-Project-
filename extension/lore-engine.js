@@ -189,7 +189,7 @@ export function matchCharacterIdentity(message, bridge) {
             : { status: "unmatched", matches: [] };
 }
 
-export function characterBridge(source, adapterConfig = source?.functionLabConfig) {
+export function characterBridge(source, adapterConfig = {}) {
     const chars = (source?.lorePieces || []).filter(piece => piece.type === "character");
     const overrides = adapterConfig?.dialogueTagOverrides && typeof adapterConfig.dialogueTagOverrides === "object"
         ? adapterConfig.dialogueTagOverrides : {};
