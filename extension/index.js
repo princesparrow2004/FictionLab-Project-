@@ -94,10 +94,15 @@ function mountDrawer() {
       <div id="fl-runtime-panel" hidden>
         <strong>FunctionLab Scenario Runtime</strong>
         <p id="fl-runtime-status">No scenario loaded.</p>
-        <label>Load canonical package folder or raw/source.json
-          <input id="fl-runtime-files" type="file" multiple />
+        <label>Load canonical package folder
+          <input id="fl-runtime-folder" type="file" multiple webkitdirectory />
+        </label>
+        <label>Or load a raw/source.json fixture
+          <input id="fl-runtime-source" type="file" accept="application/json,.json" />
         </label>
         <label>Current story date <input id="fl-story-date" type="date" /></label>
+        <label>Discover / unlock lore ID <input id="fl-discover-id" type="text" placeholder="Lore piece ID" /></label>
+        <button id="fl-discover-button" class="menu_button">Unlock ID in this chat</button>
         <label>Mode <select id="fl-mode"><option value="full-match">Unlimited / Full-Match</option><option value="full-scenario">Full-Scenario</option></select></label>
         <label>Cap (0 = unlimited) <input id="fl-cap" type="number" min="0" value="0" /></label>
         <button id="fl-inspect-button" class="menu_button">Show activation trace</button>
@@ -108,11 +113,10 @@ function mountDrawer() {
         const panel = drawer.querySelector("#fl-runtime-panel");
         panel.hidden = !panel.hidden;
     });
-    drawer.querySelector("#fl-runtime-files").addEventListener("change", async event => {
+    const loadFiles = async files => {
         const epoch = ++chatEpoch;
-        const files = [...(event.target.files || [])];
         try {
-            const sourceFile = files.find(file => file.webkitRelativePath.endsWith("raw/source.json"))
+            const sourceFile = files.find(file => (file.webkitRelativePath || "").endsWith("raw/source.json"))
                 || files.find(file => file.name === "source.json")
                 || (files.length === 1 && files[0].name.endsWith(".json") ? files[0] : null);
             if (!sourceFile) throw new Error("Select a package folder containing raw/source.json, or select a source.json fixture.");
@@ -123,8 +127,14 @@ function mountDrawer() {
         } catch (error) {
             drawer.querySelector("#fl-runtime-trace").textContent = error.message;
         }
-    });
+    };
+    drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
+    drawer.querySelector("#fl-runtime-source").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
     drawer.querySelector("#fl-story-date").addEventListener("change", event => setStoryDate(event.target.value));
+    drawer.querySelector("#fl-discover-button").addEventListener("click", () => {
+        const id = drawer.querySelector("#fl-discover-id").value.trim();
+        if (id) discoverId(id, true);
+    });
     drawer.querySelector("#fl-mode").addEventListener("change", event => { settings.mode = event.target.value; });
     drawer.querySelector("#fl-cap").addEventListener("change", event => { settings.cap = Math.max(0, Number(event.target.value) || 0); });
     drawer.querySelector("#fl-inspect-button").addEventListener("click", () => {
