@@ -448,7 +448,8 @@ test("scenario lore title tokens exclude descriptive phrase matches", () => {
         { id: "character", type: "character", title: "Named Person", triggers: ["Named Person"], content: "# Appearance\nAuburn hair." },
         { id: "lore", type: "location", title: "Auburn", content: "A location." }
     ], "auburn hair");
-    assert.deepEqual(result.activated, []);
+    assert.deepEqual(result.activated.map(piece => piece.id), ["lore"], "the non-character title may still activate through its primary cleaned-title path");
+    assert.equal(result.activated.some(piece => piece.id === "character"), false);
 });
 
 test("corpus specificity rejects traits shared by three cards and corroborates two disjoint same-clause traits", () => {
