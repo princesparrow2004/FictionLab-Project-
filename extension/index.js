@@ -1,4 +1,4 @@
-import { createInitialState, evaluateScenario, characterBridge, resolveStoryDateForEvaluation } from "./lore-engine.js";
+import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
@@ -426,6 +426,10 @@ function registerInspectCommand(context) {
     }, aliases: ["functionlab-inspect"], returns: "FictionLab lore activation trace" }));
 }
 
+function recentDateFromMessages(messages, adapterConfig) {
+    return extractLatestStoryDate(messages, adapterConfig?.dateExtractor);
+}
+
 globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
 // Preserve the former developer-console global for existing integrations.
 globalThis.FunctionLabRuntime = globalThis.FictionLabRuntime;
@@ -579,4 +583,4 @@ jQuery(async () => {
     if (initialDateControl) initialDateControl.value = readChatState(context).currentStoryDate || "";
 });
 
-export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, startScenarioChat };
+export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, recentDateFromMessages, startScenarioChat };
