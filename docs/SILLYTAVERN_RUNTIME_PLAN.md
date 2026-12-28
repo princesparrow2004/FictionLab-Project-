@@ -36,7 +36,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R1 — Blueprint storage and runtime binding
 
-**Thin-Slice status:** the extension can import a raw source fixture or package folder, verify the manifest's raw-source size/SHA-256, deep-freeze the source blueprint, persist it in browser localStorage, and keep playthrough state in chat metadata. Full package-wide manifest/schema validation, normalized index storage, host-character binding, backup/restore, and cross-device persistence remain open.
+**Runtime status:** single-file JSON, canonical folder, and ZIP imports are implemented. Canonical packages receive manifest, safe-path, inventory, size, checksum, lore-ID, and cross-file validation. Immutable blueprints and normalized indexes are stored through SillyTavern localforage / IndexedDB; chat bindings and mutable playthrough state are stored in chat metadata. Host Character Card binding, backup/restore, and branch/rename migration are implemented. Cross-device transfer still requires an explicit chat backup/restore.
 
 - [x] Define versioned scenario blueprint storage using the shared canonical package contract.
 - [x] Validate the canonical manifest and declared package files before activation.
@@ -50,7 +50,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R2 — Lore model and retrieval
 
-**Thin-Slice status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, and activation traces are implemented. Semantic retrieval, ranking, cache invalidation, and player-facing lore browser/search UI remain open.
+**Runtime status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, activation traces, normalized search indexing, and a read-only developer blueprint viewer are implemented. Semantic retrieval, activation ranking/deduplication, cache invalidation, and player-facing lore browser/search UI remain open.
 
 - [ ] Define a versioned normalized lore-record interface with source pointers.
 - [x] Implement deterministic keyword/phrase matching (exact source trigger strings; no semantic retrieval in the MVP).
@@ -69,7 +69,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R3 — Prompt assembly and lore modes
 
-**Thin-Slice status:** separate lore/custom-instruction prompt injections use SillyTavern's numeric IN_CHAT (1) and SYSTEM (0) enums, with custom instructions at Depth 1. Unlimited / Full-Match is the default. Optional caps measure rendered characters or approximate tokens (four characters per token), and /fl-inspect reports omitted IDs. Provider-aware token estimation, tokenizer integration, preview/accounting, and advanced section assembly remain open.
+**Runtime status:** separate lore/custom-instruction prompt injections use SillyTavern's numeric IN_CHAT (1) and SYSTEM (0) enums, with custom instructions at Depth 1. Unlimited / Full-Match is the default; cap `0` is unlimited. Optional caps account for custom instructions, backstory, lore, and rendered separators using characters or a four-characters-per-token estimate. `/fl-inspect` reports usage and omitted IDs. Provider-aware token estimation, tokenizer integration, prompt preview, and advanced section assembly remain open.
 
 - [ ] Build separate prompt sections for scenario rules, static lore, activated lore, character context, and playthrough state.
 - [x] Inject `customInstructions` as a distinct System section near the bottom of the prompt at Depth 1 using numeric IN_CHAT (1) and SYSTEM (0) enums; never flatten it into static top-level background text.
