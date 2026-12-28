@@ -1169,11 +1169,11 @@ test("date-window warnings are prompt-only, exclude News and past-dated entries,
     const assembled = assemblePrompt({}, { activated: entries, concealed: [{ id: "secret", title: "Secret", content: "Hidden." }] });
     const warning = "SCHEDULED: until the story reaches its DATE/time, nothing in it has happened. Do not narrate or reveal its outcomes.";
     assert.equal((assembled.lore.match(/SCHEDULED:/g) || []).length, 2);
-    assert.ok(assembled.lore.includes(warning + "\\n[Autumn Festival]"));
-    assert.ok(assembled.lore.includes(warning + "\\n[A Meeting]"));
-    assert.ok(!assembled.lore.includes(warning + "\\n[News: The Dispatch]"));
-    assert.ok(!assembled.lore.includes(warning + "\\n[Old Event]"));
-    assert.ok(!assembled.lore.includes(warning + "\\n[Ordinary]"));
+    assert.ok(assembled.lore.includes(warning + "\n[Autumn Festival]"));
+    assert.ok(assembled.lore.includes(warning + "\n[A Meeting]"));
+    assert.ok(!assembled.lore.includes(warning + "\n[News: The Dispatch]"));
+    assert.ok(!assembled.lore.includes(warning + "\n[Old Event]"));
+    assert.ok(!assembled.lore.includes(warning + "\n[Ordinary]"));
     assert.ok(assembled.concealedLore.startsWith("NOT YET HAPPENED / SECRET. For consistency only. Characters do not know this. Never state or confirm it."));
     assert.equal(JSON.stringify(entries), original, "prompt assembly must not mutate stored lore or evaluation records");
 });

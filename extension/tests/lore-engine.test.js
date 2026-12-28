@@ -695,7 +695,7 @@ test("shuffling source records preserves per-ID score and provenance while sourc
 
 test("Japanese girl adjacent descriptors activate one character without weakening tie or corpus limits", () => {
     const make = (id, content = "A small Japanese girl.") => ({
-        id, type: "character", title: "Character " + id, content: "# APPEARANCE\\n" + content
+        id, type: "character", title: "Character " + id, content: "# APPEARANCE\n" + content
     });
     const single = [make("japanese")];
     assert.deepEqual(descriptiveScenario(single, "Japanese girl").activated.map(piece => piece.id), ["japanese"]);
