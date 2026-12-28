@@ -57,15 +57,18 @@ export async function setScenarioCoverForCharacter(source,deps) {
  if(!url){showStatus("This scenario does not contain a cover image.");return {ok:false,reason:"cover-missing"};}
  const approved=await confirmReplace(character);
  if(!approved)return {ok:false,reason:"cancelled"};
+ let phase="download";
  try {
   const blob=await fetchImage(url);
+  phase="upload";
   const headers=getRequestHeaders();
   await uploadAvatar({context,character,characterId,blob,url,headers});
+  phase="refresh";
   await refreshAvatar({context,character,characterId});
   showStatus("Scenario cover updated for "+(character.name||character.avatar)+".");
   return {ok:true,characterId,url};
  } catch(error) {
-  const message="Could not download the scenario cover (the image host may block browser CORS). Save this image and set it manually in SillyTavern: "+url;
+  const message=phase==="download"?"Could not download the scenario cover (the image host may block browser CORS). Save this image and set it manually in SillyTavern: "+url:"The scenario cover could not be uploaded or refreshed in SillyTavern: "+(error?.message||String(error));
   showStatus(message);
   return {ok:false,reason:"cover-fetch-or-upload-failed",url,error};
  }
