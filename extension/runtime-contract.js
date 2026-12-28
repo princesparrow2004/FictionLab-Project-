@@ -298,13 +298,22 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
             if (id && !ids.has(id)) warnings.push("Broken linkedPieces reference: " + String(piece.id) + " -> " + id);
         }
     }
+    const sourceIds = new Set((source?.lorePieces || []).map(piece => String(piece.id)));
+    const characterIds = new Set((source?.lorePieces || []).filter(piece => piece.type === "character").map(piece => String(piece.id)));
     for (const asset of manifest?.files?.assets || []) {
         if (!safePackagePath(asset.path) || !String(asset.path).startsWith("assets/")) errors.push("Asset path binding is invalid: " + String(asset.path));
-        if (asset.sourceRecordId !== undefined && asset.sourceRecordId !== null && !new Set((source?.lorePieces || []).map(piece => String(piece.id))).has(String(asset.sourceRecordId))) warnings.push("Asset references unknown source record: " + String(asset.sourceRecordId));
+        if (!["portrait", "character-image", "scene-image", "background", "audio", "other"].includes(asset.role)) errors.push("Asset role is invalid: " + String(asset.path));
+        if (asset.sourceRecordId !== undefined && asset.sourceRecordId !== null && !sourceIds.has(String(asset.sourceRecordId))) warnings.push("Asset references unknown source record: " + String(asset.sourceRecordId));
+        if (asset.characterId !== undefined && asset.characterId !== null && !characterIds.has(String(asset.characterId))) warnings.push("Asset references unknown character ID: " + String(asset.characterId));
     }
     if (normalized && Array.isArray(normalized.lorePieces)) {
-        const ids = new Set((source?.lorePieces || []).map(piece => String(piece.id)));
-        for (const item of normalized.lorePieces) if (item.sourceId !== undefined && !ids.has(String(item.sourceId))) warnings.push("Normalized index references unknown source ID: " + String(item.sourceId));
+        const normalizedIds = new Set();
+        for (const item of normalized.lorePieces) {
+            const id = String(item.sourceId ?? item.id ?? "");
+            if (id && normalizedIds.has(id)) errors.push("Duplicate normalized index ID: " + id);
+            if (id) normalizedIds.add(id);
+            if (item.sourceId !== undefined && !sourceIds.has(String(item.sourceId))) warnings.push("Normalized index references unknown source ID: " + String(item.sourceId));
+        }
     }
     return { valid: errors.length === 0, errors, warnings, source, normalized };
 }
