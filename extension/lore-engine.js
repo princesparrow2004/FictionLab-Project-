@@ -178,15 +178,15 @@ export function extractLatestStoryDate(messages, config) {
 function parseFullHeaderDate(value) {
     const text = String(value || "").trim();
     const candidates = [
-        /\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\\s+\\d{1,2}\\s+[A-Za-z]+\\s+\\d{4}\\b/i,
-        /\\b\\d{1,2}\\s+[A-Za-z]+\\s+\\d{4}\\b/i,
-        /\\b[A-Za-z]+\\s+\\d{1,2},\\s*\\d{4}\\b/i,
-        /\\b\\d{4}-\\d{2}-\\d{2}\\b/
+        /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}\b/i,
+        /\b\d{1,2}\s+[A-Za-z]+\s+\d{4}\b/i,
+        /\b[A-Za-z]+\s+\d{1,2},\s*\d{4}\b/i,
+        /\b\d{4}-\d{2}-\d{2}\b/
     ];
     for (const pattern of candidates) {
         const match = text.match(pattern);
         if (!match) continue;
-        const normalized = match[0].replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\\s+/i, "");
+        const normalized = match[0].replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+/i, "");
         const parsed = parseDateTrigger(normalized);
         if (parsed?.kind === "day") return parsed.start.iso;
     }
@@ -197,9 +197,9 @@ export function extractAutoHeaderStoryDate(messages) {
     for (const message of [...(messages || [])].reverse()) {
         if (!message || message.is_user === true || message.is_system === true) continue;
         const text = String(message.mes ?? message.content ?? "");
-        const lines = text.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean).slice(0, 3);
+        const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 3);
         for (const line of lines) {
-            if (!(line.includes("📅") || /\\bdate\\s*:/i.test(line) || line.includes("|"))) continue;
+            if (!(line.includes("📅") || /\bdate\s*:/i.test(line) || line.includes("|"))) continue;
             const date = parseFullHeaderDate(line);
             if (date) return date;
         }
