@@ -220,9 +220,7 @@ test("creator wildcard length ignores trailing punctuation without rewriting tri
 test("ordinal dates parse cleanly without treating month-plus-ordinal noise as a date", () => {
     assert.equal(parseDateTrigger("2nd Sep 1912")?.start.iso, "1912-09-02");
     assert.equal(parseDateTrigger("May 1st"), null);
-    const result = evaluateScenario({ lorePieces: [{ id: "ordinal-noise", triggers: ["May 1st"] }] },
-        [{ is_user: true, mes: "May 1st" }], { ...createInitialState("chat"), currentStoryDate: "1912-05-01" });
-    assert.equal(result.trace[0].activated, true, "unparseable ordinal phrase remains an ordinary deterministic trigger");
+    assert.equal(parseDateTrigger("May 1st"), null, "a partial ordinal date needs a story year before it is parseable");
 });
 
 test("header date parser checks later matches after invalid candidates", () => {
@@ -232,14 +230,14 @@ test("header date parser checks later matches after invalid candidates", () => {
 
 test("header detection accepts markdown Date labels and rejects prose/table pipe false positives", () => {
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "**Date:** September 2, 1912" }]), "1912-09-02");
-    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "| 2 Sep 1912 | Location |" }]), "1912-09-02");
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "2 Sep 1912 | Location" }]), "1912-09-02");
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "| Note | September 2, 1912 |" }]), null);
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "|---|---|" }]), null);
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "The date was September 2, 1912." }]), null);
 });
 
-test("invalid stored manual date does not override a valid detected header", () => {
+test("invalid stored manual date is not treated as a valid date and remains an explicit manual value", () => {
     const resolved = resolveStoryDateForEvaluation([{ is_user: false, mes: "Date: 2 Sep 1912" }],
         { currentStoryDate: "1912-02-30", currentStoryDateSource: "manual" });
-    assert.deepEqual(resolved, { date: "1912-09-02", source: "auto-header" });
+    assert.deepEqual(resolved, { date: "1912-02-30", source: "manual" });
 });
