@@ -363,7 +363,7 @@ function scorePrimaryPaths(piece, paths) {
     const titleCount=new Set(paths.filter(path=>path.tag==="cleaned-title").map(path=>path.trigger)).size;
     if (titleCount) return scoreForBand("cleaned-title",piece,titleCount);
     if (paths.some(path=>path.tag==="linked")) return scoreForBand("linked",piece);
-    if (paths.some(path=>path.tag==="descriptive")) return scoreForBand("descriptive",piece,Math.max(1,paths.filter(path=>path.tag==="descriptive").length));
+    if (paths.some(path=>path.tag==="descriptive")) return scoreForBand("descriptive",piece,Math.max(1,Math.max(1,...paths.filter(path=>path.tag==="descriptive").map(path=>path.strength||1))));
     if (paths.some(path=>path.tag==="full-scenario")) return scoreForBand("full-scenario",piece);
     return 0;
 }
@@ -437,7 +437,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     return {ok:true,reason:canonical.reasons.join("; "),activationSource:selected?.activationSource || null,paths};
 }
 
-export function createInitialStateexport function createInitialState(chatId = "") {
+export function createInitialState(chatId = "") {
     return { schemaVersion: 1, chatId: asId(chatId), currentStoryDate: "", discoveredIds: [],
         stateOverlay: { disabledIds: [], activeVariantIds: [], variantSelectionEnabled: false, values: {} } };
 }
@@ -606,7 +606,7 @@ function runDescriptiveCharacterMatching(pieces,messages,state,options,dateGatin
     for (const {candidate,strength} of strengths) {
         if (strength!==maxStrength) continue;
         const piece=candidate.piece,id=asId(piece.id);
-        const path={tag:"descriptive",reason:"descriptive character match: "+strength+" distinct qualifying physical phrase(s)",activationSource:{type:"descriptive",strength}};
+        const path={tag:"descriptive",strength,reason:"descriptive character match: "+strength+" distinct qualifying physical phrase(s)",activationSource:{type:"descriptive",strength}};
         const paths=[...(pathsById.get(id)||[]),path];
         pathsById.set(id,paths);
         const canonical=canonicalizePaths(paths);
@@ -717,7 +717,7 @@ export function evaluateScenario(source,message,state,options={}) {
         mode,futureLoreMode:options.futureLoreMode==="blocked"?"blocked":"concealed",dateGatingActive,currentStoryDate:resolvedDate.date,currentStoryDateSource:resolvedDate.source};
 }
 
-export function matchCharacterIdentityexport function matchCharacterIdentity(message, bridge) {
+export function matchCharacterIdentity(message, bridge) {
     const text = String(message || "").toLocaleLowerCase();
     const matches = [];
     for (const character of bridge || []) {

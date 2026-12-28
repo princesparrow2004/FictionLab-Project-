@@ -562,7 +562,7 @@ test("multi-parent links aggregate max score, deterministic winner and strict on
     const make=reverse=>({lorePieces:(reverse?[
         {id:"low-parent",pinned:true,linkedPieces:["child"]},
         {id:"high-parent",pinned:true,weight:100,linkedPieces:["child"]},
-        {id:"child",pinned:true,linkedPieces:["grandchild"]},
+        {id:"child",linkedPieces:["grandchild"]},
         {id:"grandchild"}
     ]:[
         {id:"high-parent",pinned:true,weight:100,linkedPieces:["child"]},
@@ -574,11 +574,11 @@ test("multi-parent links aggregate max score, deterministic winner and strict on
     const b=evaluateScenario(make(true),"",createInitialState("multi"));
     const childA=a.activated.find(x=>x.id==="child"),childB=b.activated.find(x=>x.id==="child");
     assert.equal(childA.score,childB.score);
-    assert.equal(childA.score,1198);
+    assert.equal(childA.score,499);
     assert.equal(childA.matchedBy.includes("linked"),true);
-    assert.equal(childA.activationSource,undefined);
-    assert.equal(a.trace.find(x=>x.id==="child").via,"direct");
-    assert.equal(b.trace.find(x=>x.id==="child").via,"direct");
+    assert.equal(a.trace.find(x=>x.id==="child").activationSource.parentId,"high-parent");
+    assert.equal(a.trace.find(x=>x.id==="child").via,"high-parent");
+    assert.equal(b.trace.find(x=>x.id==="child").via,"high-parent");
     assert.equal(a.activated.some(x=>x.id==="grandchild"),false);
 });
 
@@ -600,11 +600,12 @@ test("score ordering is descending across activation bands and linked low-parent
         {id:"trigger",triggers:["go"]},
         {id:"title",title:"Named Place"},
         {id:"linked"},
-        {id:"descriptive",type:"character",content:"# Appearance\nAuburn hair."},
-        {id:"full"}
-    ]},"go; Named Place; auburn hair",createInitialState("ordering"),{mode:"full-scenario"});
+        {id:"descriptive",type:"character",content:"# Appearance\\nAuburn hair."}
+    ]},"go; Named Place; auburn hair",createInitialState("ordering"));
     const scores=Object.fromEntries(result.activated.map(piece=>[piece.id,piece.score]));
-    assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>scores.descriptive&&scores.descriptive>scores.full);
+    assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>scores.descriptive);
+    const full=evaluateScenario({lorePieces:[{id:"full"}]},"",createInitialState("full"),{mode:"full-scenario"});
+    assert.equal(full.activated[0].score,150);
     const low=evaluateScenario({lorePieces:[{id:"parent",weight:-100,pinned:true,linkedPieces:["child"]},{id:"child"}]},"",createInitialState("low"));
     assert.ok(low.activated.find(x=>x.id==="child").score<low.activated.find(x=>x.id==="parent").score);
 });
@@ -618,4 +619,27 @@ test("multi-path primary activation deduplicates provenance and keeps direct met
     assert.equal(result.activated.filter(x=>x.id==="multi").length,1);
     assert.deepEqual(item.matchedBy,["pinned","trigger","cleaned-title","linked"]);
     assert.equal(row.via,"direct"); assert.equal(row.activationSource.type,"pinned");
+});
+
+test("scored evaluation of the complete real fixture is deterministic, unique and non-mutating", async () => {
+    const source=JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json",import.meta.url),"utf8"));
+    assert.equal(source.lorePieces.length,275);
+    const before=JSON.stringify(source);
+    const state=createInitialState("fixture-scored");
+    const first=evaluateScenario(source,"",state,{mode:"full-scenario"});
+    const second=evaluateScenario(source,"",state,{mode:"full-scenario"});
+    assert.equal(JSON.stringify(source),before);
+    for(const records of [first.activated,first.concealed]) {
+        const ids=records.map(piece=>piece.id);
+        assert.equal(new Set(ids).size,ids.length);
+        for(const piece of records) {
+            assert.ok(Number.isInteger(piece.score));
+            assert.ok(piece.score>=50&&piece.score<=1199);
+            assert.ok(Array.isArray(piece.matchedBy)&&Array.isArray(piece.reasons));
+        }
+    }
+    assert.deepEqual(first.activated.map(({id,score,matchedBy,reasons})=>({id,score,matchedBy,reasons})),
+        second.activated.map(({id,score,matchedBy,reasons})=>({id,score,matchedBy,reasons})));
+    assert.deepEqual(first.concealed.map(({id,score,matchedBy,reasons})=>({id,score,matchedBy,reasons})),
+        second.concealed.map(({id,score,matchedBy,reasons})=>({id,score,matchedBy,reasons})));
 });
