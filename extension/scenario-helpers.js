@@ -20,18 +20,18 @@ export function getUniqueScenarioAvatarFilename(characters = [], scenarioId = ""
  return base+"-"+suffix;
 }
 export async function startScenarioChatWithSource(source,deps) {
- const {getContext,findCharacter,createCharacter,writeCharacterBinding,selectCharacter,startNewChat,bindBlueprint,persistState,getStorage,getStableAvatar,getChatKey}=deps;
+ const {getContext,findCharacter,createCharacter,writeCharacterBinding,selectCharacter,startNewChat,bindBlueprint,persistState,getStorage,getStableAvatar,getChatKey,rawSourceHash}=deps;
  let context=getContext();
  let characterId=await findCharacter(context,source);
  if(characterId<0)characterId=await createCharacter(context,source);
  context=getContext();
  if(!context.characters?.[characterId])throw new Error("Host Character Card could not be loaded.");
- await writeCharacterBinding(context,characterId,source);
+ await writeCharacterBinding(context,characterId,source,{rawSourceHash});
  await selectCharacter(context,characterId);
  const selected=getContext();
  if(Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user)))await startNewChat(selected);
  const finalContext=getContext();
- await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId])});
+ await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash});
  await persistState(finalContext);
  return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
 }
@@ -123,4 +123,109 @@ export async function refreshScenarioAvatarImages({ context, character, document
   if(queryFile===file||pathFile===file){url.searchParams.set('flcb',String(cacheBust));image.setAttribute('src',url.href);}
  }
  return {thumbnailUrl,fullUrl};
+}
+
+
+const DEFAULT_ZIP_UNPACK_LIMIT = 64 * 1024 * 1024;
+function validateZipEntryPath(path) {
+ if(typeof path!=="string"||!path||path.includes("\\0")||path.startsWith("/")||path.includes("\\\\"))throw new Error("Unsafe ZIP archive path: "+String(path));
+ const normalized=path.endsWith("/")?path.slice(0,-1):path;
+ if(!normalized||normalized.split("/").some(part=>part===".."||part==="."||!part))throw new Error("Unsafe ZIP archive path: "+path);
+ return normalized;
+}
+function isZipJunkPath(path) {
+ const clean=path.replace(/\\/$/,"");
+ return clean.split("/").some(part=>part==="__MACOSX") || [".DS_Store","Thumbs.db"].includes(clean.split("/").pop());
+}
+function findZipEnd(bytes) {
+ const min=Math.max(0,bytes.length-65557);
+ for(let i=bytes.length-22;i>=min;i--)if(bytes[i]===0x50&&bytes[i+1]===0x4b&&bytes[i+2]===0x05&&bytes[i+3]===0x06)return i;
+ return -1;
+}
+async function inflateZipEntry(compressed,options={}) {
+ const DS=options.DecompressionStream||globalThis.DecompressionStream;
+ if(typeof DS==="function") {
+  try { const stream=new Blob([compressed]).stream().pipeThrough(new DS("deflate-raw")); return new Uint8Array(await new Response(stream).arrayBuffer()); }
+  catch(error) { throw new Error("ZIP deflate extraction failed: "+(error?.message||String(error))); }
+ }
+ const inflater=options.inflateRawSync||globalThis.SillyTavern?.libs?.fflate?.inflateSync||globalThis.window?.SillyTavern?.libs?.fflate?.inflateSync;
+ if(typeof inflater==="function")return new Uint8Array(inflater(compressed));
+ throw new Error("This browser cannot extract deflated ZIP files. Update the browser or use a ZIP with stored entries.");
+}
+function crc32(bytes) {
+ let crc=0xffffffff;
+ for(const byte of bytes){crc^=byte;for(let k=0;k<8;k++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+ return (crc^0xffffffff)>>>0;
+}
+async function readZipWithNativeInflater(bytes,options={}) {
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),end=findZipEnd(bytes);
+ if(end<0)throw new Error("Malformed ZIP archive: end-of-central-directory record is missing.");
+ const disk=view.getUint16(end+4,true),centralDisk=view.getUint16(end+6,true),entries=view.getUint16(end+10,true),centralSize=view.getUint32(end+12,true),centralOffset=view.getUint32(end+16,true);
+ if(disk||centralDisk||entries===0xffff||centralOffset===0xffffffff||centralSize===0xffffffff)throw new Error("Unsupported ZIP archive layout (multi-disk or ZIP64).");
+ if(centralOffset+centralSize>end||centralOffset+centralSize>bytes.length)throw new Error("Malformed ZIP archive: central directory is outside the file.");
+ const max=options.maxUnpackedBytes??DEFAULT_ZIP_UNPACK_LIMIT;
+ let offset=centralOffset,total=0;const files=new Map();
+ for(let n=0;n<entries;n++){
+  if(offset+46>bytes.length||view.getUint32(offset,true)!==0x02014b50)throw new Error("Malformed ZIP archive: invalid central directory entry.");
+  const flags=view.getUint16(offset+8,true),method=view.getUint16(offset+10,true),crc=view.getUint32(offset+16,true),compressedSize=view.getUint32(offset+20,true),uncompressedSize=view.getUint32(offset+24,true);
+  const nameLength=view.getUint16(offset+28,true),extraLength=view.getUint16(offset+30,true),commentLength=view.getUint16(offset+32,true),localOffset=view.getUint32(offset+42,true);
+  if(offset+46+nameLength+extraLength+commentLength>bytes.length)throw new Error("Malformed ZIP archive: truncated filename or metadata.");
+  const name=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(offset+46,offset+46+nameLength));
+  const safeName=validateZipEntryPath(name);
+  if(flags&1)throw new Error("Encrypted ZIP entries are not supported: "+safeName);
+  if(compressedSize===0xffffffff||uncompressedSize===0xffffffff||localOffset===0xffffffff)throw new Error("ZIP64 entries are not supported.");
+  if(uncompressedSize>max||total+uncompressedSize>max)throw new Error("ZIP archive exceeds the "+Math.round(max/1024/1024)+" MB unpacked size limit.");
+  total+=uncompressedSize;
+  if(!name.endsWith("/")){
+   if(localOffset+30>bytes.length||view.getUint32(localOffset,true)!==0x04034b50)throw new Error("Malformed ZIP archive: invalid local file header for "+safeName);
+   const localNameLength=view.getUint16(localOffset+26,true),localExtraLength=view.getUint16(localOffset+28,true),dataStart=localOffset+30+localNameLength+localExtraLength,dataEnd=dataStart+compressedSize;
+   if(dataEnd>bytes.length||dataStart<0)throw new Error("Malformed ZIP archive: truncated file data for "+safeName);
+   const compressed=bytes.subarray(dataStart,dataEnd);
+   let data;
+   if(method===0)data=new Uint8Array(compressed);
+   else if(method===8)data=await inflateZipEntry(compressed,options);
+   else throw new Error("Unsupported ZIP compression method "+method+" for "+safeName);
+   if(data.length!==uncompressedSize||crc32(data)!==crc)throw new Error("ZIP entry is corrupt or has an invalid checksum: "+safeName);
+   if(!isZipJunkPath(safeName)){if(files.has(safeName))throw new Error("Duplicate ZIP entry path: "+safeName);files.set(safeName,data);}
+  }
+  offset+=46+nameLength+extraLength+commentLength;
+ }
+ if(offset!==centralOffset+centralSize)throw new Error("Malformed ZIP archive: central directory size does not match its entries.");
+ return files;
+}
+export async function extractCanonicalZip(file,options={}) {
+ if(!file||typeof file.arrayBuffer!=="function")throw new Error("Choose a valid .zip archive.");
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ if(bytes.length<22||bytes[0]!==0x50||bytes[1]!==0x4b)throw new Error("Malformed ZIP archive: ZIP signature is missing.");
+ const win=options.window||globalThis.window;
+ const JSZip=options.JSZip??win?.SillyTavern?.libs?.JSZip??win?.JSZip??globalThis.SillyTavern?.libs?.JSZip??globalThis.JSZip;
+ let files;
+ if(JSZip?.loadAsync) {
+  try {
+   const archive=await JSZip.loadAsync(bytes,{checkCRC32:true});
+   files=new Map();
+   for(const [name,entry] of Object.entries(archive.files)){
+    if(entry.dir)continue;
+    const safe=validateZipEntryPath(name);
+    if(isZipJunkPath(safe))continue;
+    const data=await entry.async("uint8array");
+    files.set(safe,data);
+   }
+  } catch(error) { throw new Error("Could not extract ZIP archive: "+(error?.message||String(error))); }
+ } else files=await readZipWithNativeInflater(bytes,options);
+ const manifests=[...files.keys()].filter(path=>path==="manifest.json"||path.endsWith("/manifest.json"));
+ if(manifests.length!==1)throw new Error("ZIP archive must contain exactly one manifest.json at its root or inside one top-level folder.");
+ const manifestPath=manifests[0],prefix=manifestPath==="manifest.json"?"":manifestPath.slice(0,-"manifest.json".length);
+ if(prefix&&prefix.split("/").filter(Boolean).length!==1)throw new Error("ZIP manifest must be at the root or one level inside a single top-level folder.");
+ const stripped=new Map();
+ for(const [path,data] of files){
+  validateZipEntryPath(path);
+  if(prefix&&!path.startsWith(prefix))throw new Error("ZIP archive contains files outside its manifest folder: "+path);
+  const relative=prefix?path.slice(prefix.length):path;
+  if(!relative)continue;
+  validateZipEntryPath(relative);
+  stripped.set(relative,data);
+ }
+ if(!stripped.has("manifest.json"))throw new Error("ZIP manifest could not be located after folder normalization.");
+ return stripped;
 }
