@@ -43,23 +43,25 @@ export function parseDateTrigger(value, storyYear = null) {
     const text = stripDatePunctuation(value);
     const fullIso = validIsoDate(text);
     if (fullIso) return { kind: "day", start: fullIso, end: fullIso, label: text };
-    let match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+    const ordinalSafeText = text.replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, "$1");
+    const dateText = ordinalSafeText;
+    let match = dateText.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
     if (match) {
         const month = MONTHS.get(match[2].toLowerCase());
         const date = month ? iso(Number(match[3]), month, Number(match[1])) : null;
         return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
-    match = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})?$/);
+    match = dateText.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})?$/);
     if (match && MONTHS.has(match[1].toLowerCase()) && (match[3] || storyYear)) {
         const date = iso(Number(match[3] || storyYear), MONTHS.get(match[1].toLowerCase()), Number(match[2]));
         return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
-    match = text.match(/^(\d{1,2})\s+([A-Za-z]+)(?:\s+(\d{4}))?$/);
+    match = dateText.match(/^(\d{1,2})\s+([A-Za-z]+)(?:\s+(\d{4}))?$/);
     if (match && MONTHS.has(match[2].toLowerCase()) && (match[3] || storyYear)) {
         const date = iso(Number(match[3] || storyYear), MONTHS.get(match[2].toLowerCase()), Number(match[1]));
         return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
-    match = text.match(/^([A-Za-z]+)\s+(\d{4})$/);
+    match = dateText.match(/^([A-Za-z]+)\s+(\d{4})$/);
     if (match && MONTHS.has(match[1].toLowerCase())) return monthRange(Number(match[2]), MONTHS.get(match[1].toLowerCase()));
     return null;
 }
@@ -67,11 +69,7 @@ export function parseDateTrigger(value, storyYear = null) {
 function isDateLikeTrigger(value) {
     const text = stripDatePunctuation(value);
     if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return true;
-    const tokens = text.match(/[A-Za-z]+|\d+/g) || [];
-    const hasKnownMonth = tokens.some(token => MONTHS.has(token.toLowerCase()));
-    const hasYear = tokens.some(token => /^\d{4}$/.test(token));
-    const hasDay = tokens.some(token => /^\d{1,2}$/.test(token));
-    return hasKnownMonth && (hasYear || hasDay);
+    return !!parseDateTrigger(text);
 }
 
 function dateGate(piece, state, dateGatingActive, options = {}) {
@@ -115,12 +113,14 @@ function exactTriggerMatch(message, trigger) {
         let index = haystack.indexOf(raw);
         while (index !== -1) {
             const before = index > 0 ? haystack[index - 1] : "";
-            if (!before || !/\d/u.test(before)) return true;
+            const after = haystack[index + raw.length] || "";
+            if ((!before || !/\d/u.test(before)) && (!after || !/\d/u.test(after))) return true;
             index = haystack.indexOf(raw, index + 1);
         }
         return false;
     }
     const leadingSpace = /^\s/u.test(raw);
+    const trailingSpace = /\s$/u.test(raw);
     const needle = raw.trim();
     if (!needle) return false;
     const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -139,14 +139,15 @@ function exactTriggerMatch(message, trigger) {
     const prefix = leadingSpace ? "(?<=\\s)" : "(?<![\\p{L}\\p{N}_])";
     const alternatives = [...new Map(variants.map(item => [item.stem, item])).values()]
         .map(item => "(?:" + item.stem + ")" + item.endings + "(?![\\p{L}\\p{N}_])");
-    const lastWord = needle.split(/\s+/u).at(-1);
+    const lastWord = needle.split(/\s+/u).at(-1).replace(/[\\p{P}\\p{S}]+$/gu, "");
     if ([...lastWord].length >= 5) {
         // Creator stems may intentionally be incomplete. Permit any word
         // continuation after the complete trigger while retaining all normal
         // inflection and boundary checks above.
         alternatives.push(escaped + "[\\p{L}\\p{N}_]*");
     }
-    return new RegExp(prefix + "(?:" + alternatives.join("|") + ")", "iu").test(haystack);
+    const suffix = trailingSpace ? "(?=\\s)" : "";
+    return new RegExp(prefix + "(?:" + alternatives.join("|") + ")" + suffix, "iu").test(haystack);
 }
 
 export function extractStoryDate(message, config) {
@@ -183,23 +184,37 @@ function parseFullHeaderDate(value) {
         /\b[A-Za-z]+\s+\d{1,2},\s*\d{4}\b/i,
         /\b\d{4}-\d{2}-\d{2}\b/
     ];
-    for (const pattern of candidates) {
-        const match = text.match(pattern);
-        if (!match) continue;
-        const normalized = match[0].replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+/i, "");
-        const parsed = parseDateTrigger(normalized);
-        if (parsed?.kind === "day") return parsed.start.iso;
+    for (const candidate of candidates) {
+        const pattern = new RegExp(candidate.source, candidate.flags.replace("i", "ig"));
+        for (const match of text.matchAll(pattern)) {
+            const normalized = match[0].replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+/i, "");
+            const parsed = parseDateTrigger(normalized);
+            if (parsed?.kind === "day") return parsed.start.iso;
+        }
     }
     return null;
 }
 
+function isBarePipeHeaderDate(segment) {
+    const text = String(segment || "").trim().replace(/^\*\*|\*\*$/g, "").replace(/^__|__$/g, "");
+    const normalized = text.replace(/^📅\s*/, "").replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+/i, "");
+    if (/^(?:\*\*|__)?date\s*[*_]*\s*:\s*/i.test(normalized)) return !!parseFullHeaderDate(normalized.replace(/^(?:\*\*|__)?date\s*[*_]*\s*:\s*/i, ""));
+    const dateOnly = /^(?:\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2},\s*\d{4}|\d{4}-\d{2}-\d{2})[.!]?$/i;
+    return dateOnly.test(normalized);
+}
+
 export function extractAutoHeaderStoryDate(messages) {
-    for (const message of [...(messages || [])].reverse()) {
+    for (let index = (messages?.length || 0) - 1; index >= 0; index--) {
+        const message = messages[index];
         if (!message || message.is_user === true || message.is_system === true) continue;
         const text = String(message.mes ?? message.content ?? "");
         const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 3);
         for (const line of lines) {
-            if (!(line.includes("📅") || /\bdate\s*:/i.test(line) || line.includes("|"))) continue;
+            const marked = line.includes("📅");
+            const labeled = /\bdate\s*[*_]*\s*:/i.test(line);
+            const pipe = line.includes("|");
+            if (!marked && !labeled && !pipe) continue;
+            if (pipe && !marked && !labeled && !isBarePipeHeaderDate(line.split("|", 1)[0])) continue;
             const date = parseFullHeaderDate(line);
             if (date) return date;
         }
@@ -211,7 +226,7 @@ export function resolveStoryDateForEvaluation(messages, state = {}, dateExtracto
     const stored = String(state.currentStoryDate || "");
     let source = state.currentStoryDateSource || "";
     if (stored && !source) source = dateExtractor ? "regex" : "manual";
-    if (source === "manual" && stored) return { date: stored, source: "manual" };
+    if (source === "manual" && validIsoDate(stored)) return { date: stored, source: "manual" };
     if (dateExtractor) {
         const date = extractLatestStoryDate(messages, dateExtractor);
         return { date: date || "", source: date ? "regex" : "" };
