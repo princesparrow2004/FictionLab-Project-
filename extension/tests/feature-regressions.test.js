@@ -42,7 +42,7 @@ test("blueprint storage deduplicates by scenario ID and content hash, metadata s
     const first = await bindScenarioBlueprint(context, source, storage);
     const second = await bindScenarioBlueprint(context, structuredClone(source), storage);
     assert.deepEqual(first, second);
-    assert.deepEqual(Object.keys(context.chatMetadata.functionlabScenarioBinding).sort(), ["blueprintId", "characterId", "chatId", "contentHash"]);
+    assert.deepEqual(Object.keys(context.chatMetadata.functionlabScenarioBinding).sort(), ["blueprintId", "characterAvatar", "characterId", "chatId", "contentHash"]);
     assert.equal(JSON.stringify(context.chatMetadata).includes(source.lorePieces[0].content), false);
     assert.equal((await resolveScenarioBlueprint(context, storage)).source.lorePieces[0].id, "one");
 });
@@ -146,6 +146,15 @@ test("shallow character records are unshallowed before duplicate scenario matchi
     } };
     assert.equal(await findScenarioCharacterAfterUnshallow(context, "scenario-a"), 0);
     assert.equal(findScenarioCharacter(context.characters, "scenario-a"), 0, "re-import reuses existing Host Character Card");
+});
+test("scenario binding resolves by stable avatar after character indexes shift", async () => {
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const context = { chatId: "stable-chat", characterId: 0, characters: [{ avatar: "host-card.png" }], chatMetadata: {}, saveMetadata() {} };
+    const source = { id: "stable-scenario", lorePieces: [] };
+    await bindScenarioBlueprint(context, source, storage, { characterAvatar: "host-card.png" });
+    context.characters = [{ avatar: "inserted-card.png" }, { avatar: "host-card.png" }];
+    context.characterId = 1;
+    assert.equal((await resolveScenarioBlueprint(context, storage)).source.id, "stable-scenario");
 });
 test("stable avatar binding survives insertion of another character", () => {
     const reordered = [{ avatar: "new-card.png" }, { avatar: "fictionlab-scenario.png" }];
