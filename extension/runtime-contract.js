@@ -187,7 +187,8 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
         }
     }
     if (!binding) return { source: null, error: null };
-    const activeCardBinding = context.characters?.[context.characterId]?.data?.extensions?.fictionlab;\n    if (!binding.rawSourceHash && activeCardBinding?.blueprintId === binding.blueprintId && activeCardBinding?.contentHash === binding.contentHash && typeof activeCardBinding.rawSourceHash === "string") binding.rawSourceHash = activeCardBinding.rawSourceHash;
+    const activeCardBinding = context.characters?.[context.characterId]?.data?.extensions?.fictionlab;
+    if (!binding.rawSourceHash && activeCardBinding?.blueprintId === binding.blueprintId && activeCardBinding?.contentHash === binding.contentHash && typeof activeCardBinding.rawSourceHash === "string") binding.rawSourceHash = activeCardBinding.rawSourceHash;
     migrateChatState(context);
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
     if (binding.characterAvatar) {
