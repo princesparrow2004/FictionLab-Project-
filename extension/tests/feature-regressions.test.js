@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
+import { assemblePrompt } from "../prompt-assembler.js";
 import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
@@ -160,6 +161,36 @@ test("stable avatar binding survives insertion of another character", () => {
     const reordered = [{ avatar: "new-card.png" }, { avatar: "fictionlab-scenario.png" }];
     assert.equal(getStableCharacterAvatar(reordered[1]), "fictionlab-scenario.png");
 });
+test("scanGreetingForTriggers defaults off and persists only when explicitly enabled", () => {
+    const root = {};
+    assert.equal(readFictionLabSettings(root).scanGreetingForTriggers, false);
+    writeFictionLabSettings(root, { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: true });
+    assert.equal(readFictionLabSettings(root).scanGreetingForTriggers, true);
+    writeFictionLabSettings(root, { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12 });
+    assert.equal(readFictionLabSettings(root).scanGreetingForTriggers, false);
+});
+
+test("zero prompt budget remains unlimited beyond 32k characters", () => {
+    const content = "x".repeat(40000);
+    const result = assemblePrompt({ lorePieces: [] }, { activated: [{ id: "large", title: "Large", content }] }, { cap: 0 });
+    assert.equal(result.omittedIds.length, 0);
+    assert.equal(result.budget.cap, 0);
+    assert.equal(result.budget.usedCharacters, content.length + "[Large]\n".length);
+    assert.ok(result.lore.length > 32000);
+});
+
+test("fl-inspect command uses the SillyTavern context text popup and returns the report without chat APIs", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const commandStart = source.indexOf('name: "fl-inspect"');
+    const commandEnd = source.indexOf('returns: "FictionLab lore activation trace"', commandStart);
+    const command = source.slice(commandStart, commandEnd);
+    assert.match(command, /showInspectPopup\(getContext\(\), report\)/);
+    assert.match(command, /return report/);
+    assert.doesNotMatch(command, /sendSystemMessage/);
+    assert.match(source, /context\?\.callGenericPopup/);
+    assert.match(source, /context\?\.POPUP_TYPE\?\.TEXT/);
+});
+
 test("extension settings round-trip mode, cap, cap unit, and adapter configuration", () => {
     const root = {};
     writeFictionLabSettings(root, { mode: "full-scenario", cap: 4200, capUnit: "tokens", scanDepth: 30, adapters: { scenario: { scanDepth: 40 } } });
