@@ -1,10 +1,10 @@
 # SillyTavern Runtime — Build Plan
 
-This plan covers only the SillyTavern extension/runtime that imports and executes structured scenarios. The dedicated FunctionLab Scenario Exporter has its own plan at [FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md](FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md).
+This plan covers only the SillyTavern extension/runtime that imports and executes structured scenarios. The dedicated FunctionLab Scenario Exporter has its own plan at [FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md](FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md). Both workstreams use the shared [Canonical Package Format](CANONICAL_PACKAGE_FORMAT.md) and [manifest schema](../schema/canonical-package.schema.json).
 
 ## Goal
 
-Run authorized, exported scenario packages inside SillyTavern while preserving their structure and providing an independently implemented lore retrieval and playthrough runtime connected to SillyTavern's configured AI API.
+Run authorized, exported scenario packages inside SillyTavern while preserving their structure and providing an independently implemented lore retrieval and playthrough runtime connected to SillyTavern's configured AI API. Optionally integrate standalone Inline Character Avatars (ICA) for inline character portraits without making ICA a dependency of the lore engine.
 
 ## Principles
 
@@ -17,6 +17,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - Start as a standalone extension; avoid modifying SillyTavern core.
 - Validate hooks against the exact supported SillyTavern version rather than assuming event names.
 - Do not depend on FictionLab private services or bypass its access controls.
+- Keep ICA optional, independently manageable, and isolated behind an adapter contract.
 
 ## Phase R0 — SillyTavern integration validation
 
@@ -26,19 +27,21 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Verify storage APIs and whether a server plugin is needed for durable scenario files.
 - [ ] Test group chats, swipes, rerolls, continuations, and chat switching.
 - [ ] Document hook order, payload shape, and compatibility risks.
+- [ ] Audit standalone ICA interfaces, storage, character identity mapping, rendering hooks, import/export, and version compatibility.
 
-**Exit criteria:** a minimal extension loads without core modifications and tests prove where prompt content is inserted.
+**Exit criteria:** a minimal extension loads without core modifications and tests prove where prompt content is inserted; ICA integration feasibility is documented before adapter implementation.
 
 ## Phase R1 — Blueprint storage and runtime binding
 
-- [ ] Define versioned scenario blueprint storage.
+- [ ] Define versioned scenario blueprint storage using the shared canonical package contract.
+- [ ] Validate the canonical manifest and declared package files before activation.
 - [ ] Store the complete imported source payload separately from normalized indexes.
 - [ ] Bind a blueprint to a host character/chat without flattening it into World Info.
 - [ ] Add integrity checks, backup, restore, and explicit replacement.
 - [ ] Keep the blueprint read-only during play.
 - [ ] Preserve unknown fields and source asset references.
 
-**Exit criteria:** importing and exporting a fixture preserves all source data; runtime state cannot mutate the blueprint.
+**Exit criteria:** importing and exporting a fixture preserves all source data; runtime state cannot mutate the blueprint; invalid packages are rejected before activation without affecting existing data.
 
 ## Phase R2 — Lore model and retrieval
 
@@ -81,8 +84,9 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 **Exit criteria:** two chats sharing one blueprint maintain independent state; reset never changes the blueprint or another chat.
 
-## Phase R5 — Runtime UI and assets
+## Phase R5 — Runtime UI, portraits, assets, and standalone ICA integration
 
+### Scenario UI and assets
 - [ ] Add a compact mobile-friendly scenario dashboard.
 - [ ] Display characters, NPCs, locations, factions, items, lore, links, and conditions based on verified schema.
 - [ ] Show source blueprint and mutable playthrough state separately.
@@ -92,7 +96,25 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Add retrieval provider, lore mode, budget, and placement settings.
 - [ ] Verify AMOLED/dark theme and narrow Android layout.
 
-**Exit criteria:** assets are mapped correctly or reported unresolved; controls remain usable on mobile.
+### ICA adapter and feature set
+- [ ] Audit the standalone ICA project and define a versioned, narrow adapter contract; do not couple the lore engine to ICA internals.
+- [ ] Reuse compatible standalone ICA storage/resolution/rendering/management features instead of maintaining a duplicate portrait database.
+- [ ] Resolve blueprint character IDs and explicit asset references to ICA character identities; support explicit aliases without fuzzy identity guessing.
+- [ ] Render character portraits inline in the SillyTavern message stream when enabled and a message identity resolves unambiguously.
+- [ ] Support multiple portraits per character and deterministic selection rules, including safe fallback when a selected portrait is unavailable.
+- [ ] Support group chats and distinct character identities; never infer identity from a coincidental filename or display-name match alone.
+- [ ] Import portrait collections supplied in the canonical package while preserving character-to-portrait mappings and original asset paths.
+- [ ] Handle missing, invalid, deleted, or ambiguous portrait references without blocking generation or breaking the chat.
+- [ ] Keep ICA enable/disable independent of scenario import, lore retrieval, and prompt assembly.
+- [ ] Define ownership and lifecycle rules for package assets versus ICA-managed copies/references.
+- [ ] Provide explicit backup, restore, and deletion behaviour; deleting ICA mappings must not silently delete original package assets.
+- [ ] Decide scenario-level versus globally reusable portrait storage after the standalone ICA audit; per-chat isolation is not assumed until explicitly implemented and tested.
+
+**Exit criteria**
+- Runtime works normally with ICA disabled or unavailable.
+- With ICA enabled, inline portraits resolve through stable character identity and explicit portrait references.
+- Multiple portraits, group chats, aliases, and missing-asset fallbacks have regression coverage.
+- No duplicate storage owner, accidental cross-scenario mapping, or destructive asset deletion.
 
 ## Phase R6 — Runtime regression and release
 
@@ -105,6 +127,10 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Test per-chat isolation, migration, reset, and recovery.
 - [ ] Test provider disabled/unavailable behaviour.
 - [ ] Test Android-class performance and memory use.
+- [ ] Test ICA disabled/unavailable operation and verify no runtime regression.
+- [ ] Test ICA identity mapping, aliases, multiple portraits, group chat, missing assets, and deterministic fallbacks.
+- [ ] Test backup/restore and deletion ownership boundaries for ICA data.
+- [ ] Test canonical package schema validation and cross-file integrity failures.
 - [ ] Confirm no FictionLab runtime dependency and no silent data loss.
 - [ ] Document supported schema versions and known limitations.
 
@@ -116,10 +142,11 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 | Default lore mode | Unlimited / Full-Match |
 | Full-Scenario | Optional mode; conditional conflicts still filtered |
 | Configurable cap | Zero means no extension-level cap |
-| Canonical data | Immutable source blueprint |
+| Canonical data | Immutable source blueprint in shared canonical package |
 | Mutable data | Per-chat playthrough state |
 | Retrieval | Independent, pluggable keyword/link/semantic strategies |
 | Provider | SillyTavern's configured API |
+| ICA | Optional standalone integration through an adapter; not a core dependency |
 
 ## Open questions
 
@@ -127,3 +154,5 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Which prompt hook is stable and appropriate for each target version?
 - [ ] Is browser storage enough, or is a server plugin required?
 - [ ] Which state fields can be reliably inferred from actual exported scenarios?
+- [ ] Which standalone ICA APIs/storage features can be reused without coupling or duplicate ownership?
+- [ ] Should portrait collections support scenario-scoped and globally reusable ownership, with explicit user choice?
