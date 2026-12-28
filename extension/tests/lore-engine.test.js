@@ -162,6 +162,8 @@ test("ICA dialogue tag override is keyed by lore piece id", () => {
 test("recall-first trigger matching handles allowed inflections without partial-word collisions", () => {
     const cases = [
         ["Hana arrived", "Hana", true], ["Hanas arrived", "Hana", true],
+        ["pregnancy", "pregnan", true], ["contraceptive", "contracept", true],
+        ["chasing", "chase", true], ["Amara", "ama", false], ["public", " pub", false],
         ["cane", "cane", true], ["can", "cane", false],
         ["note", "note", true], ["not", "note", false],
         ["chasing the suspect", "chase", true], ["planned carefully", "plan", true],
