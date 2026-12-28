@@ -143,6 +143,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     const serialized = JSON.stringify(source);
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
+    const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : null;
     try {
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
