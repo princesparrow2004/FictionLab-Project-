@@ -128,6 +128,10 @@ function exactTriggerMatch(message, trigger) {
     // Stems produced by dropping a terminal e or doubling a final consonant
     // are valid only when followed by an inflection that requires that stem.
     if (/e$/u.test(needle)) variants.push({ stem: escaped.slice(0, -1), endings: "(?:ed|ing|er|ers)" });
+    if (/[b-df-hj-np-tv-z]y$/u.test(needle)) {
+        // Consonant + y plurals and past tense require the complete -ies/-ied ending.
+        variants.push({ stem: escaped.slice(0, -1), endings: "(?:ies|ied)" });
+    }
     if (/[aeiou]([b-df-hj-np-tv-z])$/u.test(needle)) {
         const last = needle.at(-1);
         variants.push({ stem: escaped.slice(0, -1) + last + last, endings: "(?:ed|ing|er|ers)" });
