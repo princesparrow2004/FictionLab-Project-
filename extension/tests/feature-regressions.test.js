@@ -940,9 +940,11 @@ test("runtime UI keeps date controls and file inputs synchronized on lifecycle p
     assert.match(chat, /nextContext\.chatMetadata\?\.functionlabPlaythroughState\?\.currentStoryDate/);
     assert.ok(source.indexOf("resolveScenarioBlueprint(context, getBlueprintStorage())") < source.indexOf("initialDateControl.value = readChatState(context).currentStoryDate"), "startup date sync must follow chat-state migration");
     assert.match(source, /initialDateControl\.value = readChatState\(context\)\.currentStoryDate/);
-    assert.match(source, /const restored=await restoreScenarioBackup[\\s\\S]{0,500}lastEvaluation=null/);
-    assert.match(source, /const restored=await restoreScenarioBackup[\\s\\S]{0,500}renderAdapterControls\\(\\)/);
-    assert.match(source, /const restored=await restoreScenarioBackup[\\s\\S]{0,500}#fl-story-date/);
+    const restoreStart = source.indexOf("const restored=await restoreScenarioBackup");
+    const restoreSnippet = source.slice(restoreStart, restoreStart + 500);
+    assert.ok(restoreSnippet.includes("lastEvaluation=null"));
+    assert.ok(restoreSnippet.includes("renderAdapterControls()"));
+    assert.ok(restoreSnippet.includes("#fl-story-date"));
     assert.match(source, /await loadFiles\(\[\.\.\.\(event\.target\.files \|\| \[\]\)\]\); } finally { event\.target\.value = ""/);
     assert.match(chat, /resolveStoryDateForEvaluation\(current\.chat \|\| \[\], state/);
     assert.match(source, /binding\.rawSourceHash\)throw new Error\("This scenario binding has no preserved raw-source hash/);
