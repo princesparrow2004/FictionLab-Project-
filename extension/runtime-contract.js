@@ -128,3 +128,34 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
         return { source: null, error: `Could not load FictionLab scenario data: ${error?.message || error}. Please re-import this scenario; lore injection is disabled.` };
     }
 }
+
+
+/**
+ * Accept a direct scenario source or common browser-export response wrappers.
+ * The original scenario object is returned unchanged; wrapper metadata is not
+ * merged into the blueprint.
+ */
+export function unwrapScenarioExport(payload, depth = 0, seen = new Set()) {
+    if (typeof payload === "string") {
+        try { payload = JSON.parse(payload); } catch { return null; }
+    }
+    if (!payload || typeof payload !== "object" || depth > 8 || seen.has(payload)) return null;
+    seen.add(payload);
+    if (Array.isArray(payload.lorePieces)) return payload;
+
+    const candidates = [];
+    if (Array.isArray(payload.apiPackets)) {
+        for (const packet of payload.apiPackets) {
+            if (packet && typeof packet === "object" && packet.data !== undefined) candidates.push(packet.data);
+        }
+    }
+    for (const key of ["data", "scenario", "source", "payload", "result", "response", "body"]) {
+        if (payload[key] !== undefined) candidates.push(payload[key]);
+    }
+    if (Array.isArray(payload)) candidates.push(...payload);
+    for (const candidate of candidates) {
+        const unwrapped = unwrapScenarioExport(candidate, depth + 1, seen);
+        if (unwrapped) return unwrapped;
+    }
+    return null;
+}
