@@ -104,7 +104,7 @@ function eventDateGate(piece, state, dateGatingActive, options = {}) {
     const values = triggerValues(piece.triggers);
     const dateCandidates = values.filter(value => isDateLikeTrigger(value) || Object.hasOwn(triggerMap, value));
     const nonDateTriggers = values.filter(value => !isDateLikeTrigger(value) && !Object.hasOwn(triggerMap, value));
-    const title = asText(piece.title).trim().replace(/^(?:news|event)\s*:\s*/i, "").trim();
+    const title = asText(piece.title).trim().replace(/^(?:news|event)\\s*:\\s*/i, "").trim();
     const story = validIsoDate(state.currentStoryDate);
     if (!story) return { ok: false, hasDateTriggers: true, nonDateTriggers, reason: "blocked: News/Event date validation requires a valid story date" };
     let parsed = [];
@@ -173,7 +173,7 @@ function exactTriggerMatch(message, trigger) {
         const last = needle.at(-1);
         variants.push({ stem: escaped.slice(0, -1) + last + last, endings: "(?:ed|ing|er|ers)" });
     }
-    const prefix = leadingSpace ? "(?<=\s)" : "(?<![\\p{L}\\p{N}_])";
+    const prefix = leadingSpace ? "(?<=\\s)" : "(?<![\\p{L}\\p{N}_])";
     const alternatives = [...new Map(variants.map(item => [item.stem, item])).values()]
         .map(item => "(?:" + item.stem + ")" + item.endings + "(?![\\p{L}\\p{N}_])");
     const lastWord = needle.split(/\s+/u).at(-1).replace(/[\p{P}\p{S}]+$/gu, "");
@@ -183,7 +183,7 @@ function exactTriggerMatch(message, trigger) {
         // inflection and boundary checks above.
         alternatives.push(escaped + "[\\p{L}\\p{N}_]*");
     }
-    const suffix = trailingSpace ? "(?=\s)" : "";
+    const suffix = trailingSpace ? "(?=\\s)" : "";
     return new RegExp(prefix + "(?:" + alternatives.join("|") + ")" + suffix, "iu").test(haystack);
 }
 
@@ -318,13 +318,13 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
     if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok: false, reason: "blocked: intimacy variant not selected in explicit stateOverlay" };
 
-    const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\s*:/i.test(String(piece.title || "").trim());
+    const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\\s*:/i.test(String(piece.title || "").trim());
     const date = isEvent ? eventDateGate(piece, state, dateGatingActive, options) : dateGate(piece, state, dateGatingActive, options);
     const future = date.future === true;
     const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
     const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
     const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
-    if (!date.ok && !(future && futureLoreMode === "concealed")) return date;
+    if (!date.ok && !(future && futureLoreMode === "concealed" && (!isEvent || mode === "linked"))) return date;
 
     const triggers = triggerValues(piece.triggers);
     const nonDateTriggers = dateGatingActive
