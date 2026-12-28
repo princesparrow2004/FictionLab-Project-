@@ -1,0 +1,143 @@
+# FunctionLab Scenario Exporter — Build Plan
+
+This plan covers a dedicated exporter for FictionLab scenarios. It is separate from the SillyTavern runtime plan at [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md).
+
+## Goal
+
+Create a FictionLab-focused exporter that captures scenario data and associated assets through supported, authorized user-facing export mechanisms and data made available to the user. Preserve the original structure and metadata so the resulting package can be archived, inspected, and imported by the FunctionLab-compatible SillyTavern runtime.
+
+The exporter must not bypass authentication, subscription/access controls, private endpoints, or creator permissions. It must not claim to capture hidden server-side state that is not included in an authorized export.
+
+## Principles
+
+- Capture the complete data the authorized export actually provides.
+- Preserve original JSON and asset files; normalized data is supplementary.
+- Never silently omit fields, records, or assets.
+- Report inaccessible, unsupported, or unavailable data explicitly.
+- Preserve IDs, ordering, relationships, conditions, trigger metadata, and unknown fields.
+- Keep scenario blueprint separate from mutable chat/playthrough saves when the source format distinguishes them.
+- Make export repeatable and verifiable with manifests and checksums.
+- Avoid assumptions based on one scenario or one sample export.
+
+## Phase E0 — Format and workflow discovery
+
+- [ ] Document FictionLab's supported scenario export/save workflows using current user-facing documentation.
+- [ ] Collect authorized sample exports covering small and complex scenarios.
+- [ ] Inventory package files, manifests, JSON documents, and asset directories.
+- [ ] Identify which data is included in scenario exports versus chat exports or separate saves.
+- [ ] Record schema versions, top-level keys, IDs, nullability, and field types.
+- [ ] Identify lore records, trigger fields, links, parent/child relations, conditions, priorities, and placement metadata where present.
+- [ ] Identify character, NPC, location, faction, item, scene, and instruction structures where present.
+- [ ] Identify asset references and whether assets are embedded or external.
+- [ ] Record fields whose meaning remains unknown; do not guess.
+
+**Exit criteria:** a documented schema map based on real authorized fixtures, with uncertain fields clearly marked.
+
+## Phase E1 — Export capture and package preservation
+
+- [ ] Define a versioned FunctionLab export package format.
+- [ ] Capture supported scenario export files without rewriting their source payload.
+- [ ] Preserve all original files and directory relationships.
+- [ ] Add a manifest with exporter version, source format/version when known, timestamps, file list, sizes, and checksums.
+- [ ] Preserve source IDs and record ordering.
+- [ ] Preserve unknown JSON keys and nested structures.
+- [ ] Include associated portraits and other assets only when supplied by the authorized export.
+- [ ] Detect missing referenced assets and report them.
+- [ ] Validate archive paths and reject traversal or unsafe paths.
+- [ ] Add deterministic packaging so identical inputs produce equivalent output packages.
+
+**Exit criteria:** package contents match the authorized source export, with an auditable manifest and no silent omissions.
+
+## Phase E2 — Structure-aware extraction and validation
+
+- [ ] Build a schema-aware reader that retains the original payload.
+- [ ] Extract scenario blueprint, instructions, characters, lore, links, conditions, and assets into a searchable index where present.
+- [ ] Preserve references between records.
+- [ ] Detect duplicate IDs, dangling links, invalid types, and malformed records.
+- [ ] Distinguish static scenario content from mutable save/playthrough data where the source format supports it.
+- [ ] Keep unsupported record types in the raw package and list them in a compatibility report.
+- [ ] Produce a human-readable export summary with record counts and warnings.
+
+**Exit criteria:** every source record is either indexed or explicitly listed as preserved-but-unsupported; nothing is silently discarded.
+
+## Phase E3 — Completeness and round-trip verification
+
+- [ ] Compare source and packaged file inventories.
+- [ ] Verify checksums for unchanged files.
+- [ ] Compare parsed JSON recursively, including unknown fields.
+- [ ] Verify record counts, IDs, ordering, and relationship references.
+- [ ] Verify asset references and included asset checksums.
+- [ ] Add fixtures for missing optional fields, nulls, unknown future fields, and malformed input.
+- [ ] Add large-scenario fixtures and performance tests.
+- [ ] Generate a machine-readable validation report.
+- [ ] Ensure a failed export cannot replace a previously valid package.
+
+**Exit criteria:** all available fixture exports pass preservation checks; any non-round-trippable transformation is explicitly documented.
+
+## Phase E4 — Runtime and format interoperability
+
+- [ ] Define a stable handoff contract for the SillyTavern runtime importer.
+- [ ] Ensure the runtime can consume the canonical FunctionLab package without flattening it.
+- [ ] Provide optional Character Card / World Info projections only as secondary, potentially lossy outputs.
+- [ ] Document which fields are not representable in SillyTavern's standard formats.
+- [ ] Preserve canonical source package alongside any converted output.
+- [ ] Test exporter → runtime importer → exporter round-trip.
+- [ ] Keep exporter and runtime schema versions compatible through explicit versioning.
+
+**Exit criteria:** the runtime receives the canonical package and retains all unsupported structures for future implementation.
+
+## Phase E5 — User experience and maintenance
+
+- [ ] Provide a simple export workflow with clear progress and error reporting.
+- [ ] Allow the user to select which authorized scenario/save assets to include.
+- [ ] Provide an export preview with record and asset counts.
+- [ ] Provide warnings for data that the source export does not contain.
+- [ ] Support repeat exports and explicit versioned backups.
+- [ ] Keep logs free of API keys, cookies, session tokens, and private credentials.
+- [ ] Document supported FictionLab export versions and known limitations.
+- [ ] Add regression fixtures before supporting new source schema versions.
+
+**Exit criteria:** users can export, verify, and archive scenarios without ambiguity about what was or was not captured.
+
+## Required regression matrix
+
+- [ ] Small scenario with basic lore.
+- [ ] Large scenario with hundreds of lore records.
+- [ ] Character and NPC records with portraits.
+- [ ] Linked/child lore records.
+- [ ] Conditional or state-dependent records.
+- [ ] Missing optional fields and explicit nulls.
+- [ ] Unknown fields and future schema additions.
+- [ ] Duplicate IDs and dangling references.
+- [ ] Missing or externally referenced assets.
+- [ ] Corrupt or incomplete source package.
+- [ ] Repeated export of identical source.
+- [ ] Export → runtime import → export round-trip.
+
+## Explicit limitations to report
+
+- [ ] Data not included in the supported user-facing export.
+- [ ] Server-side state not exposed in the export.
+- [ ] Assets that are only externally referenced and not provided.
+- [ ] Fields whose semantics cannot be established from evidence.
+- [ ] Features that can be preserved but are not yet executable in the runtime.
+
+## Exporter decisions
+
+| Decision | Current position |
+|---|---|
+| Scope | Dedicated FictionLab scenario exporter |
+| Capture method | Supported, authorized exports and user-accessible data |
+| Canonical output | Versioned package preserving raw source |
+| Unknown fields | Preserve unchanged |
+| Missing data | Report; never invent or silently omit |
+| Runtime integration | Canonical package handoff to SillyTavern runtime |
+| Conversion | Character Card / World Info only as optional secondary projections |
+
+## Open questions
+
+- [ ] What exact scenario export formats and versions are available?
+- [ ] Does the supported export include lore relationships and conditional state metadata?
+- [ ] Are portraits and other assets embedded or separately downloadable?
+- [ ] Are scenario blueprint and playthrough save data exported separately?
+- [ ] What is the largest authorized fixture available for performance and completeness testing?
