@@ -398,7 +398,8 @@ test("primary activation sources expand linked records exactly one hop", () => {
  const ids=result.activated.map(x=>x.id);
  assert.ok(ids.includes("direct-child") && ids.includes("pinned-child") && ids.includes("dated-child"));
  assert.ok(!ids.includes("grandchild") && !ids.includes("should-not-link"));
- assert.ok(result.concealed.some(x=>x.id==="concealed-parent"));
+ assert.ok(!result.concealed.some(x=>x.id==="concealed-parent"));
+ assert.equal(result.trace.find(x=>x.id==="concealed-parent").reason,"blocked: hidden until discovered");
  assert.ok(!result.activated.some(x=>x.id==="concealed-child"));
 });
 
