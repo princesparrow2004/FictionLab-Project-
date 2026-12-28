@@ -231,7 +231,7 @@ function safePackagePath(value) {
     if (typeof value !== "string" || !value || value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.includes("\\")) return false;
     return value.split("/").every(segment => {
         let decoded = segment; try { decoded = decodeURIComponent(segment); } catch { return false; }
-        return decoded && decoded !== "." && decoded !== ".." && !decoded.includes("/") && !decoded.includes("\\\\");
+        return decoded && decoded !== "." && decoded !== ".." && !decoded.includes("/") && !decoded.includes("\\");
     });
 }
 
@@ -239,15 +239,18 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
     const errors = [], warnings = [];
     const files = suppliedFiles instanceof Map ? suppliedFiles : new Map(Object.entries(suppliedFiles || {}));
     const declared = [...(manifest?.files?.assets || [])];
+    if (!manifest?.files?.rawSource) errors.push("Manifest is missing files.rawSource.");
+    if (!manifest?.files?.normalizedIndex) errors.push("Manifest is missing files.normalizedIndex.");
+    if (!Array.isArray(manifest?.files?.assets)) errors.push("Manifest files.assets must be an array.");
     if (manifest?.files?.rawSource) declared.push(manifest.files.rawSource);
     if (manifest?.files?.normalizedIndex) declared.push(manifest.files.normalizedIndex);
     if (manifest?.packageSchemaVersion !== "1.0.0") errors.push("Unsupported canonical package schema version.");
-    if (!manifest?.packageId || !manifest?.createdAt || manifest?.source?.platform !== "fictionlab") errors.push("Manifest identity, timestamp, or FictionLab source metadata is invalid.");
+    if (!manifest?.packageId || !manifest?.createdAt || !Number.isFinite(Date.parse(manifest.createdAt)) || manifest?.source?.platform !== "fictionlab") errors.push("Manifest identity, timestamp, or FictionLab source metadata is invalid.");
     const seenPaths = new Set();
     for (const record of declared) {
         const path = record?.path;
         if (!safePackagePath(path)) { errors.push("Unsafe package path: " + String(path)); continue; }
-        const normalizedPath = path.normalize ? path : path;
+        const normalizedPath = decodeURIComponent(path);
         if (seenPaths.has(normalizedPath)) errors.push("Duplicate declared package path: " + path);
         seenPaths.add(normalizedPath);
         if (!Number.isInteger(record.sizeBytes) || record.sizeBytes < 0) errors.push("Invalid declared file size: " + path);
