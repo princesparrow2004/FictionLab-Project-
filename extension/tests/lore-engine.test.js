@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity } from "../lore-engine.js";
+import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity, extractStoryDate } from "../lore-engine.js";
 
 test("preserves whitespace boundary triggers exactly", () => {
     assert.equal(exactTriggerMatch("Hana entered", " Hana"), false);
@@ -86,4 +86,29 @@ test("intimacy records stay inactive until selected in the per-chat overlay", ()
     const result = evaluateScenario(source, "", createInitialState("chat-a"));
     assert.deepEqual(result.activated, []);
     assert.match(result.trace[0].reason, /not selected in stateOverlay/);
+});
+
+
+test("numeric-leading triggers require a non-digit boundary", () => {
+    assert.equal(exactTriggerMatch("2 Sep 2029", "2 Sep"), true);
+    assert.equal(exactTriggerMatch("12 Sep 2029", "2 Sep"), false);
+    assert.equal(exactTriggerMatch("22 Sep 2029", "2 Sep"), false);
+    assert.equal(exactTriggerMatch("Chapter 2 begins", "2"), true);
+});
+
+test("date extractor is opt-in and invalid configuration falls back cleanly", () => {
+    assert.equal(extractStoryDate("Story date: 2031-09-02", undefined), null);
+    assert.equal(extractStoryDate("Story date: 2031-09-02", { pattern: "Story date: (\\\\d{4}-\\\\d{2}-\\\\d{2})" }), "2031-09-02");
+    assert.equal(extractStoryDate("No date here", { pattern: "(\\\\d{4}-\\\\d{2}-\\\\d{2})" }), null);
+    assert.equal(extractStoryDate("2031-09-02", { pattern: "[" }), null);
+});
+
+test("ICA dialogue tag override is keyed by lore piece id", () => {
+    const source = { functionLabConfig: { dialogueTagOverrides: { "1": "[Commander]" } }, lorePieces: [
+        { id: "1", type: "character", title: "Alex Morgan" },
+        { id: "2", type: "character", title: "Alex Rivera" }
+    ] };
+    const bridge = characterBridge(source);
+    assert.equal(bridge[0].dialogueTag, "[Commander]");
+    assert.equal(bridge[1].dialogueTag, "[Alex]");
 });
