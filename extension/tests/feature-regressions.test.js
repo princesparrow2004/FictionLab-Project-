@@ -41,7 +41,7 @@ test("blueprint storage deduplicates by scenario ID and content hash, metadata s
     const first = await bindScenarioBlueprint(context, source, storage);
     const second = await bindScenarioBlueprint(context, structuredClone(source), storage);
     assert.deepEqual(first, second);
-    assert.deepEqual(Object.keys(context.chatMetadata.functionlabScenarioBinding).sort(), ["blueprintId", "chatId", "characterId", "contentHash"]);
+    assert.deepEqual(Object.keys(context.chatMetadata.functionlabScenarioBinding).sort(), ["blueprintId", "characterId", "chatId", "contentHash"]);
     assert.equal(JSON.stringify(context.chatMetadata).includes(source.lorePieces[0].content), false);
     assert.equal((await resolveScenarioBlueprint(context, storage)).source.lorePieces[0].id, "one");
 });
