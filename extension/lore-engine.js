@@ -135,6 +135,16 @@ export function extractStoryDate(message, config) {
     }
 }
 
+export function extractLatestStoryDate(messages, config, scanDepth = 12) {
+    if (!config) return null;
+    const depth = Math.max(1, Math.floor(Number(scanDepth) || 12));
+    for (const message of [...(messages || [])].slice(-depth).reverse()) {
+        const value = extractStoryDate(message?.mes ?? message?.content ?? "", config);
+        if (value) return value;
+    }
+    return null;
+}
+
 function scanMessages(message, options) {
     if (Array.isArray(message)) {
         const depth = Math.max(1, Math.floor(Number(options.scanDepth) || 12));
