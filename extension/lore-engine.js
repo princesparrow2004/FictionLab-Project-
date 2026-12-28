@@ -183,7 +183,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     }
     const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger) && !Object.hasOwn(options.dateTriggerMap || {}, trigger)) : triggers;
     const hit = nonDateTriggers.find(trigger => messages.some(text => exactTriggerMatch(text, trigger)));
-    if (hiddenLocked && hit === undefined) return { ok: false, reason: "blocked: hidden until discovered; no deterministic trigger matched" };
+    if (hiddenLocked && hit === null) return { ok: false, reason: "blocked: hidden until discovered; no deterministic trigger matched" };
     if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates" };
     if (piece.pinned === true && !(dateGatingActive && date.hasDateTriggers && !date.dateMatched && triggers.every(isDateLikeTrigger))) return { ok: true, reason: "pinned; passed date/state/type gates" };
     if (mode === "full-scenario" && !hiddenLocked) return { ok: true, reason: "Full-Scenario; passed date/state/type gates" };
