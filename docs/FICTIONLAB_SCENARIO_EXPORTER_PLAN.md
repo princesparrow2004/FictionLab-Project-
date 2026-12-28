@@ -1,10 +1,10 @@
-# FunctionLab Scenario Exporter — Build Plan
+# FictionLab Scenario Exporter — Build Plan
 
 This plan covers a dedicated exporter for FictionLab scenarios. It is separate from the SillyTavern runtime plan at [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md). Its output follows the shared [Canonical Package Format](CANONICAL_PACKAGE_FORMAT.md) and [manifest schema](../schema/canonical-package.schema.json).
 
 ## Goal
 
-Create a FictionLab-focused exporter that captures scenario data and associated assets through supported, authorized user-facing export mechanisms and data made available to the user. Preserve the original structure and metadata so the resulting package can be archived, inspected, and imported by the FunctionLab-compatible SillyTavern runtime.
+Create a FictionLab-focused exporter that captures scenario data and associated assets through supported, authorized user-facing export mechanisms and data made available to the user. Preserve the original structure and metadata so the resulting package can be archived, inspected, and imported by the FictionLab-compatible SillyTavern runtime.
 
 The exporter must not bypass authentication, subscription/access controls, private endpoints, or creator permissions. It must not claim to capture hidden server-side state that is not included in an authorized export.
 
@@ -89,7 +89,7 @@ The exporter must not bypass authentication, subscription/access controls, priva
 - [ ] Validate generated manifests against the shared canonical JSON Schema.
 - [ ] Validate archive/file existence, safe paths, checksums, and cross-file references with package-level tests.
 - [ ] Define a stable handoff contract for the SillyTavern runtime importer.
-- [ ] Ensure the runtime can consume the canonical FunctionLab package without flattening it.
+- [ ] Ensure the runtime can consume the canonical FictionLab package without flattening it.
 - [ ] Provide optional Character Card / World Info projections only as secondary, potentially lossy outputs.
 - [ ] Document which fields are not representable in SillyTavern's standard formats.
 - [ ] Preserve canonical source package alongside any converted output.

@@ -1,4 +1,4 @@
-# Overall Build Plan — FunctionLab Scenario Project
+# Overall Build Plan — FictionLab Scenario Project
 
 > This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md](FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
@@ -223,7 +223,7 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 
 ### Standalone ICA integration
 - [ ] Audit the standalone ICA project before integration: public interfaces, storage format, character identity model, portrait resolver, rendering hooks, import/export behaviour, and supported SillyTavern versions.
-- [ ] Define a narrow adapter contract between FunctionLab's character/portrait references and ICA; do not make the lore engine depend on ICA internals.
+- [ ] Define a narrow adapter contract between FictionLab's character/portrait references and ICA; do not make the lore engine depend on ICA internals.
 - [ ] Reuse compatible ICA capabilities rather than creating a second portrait store or duplicating rendering logic.
 - [ ] Render the resolved character portrait inline in the chat message stream when ICA is enabled and the message has an explicit character identity.
 - [ ] Resolve portraits from stable character IDs and explicit blueprint asset references; aliases may resolve to an identity only through an explicit alias map.
@@ -239,7 +239,7 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 ### Acceptance criteria
 - Assets are mapped correctly or reported unresolved; controls remain usable on mobile.
 - With ICA enabled, inline portraits resolve to the intended character identity and explicit asset mapping.
-- Disabling or removing ICA does not break FunctionLab scenario data or runtime.
+- Disabling or removing ICA does not break FictionLab scenario data or runtime.
 - No duplicate portrait stores or silent deletion of source assets.
 
 ## Phase 6 — Export, interoperability, regression, and performance

@@ -1,9 +1,9 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage } from "./runtime-contract.js";
-import { createFunctionLabGenerateInterceptor } from "./generation-guard.js";
+import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 
-const EXTENSION_NAME = "FunctionLab";
+const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
 let blueprint = null;
 let blueprintLoadError = "";
@@ -20,7 +20,7 @@ function getBlueprintStorage() {
     return blueprintStorage;
 }
 
-function clearFunctionLabPrompts(context = getContext()) {
+function clearFictionLabPrompts(context = getContext()) {
     const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
     if (typeof setPrompt === "function") {
         setPrompt(`${EXTENSION_NAME}:custom-instructions`, "", 1, 1, true, 0);
@@ -102,13 +102,13 @@ async function discoverId(id, discovered) {
 }
 
 function inspectText() {
-    if (!lastEvaluation) return "FunctionLab: no generation has been evaluated yet.";
+    if (!lastEvaluation) return "FictionLab: no generation has been evaluated yet.";
     const rows = lastEvaluation.trace.map(row => `${row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}`);
     const omitted = lastEvaluation.prompt?.omittedIds || [];
     rows.push(`DATE GATING: ${lastEvaluation.dateGatingActive ? "active" : "off"}`);
     rows.push(`BUDGET: ${lastEvaluation.prompt?.budget?.used ?? 0}/${lastEvaluation.prompt?.budget?.cap ?? 0} ${lastEvaluation.prompt?.budget?.unit ?? "characters"}`);
     rows.push(`OMITTED BY CAP (${omitted.length}): ${omitted.join(", ") || "none"}`);
-    return ["FunctionLab activation trace", ...rows].join("\n");
+    return ["FictionLab activation trace", ...rows].join("\n");
 }
 
 function renderStatus() {
@@ -144,9 +144,9 @@ function mountDrawer() {
     const drawer = document.createElement("section");
     drawer.id = "fl-runtime-drawer";
     drawer.innerHTML = `
-      <button id="fl-runtime-toggle" class="menu_button">FunctionLab</button>
+      <button id="fl-runtime-toggle" class="menu_button">FictionLab</button>
       <div id="fl-runtime-panel" hidden>
-        <strong>FunctionLab Scenario Runtime</strong>
+        <strong>FictionLab Scenario Runtime</strong>
         <p id="fl-runtime-status">No scenario bound to this chat.</p>
         <label>Load canonical package folder
           <input id="fl-runtime-folder" type="file" multiple webkitdirectory />
@@ -196,7 +196,7 @@ function mountDrawer() {
             await setBlueprint(parsed);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario bound to this chat. Start a generation to evaluate lore.";
         } catch (error) {
-            console.error("[FunctionLab] Scenario import/storage failed:", error);
+            console.error("[FictionLab] Scenario import/storage failed:", error);
             blueprintLoadError = error.message;
             renderStatus();
             drawer.querySelector("#fl-runtime-trace").textContent = error.message;
@@ -226,16 +226,16 @@ function registerInspectCommand(context) {
     const command = context.SlashCommand;
     if (!parser?.addCommandObject || !command?.fromProps || parser.commands?.["fl-inspect"]) return;
     parser.addCommandObject(command.fromProps({ name: "fl-inspect", callback: () => inspectText(),
-        aliases: ["functionlab-inspect"], returns: "FunctionLab lore activation trace" }));
+        aliases: ["functionlab-inspect"], returns: "FictionLab lore activation trace" }));
 }
 
 function recentDateFromMessages(messages, adapterConfig, scanDepth) {
     return extractLatestStoryDate(messages, adapterConfig?.dateExtractor, scanDepth);
 }
 
-globalThis.FunctionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
+globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
 
-globalThis.functionLabGenerateInterceptor = createFunctionLabGenerateInterceptor({
+globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor({
     getContext,
     getStorage: getBlueprintStorage,
     resolveBlueprint: resolveScenarioBlueprint,
@@ -283,13 +283,13 @@ function bindChatGuards(context) {
         activeChatKey = getChatKey(nextContext);
         const eventChatKey = activeChatKey;
         const eventEpoch = chatEpoch;
-        clearFunctionLabPrompts(nextContext);
+        clearFictionLabPrompts(nextContext);
         const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
         if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
         blueprint = resolution.source ? deepFreeze(resolution.source) : null;
         blueprintLoadError = resolution.error || "";
         blueprintChatKey = activeChatKey;
-        if (blueprintLoadError) console.error("[FunctionLab] " + blueprintLoadError);
+        if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
         renderStatus();
         renderAdapterControls();
     };
@@ -306,7 +306,7 @@ jQuery(async () => {
     blueprint = resolution.source ? deepFreeze(resolution.source) : null;
     blueprintLoadError = resolution.error || "";
     blueprintChatKey = activeChatKey;
-    if (blueprintLoadError) console.error("[FunctionLab] " + blueprintLoadError);
+    if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
     mountDrawer();
     registerInspectCommand(context);
     bindChatGuards(context);

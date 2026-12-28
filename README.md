@@ -1,4 +1,4 @@
-# FunctionLab — FictionLab-Compatible Scenario Project
+# FictionLab — FictionLab-Compatible Scenario Project
 
 An independent project to preserve and run richly structured scenario packages in SillyTavern, with a dedicated FictionLab scenario exporter and an independently implemented lore/runtime engine.
 
@@ -12,11 +12,11 @@ The extension that imports and runs structured scenarios: immutable blueprint st
 
 **[Open SillyTavern Runtime Build Plan](docs/SILLYTAVERN_RUNTIME_PLAN.md)**
 
-### 2. FunctionLab Scenario Exporter
+### 2. FictionLab Scenario Exporter
 
 A dedicated exporter that captures authorized FictionLab scenario exports and supplied assets, preserves source structure and unknown fields, validates completeness, and produces a canonical package for the runtime.
 
-**[Open FunctionLab Scenario Exporter Build Plan](docs/FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md)**
+**[Open FictionLab Scenario Exporter Build Plan](docs/FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md)**
 
 ## Shared package contract
 
@@ -39,7 +39,7 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 - Keep the canonical scenario package richer than any optional Character Card / World Info projection.
 - Validate every supported source format against real fixtures.
 - Keep exporter and runtime independently testable and versioned.
-- Keep ICA optional and independently maintainable; FunctionLab must work when ICA is disabled.
+- Keep ICA optional and independently maintainable; FictionLab must work when ICA is disabled.
 
 ## Repository map
 

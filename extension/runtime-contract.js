@@ -32,7 +32,7 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
     if (!indexedDb) return null;
     let databasePromise;
     const open = () => databasePromise ||= new Promise((resolve, reject) => {
-        const request = indexedDb.open("FunctionLabBlueprints", 1);
+        const request = indexedDb.open("FictionLabBlueprints", 1);
         request.onupgradeneeded = () => {
             if (!request.result.objectStoreNames.contains("blueprints")) request.result.createObjectStore("blueprints");
         };
@@ -114,17 +114,17 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
         return { source: null, error: null };
     }
     if (!binding.blueprintId || !binding.contentHash) {
-        return { source: null, error: "This chat has an older FunctionLab scenario binding. Please re-import this scenario." };
+        return { source: null, error: "This chat has an older FictionLab scenario binding. Please re-import this scenario." };
     }
     try {
         const raw = await storage.getItem(blueprintKey(binding.blueprintId, binding.contentHash));
-        if (!raw) return { source: null, error: "FunctionLab scenario data is missing from this browser's storage. Please re-import this scenario before generating; lore injection is disabled." };
+        if (!raw) return { source: null, error: "FictionLab scenario data is missing from this browser's storage. Please re-import this scenario before generating; lore injection is disabled." };
         const source = typeof raw === "string" ? JSON.parse(raw) : raw;
         if (!source || String(source.id ?? source.displayName ?? "") !== String(binding.blueprintId)) {
-            return { source: null, error: "Stored FunctionLab scenario data does not match this chat. Please re-import this scenario." };
+            return { source: null, error: "Stored FictionLab scenario data does not match this chat. Please re-import this scenario." };
         }
         return { source, error: null };
     } catch (error) {
-        return { source: null, error: `Could not load FunctionLab scenario data: ${error?.message || error}. Please re-import this scenario; lore injection is disabled.` };
+        return { source: null, error: `Could not load FictionLab scenario data: ${error?.message || error}. Please re-import this scenario; lore injection is disabled.` };
     }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/princesparrow2004/FunctionLab-Project-/blob/main/schema/canonical-package.schema.json",
-  "title": "FunctionLab Canonical Scenario Package Manifest and FictionLab Source Definitions",
+  "$id": "https://github.com/princesparrow2004/FictionLab-Project-/blob/main/schema/canonical-package.schema.json",
+  "title": "FictionLab Canonical Scenario Package Manifest and FictionLab Source Definitions",
   "description": "The root document validates manifest.json. The $defs/fictionLabScenarioSource definition validates raw/source.json from the verified FictionLab API export. Package layout and cross-file integrity require package-level validation.",
   "type": "object",
   "required": [

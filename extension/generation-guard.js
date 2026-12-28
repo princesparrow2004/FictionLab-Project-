@@ -1,4 +1,4 @@
-export function createFunctionLabGenerateInterceptor({
+export function createFictionLabGenerateInterceptor({
     getContext,
     getStorage,
     resolveBlueprint,
@@ -8,7 +8,7 @@ export function createFunctionLabGenerateInterceptor({
     return async function functionLabGenerateInterceptor(chat, contextSize, abort, type) {
         const context = getContext();
         const binding = context?.chatMetadata?.functionlabScenarioBinding;
-        // Ordinary SillyTavern chats are outside FunctionLab's scope.
+        // Ordinary SillyTavern chats are outside FictionLab's scope.
         if (!binding) return;
         let resolution;
         try {
@@ -16,15 +16,15 @@ export function createFunctionLabGenerateInterceptor({
         } catch (error) {
             resolution = {
                 source: null,
-                error: `Could not load the bound FunctionLab scenario: ${error?.message || error}. Please re-import this scenario.`
+                error: `Could not load the bound FictionLab scenario: ${error?.message || error}. Please re-import this scenario.`
             };
         }
         if (!resolution?.source) {
             const message = resolution?.error
-                || "The FunctionLab scenario bound to this chat could not be loaded. Please re-import this scenario.";
-            console.error("[FunctionLab] " + message);
-            try { toastr?.error?.(message, "FunctionLab scenario unavailable"); }
-            catch (toastError) { console.error("[FunctionLab] Could not display scenario error toast:", toastError); }
+                || "The FictionLab scenario bound to this chat could not be loaded. Please re-import this scenario.";
+            console.error("[FictionLab] " + message);
+            try { toastr?.error?.(message, "FictionLab scenario unavailable"); }
+            catch (toastError) { console.error("[FictionLab] Could not display scenario error toast:", toastError); }
             if (typeof abort === "function") abort(true);
             return;
         }

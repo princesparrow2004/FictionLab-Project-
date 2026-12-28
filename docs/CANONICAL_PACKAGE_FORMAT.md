@@ -81,7 +81,7 @@ ICA matching requires the full character title or an explicitly declared alias. 
 
 Scenario-specific adaptations are extension-owned configuration, stored separately from the immutable raw/source.json blueprint and keyed by the scenario ID. They never change the native FictionLab payload or core retrieval rules.
 
-The Thin-Slice extension exposes the browser-console/developer hook globalThis.FunctionLabRuntime.setScenarioAdapterConfig(scenarioId, config) and reads these optional keys. Configuration is stored separately in extension localStorage, keyed by scenario ID:
+The Thin-Slice extension exposes the browser-console/developer hook globalThis.FictionLabRuntime.setScenarioAdapterConfig(scenarioId, config) and reads these optional keys. Configuration is stored separately in extension localStorage, keyed by scenario ID:
 
 - dateExtractor: an object with pattern (regular-expression source), optional flags, and optional group (capture-group index). When configured, the regex is applied only to the latest user message. A valid YYYY-MM-DD date updates that chat's currentStoryDate; no match or invalid regex leaves the manually maintained date unchanged. No extractor is enabled by default.
 - dialogueTagOverrides: an object keyed by stable lore-piece ID, with a string dialogue-tag value (for example, character-17 mapped to [Commander]). Only the presentation tag is overridden; identity matching still requires the full title or explicit alias, and collision flags remain active.

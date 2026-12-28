@@ -7,8 +7,8 @@ import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, res
 test("custom instructions use SillyTavern numeric IN_CHAT and SYSTEM enums", () => {
     const calls = [];
     injectPromptSections((...args) => calls.push(args), { customInstructions: "rules", lore: "lore" });
-    assert.deepEqual(calls[0], ["FunctionLab:custom-instructions", "rules", 1, 1, true, 0]);
-    assert.deepEqual(calls[1], ["FunctionLab:lore", "lore", 1, 2, true, 0]);
+    assert.deepEqual(calls[0], ["FictionLab:custom-instructions", "rules", 1, 1, true, 0]);
+    assert.deepEqual(calls[1], ["FictionLab:lore", "lore", 1, 2, true, 0]);
 });
 
 test("chat state uses camelCase chatMetadata and persists through saveMetadata", async () => {

@@ -1,12 +1,12 @@
-# FunctionLab SillyTavern Runtime — Thin-Slice MVP
+# FictionLab SillyTavern Runtime — Thin-Slice MVP
 
 This is an independent SillyTavern extension. It does not modify SillyTavern core and does not call FictionLab services.
 
 ## Install for development
 
-1. Place this folder at `SillyTavern/public/scripts/extensions/third-party/FunctionLab`.
-2. Restart/reload SillyTavern and enable **FunctionLab Scenario Runtime** in the extension manager.
-3. Open the FunctionLab drawer.
+1. Place this folder at `SillyTavern/public/scripts/extensions/third-party/FictionLab`.
+2. Restart/reload SillyTavern and enable **FictionLab Scenario Runtime** in the extension manager.
+3. Open the FictionLab drawer.
 4. Select a canonical package folder (the folder picker reads `manifest.json` and `raw/source.json`, then verifies the raw source byte size and SHA-256) or select a standalone `source.json` fixture.
 5. A loaded blueprint is bound to the active chat through `chatMetadata`; it is not automatically applied to other chats.
 

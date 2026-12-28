@@ -35,7 +35,7 @@ export function assemblePrompt(source, result, options = {}) {
     };
 }
 
-export function injectPromptSections(setExtensionPrompt, sections, extensionName = "FunctionLab", options = {}) {
+export function injectPromptSections(setExtensionPrompt, sections, extensionName = "FictionLab", options = {}) {
     if (typeof setExtensionPrompt !== "function") return false;
     const position = 1; // extension_prompt_types.IN_CHAT
     const role = 0; // extension_prompt_roles.SYSTEM

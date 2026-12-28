@@ -1,4 +1,4 @@
-name: FunctionLab extension tests
+name: FictionLab extension tests
 
 on:
   push:

@@ -1,6 +1,6 @@
 # SillyTavern Runtime — Build Plan
 
-This plan covers only the SillyTavern extension/runtime that imports and executes structured scenarios. The dedicated FunctionLab Scenario Exporter has its own plan at [FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md](FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md). Both workstreams use the shared [Canonical Package Format](CANONICAL_PACKAGE_FORMAT.md) and [manifest schema](../schema/canonical-package.schema.json).
+This plan covers only the SillyTavern extension/runtime that imports and executes structured scenarios. The dedicated FictionLab Scenario Exporter has its own plan at [FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md](FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md). Both workstreams use the shared [Canonical Package Format](CANONICAL_PACKAGE_FORMAT.md) and [manifest schema](../schema/canonical-package.schema.json).
 
 ## Goal
 

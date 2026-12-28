@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createFunctionLabGenerateInterceptor } from "../generation-guard.js";
+import { createFictionLabGenerateInterceptor } from "../generation-guard.js";
 
 test("generation interceptor aborts with visible error when a bound scenario cannot load", async () => {
     const calls = [];
     const context = { chatId: "bound-chat", chatMetadata: {
         functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "missing" }
     } };
-    const interceptor = createFunctionLabGenerateInterceptor({
+    const interceptor = createFictionLabGenerateInterceptor({
         getContext: () => context,
         getStorage: () => ({}),
         resolveBlueprint: async () => ({ source: null, error: "Scenario missing; re-import this scenario." }),
@@ -25,7 +25,7 @@ test("generation interceptor aborts with visible error when a bound scenario can
 test("generation interceptor allows chats with no scenario binding to generate normally", async () => {
     const calls = [];
     const context = { chatId: "plain-chat", chatMetadata: {} };
-    const interceptor = createFunctionLabGenerateInterceptor({
+    const interceptor = createFictionLabGenerateInterceptor({
         getContext: () => context,
         getStorage: () => ({}),
         resolveBlueprint: async () => { throw new Error("must not resolve without a binding"); },
