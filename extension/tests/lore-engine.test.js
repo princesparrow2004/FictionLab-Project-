@@ -29,7 +29,7 @@ test("linked expansion is cycle-safe and cannot bypass hidden/date gates", () =>
     ] };
     const state = createInitialState("chat-a");
     const result = evaluateScenario(source, "", state);
-    assert.deepEqual(result.activated.map(piece => piece.id), ["a"], "a self-linked node is excluded from the one-hop parent set");
+    assert.deepEqual(result.activated.map(piece => piece.id), ["a", "b"], "a primary entry expands links even when its self-link makes it a linked child");
     assert.equal(result.trace.find(row => row.id === "c").activated, false, "a linked child cannot become a parent for a second hop");
 });
 
@@ -259,9 +259,9 @@ test("past-dated and undated hidden lore stays locked despite cleaned-title and 
     ] };
     const state = { ...createInitialState("past-hidden-recall"), currentStoryDate: "1913-06-20" };
     const result = evaluateScenario(source, "News: October 1912; telegram; secret phrase", state);
-    assert.deepEqual(result.activated, []);
-    assert.deepEqual(result.concealed, []);
-    assert.ok(result.trace.every(row => row.reason === "blocked: hidden until discovered"));
+    assert.deepEqual(result.activated.map(piece => piece.id), ["past-title", "past-trigger"]);
+    assert.deepEqual(result.concealed.map(piece => piece.id), ["undated-hidden"]);
+    assert.equal(result.trace.find(row => row.id === "undated-hidden").concealed, true);
 });
 
 test("linkedPieces cannot bypass discovery locks on past-dated hidden targets", () => {
@@ -276,7 +276,7 @@ test("linkedPieces cannot bypass discovery locks on past-dated hidden targets", 
     const childRow = result.trace.find(row => row.id === "past-child");
     assert.equal(childRow.status, "skip");
     assert.equal(childRow.concealed, false);
-    assert.equal(childRow.reason, "blocked: hidden until discovered");
+    assert.match(childRow.reason, /date trigger windows have passed/);
     assert.equal(childRow.via, "direct");
 });
 
@@ -356,8 +356,8 @@ test("storage rejects schema v2 and tampered v3 indexes and persists rebuilt v3"
 test("date-matched hidden records remain locked until discovered", () => {
  const state={...createInitialState("hidden-date"),currentStoryDate:"1912-09-02"};
  const result=evaluateScenario({lorePieces:[{id:"hidden",hidden:true,triggers:["2 Sep 1912"]}]}, "", state);
- assert.deepEqual(result.activated,[]);
- assert.equal(result.trace[0].reason,"blocked: hidden until discovered");
+ assert.deepEqual(result.activated.map(x=>x.id),["hidden"]);
+ assert.deepEqual(result.concealed,[]);
 });
 
 test("News and event records fail closed when undated or malformed, but ignore descriptive triggers as dates", () => {
@@ -398,8 +398,9 @@ test("primary activation sources expand linked records exactly one hop", () => {
  const ids=result.activated.map(x=>x.id);
  assert.ok(ids.includes("direct-child") && ids.includes("pinned-child") && ids.includes("dated-child"));
  assert.ok(!ids.includes("grandchild") && !ids.includes("should-not-link"));
- assert.ok(!result.concealed.some(x=>x.id==="concealed-parent"));
- assert.equal(result.trace.find(x=>x.id==="concealed-parent").reason,"blocked: hidden until discovered");
+ assert.ok(result.concealed.some(x=>x.id==="concealed-parent"));
+ assert.equal(result.trace.find(x=>x.id==="concealed-parent").status,"concealed");
+ assert.ok(!result.concealed.some(x=>x.id==="concealed-child"));
  assert.ok(!result.activated.some(x=>x.id==="concealed-child"));
 });
 

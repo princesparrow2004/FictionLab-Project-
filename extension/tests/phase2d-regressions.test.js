@@ -180,3 +180,16 @@ test("Host Character Card updates use the SillyTavern 1.20.1 merge-attributes JS
     });
     assert.deepEqual(body, JSON.parse(request.options.body));
 });
+
+test("one-hop links can place an undiscovered undated hidden secret in concealed context only", () => {
+    const source = { lorePieces: [
+        { id: "parent", pinned: true, linkedPieces: ["secret"] },
+        { id: "secret", hidden: true, title: "Hidden secret" }
+    ] };
+    const concealed = evaluateScenario(source, "", createInitialState("linked-secret"), { futureLoreMode: "concealed" });
+    assert.deepEqual(concealed.activated.map(x => x.id), ["parent"]);
+    assert.deepEqual(concealed.concealed.map(x => x.id), ["secret"]);
+    const blocked = evaluateScenario(source, "", createInitialState("linked-secret-blocked"), { futureLoreMode: "blocked" });
+    assert.deepEqual(blocked.activated.map(x => x.id), ["parent"]);
+    assert.deepEqual(blocked.concealed, []);
+});

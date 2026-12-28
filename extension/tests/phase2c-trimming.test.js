@@ -9,7 +9,7 @@ test("cap zero preserves formatting, fields and unlimited behavior", () => {
         { cap: 0 }
     );
     assert.equal(output.lore, "[Alpha]\nBody");
-    assert.equal(output.concealedLore, "NOT YET HAPPENED / SECRET. For consistency only. Characters do not know this. Never state or confirm it.\n\n[Secret]\nHidden");
+    assert.equal(output.concealedLore, "CONCEALED SECRET / FUTURE EVENT. For consistency only. Characters do not know this; do not reveal it unless the story uncovers it.\n\n[Secret]\nHidden");
     assert.equal(output.backStory, "Back story");
     assert.equal(output.customInstructions, "Rules");
     for (const key of ["lore", "concealedLore", "backStory", "customInstructions", "includedIds", "concealedIds", "omittedIds", "omittedByCap", "budget"]) assert.ok(Object.hasOwn(output, key));

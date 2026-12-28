@@ -12,8 +12,11 @@ test("inspect popup uses SillyTavern text popup API with escaped HTML and return
     const context = { POPUP_TYPE: { TEXT: "text" }, callGenericPopup(...args) { calls.push(args); } };
     const report = "FIRED | <entry> & details";
     assert.equal(showInspectPopup(context, report), report);
-    assert.deepEqual(calls, [[escapeInspectHtml(report), "text"]]);
-    assert.equal(calls[0][0], "FIRED | &lt;entry&gt; &amp; details");
+    assert.deepEqual(calls, [[
+        '<pre style="white-space: pre-wrap; text-align: left; max-height: 70vh; overflow-y: auto; overflow-wrap: anywhere; margin: 0;">' + escapeInspectHtml(report) + '</pre>',
+        "text", "", { wide: true, large: true, allowVerticalScrolling: true }
+    ]]);
+    assert.match(calls[0][0], /FIRED \| &lt;entry&gt; &amp; details/);
 });
 
 test("inspect popup rejects contexts without the SillyTavern 1.20.1 popup API", () => {

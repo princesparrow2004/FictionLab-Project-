@@ -135,8 +135,9 @@ test("undiscovered hidden entries remain locked even when deterministic triggers
     const source = { lorePieces: [{ id: "secret", hidden: true, triggers: ["password"] }] };
     const result = evaluateScenario(source, "password", createInitialState("c"));
     assert.deepEqual(result.activated, []);
-    assert.deepEqual(result.concealed, []);
-    assert.equal(result.trace[0].reason, "blocked: hidden until discovered");
+    assert.deepEqual(result.concealed.map(x => x.id), ["secret"]);
+    assert.equal(result.trace[0].concealed, true);
+    assert.match(result.trace[0].reason, /consistency context/);
     const discovered = evaluateScenario(source, "password", { ...createInitialState("c"), discoveredIds: ["secret"] });
     assert.equal(discovered.activated[0]?.id, "secret");
 });

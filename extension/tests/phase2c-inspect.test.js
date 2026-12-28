@@ -29,23 +29,22 @@ test("reports schemaVersion, sourceFingerprint, and recordCount", () => {
 });
 test("reports score and highest-priority primary band without secondary downgrade", () => {
     const text = formatInspectTrace(evaluation, prompt);
-    assert.match(text, /a \| score: 900 \| band: pinned/);
-    assert.match(text, /b \| score: 600 \| band: date/);
-    assert.match(text, /c \| score: 350 \| band: trigger/);
+    assert.match(text, /a \| Pinned \| always \| source: pinned \| score: 900 \| band: pinned/);
+    assert.match(text, /b \| Future \| future date \| source: 2027-01-01 \| score: 600 \| band: date/);
+    assert.match(text, /c \| Trimmed \| matched trigger "castle" at message 2 \| score: 350 \| band: trigger/);
 });
 test("preserves all merged matchedBy provenance", () => {
     const text = formatInspectTrace(evaluation, prompt);
-    assert.match(text, /matchedBy: pinned, trigger/);
-    assert.match(text, /matchedBy: date, linked/);
-    assert.match(text, /matchedBy: trigger, descriptive/);
+    assert.match(text, /provenance: pinned, trigger/);
+    assert.match(text, /provenance: date, linked/);
+    assert.match(text, /provenance: trigger, descriptive/);
 });
 test("separates activation status from prompt retention status", () => {
     const text = formatInspectTrace(evaluation, prompt);
-    assert.match(text, /activation: activated \| retention: retained/);
-    assert.match(text, /activation: concealed \| retention: retained/);
-    assert.match(text, /activation: activated \| retention: trimmed/);
-    assert.match(text, /activation: skipped \| retention: not-applicable/);
-    assert.match(text, /budgetExceeded/);
+    assert.match(text, /FIRED \| a .*score: 900/);
+    assert.match(text, /FIRED \(concealed\) \| b .*score: 600/);
+    assert.match(text, /FIRED \| c .*score: 350/);
+    assert.match(text, /SKIPPED \(1\): d/);
 });
 test("preserves established inspect report lines", () => {
     const text = formatInspectTrace(evaluation, prompt);
