@@ -25,13 +25,14 @@ export function assemblePrompt(source, result, options = {}) {
         included.push(piece);
         used += cost;
     }
+    const lore = blocks.join("\n\n");
     return {
-        lore: blocks.join("\n\n"),
+        lore,
         customInstructions: typeof source.customInstructions === "string" ? source.customInstructions : "",
         includedIds: included.map(piece => String(piece.id)),
         omittedIds,
         omittedByCap: omittedIds.length,
-        budget: { cap, unit, used }
+        budget: { cap, unit, used, usedCharacters: lore.length, approximateTokens: Math.ceil(lore.length / 4) }
     };
 }
 
