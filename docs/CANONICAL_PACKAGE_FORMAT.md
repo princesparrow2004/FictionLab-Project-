@@ -37,7 +37,7 @@ Each item in `lorePieces[]` may contain:
 - Identity/content: `id`, `title`, `type`, `content`, `description`.
 - Retrieval/relationships: `triggers`, `linkedPieces`, `weight` (non-negative integer; preserve source value), `pinned`, `smartActivation`.
 - Visibility: `hidden`.
-- Assets: nullable `avatarURL` (FictionLab CDN base: `https://fictionlab.ai`).
+- Assets: nullable `avatarURL` (relative image paths resolve against `https://fictionlab.ai/image-cdn/`; absolute HTTP(S), data, and blob URLs are preserved).
 - Scene/play flags: `isSceneBackground`, `areaNotification`, `isStartLocation`, `isPlayable`.
 - Presentation/metadata: `traits`, `color`.
 
@@ -109,7 +109,7 @@ The schema's `$defs/fictionLabScenarioSource` definition is applied separately t
 
 ## CDN asset hydration for offline packages
 
-For referenced portrait assets hosted under the FictionLab CDN base (`https://fictionlab.ai`), the exporter should fetch the referenced image through an authorized, user-accessible asset URL and package the bytes under `assets/`. Preserve the original source reference in `raw/source.json`; add an explicit local asset mapping to the normalized index/manifest. Do not rewrite the source `avatarURL` to a local path. Resolve relative references against the verified CDN base. Record fetch failures as warnings and retain the original reference; never substitute an unrelated image. Validate content type, size limits, and safe destination paths.
+For referenced portrait assets hosted under the FictionLab CDN base (`https://fictionlab.ai`), the exporter should fetch the referenced image through an authorized, user-accessible asset URL and package the bytes under `assets/`. Preserve the original source reference in `raw/source.json`; add an explicit local asset mapping to the normalized index/manifest. Do not rewrite the source `avatarURL` to a local path. Resolve relative references against the verified image CDN base `https://fictionlab.ai/image-cdn/`, stripping leading slashes from relative paths before joining. Absolute HTTP(S), data, and blob URLs remain unchanged. Record fetch failures as warnings and retain the original reference; never substitute an unrelated image. Validate content type, size limits, and safe destination paths.
 
 ## Export security: API URL sanitization
 
