@@ -263,7 +263,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });
     drawer.querySelector("#fl-set-cover-button").addEventListener("click", () => { void setScenarioCoverForCharacter(blueprint, {
         getContext,
-        unshallowCharacter: async (context,index) => context.unshallowCharacter(index),
+        unshallowCharacter: async (context,index) => { if(typeof context.unshallowCharacter==="function")await context.unshallowCharacter(index); },
         findCharacterByScenarioId: (context,id) => findScenarioCharacterAfterUnshallow(context,id),
         confirmReplace: character => Promise.resolve(globalThis.confirm("Replace the picture for "+(character.name||character.avatar)+" with this scenario cover?")),
         fetchImage: async url => { const response=await fetch(url,{mode:"cors",cache:"no-cache"}); if(!response.ok)throw new Error("Cover request failed ("+response.status+")."); return await response.blob(); },
