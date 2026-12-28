@@ -1,6 +1,6 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
@@ -64,20 +64,8 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     }
     const context = getContext();
     assertUniqueLoreIds(source);
-    const metadata = context.chatMetadata || (context.chatMetadata = {});
-    const previousBinding = metadata.functionlabScenarioBinding;
-    const previousState = metadata.functionlabPlaythroughState;
-    try {
-        await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText, normalizedIndex: suppliedIndex });
-        activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
-        await persistChatState(context);
-    } catch (error) {
-        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
-        if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
-        activeRawSourceHash = previousBinding?.rawSourceHash || null;
-        try { await persistChatState(context); } catch {}
-        throw error;
-    }
+    const binding = await bindScenarioBlueprintAtomically(context, source, getBlueprintStorage(), { rawSourceText, normalizedIndex: suppliedIndex });
+    activeRawSourceHash = binding.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
     blueprintChatKey = getChatKey(context);
