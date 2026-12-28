@@ -38,11 +38,11 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 **Thin-Slice status:** the extension can import a raw source fixture or package folder, verify the manifest's raw-source size/SHA-256, deep-freeze the source blueprint, persist it in browser localStorage, and keep playthrough state in chat metadata. Full package-wide manifest/schema validation, normalized index storage, host-character binding, backup/restore, and cross-device persistence remain open.
 
-- [ ] Define versioned scenario blueprint storage using the shared canonical package contract.
-- [ ] Validate the canonical manifest and declared package files before activation.
-- [ ] Store the complete imported source payload separately from normalized indexes.
+- [x] Define versioned scenario blueprint storage using the shared canonical package contract.
+- [x] Validate the canonical manifest and declared package files before activation.
+- [x] Store the complete imported source payload separately from normalized indexes.
 - [x] Bind a blueprint to the active chat through chatMetadata without flattening it into World Info. Character association is checked when the host context exposes a characterId.
-- [ ] Add integrity checks, backup, restore, and explicit replacement.
+- [x] Add integrity checks, backup, restore, and explicit replacement.
 - [x] Keep the blueprint read-only during play (deep-frozen imported source in the Thin-Slice MVP).
 - [x] Preserve unknown fields and source asset references in the immutable imported source object.
 
@@ -60,7 +60,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Add optional semantic retrieval behind a provider interface.
 - [x] Enforce `smartActivation: false` as strict keyword/phrase/date matching only; exclude these entries from semantic/vector retrieval and any fuzzy model retrieval path (semantic retrieval is not implemented in this MVP).
 - [x] Preserve leading/trailing whitespace boundary triggers and date-trigger representations exactly in the source and deterministic matcher.
-- [ ] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state. Model activation remains possible after deterministic trigger/date gates pass.
+- [x] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state. Model activation remains possible after deterministic trigger/date gates pass.
 - [ ] Add deterministic ranking and deduplication.
 - [x] Add activation explanations to the per-entry trace and `/fl-inspect` output.
 - [ ] Cache indexes and invalidate them on source/settings/state changes.
