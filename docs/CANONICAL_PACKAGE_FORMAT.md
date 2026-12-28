@@ -85,6 +85,7 @@ The Thin-Slice extension exposes the browser-console/developer hook globalThis.F
 
 - dateExtractor: an object with pattern (regular-expression source), optional flags, and optional group (capture-group index). When configured, the regex is applied only to the latest user message. A valid YYYY-MM-DD date updates that chat's currentStoryDate; no match or invalid regex leaves the manually maintained date unchanged. No extractor is enabled by default.
 - dialogueTagOverrides: an object keyed by stable lore-piece ID, with a string dialogue-tag value (for example, character-17 mapped to [Commander]). Only the presentation tag is overridden; identity matching still requires the full title or explicit alias, and collision flags remain active.
+- dateTriggerMap: an optional object mapping a scenario's custom/fantasy-calendar trigger string to a supported ISO date or English month/day trigger (for example, Frostwane 4 mapped to 1912-09-02). Without an explicit mapping, unknown calendar names are treated as ordinary trigger text, not guessed dates.
 
 These adapters are opt-in and do not introduce scenario-specific assumptions into the core FictionLab-field retrieval engine.
 
