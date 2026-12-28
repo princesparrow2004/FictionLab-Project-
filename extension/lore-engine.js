@@ -373,25 +373,29 @@ function scoredClone(piece, paths, score) {
 }
 
 
-function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) {
-    const id = asId(piece.id);
-    if (!id) return { ok:false, reason:"blocked: lore piece has no stable id", paths:[] };
-    if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) return { ok:false, reason:"blocked by per-chat stateOverlay.disabledIds", paths:[] };
+function evaluateEligibilityGates(piece, state, options, dateGatingActive) {
+    const id = asId(piece?.id);
+    if (!id) return { ok:false, reason:"blocked: lore piece has no stable id" };
+    if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) return { ok:false, reason:"blocked by per-chat stateOverlay.disabledIds" };
     const typeFilters = Array.isArray(options.typeFilters) ? options.typeFilters : null;
-    if (typeFilters && !typeFilters.includes(piece.type)) return { ok:false, reason:"blocked by explicit type filter (" + piece.type + ")", paths:[] };
+    if (typeFilters && !typeFilters.includes(piece.type)) return { ok:false, reason:"blocked by explicit type filter (" + piece.type + ")" };
     const activeVariants = state.stateOverlay?.activeVariantIds;
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
-    if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok:false, reason:"blocked: intimacy variant not selected in explicit stateOverlay", paths:[] };
+    if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok:false, reason:"blocked: intimacy variant not selected in explicit stateOverlay" };
     const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
-    if (hiddenLocked) return { ok:false, reason:"blocked: hidden until discovered", paths:[] };
-
+    if (hiddenLocked) return { ok:false, reason:"blocked: hidden until discovered" };
     const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\s*:/i.test(String(piece.title || "").trim());
     const date = isEvent ? eventDateGate(piece,state,dateGatingActive,options) : dateGate(piece,state,dateGatingActive,options);
     const future = date.future === true;
     const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
-    const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
-    if (!date.ok && !(future && futureLoreMode === "concealed")) return {...date,paths:[]};
+    return { ok:date.ok || (future && options.futureLoreMode !== "blocked"), isEvent, date, future, pastDated, reason:date.reason || "" };
+}
 
+function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) {
+    const gate = evaluateEligibilityGates(piece,state,options,dateGatingActive);
+    if (!gate.ok) return {...(gate.date || {}),ok:false,reason:gate.reason || gate.date?.reason || "blocked by eligibility gates",paths:[]};
+    const {isEvent,date,future,pastDated} = gate;
+    const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
     const triggers=triggerValues(piece.triggers);
     const nonDateTriggers=dateGatingActive
         ? (isEvent ? (date.nonDateTriggers || []) : triggers.filter(trigger=>!isDateLikeTrigger(trigger) && !Object.hasOwn(options.dateTriggerMap || {},trigger)))
@@ -410,7 +414,6 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     if (date.dateMatched) paths.push({tag:"date",reason:date.reason || "story date matched",activationSource:{type:"date",trigger:date.reason}});
     for (const hit of triggerHits) paths.push({tag:"trigger",trigger:hit.trigger,reason:(dateGatingActive ? "" : "date gating off; ")+"exact trigger match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
     for (const hit of titleHits) paths.push({tag:"cleaned-title",trigger:hit.trigger,reason:"cleaned title match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
-
     if (isEvent && future) {
         if (futureLoreMode==="blocked") return {...date,paths:[]};
         if (mode==="linked") return {ok:true,concealed:true,reason:"linked from primary active entry; future event retained as concealed consistency context",paths:[{tag:"linked",reason:"linked from primary active entry; future event retained as concealed consistency context"}]};
@@ -425,7 +428,6 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     }
     if (pastDated && !triggerHits.length && !titleHits.length && mode!=="linked") return {ok:false,reason:date.reason || "date window passed; no title or non-date trigger matched",paths:[]};
     if (mode==="linked") return {ok:true,reason:"linked record; passed date/state/type gates",paths:[{tag:"linked",reason:"linked record; passed date/state/type gates"}]};
-
     if (piece.pinned===true && !pastDated) paths.push({tag:"pinned",reason:"pinned; passed date/state/type gates",activationSource:{type:"pinned"}});
     if (mode==="full-scenario" && !pastDated) paths.push({tag:"full-scenario",reason:"Full-Scenario; passed date/state/type gates",activationSource:{type:"full-scenario"}});
     if (!paths.length) {
@@ -622,7 +624,7 @@ function runDescriptiveCharacterMatching(pieces,messages,state,options,dateGatin
 
 export function evaluateScenario(source,message,state,options={}) {
     const pieces=Array.isArray(source?.lorePieces)?source.lorePieces:[];
-    if (source && typeof source==="object") resolveEvaluationIndex(source,options);
+    const resolvedIndex = source && typeof source==="object" ? resolveEvaluationIndex(source,options).index : null;
     const mode=options.mode==="full-scenario"?"full-scenario":"full-match";
     const messages=scanMessages(message,options);
     const resolvedDate=options.resolveStoryDate===false?{date:state?.currentStoryDate||"",source:state?.currentStoryDateSource||""}:resolveStoryDateForEvaluation(Array.isArray(message)?message:[],state||{},options.dateExtractor||null);
@@ -712,9 +714,86 @@ export function evaluateScenario(source,message,state,options={}) {
     const sortRecords=records=>records.sort((a,b)=>b.score-a.score||(sourceIndexById.get(asId(a.id))??Number.MAX_SAFE_INTEGER)-(sourceIndexById.get(asId(b.id))??Number.MAX_SAFE_INTEGER));
     const activatedRecords=sortRecords([...activated.values()]);
     const concealedRecords=sortRecords([...concealed.values()]);
-    return {activated:activatedRecords,concealed:concealedRecords,trace,
+    const publicResult = {activated:activatedRecords,concealed:concealedRecords,trace,
         counts:{total:pieces.length,activated:activated.size,concealed:concealed.size,blocked:trace.filter(item=>!item.activated&&byId.has(item.id)).length},
         mode,futureLoreMode:options.futureLoreMode==="blocked"?"blocked":"concealed",dateGatingActive,currentStoryDate:resolvedDate.date,currentStoryDateSource:resolvedDate.source};
+    Object.defineProperty(publicResult, RESOLVED_INDEX_SYMBOL, {value:resolvedIndex, enumerable:false});
+    return publicResult;
+}
+
+
+const RESOLVED_INDEX_SYMBOL = Symbol("resolvedIndex");
+export function getResolvedEvaluationIndex(result) {
+    return result?.[RESOLVED_INDEX_SYMBOL] || null;
+}
+function semanticCandidateList(value) {
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === "object" && Array.isArray(value.candidates)) return value.candidates;
+    return [];
+}
+export async function evaluateScenarioAsync(source, message, state, options = {}) {
+    const evaluationSource = source && typeof source === "object" ? source : {lorePieces:[]};
+    const baseline = evaluateScenario(evaluationSource,message,state,options);
+    const index = baseline[RESOLVED_INDEX_SYMBOL] || resolveEvaluationIndex(evaluationSource,options).index;
+    const candidates = [...semanticCandidateList(options.semanticCandidates)];
+    if (typeof options.semanticProvider === "function") {
+        try {
+            const provided = await options.semanticProvider({source,message,state,index});
+            candidates.push(...semanticCandidateList(provided));
+        } catch {
+            // Optional semantic retrieval must never compromise deterministic evaluation.
+        }
+    }
+    const pieces = Array.isArray(evaluationSource.lorePieces) ? evaluationSource.lorePieces : [];
+    const piecesById = new Map(pieces.map(piece=>[asId(piece?.id).trim(),piece]));
+    const similarities = new Map();
+    for (const candidate of candidates) {
+        if (!candidate || typeof candidate !== "object") continue;
+        const id = asId(candidate.id).trim(), similarity = candidate.similarity;
+        if (!id || !Number.isFinite(similarity) || similarity < 0 || similarity > 1 || !piecesById.has(id)) continue;
+        if (!similarities.has(id) || similarity > similarities.get(id)) similarities.set(id,similarity);
+    }
+    const gateState = {...(state || createInitialState()),currentStoryDate:baseline.currentStoryDate,currentStoryDateSource:baseline.currentStoryDateSource};
+    const activatedById = new Map(baseline.activated.map(piece=>[asId(piece.id).trim(),piece]));
+    const concealedById = new Map(baseline.concealed.map(piece=>[asId(piece.id).trim(),piece]));
+    const traceById = new Map(baseline.trace.map(row=>[asId(row.id).trim(),row]));
+    const semanticPath = {tag:"semantic",reason:"semantic similarity match",activationSource:{type:"semantic"}};
+    for (const [id,similarity] of similarities) {
+        const piece = piecesById.get(id);
+        if (!piece || piece.smartActivation === false || piece.pinned === true) continue;
+        const gate = evaluateEligibilityGates(piece,gateState,options,baseline.dateGatingActive);
+        if (!gate.ok || gate.pastDated || (gate.future && !concealedById.has(id))) continue;
+        const existing = activatedById.get(id) || concealedById.get(id);
+        const existingPaths = existing && Array.isArray(existing.matchedBy)
+            ? existing.matchedBy.map((tag,index)=>({tag,reason:existing.reasons?.[index] || tag})) : [];
+        const paths = [...existingPaths,semanticPath];
+        const canonical = canonicalizePaths(paths);
+        if (existing) {
+            const existingTrace = traceById.get(id);
+            const clone = {...existing,...(existing.activationSource === undefined && existingTrace?.activationSource ? {activationSource:existingTrace.activationSource} : {}),
+                matchedBy:canonical.matchedBy,reasons:canonical.reasons};
+            if (concealedById.has(id)) concealedById.set(id,clone);
+            else activatedById.set(id,clone);
+            const row = traceById.get(id);
+            if (row) Object.assign(row,{matchedBy:canonical.matchedBy,reasons:canonical.reasons});
+            continue;
+        }
+        const score = scoreSemanticMatch(similarity);
+        if (score === null) continue;
+        const clone = {...piece,score,matchedBy:["semantic"],reasons:[semanticPath.reason],activationSource:semanticPath.activationSource};
+        activatedById.set(id,clone);
+        const row = traceById.get(id) || {id,title:asText(piece.title)};
+        Object.assign(row,{activated:true,concealed:false,status:"fired",reason:semanticPath.reason,via:"semantic",
+            activationSource:semanticPath.activationSource,score,matchedBy:["semantic"],reasons:[semanticPath.reason]});
+        if (!traceById.has(id)) { baseline.trace.push(row); traceById.set(id,row); }
+    }
+    const sourceIndex = new Map(pieces.map((piece,index)=>[asId(piece.id).trim(),Number.isFinite(piece.sourceIndex)?piece.sourceIndex:index]));
+    const sort = records => records.sort((a,b)=>b.score-a.score
+        || (sourceIndex.get(asId(a.id).trim()) ?? Number.MAX_SAFE_INTEGER)-(sourceIndex.get(asId(b.id).trim()) ?? Number.MAX_SAFE_INTEGER));
+    baseline.activated = sort([...activatedById.values()]);
+    baseline.concealed = sort([...concealedById.values()]);
+    baseline.counts = {...baseline.counts,activated:baseline.activated.length,concealed:baseline.concealed.length,blocked:baseline.trace.filter(row=>!row.activated).length};
+    return baseline;
 }
 
 export function matchCharacterIdentity(message, bridge) {
