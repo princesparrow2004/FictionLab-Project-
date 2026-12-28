@@ -461,8 +461,17 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
 
 
 function valuesAsStrings(value) {
- const values=Array.isArray(value)?value.map(item=>String(item??"")):typeof value==="string"?value.split(/[\n,;]+/):[];
- return values.filter(item=>item.trim().length>0);
+ const values = Array.isArray(value)
+  ? value.flatMap(item => {
+   if (typeof item === "string") return [item];
+   if (item && typeof item === "object") {
+    const selected = item.value ?? item.trigger ?? item.text;
+    return typeof selected === "string" ? [selected] : [];
+   }
+   return [];
+  })
+  : typeof value === "string" ? value.split(/[\n,;]+/) : [];
+ return values.filter(item => item.trim().length > 0);
 }
 export function buildNormalizedSearchIndex(source, rawSourceText = null, suppliedIndex = null) {
  const records=Array.isArray(source?.lorePieces)?source.lorePieces:[];
@@ -470,7 +479,7 @@ export function buildNormalizedSearchIndex(source, rawSourceText = null, supplie
  const normalizedRecords=records.map((piece,index)=>{
   const id=String(piece?.id??"");
   const type=String(piece?.type??"unknown");
-  const triggers=valuesAsStrings(piece?.triggers).concat(Array.isArray(piece?.triggers) ? piece.triggers.flatMap(item => item && typeof item === "object" ? [item.value ?? item.trigger ?? item.text].filter(value => typeof value === "string" && value.trim()) : []) : []);
+  const triggers=valuesAsStrings(piece?.triggers);
   const linkedPieces=(Array.isArray(piece?.linkedPieces)?piece.linkedPieces:[]).map(link=>String(link&&typeof link==="object"?link.id:link)).filter(Boolean);
   const searchableText=[piece?.title,piece?.name,piece?.content,piece?.description,...triggers].filter(x=>typeof x==="string").join(" ").toLocaleLowerCase();
   byId[id]=index;(byType[type]||=[]).push(id);
