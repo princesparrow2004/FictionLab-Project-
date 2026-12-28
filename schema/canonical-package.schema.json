@@ -179,6 +179,23 @@
     }
   },
   "$defs": {
+    "fictionLabExportEnvelope": {
+      "title": "Real FictionLab browser export envelope",
+      "type": "object",
+      "properties": {
+        "exportMeta": { "type": "object", "additionalProperties": true },
+        "fullLoreAndCharacters": { "type": "array", "items": { "$ref": "#/$defs/lorePiece" } },
+        "openedModalLore": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+        "resolvedImages": { "type": "object", "additionalProperties": { "type": "object", "properties": { "label": { "type": "string" }, "url": { "type": "string" } }, "additionalProperties": true } },
+        "streamedMessages": { "type": "array" }, "domMessages": { "type": "array" }, "domChatTurns": { "type": "array" },
+        "domSnapshot": { "type": "object", "additionalProperties": true }, "tabsData": { "type": "object", "additionalProperties": true },
+        "scenarioRoot": { "type": "object", "properties": { "description": { "type": "string" }, "customGreeting": { "type": "string" }, "title": { "type": "string" }, "scenario": { "type": "string" } }, "additionalProperties": true },
+        "apiPackets": { "type": "array", "items": { "type": "object", "properties": { "url": { "type": "string" }, "time": {}, "data": {} }, "required": ["url", "data"], "additionalProperties": true } },
+        "clickLog": { "type": "array" }, "warnings": { "type": "array" }
+      },
+      "required": ["fullLoreAndCharacters", "resolvedImages", "scenarioRoot", "apiPackets"],
+      "additionalProperties": true
+    },
     "fileRecord": {
       "type": "object",
       "required": [
