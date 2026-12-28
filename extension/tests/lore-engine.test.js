@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity, extractStoryDate } from "../lore-engine.js";
 
 test("preserves whitespace boundary triggers exactly", () => {
@@ -168,4 +169,22 @@ test("recall-first trigger matching handles allowed inflections without partial-
         ["Hanas arrived", " Hana", false], ["we are chasing", " chase", true]
     ];
     for (const [message, trigger, expected] of cases) assert.equal(exactTriggerMatch(message, trigger), expected, message + " / " + trigger);
+});
+
+test("recall-first matching remains bounded across the untouched real export fixture", async () => {
+    const raw = JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url), "utf8"));
+    assert.equal(raw.fullLoreAndCharacters.length, 275);
+    let checked = 0;
+    for (const piece of raw.fullLoreAndCharacters) {
+        const triggers = Array.isArray(piece.triggers) ? piece.triggers : [];
+        for (const trigger of triggers) {
+            if (typeof trigger !== "string" || !trigger.trim()) continue;
+            assert.equal(exactTriggerMatch(trigger, trigger), true, "fixture trigger should match itself");
+            if (/^[\\p{L}\\p{N} ]+$/u.test(trigger.trim())) {
+                assert.equal(exactTriggerMatch(trigger.trim() + "xyz", trigger), false, "fixture trigger must not match a longer unrelated word");
+            }
+            checked++;
+        }
+    }
+    assert.ok(checked > 100, "fixture should exercise a substantial trigger set");
 });
