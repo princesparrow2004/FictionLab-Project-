@@ -276,7 +276,7 @@ function mountDrawer() {
         try {
             const sourceFile = files.find(file => (file.webkitRelativePath || "").endsWith("raw/source.json"))
                 || files.find(file => file.name === "source.json")
-                || (files.length === 1 && /\\.json$/i.test(files[0].name) ? files[0] : null);
+                || (files.length === 1 && /\.json$/i.test(files[0].name) ? files[0] : null);
             if (!sourceFile) throw new Error("Choose a scenario JSON file, or a package folder containing raw/source.json.");
             const parsed = JSON.parse(await sourceFile.text());
             const isPackageFolder = files.some(file => (file.webkitRelativePath || "").endsWith("manifest.json"));
