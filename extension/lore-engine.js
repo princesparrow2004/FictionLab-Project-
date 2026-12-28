@@ -285,13 +285,16 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) return { ok: false, reason: "blocked by per-chat stateOverlay.disabledIds" };
     const date = dateGate(piece, state, dateGatingActive, options);
     const future = date.future === true;
+    const pastDated = dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
     const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
     if (!date.ok && !(future && futureLoreMode === "concealed")) return date;
     const typeFilters = Array.isArray(options.typeFilters) ? options.typeFilters : null;
     if (typeFilters && !typeFilters.includes(piece.type)) return { ok: false, reason: "blocked by explicit type filter (" + piece.type + ")" };
     const activeVariants = state.stateOverlay?.activeVariantIds;
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
-    const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
+    // A past-dated entry is historical rather than undiscovered: deterministic
+    // recall and links from active lore may activate it normally.
+    const hiddenLocked = piece.hidden === true && !pastDated && !(state.discoveredIds || []).map(asId).includes(id);
     if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok: false, reason: "blocked: intimacy variant not selected in explicit stateOverlay" };
     const triggers = triggerValues(piece.triggers);
     if (date.dateMatched) return { ok: true, reason: date.reason, activationSource: { type: "date", trigger: date.reason } };
@@ -302,8 +305,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
         if (match) { hit = { trigger, messageIndex: match.index }; break; }
     }
     const titleHit = titleTriggerHit(piece, messages);
-    const pastDated = dateGatingActive && date.hasDateTriggers && !date.dateMatched && !future;
-    if (pastDated && !hit && !titleHit && !(mode === "linked" && hiddenLocked && futureLoreMode === "concealed")) return { ok: false, reason: date.reason || "date window passed; no title or non-date trigger matched" };
+    if (pastDated && !hit && !titleHit && mode !== "linked") return { ok: false, reason: date.reason || "date window passed; no title or non-date trigger matched" };
     if (future || hiddenLocked) {
         if (mode === "linked" && futureLoreMode === "concealed") return { ok: true, concealed: true, reason: "linked from active entry; retained as concealed consistency context", activationSource: null };
         if (futureLoreMode === "blocked") {
