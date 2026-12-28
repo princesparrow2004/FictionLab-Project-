@@ -259,21 +259,35 @@ function mountDrawer() {
     const loadFiles = async files => {
         const epoch = ++chatEpoch;
         try {
-            const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
-            if (!sourceFile) throw new Error("Choose a scenario JSON file, or a package folder containing raw/source.json.");
-            const rawSourceText = await sourceFile.text();
-            const parsed = JSON.parse(rawSourceText);
-            if (isPackageFolder) {
-                const manifest = JSON.parse(await manifestFile.text());
-                const packageFiles = new Map();
-                for (const file of files) {
-                    const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\//, "");
-                    if (relative && relative !== "manifest.json") packageFiles.set(relative, file);
-                }
-                const integrity = await validateCanonicalPackage(manifest, packageFiles);
-                if (!integrity.valid) throw new Error("Canonical package integrity validation failed: " + integrity.errors.join("; "));
+            let rawSourceText, parsed;
+            const isZip = files.length === 1 && /\\.zip$/i.test(files[0].name || "");
+            if (isZip) {
+                const archive = await extractCanonicalZip(files[0]);
+                const manifest = JSON.parse(new TextDecoder().decode(archive.get("manifest.json")));
+                const rawPath = manifest?.files?.rawSource?.path;
+                if (!rawPath || !archive.has(rawPath)) throw new Error("ZIP manifest rawSource path is missing from the archive.");
+                const integrity = await validateCanonicalPackage(manifest, archive);
+                if (!integrity.valid) throw new Error("Canonical ZIP package integrity validation failed: " + integrity.errors.join("; "));
                 for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
-            } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
+                rawSourceText = new TextDecoder().decode(archive.get(rawPath));
+                parsed = JSON.parse(rawSourceText);
+            } else {
+                const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
+                if (!sourceFile) throw new Error("Choose a scenario JSON file, a .zip canonical package, or a package folder containing raw/source.json.");
+                rawSourceText = await sourceFile.text();
+                parsed = JSON.parse(rawSourceText);
+                if (isPackageFolder) {
+                    const manifest = JSON.parse(await manifestFile.text());
+                    const packageFiles = new Map();
+                    for (const file of files) {
+                        const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\\//, "");
+                        if (relative && relative !== "manifest.json" && !relative.split("/").includes("__MACOSX")) packageFiles.set(relative, file);
+                    }
+                    const integrity = await validateCanonicalPackage(manifest, packageFiles);
+                    if (!integrity.valid) throw new Error("Canonical package integrity validation failed: " + integrity.errors.join("; "));
+                    for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
+                } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
+            }
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
             if (epoch !== chatEpoch) return;
