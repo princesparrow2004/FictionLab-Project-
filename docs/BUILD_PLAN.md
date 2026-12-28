@@ -1,0 +1,281 @@
+# Build Plan — FictionLab-Compatible Scenario Runtime
+
+> Status: planning baseline. This document is intentionally editable. Check items as they are implemented and tested; add decisions and schema discoveries with dates. Do not mark a feature complete merely because its UI exists.
+
+## Product goal
+
+Turn SillyTavern into a capable host for richly structured, FictionLab-style scenarios while retaining SillyTavern's provider flexibility. Preserve imported scenario structure and behaviour where the authorized export contains enough information to do so. Implement our own retrieval/runtime logic; do not depend on FictionLab's private backend or attempt to bypass its access controls.
+
+### Non-goals
+
+- Reproducing FictionLab's proprietary server-side LoreEngine code or claiming identical ranking behaviour without evidence.
+- Circumventing subscription checks, authentication, private APIs, or access restrictions.
+- Replacing SillyTavern's core or forking it before an extension-based prototype proves insufficient.
+- Flattening every lore card into ordinary World Info and treating that as a lossless representation.
+- Imposing a fixed 32k-character or token budget.
+
+---
+
+## Phase 0 — Repository, source samples, and platform validation
+
+### Checklist
+- [ ] Record target SillyTavern version(s) and supported browser/runtime environment.
+- [ ] Obtain a scenario export through FictionLab's supported export/save workflow, where available and authorized.
+- [ ] Obtain a sanitized sample containing top-level keys, one ordinary lore card, one linked/child card, one conditional/state card, one character, one location, and asset references.
+- [ ] Inventory all files in the export, including JSON, images, portrait assets, and any manifest.
+- [ ] Record exact field names, types, nullability, IDs, ordering, and relationship representation; do not infer fields from screenshots or marketing descriptions.
+- [ ] Preserve a pristine fixture and calculate a checksum for regression tests.
+- [ ] Inspect the target SillyTavern version's actual extension APIs and prompt lifecycle hooks.
+- [ ] Verify the correct interception points for prompt inspection/modification; do not assume an event name such as `generate_interceptor` exists.
+- [ ] Verify whether client-side extension storage is sufficient or a small server plugin is required for durable files/indexing.
+- [ ] Write an architecture decision record for storage, prompt hooks, and compatibility.
+
+### Acceptance criteria
+- We can describe the real export schema from a fixture, with unknown fields explicitly documented.
+- A minimal extension can load in the target SillyTavern version without modifying core files.
+- Prompt hook tests prove exactly where extension content enters the final prompt.
+- No private FictionLab endpoint or credential is required.
+
+---
+
+## Phase 1 — Lossless importer and immutable scenario blueprint
+
+### Checklist
+- [ ] Build an import wizard for authorized scenario export files.
+- [ ] Validate archive paths, file sizes, JSON syntax, and manifest consistency before import.
+- [ ] Preserve the complete original JSON payload and original asset files.
+- [ ] Store a source checksum, import timestamp, source/version metadata when present, and import warnings.
+- [ ] Keep unknown fields and unknown nested structures intact.
+- [ ] Create a normalized read/index model separately from the immutable source payload.
+- [ ] Bind the imported blueprint to a SillyTavern host character/card without flattening the source into the card.
+- [ ] Support re-import as a new version or explicit replacement; never silently overwrite.
+- [ ] Add backup, restore, and integrity verification.
+- [ ] Add a read-only blueprint viewer for inspecting imported structure.
+
+### Acceptance criteria
+- Import → export round-trip preserves all source keys, values, ordering where semantically relevant, and assets.
+- Unknown fields survive unchanged.
+- Failed or partial imports leave the previous scenario and playthrough data untouched.
+- The original blueprint cannot be modified accidentally by runtime state updates.
+
+### Required tests
+- [ ] Valid minimal fixture.
+- [ ] Large scenario fixture.
+- [ ] Missing optional fields and explicit nulls.
+- [ ] Unknown future fields.
+- [ ] Duplicate IDs and broken references.
+- [ ] Malformed JSON/archive and path traversal attempts.
+- [ ] Re-import same package and changed package.
+- [ ] Checksum and byte/content round-trip verification.
+
+---
+
+## Phase 2 — Lore data model and retrieval engine
+
+### Core concepts
+Represent lore as structured records without assuming every record is a simple keyword-triggered World Info entry. The normalized index should retain a pointer to the original source record.
+
+Candidate retrieval signals (enable only where the export/runtime supports them):
+- Direct trigger/keyword matches.
+- Semantic similarity from a configurable embedding provider.
+- Explicit links and parent-child relationships.
+- Pin/always-include status.
+- Relevance/priority weights.
+- Character, location, faction, item, and topic associations.
+- Conditional state and eligibility rules.
+- Current scene and recent conversation context.
+
+### Checklist
+- [ ] Define a versioned internal lore record interface.
+- [ ] Preserve original record IDs and source paths.
+- [ ] Implement deterministic direct-keyword matching.
+- [ ] Implement explicit link traversal with cycle detection and maximum traversal depth safeguards.
+- [ ] Implement parent/child and linked sub-card resolution based on verified schema.
+- [ ] Implement pinned/always-include records.
+- [ ] Implement conditional eligibility/state gates so mutually exclusive variants do not activate together.
+- [ ] Add optional semantic retrieval behind a provider interface.
+- [ ] Add a deterministic scoring/ranking pipeline with explainable activation reasons.
+- [ ] Deduplicate records reached through multiple retrieval paths.
+- [ ] Cache derived indexes and invalidate them when source, settings, embeddings, or playthrough state changes.
+- [ ] Expose an activation trace showing why each lore record was selected or excluded.
+- [ ] Make retrieval strategies independently testable and replaceable.
+
+### Acceptance criteria
+- A card can activate through any supported configured retrieval path.
+- Linked records resolve predictably without infinite loops.
+- Conditional variants do not conflict when their state rules are mutually exclusive.
+- The UI can explain each activation and exclusion.
+- Semantic retrieval can be disabled without breaking keyword/link retrieval.
+
+### Required tests
+- [ ] Exact and case-insensitive keyword matching.
+- [ ] Phrase/token boundary and false-positive cases.
+- [ ] Semantic retrieval mocked with deterministic scores.
+- [ ] Link chains, cycles, missing targets, and duplicate paths.
+- [ ] Parent-child expansion.
+- [ ] Pinned records.
+- [ ] Conditional state exclusivity and transition.
+- [ ] Cache invalidation.
+- [ ] Stable deterministic ordering for equal scores.
+
+---
+
+## Phase 3 — Prompt assembler and lore-loading modes
+
+### Lore budget policy
+
+The extension must not copy a platform-imposed lore ceiling. Default mode should be **Unlimited / Full-Match**, meaning no arbitrary extension-level character/token cutoff is applied to eligible matched lore. This does not override the model provider's context window, request-size limits, or SillyTavern's own prompt constraints.
+
+Provide these modes:
+
+1. **Unlimited / Full-Match (default):** inject all eligible matching records, linked eligible records, and pinned records in full. No silent truncation.
+2. **Full-Scenario:** inject the selected static scenario knowledge set as a stable prompt section. Dynamic/conditional state still needs correct handling; do not include mutually exclusive state variants simultaneously.
+3. **Configurable cap:** optional user-defined character/token cap for smaller-context providers. A value of zero means no extension-level cap.
+
+### Checklist
+- [ ] Implement a prompt assembly pipeline with separate sections for scenario rules, static lore, activated lore, character context, and playthrough state.
+- [ ] Validate prompt hook position against the target SillyTavern release.
+- [ ] Preserve explicit ordering/depth/placement metadata when the source schema provides it.
+- [ ] Implement Unlimited / Full-Match mode as the default.
+- [ ] Implement Full-Scenario mode for static eligible knowledge.
+- [ ] Implement configurable cap with zero = unlimited.
+- [ ] Estimate token usage using provider/tokenizer information when available; label estimates as estimates.
+- [ ] Never silently truncate an entry or drop a matched record.
+- [ ] When the actual provider context is insufficient, show a clear overflow report and configurable resolution choices.
+- [ ] Reserve room for system instructions, chat history, user message, and model output where the provider exposes those constraints.
+- [ ] Keep stable prompt prefixes where practical, but do not promise provider prompt caching unless the provider confirms its caching rules.
+- [ ] Add a prompt preview and per-section token/character accounting.
+- [ ] Ensure rerolls, swipes, continuations, and group chats use the same documented assembly rules.
+
+### Acceptance criteria
+- No hardcoded 32k-character lore cap.
+- Unlimited mode includes every eligible matched record in full unless the provider/request limit makes the prompt impossible.
+- Any omitted content is explicitly reported with a reason; no silent loss.
+- Full-Scenario mode does not accidentally inject conflicting conditional variants.
+- Prompt preview matches the content passed to the generation hook.
+
+### Required tests
+- [ ] Unlimited mode with a scenario larger than 32k characters.
+- [ ] Full-Scenario mode with static and conditional records.
+- [ ] Configurable cap at zero and nonzero values.
+- [ ] Context overflow and output reservation.
+- [ ] Long single record and Unicode content.
+- [ ] Prompt ordering and depth/placement.
+- [ ] Reroll/swipe/continuation consistency.
+- [ ] Provider tokenizer unavailable fallback.
+
+---
+
+## Phase 4 — Per-chat playthrough state
+
+### State separation
+The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable playthrough state, stored in chat metadata (or a verified durable extension store linked to that chat).
+
+### Checklist
+- [ ] Define a versioned playthrough-state schema.
+- [ ] Store active state separately from the imported blueprint.
+- [ ] Track discovered/unlocked lore where supported.
+- [ ] Track current location, scene, and active characters where supported.
+- [ ] Track conditional progression (for example, relationship/intimacy stages) only when the source data defines such states or the user configures them.
+- [ ] Support manual state edits and reset with confirmation.
+- [ ] Support optional model-assisted state proposals, requiring validation before applying changes.
+- [ ] Keep state isolated across chats, branches, duplicated chats, and new playthroughs.
+- [ ] Add migration/version handling and recovery from malformed metadata.
+- [ ] Provide state diff/history or a recoverable snapshot before destructive reset.
+
+### Acceptance criteria
+- Two chats using the same blueprint never share mutable playthrough state accidentally.
+- Branching/duplicating a chat follows an explicit, tested state-copy policy.
+- Resetting a playthrough does not modify the blueprint or other chats.
+- State updates are validated and recoverable.
+
+### Required tests
+- [ ] Two chats, one shared blueprint, independent state.
+- [ ] Branch and duplicate semantics.
+- [ ] New chat starts clean.
+- [ ] State migration and malformed metadata recovery.
+- [ ] Reset and restore.
+- [ ] Invalid model-proposed state changes.
+
+---
+
+## Phase 5 — Scenario UI, characters, portraits, and assets
+
+### Checklist
+- [ ] Add a compact mobile-friendly scenario dashboard.
+- [ ] Show imported blueprint as read-only by default.
+- [ ] Show characters, NPCs, locations, factions, items, lore records, and links based on actual imported schema.
+- [ ] Add search, filters, and activation inspection.
+- [ ] Show current playthrough state separately from source data.
+- [ ] Map portrait/image assets to the correct source records using verified references.
+- [ ] Avoid treating scene/background assets as character portraits.
+- [ ] Add manual override for ambiguous asset mappings.
+- [ ] Add safe asset path handling and missing-asset diagnostics.
+- [ ] Add settings for retrieval providers, lore mode, budget, and prompt placement.
+- [ ] Keep AMOLED/dark theme compatibility and compact Android controls.
+
+### Acceptance criteria
+- No portrait is assigned to the wrong character based only on filename guessing.
+- Missing assets do not break scenario import or chat.
+- The source blueprint remains read-only in normal operation.
+- Controls remain usable on narrow mobile screens.
+
+---
+
+## Phase 6 — Export, interoperability, regression, and performance
+
+### Checklist
+- [ ] Export the untouched original scenario package.
+- [ ] Export an updated package only through an explicit operation, keeping original and derived state distinct.
+- [ ] Provide SillyTavern Character Card/World Info compatibility as a lossy projection, never as the canonical store.
+- [ ] Preserve unsupported fields in the canonical package even when target formats cannot represent them.
+- [ ] Document every lossy conversion.
+- [ ] Add fixture-based import/export round-trip tests.
+- [ ] Add prompt snapshot tests.
+- [ ] Add retrieval regression tests.
+- [ ] Add per-chat isolation tests.
+- [ ] Add large-scenario performance and memory tests on desktop and Android-class hardware.
+- [ ] Add tests with 100s of lore records and large total source payloads.
+- [ ] Add graceful behaviour when embeddings/API providers are disabled or unavailable.
+- [ ] Verify no runtime dependency on FictionLab services.
+- [ ] Verify no data is silently deleted during update, import, migration, or reset.
+
+### Release acceptance criteria
+- Lossless source round-trip passes for all available fixtures.
+- All critical retrieval, prompt, state-isolation, and migration tests pass.
+- No unreported data loss or silent prompt truncation.
+- Extension works without modifying SillyTavern core.
+- Documentation describes supported schema versions and known limitations honestly.
+
+---
+
+## Cross-cutting engineering rules
+
+- [ ] No hardcoded assumptions based on a single sample scenario.
+- [ ] No hardcoded 32k lore cap.
+- [ ] No silent data drops, truncation, or fallback conversions.
+- [ ] No external service dependency for core import/storage/runtime.
+- [ ] No secrets, API keys, cookies, session tokens, or private user data in fixtures or logs.
+- [ ] No automated access to private FictionLab endpoints or access-control bypasses.
+- [ ] All migrations are versioned, tested, and recoverable.
+- [ ] Every checklist item that changes behaviour gets a regression test.
+- [ ] Keep a dated decision log below.
+
+## Decision log
+
+| Date | Decision | Rationale / follow-up |
+|---|---|---|
+| 2026-12-28 | Start as a standalone SillyTavern extension/compatibility layer, not a full core fork. | Preserve upstream update path; revisit only if extension APIs prove insufficient. |
+| 2026-12-28 | Keep original scenario blueprint immutable and separate from per-chat playthrough state. | Prevent state changes from corrupting imported source data. |
+| 2026-12-28 | Unlimited / Full-Match is the default lore mode; zero configurable cap means unlimited. | Do not reproduce arbitrary platform lore-budget ceilings. |
+| 2026-12-28 | Preserve original source payload and unknown fields; normalized index is derived data only. | Support lossless round-trip and future schema evolution. |
+| 2026-12-28 | Retrieval engine is an independent implementation with pluggable keyword, link, and optional semantic strategies. | Do not claim access to or exact reproduction of FictionLab's proprietary engine. |
+
+## Open questions
+
+- [ ] Which exact FictionLab export/save format will be the first supported fixture?
+- [ ] Which SillyTavern prompt hooks are available and stable in the target version?
+- [ ] Which scenario fields describe links, conditions, priorities, and state transitions?
+- [ ] Which assets are included in the export versus referenced remotely?
+- [ ] Is a server-side plugin necessary for durable indexing, or is client-side storage sufficient?
+- [ ] Which embedding provider(s), if any, should be supported first?
