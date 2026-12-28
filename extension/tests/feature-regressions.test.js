@@ -511,6 +511,7 @@ test("rawSourceHash persists through new chat creation and Host Card binding cal
  const source={id:"hash-propagation",lorePieces:[]},hash="a".repeat(64),storage=createBlueprintStorage({memoryOnly:true});
  const context={chatId:"hash-chat",characterId:0,characters:[{avatar:"hash.png"}],chat:[],chatMetadata:{},saveMetadata(){}};
  let cardOptions,bindingOptions;
+ await bindScenarioBlueprint(context,source,storage,{normalizedIndex:{resolvedImages:[{label:"kept-image",url:"assets/kept.webp"}]}});
  const result=await startScenarioChatWithSource(source,{
   rawSourceHash:hash,getContext:()=>context,findCharacter:async()=>0,createCharacter:async()=>0,
   writeCharacterBinding:async(_ctx,_id,_source,options)=>{cardOptions=options;},
@@ -520,6 +521,8 @@ test("rawSourceHash persists through new chat creation and Host Card binding cal
  });
  assert.equal(cardOptions.rawSourceHash,hash);assert.equal(bindingOptions.rawSourceHash,hash);
  assert.equal(result.context.chatMetadata.functionlabScenarioBinding.rawSourceHash,hash);
+ const indexKey="functionlab.blueprints.v2:"+encodeURIComponent(source.id)+":"+result.context.chatMetadata.functionlabScenarioBinding.contentHash+":normalized-index:v1";
+ assert.equal(JSON.parse(await storage.getItem(indexKey)).resolvedImages[0].label,"kept-image");
 });
 
 test("branch and rename recovery preserves rawSourceHash and legacy bindings remain loadable",async()=>{
@@ -566,12 +569,14 @@ test("normalized searchable index covers fixture IDs, all record types, triggers
 });
 
 test("legacy functionlab storage keys and saved chat metadata are preserved",async()=>{
- const values=new Map([["functionlab.adapters.v1:old","legacy adapter"],["functionlab.blueprints.v2:legacy:oldhash",JSON.stringify({id:"legacy",lorePieces:[]})]]);
+ const values=new Map([["functionlab.adapters.v1:old","legacy adapter"],["functionlab.blueprints.v2:legacy:oldhash",JSON.stringify({id:"legacy",lorePieces:[]})],["functionlab.blueprints.v2:legacy:oldhash:raw-source",JSON.stringify({resolvedImages:[{label:"legacy-image",url:"assets/legacy.webp"}]})]]);
  const storage={setItem:async(k,v)=>values.set(k,v),getItem:async k=>values.get(k)??null};
  const context={chatId:"legacy-chat",chatMetadata:{functionlabScenarioBinding:{chatId:"legacy-chat",blueprintId:"legacy",contentHash:"oldhash"},functionlabPlaythroughState:{schemaVersion:1,chatId:"legacy-chat",currentStoryDate:"1912-09-02"}}};
  assert.equal((await storage.getItem("functionlab.adapters.v1:old")),"legacy adapter");
  assert.equal((await resolveScenarioBlueprint(context,storage)).source.id,"legacy");
  assert.equal(context.chatMetadata.functionlabScenarioBinding.contentHash,"oldhash");
  assert.equal(context.chatMetadata.functionlabPlaythroughState.currentStoryDate,"1912-09-02");
+ const legacyIndex=JSON.parse(await storage.getItem("functionlab.blueprints.v2:legacy:oldhash:normalized-index:v1"));
+ assert.equal(legacyIndex.resolvedImages[0].label,"legacy-image");
  assert.equal(values.has("functionlab.blueprints.v2:legacy:oldhash"),true);
 });
