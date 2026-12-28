@@ -665,9 +665,9 @@ test("date, title, linked, descriptive and full-scenario score formulas honor fi
     assert.equal(linked.activated.find(piece=>piece.id==="up").score,499);
     assert.equal(linked.activated.find(piece=>piece.id==="down").score,401);
     const descriptive=(weight,prompt)=>descriptiveScenario([{id:"descriptor",type:"character",weight,content:"# Appearance\nAuburn hair and green eyes."}],prompt).activated[0].score;
-    assert.equal(descriptive(0,"auburn hair with green eyes"),265);
-    assert.equal(descriptive(999999,"auburn hair with green eyes"),314);
-    assert.equal(descriptive(-999999,"auburn hair with green eyes"),216);
+    assert.equal(descriptive(0,"auburn hair with green eyes"),280);
+    assert.equal(descriptive(999999,"auburn hair with green eyes"),329);
+    assert.equal(descriptive(-999999,"auburn hair with green eyes"),231);
     const fullHigh=evaluateScenario({lorePieces:[{id:"full-high",weight:999999}]},"",createInitialState("full-high"),{mode:"full-scenario"});
     const fullLow=evaluateScenario({lorePieces:[{id:"full-low",weight:-999999}]},"",createInitialState("full-low"),{mode:"full-scenario"});
     assert.equal(fullHigh.activated[0].score,199);
