@@ -361,7 +361,7 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
 
 
 function valuesAsStrings(value) {
- const values=Array.isArray(value)?value.map(item=>String(item??"")):typeof value==="string"?value.split(/[\\n,;]+/):[];
+ const values=Array.isArray(value)?value.map(item=>String(item??"")):typeof value==="string"?value.split(/[\n,;]+/):[];
  return values.filter(item=>item.trim().length>0);
 }
 export function buildNormalizedSearchIndex(source, rawSourceText = null, suppliedIndex = null) {
