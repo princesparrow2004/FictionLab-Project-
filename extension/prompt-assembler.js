@@ -10,28 +10,71 @@ export function assemblePrompt(source, result, options = {}) {
     const unit = options.capUnit === "tokens" ? "tokens" : "characters";
     const backStory = typeof source.backStory === "string" ? source.backStory.trim() : "";
     const customInstructions = typeof source.customInstructions === "string" ? source.customInstructions : "";
-    const active = [...(result.activated || [])].map((piece, index) => ({ piece, index })).sort((a,b) => Number(b.piece.pinned === true)-Number(a.piece.pinned === true) || (a.piece.pinned === true ? a.index-b.index : (Number(b.piece.weight)||0)-(Number(a.piece.weight)||0)||a.index-b.index)).map(x=>x.piece);
-    const concealed = [...(result.concealed || [])];
-    const render = pieces => pieces.map(renderEntry).join("\n\n");
-    const concealedText = pieces => pieces.length ? "NOT YET HAPPENED / SECRET. For consistency only. Characters do not know this. Never state or confirm it.\n\n" + render(pieces) : "";
-    const lengthOf = (a,c) => [customInstructions,backStory,render(a),concealedText(c)].filter(Boolean).join("\n\n").length;
-    const usedFor = n => unit === "tokens" ? Math.ceil(n/4) : n;
-    const activeKept = [...active], concealedKept = [...concealed], omittedIds = [];
-    while (cap > 0 && usedFor(lengthOf(activeKept,concealedKept)) > cap && concealedKept.length) {
-        let lowest = 0;
-        for (let i=1;i<concealedKept.length;i++) if ((Number(concealedKept[i].weight)||0) < (Number(concealedKept[lowest].weight)||0)) lowest=i;
-        omittedIds.push(String(concealedKept[lowest].id)); concealedKept.splice(lowest,1);
+    const wrap = (piece, index) => ({
+        piece,
+        inputIndex: index,
+        sourceIndex: Number.isFinite(piece?.sourceIndex) ? piece.sourceIndex : index
+    });
+    const active = [...(result.activated || [])].map(wrap).sort((a, b) =>
+        Number(b.piece.pinned === true) - Number(a.piece.pinned === true)
+        || (Number(b.piece.score ?? b.piece.weight) || 0) - (Number(a.piece.score ?? a.piece.weight) || 0)
+        || a.sourceIndex - b.sourceIndex
+    );
+    const concealed = [...(result.concealed || [])].map(wrap);
+    const render = records => records.map(item => renderEntry(item.piece)).join("\n\n");
+    const concealedText = records => records.length
+        ? "NOT YET HAPPENED / SECRET. For consistency only. Characters do not know this. Never state or confirm it.\n\n" + render(records)
+        : "";
+    const lengthOf = (activeRecords, concealedRecords) =>
+        [customInstructions, backStory, render(activeRecords), concealedText(concealedRecords)].filter(Boolean).join("\n\n").length;
+    const usedFor = characters => unit === "tokens" ? Math.ceil(characters / 4) : characters;
+    const activeKept = [...active];
+    const concealedKept = [...concealed];
+    const trimmedIds = [];
+    const trimOrder = records => records
+        .filter(item => item.piece.pinned !== true)
+        .slice()
+        .sort((a, b) => (Number(a.piece.score ?? a.piece.weight) || 0) - (Number(b.piece.score ?? b.piece.weight) || 0)
+            || b.sourceIndex - a.sourceIndex
+            || b.inputIndex - a.inputIndex);
+    const trimCollection = (kept, original) => {
+        for (const item of trimOrder(original)) {
+            if (usedFor(lengthOf(activeKept, concealedKept)) <= cap) break;
+            const position = kept.indexOf(item);
+            if (position < 0) continue;
+            kept.splice(position, 1);
+            trimmedIds.push(String(item.piece.id));
+        }
+    };
+    if (cap > 0 && usedFor(lengthOf(activeKept, concealedKept)) > cap) {
+        trimCollection(concealedKept, concealed);
+        trimCollection(activeKept, active);
     }
-    for (const piece of [...activeKept].reverse()) {
-        if (cap <= 0 || usedFor(lengthOf(activeKept,concealedKept)) <= cap) break;
-        if (piece.pinned === true) continue;
-        activeKept.splice(activeKept.indexOf(piece),1); omittedIds.push(String(piece.id));
-    }
-    const lore = render(activeKept), concealedLore = concealedText(concealedKept);
-    const usedCharacters = lengthOf(activeKept,concealedKept), used = usedFor(usedCharacters);
-    const pinnedChars = [customInstructions,backStory,render(activeKept.filter(piece=>piece.pinned===true))].filter(Boolean).join("\n\n").length;
+    const lore = render(activeKept);
+    const concealedLore = concealedText(concealedKept);
+    const usedCharacters = lengthOf(activeKept, concealedKept);
+    const used = usedFor(usedCharacters);
+    const pinnedActive = activeKept.filter(item => item.piece.pinned === true);
+    const pinnedConcealed = concealedKept.filter(item => item.piece.pinned === true);
+    const pinnedChars = [customInstructions, backStory, render(pinnedActive), concealedText(pinnedConcealed)]
+        .filter(Boolean).join("\n\n").length;
     const pinnedUsed = usedFor(pinnedChars);
-    return { lore, concealedLore, backStory, customInstructions, includedIds:activeKept.map(p=>String(p.id)), concealedIds:concealedKept.map(p=>String(p.id)), omittedIds, omittedByCap:omittedIds.length, budget:{cap,unit,used,usedCharacters,approximateTokens:Math.ceil(usedCharacters/4),pinnedExceedsCap:cap>0&&pinnedUsed>cap,pinnedUsed} };
+    const pinnedExceedsCap = cap > 0 && pinnedUsed > cap;
+    const budgetExceeded = cap > 0 && used > cap;
+    const originalActivatedIds = active.map(item => String(item.piece.id));
+    const originalConcealedIds = concealed.map(item => String(item.piece.id));
+    const retainedActivatedIds = activeKept.map(item => String(item.piece.id));
+    const retainedConcealedIds = concealedKept.map(item => String(item.piece.id));
+    return {
+        lore, concealedLore, backStory, customInstructions,
+        includedIds: retainedActivatedIds,
+        concealedIds: retainedConcealedIds,
+        omittedIds: trimmedIds,
+        omittedByCap: trimmedIds.length,
+        budget: { cap, unit, used, usedCharacters, approximateTokens: Math.ceil(usedCharacters / 4), pinnedExceedsCap, pinnedUsed },
+        originalActivatedIds, originalConcealedIds, retainedActivatedIds, retainedConcealedIds,
+        trimmedIds, trimmedCount: trimmedIds.length, budgetExceeded
+    };
 }
 export function injectPromptSections(setExtensionPrompt, sections, extensionName = "FictionLab", options = {}) {
     if (typeof setExtensionPrompt !== "function") return false;
