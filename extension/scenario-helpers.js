@@ -73,3 +73,22 @@ export async function setScenarioCoverForCharacter(source,deps) {
   return {ok:false,reason:"cover-fetch-or-upload-failed",url,error};
  }
 }
+
+
+export async function refreshScenarioAvatarImages({ context, character, document: doc = globalThis.document, fetchImpl = globalThis.fetch, cacheBust = Date.now() }) {
+ const file=String(character?.avatar||'').split('/').pop();
+ if(!file) throw new Error('Character avatar filename is missing.');
+ const thumbnail=typeof context?.getThumbnailUrl==='function' ? context.getThumbnailUrl('avatar',file) : '';
+ const full='/characters/'+encodeURIComponent(file);
+ const bust=value=>{if(!value)return '';const url=new URL(value,globalThis.location?.href||'http://localhost/');url.searchParams.set('flcb',String(cacheBust));return url.href;};
+ const thumbnailUrl=bust(thumbnail), fullUrl=bust(full);
+ await Promise.all([thumbnail,full].filter(Boolean).map(url=>fetchImpl(url,{cache:'reload'})));
+ for(const image of doc?.querySelectorAll?.('img[src]')||[]) {
+  const current=image.getAttribute('src')||image.src||'';
+  let url; try{url=new URL(current,globalThis.location?.href||'http://localhost/');}catch{continue;}
+  const queryFile=url.searchParams.get('file');
+  let pathFile='';try{pathFile=decodeURIComponent(url.pathname.split('/').pop()||'');}catch{}
+  if(queryFile===file||pathFile===file){url.searchParams.set('flcb',String(cacheBust));image.setAttribute('src',url.href);}
+ }
+ return {thumbnailUrl,fullUrl};
+}
