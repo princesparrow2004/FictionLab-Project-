@@ -28,6 +28,9 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Test group chats, swipes, rerolls, continuations, and chat switching.
 - [ ] Document hook order, payload shape, and compatibility risks.
 - [ ] Audit standalone ICA interfaces, storage, character identity mapping, rendering hooks, import/export, and version compatibility.
+- [x] Incorporate the verified FictionLab scenario/lore source fields and define the runtime semantics for customInstructions, smartActivation, hidden lore, and character-to-ICA mapping.
+
+**Schema contract subtask:** <badge>Complete</badge> Verified FictionLab source fields and the required runtime semantics are documented in the canonical format and represented in the source schema definition. This does not complete the full R0 phase: the SillyTavern hook, storage, prompt insertion, chat lifecycle, and standalone ICA audits still require implementation-time verification.
 
 **Exit criteria:** a minimal extension loads without core modifications and tests prove where prompt content is inserted; ICA integration feasibility is documented before adapter implementation.
 
@@ -51,6 +54,9 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Implement explicit links and parent/child expansion with cycle protection.
 - [ ] Implement conditional eligibility and mutually exclusive state variants.
 - [ ] Add optional semantic retrieval behind a provider interface.
+- [ ] Enforce `smartActivation: false` as strict keyword/phrase/date matching only; exclude these entries from semantic/vector retrieval and any fuzzy model retrieval path.
+- [ ] Preserve leading/trailing whitespace boundary triggers and date-trigger representations exactly in the source and deterministic matcher.
+- [ ] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state.
 - [ ] Add deterministic ranking, deduplication, and activation explanations.
 - [ ] Cache indexes and invalidate them on source/settings/state changes.
 
@@ -59,6 +65,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 ## Phase R3 — Prompt assembly and lore modes
 
 - [ ] Build separate prompt sections for scenario rules, static lore, activated lore, character context, and playthrough state.
+- [ ] Inject `customInstructions` as a distinct System section near the bottom of the prompt at Depth 1; never flatten it into static top-level background text.
 - [ ] Preserve verified source placement/depth/order metadata.
 - [ ] Implement **Unlimited / Full-Match** as the default, with no extension-imposed lore cap.
 - [ ] Implement **Full-Scenario** mode for eligible static knowledge.
@@ -99,7 +106,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 ### ICA adapter and feature set
 - [ ] Audit the standalone ICA project and define a versioned, narrow adapter contract; do not couple the lore engine to ICA internals.
 - [ ] Reuse compatible standalone ICA storage/resolution/rendering/management features instead of maintaining a duplicate portrait database.
-- [ ] Resolve blueprint character IDs and explicit asset references to ICA character identities; support explicit aliases without fuzzy identity guessing.
+- [ ] Resolve every `type: "character"` lore piece into the NexusMemory-ICA bridge using source `id`, `title`, deterministic first-name dialogue tag `[Name]`, original `triggers`, and nullable `avatarURL`; support explicit aliases without fuzzy identity guessing.
 - [ ] Render character portraits inline in the SillyTavern message stream when enabled and a message identity resolves unambiguously.
 - [ ] Support multiple portraits per character and deterministic selection rules, including safe fallback when a selected portrait is unavailable.
 - [ ] Support group chats and distinct character identities; never infer identity from a coincidental filename or display-name match alone.
@@ -144,7 +151,10 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 | Configurable cap | Zero means no extension-level cap |
 | Canonical data | Immutable source blueprint in shared canonical package |
 | Mutable data | Per-chat playthrough state |
-| Retrieval | Independent, pluggable keyword/link/semantic strategies |
+| Retrieval | Independent, pluggable keyword/link/semantic strategies; `smartActivation: false` is strict keyword/date only |
+| Custom instructions | Distinct System prompt section at Depth 1 near the bottom |
+| Hidden lore | Excluded from player-facing browsers until discovered/unlocked per chat |
+| Character bridge | Character lore ID/title/[Name]/triggers/avatarURL mapped explicitly into optional NexusMemory-ICA |
 | Provider | SillyTavern's configured API |
 | ICA | Optional standalone integration through an adapter; not a core dependency |
 
