@@ -180,7 +180,7 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
                 chatId: metadata.functionlabPlaythroughState?.chatId || getChatKey(context),
                 characterId: characterId ?? null,
                 characterAvatar: context.characters?.[characterId]?.avatar ?? null,
-                blueprintId: String(cardBlueprintId), contentHash: String(card.contentHash)
+                blueprintId: String(cardBlueprintId), contentHash: String(card.contentHash),\n                ...(typeof card.rawSourceHash === "string" ? { rawSourceHash: card.rawSourceHash } : {})
             };
         }
     }
