@@ -580,3 +580,61 @@ test("legacy functionlab storage keys and saved chat metadata are preserved",asy
  assert.equal(legacyIndex.resolvedImages[0].label,"legacy-image");
  assert.equal(values.has("functionlab.blueprints.v2:legacy:oldhash"),true);
 });
+
+
+test("normalized index build and persistence failures warn but never block intact scenario binding",async()=>{
+ const values=new Map(),warnings=[];const originalWarn=console.warn;console.warn=(...args)=>warnings.push(args);
+ try{
+  const storage={getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{if(k.endsWith(":normalized-index:v1"))throw new Error("index quota");values.set(k,v);}};
+  const context={chatId:"index-write-failure",chatMetadata:{}};
+  const source={id:"index-write-failure",lorePieces:[{id:"entry",triggers:[" fog"]}]};
+  const binding=await bindScenarioBlueprint(context,source,storage);
+  assert.equal(binding.blueprintId,source.id);assert.ok(values.has("functionlab.blueprints.v2:"+encodeURIComponent(source.id)+":"+binding.contentHash));
+  assert.ok(warnings.some(args=>String(args[0]).includes("normalized search index")));
+  const loaded=await resolveScenarioBlueprint(context,storage);
+  assert.equal(loaded.source.id,source.id);assert.equal(loaded.error,null);
+ }finally{console.warn=originalWarn;}
+});
+
+test("canonical raw source accepts a full FictionLab export envelope without changing raw text or integrity checks",async()=>{
+ const scenario={id:"envelope-package",displayName:"Envelope",lorePieces:[{id:"one",type:"lore"}]};
+ const raw=JSON.stringify({apiPackets:[{url:"/api/scenario",data:{data:scenario}}],resolvedImages:[{label:"portrait",url:"assets/a.webp"}]});
+ const index=JSON.stringify({lorePieces:[{sourceId:"one"}]});
+ const rawBytes=new TextEncoder().encode(raw),indexBytes=new TextEncoder().encode(index);
+ const manifest={packageSchemaVersion:"1.0.0",packageId:"envelope",createdAt:"2026-12-28T00:00:00Z",source:{platform:"fictionlab"},files:{rawSource:{path:"raw/source.json",sizeBytes:rawBytes.length,sha256:await sha256Hex(rawBytes)},normalizedIndex:{path:"normalized/index.json",sizeBytes:indexBytes.length,sha256:await sha256Hex(indexBytes)},assets:[]}};
+ const result=await validateCanonicalPackage(manifest,new Map([["raw/source.json",raw],["normalized/index.json",index]]));
+ assert.equal(result.valid,true);assert.equal(result.source.id,scenario.id);assert.equal(result.source.lorePieces[0].id,"one");
+ assert.equal(new TextDecoder().decode(rawBytes),raw);
+ const damaged={...manifest,files:{...manifest.files,rawSource:{...manifest.files.rawSource,sha256:"0".repeat(64)}}};
+ assert.equal((await validateCanonicalPackage(damaged,new Map([["raw/source.json",raw],["normalized/index.json",index]]))).valid,false);
+});
+
+test("ZIP inflater aborts on actual streamed output when ZIP headers understate size and never calls sync fallback",async()=>{
+ const entries=makeZip([["manifest.json","x".repeat(4096)]],{deflate:true});
+ const view=new DataView(entries.buffer,entries.byteOffset,entries.byteLength),eocd=entries.length-22,centralOffset=view.getUint32(eocd+16,true);
+ view.setUint32(22,1,true);view.setUint32(centralOffset+24,1,true);
+ let fallbackCalls=0;
+ await assert.rejects(extractCanonicalZip(fakeZipFile(entries),{window:{},maxUnpackedBytes:64,inflateRawSync(){fallbackCalls++;return new Uint8Array(4096);}}),/size limit/i);
+ assert.equal(fallbackCalls,0);
+});
+
+test("JSZip rejects unsafeOriginalName before trusting its sanitized entry name",async()=>{
+ const entry={name:"safe/manifest.json",unsafeOriginalName:"../manifest.json",dir:false,internalStream(){throw new Error("must reject before extraction");}};
+ const JSZip={loadAsync:async()=>({files:{"safe/manifest.json":entry}})};
+ const bytes=makeZip([["manifest.json","{}"]]);
+ await assert.rejects(extractCanonicalZip(fakeZipFile(bytes),{JSZip,window:{}}),/Unsafe ZIP archive path/);
+});
+
+test("normalized index preserves trigger boundary spaces and rebuilds schema version 1 cache",async()=>{
+ const source={id:"spaced-triggers",lorePieces:[{id:"one",triggers:[" fog","pub "," pub"," fog "]}]};
+ const index=buildNormalizedSearchIndex(source);
+ assert.equal(index.schemaVersion,2);
+ assert.deepEqual(Object.keys(index.byTrigger).sort(),[" fog"," fog ","pub "," pub"].sort());
+ const values=new Map(),storage={getItem:async k=>values.get(k)??null,setItem:async(k,v)=>values.set(k,v)};
+ const binding={blueprintId:source.id,contentHash:"hash"};
+ const key="functionlab.blueprints.v2:"+encodeURIComponent(source.id)+":hash:normalized-index:v1";
+ values.set(key,JSON.stringify({schemaVersion:1,sourceId:source.id,recordCount:1,byTrigger:{"fog":["one"]}}));
+ const rebuilt=await loadOrRebuildNormalizedSearchIndex(source,binding,storage);
+ assert.equal(rebuilt.schemaVersion,2);assert.ok(Object.hasOwn(rebuilt.byTrigger," fog"));assert.ok(Object.hasOwn(rebuilt.byTrigger,"pub "));
+ assert.equal(JSON.parse(values.get(key)).schemaVersion,2);
+});
