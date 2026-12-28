@@ -1,3 +1,4 @@
+import { buildNormalizedSearchIndex, computeSourceFingerprint, isValidNormalizedSearchIndex } from "./runtime-contract.js";
 const KNOWN_TYPES = new Set(["rule", "character", "intimacy", "location", "faction", "item", "lore", "secret", "monster", "starts", "event"]);
 const MONTHS = new Map([
     ["jan",1],["january",1],["feb",2],["february",2],["mar",3],["march",3],["apr",4],["april",4],
@@ -95,6 +96,35 @@ function dateGate(piece, state, dateGatingActive, options = {}) {
     const current = ordered.find(item => story.iso >= item.start.iso && story.iso <= item.end.iso);
     if (current) return { ok: true, hasDateTriggers: true, reason: `date trigger active: ${current.label} on ${story.iso}`, dateMatched: true };
     return { ok: true, hasDateTriggers: true, reason: "date trigger window has passed or is not current; deterministic non-date triggers may still match", dateMatched: false };
+}
+
+
+function eventDateGate(piece, state, dateGatingActive, options = {}) {
+    const triggerMap = options.dateTriggerMap && typeof options.dateTriggerMap === "object" ? options.dateTriggerMap : {};
+    const values = triggerValues(piece.triggers);
+    const dateCandidates = values.filter(value => isDateLikeTrigger(value) || Object.hasOwn(triggerMap, value));
+    const nonDateTriggers = values.filter(value => !isDateLikeTrigger(value) && !Object.hasOwn(triggerMap, value));
+    const title = asText(piece.title).trim().replace(/^(?:news|event)\\s*:\\s*/i, "").trim();
+    if (!dateGatingActive) return { ok: true, hasDateTriggers: false, nonDateTriggers, reason: "date gating off" };
+    const story = validIsoDate(state.currentStoryDate);
+    if (!story) return { ok: false, hasDateTriggers: dateCandidates.length > 0, nonDateTriggers, reason: "blocked: story date could not be parsed while date gating is active" };
+    let parsed = [];
+    if (dateCandidates.length) {
+        parsed = dateCandidates.map(value => parseDateTrigger(triggerMap[value] ?? value, story.year));
+        if (parsed.some(value => !value)) return { ok: false, hasDateTriggers: true, nonDateTriggers, reason: "blocked: malformed date-like event trigger" };
+    } else {
+        const titleDate = parseDateTrigger(title, story.year);
+        if (!titleDate) return { ok: false, hasDateTriggers: true, nonDateTriggers, reason: "blocked: News/Event record has no valid date trigger or dated title" };
+        parsed = [titleDate];
+    }
+    const earliest = parsed.reduce((min, item) => item.start.iso < min ? item.start.iso : min, parsed[0].start.iso);
+    const latest = parsed.reduce((max, item) => item.end.iso > max ? item.end.iso : max, parsed[0].end.iso);
+    if (parsed.some(item => story.iso >= item.start.iso && story.iso <= item.end.iso)) {
+        return { ok: true, hasDateTriggers: true, dateMatched: true, nonDateTriggers, reason: "event date window active" };
+    }
+    if (story.iso < earliest) return { ok: false, future: true, earliest, latest, hasDateTriggers: true, nonDateTriggers, reason: `blocked: story date is before earliest event date (${earliest})` };
+    if (story.iso > latest) return { ok: true, pastDated: true, earliest, latest, hasDateTriggers: true, nonDateTriggers, reason: "event date windows have passed" };
+    return { ok: true, gap: true, earliest, latest, hasDateTriggers: true, nonDateTriggers, reason: "story date falls between event date windows" };
 }
 
 function phraseMatch(text, phrase) {
@@ -283,31 +313,43 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     const id = asId(piece.id);
     if (!id) return { ok: false, reason: "blocked: lore piece has no stable id" };
     if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) return { ok: false, reason: "blocked by per-chat stateOverlay.disabledIds" };
-    const date = dateGate(piece, state, dateGatingActive, options);
-    const future = date.future === true;
-    const pastDated = dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
-    const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
-    if (!date.ok && !(future && futureLoreMode === "concealed")) return date;
     const typeFilters = Array.isArray(options.typeFilters) ? options.typeFilters : null;
     if (typeFilters && !typeFilters.includes(piece.type)) return { ok: false, reason: "blocked by explicit type filter (" + piece.type + ")" };
     const activeVariants = state.stateOverlay?.activeVariantIds;
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
-    // A past-dated entry is historical rather than undiscovered: deterministic
-    // recall and links from active lore may activate it normally.
-    const hiddenLocked = piece.hidden === true && !pastDated && !(state.discoveredIds || []).map(asId).includes(id);
     if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok: false, reason: "blocked: intimacy variant not selected in explicit stateOverlay" };
+
+    const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\\s*:/i.test(String(piece.title || "").trim());
+    const date = isEvent ? eventDateGate(piece, state, dateGatingActive, options) : dateGate(piece, state, dateGatingActive, options);
+    const future = date.future === true;
+    const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
+    const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
+    const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
+    if (!date.ok && !(future && futureLoreMode === "concealed" && !isEvent)) return date;
+
     const triggers = triggerValues(piece.triggers);
-    if (date.dateMatched) return { ok: true, reason: date.reason, activationSource: { type: "date", trigger: date.reason } };
-    const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger) && !Object.hasOwn(options.dateTriggerMap || {}, trigger)) : triggers;
+    const nonDateTriggers = dateGatingActive
+        ? (isEvent ? (date.nonDateTriggers || []) : triggers.filter(trigger => !isDateLikeTrigger(trigger) && !Object.hasOwn(options.dateTriggerMap || {}, trigger)))
+        : triggers;
     let hit = null;
     for (const trigger of nonDateTriggers) {
         const match = messages.find(message => exactTriggerMatch(message.text, trigger));
         if (match) { hit = { trigger, messageIndex: match.index }; break; }
     }
     const titleHit = titleTriggerHit(piece, messages);
-    if (pastDated && !hit && !titleHit && mode !== "linked") return { ok: false, reason: date.reason || "date window passed; no title or non-date trigger matched" };
+    if (date.dateMatched) return hiddenLocked
+        ? { ok: false, reason: "blocked: hidden until discovered" }
+        : { ok: true, reason: date.reason, activationSource: { type: "date", trigger: date.reason } };
+
+    if (isEvent && future) {
+        if (futureLoreMode === "blocked") return date;
+        if (mode === "linked") return { ok: true, concealed: true, reason: "linked from primary active entry; future event retained as concealed consistency context", activationSource: null };
+        if (!hit && !titleHit) return date;
+        const selected = titleHit && (!hit || titleHit.messageIndex <= hit.messageIndex) ? titleHit : hit;
+        return { ok: true, concealed: true, reason: "future event retained as concealed consistency context", activationSource: { type: "trigger", trigger: selected.trigger, messageIndex: selected.messageIndex } };
+    }
     if (future || hiddenLocked) {
-        if (mode === "linked" && futureLoreMode === "concealed") return { ok: true, concealed: true, reason: "linked from active entry; retained as concealed consistency context", activationSource: null };
+        if (mode === "linked" && futureLoreMode === "concealed" && !isEvent) return { ok: true, concealed: true, reason: "linked from active entry; retained as concealed consistency context", activationSource: null };
         if (futureLoreMode === "blocked") {
             if (future) return date;
             if (!hit && !titleHit) return { ok: false, reason: "blocked: hidden until discovered; no deterministic trigger matched" };
@@ -318,9 +360,10 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
                 activationSource: { type: "trigger", trigger: selected.trigger, messageIndex: selected.messageIndex } };
         }
     }
+    if (pastDated && !hit && !titleHit && mode !== "linked") return { ok: false, reason: date.reason || "date window passed; no title or non-date trigger matched" };
     if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates", activationSource: null };
-    if (piece.pinned === true && !pastDated && !future && !hiddenLocked) return { ok: true, reason: "pinned; passed date/state/type gates", activationSource: { type: "pinned" } };
-    if (mode === "full-scenario" && !future && !hiddenLocked && !pastDated) return { ok: true, reason: "Full-Scenario; passed date/state/type gates", activationSource: { type: "full-scenario" } };
+    if (piece.pinned === true && !pastDated) return { ok: true, reason: "pinned; passed date/state/type gates", activationSource: { type: "pinned" } };
+    if (mode === "full-scenario" && !pastDated) return { ok: true, reason: "Full-Scenario; passed date/state/type gates", activationSource: { type: "full-scenario" } };
     if (hit) return { ok: true, reason: (dateGatingActive ? "" : "date gating off; ") + "exact trigger match: " + JSON.stringify(hit.trigger), activationSource: { type: "trigger", trigger: hit.trigger, messageIndex: hit.messageIndex } };
     if (titleHit) return { ok: true, reason: "cleaned title match: " + JSON.stringify(titleHit.trigger), activationSource: { type: "trigger", trigger: titleHit.trigger, messageIndex: titleHit.messageIndex } };
     const base = date.reason || "";
@@ -331,8 +374,47 @@ export function createInitialState(chatId = "") {
         stateOverlay: { disabledIds: [], activeVariantIds: [], variantSelectionEnabled: false, values: {} } };
 }
 
+const sourceIndexCache = new WeakMap();
+const globalIndexLru = new Map();
+const GLOBAL_INDEX_CACHE_LIMIT = 32;
+
+function deepFreezeIndex(value, seen = new WeakSet()) {
+    if (!value || typeof value !== "object" || seen.has(value)) return value;
+    seen.add(value);
+    for (const key of Reflect.ownKeys(value)) deepFreezeIndex(value[key], seen);
+    return Object.freeze(value);
+}
+
+function resolveEvaluationIndex(source, options) {
+    let sourceEntries = sourceIndexCache.get(source);
+    const trustedImages = Array.isArray(options.resolvedImages) ? options.resolvedImages
+        : Array.isArray(source?.resolvedImages) ? source.resolvedImages
+        : sourceEntries?.values().next().value?.resolvedImages || [];
+    const fingerprint = computeSourceFingerprint(source, trustedImages);
+    if (options.index !== undefined && isValidNormalizedSearchIndex(options.index, source, trustedImages)) {
+        return { index: deepFreezeIndex(options.index), trustedImages, fingerprint };
+    }
+    const cached = sourceEntries?.get(fingerprint);
+    if (cached && isValidNormalizedSearchIndex(cached, source, trustedImages)) {
+        globalIndexLru.delete(fingerprint); globalIndexLru.set(fingerprint, cached);
+        return { index: cached, trustedImages, fingerprint };
+    }
+    const globalHit = globalIndexLru.get(fingerprint);
+    if (globalHit && isValidNormalizedSearchIndex(globalHit, source, trustedImages)) {
+        globalIndexLru.delete(fingerprint); globalIndexLru.set(fingerprint, globalHit);
+        sourceEntries ||= new Map(); sourceIndexCache.set(source, sourceEntries); sourceEntries.set(fingerprint, globalHit);
+        return { index: globalHit, trustedImages, fingerprint };
+    }
+    const index = deepFreezeIndex(buildNormalizedSearchIndex(source, null, null, trustedImages));
+    sourceEntries ||= new Map(); sourceIndexCache.set(source, sourceEntries); sourceEntries.set(fingerprint, index);
+    globalIndexLru.delete(fingerprint); globalIndexLru.set(fingerprint, index);
+    while (globalIndexLru.size > GLOBAL_INDEX_CACHE_LIMIT) globalIndexLru.delete(globalIndexLru.keys().next().value);
+    return { index, trustedImages, fingerprint };
+}
+
 export function evaluateScenario(source, message, state, options = {}) {
     const pieces = Array.isArray(source?.lorePieces) ? source.lorePieces : [];
+    const resolved = source && typeof source === "object" ? resolveEvaluationIndex(source, options) : { index: null, trustedImages: [] };
     const mode = options.mode === "full-scenario" ? "full-scenario" : "full-match";
     const messages = scanMessages(message, options);
     const resolvedDate = options.resolveStoryDate === false ? { date: state?.currentStoryDate || "", source: state?.currentStoryDateSource || "" } : resolveStoryDateForEvaluation(Array.isArray(message) ? message : [], state || {}, options.dateExtractor || null);
@@ -346,10 +428,10 @@ export function evaluateScenario(source, message, state, options = {}) {
         trace.push(row); traceById.set(row.id, row);
         if (result.ok) (result.concealed ? concealed : activated).set(asId(piece.id), piece);
     }
-    const queue = [...activated.values()];
+    // Freeze the parent set before expansion: only primary, non-concealed activations may parent one hop.
+    const primaryParents = [...activated.values()];
     const expanded = new Set([...activated.keys(), ...concealed.keys()]);
-    while (queue.length) {
-        const parent = queue.shift();
+    for (const parent of primaryParents) {
         for (const rawId of Array.isArray(parent.linkedPieces) ? parent.linkedPieces : []) {
             const id = asId(rawId && typeof rawId === "object" ? rawId.id : rawId);
             if (!id || expanded.has(id)) continue;
@@ -361,12 +443,12 @@ export function evaluateScenario(source, message, state, options = {}) {
             if (gate.ok && gate.concealed) {
                 concealed.set(id, linked);
                 const linkedRow = row || { id, title: asText(linked.title) };
-                Object.assign(linkedRow, { activated: true, concealed: true, status: "concealed", reason: "linked from active entry; retained as concealed consistency context", via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } });
+                Object.assign(linkedRow, { activated: true, concealed: true, status: "concealed", reason: gate.reason, via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } });
                 if (!row) { trace.push(linkedRow); traceById.set(id, linkedRow); }
             } else if (gate.ok) {
-                activated.set(id, linked); queue.push(linked);
+                activated.set(id, linked);
                 const linkedRow = row || { id, title: asText(linked.title) };
-                Object.assign(linkedRow, { activated: true, concealed: false, status: "fired", reason: "linked from active entry; date/state/type gates passed", via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } });
+                Object.assign(linkedRow, { activated: true, concealed: false, status: "fired", reason: "linked from primary active entry; date/state/type gates passed", via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } });
                 if (!row) { trace.push(linkedRow); traceById.set(id, linkedRow); }
             } else if (!row) {
                 const linkedRow = { id, title: asText(linked.title), activated: false, concealed: false, status: "skip", reason: gate.reason, via: asId(parent.id), activationSource: null };

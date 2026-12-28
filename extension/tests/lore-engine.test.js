@@ -355,3 +355,65 @@ test("storage rejects schema v2 and tampered v3 indexes and persists rebuilt v3"
  assert.equal(second.byId.a,0);
  assert.equal(JSON.parse(values.get(key)).schemaVersion,3);
 });
+
+
+test("date-matched hidden records remain locked until discovered", () => {
+ const state={...createInitialState("hidden-date"),currentStoryDate:"1912-09-02"};
+ const result=evaluateScenario({lorePieces:[{id:"hidden",hidden:true,triggers:["2 Sep 1912"]}]}, "", state);
+ assert.deepEqual(result.activated,[]);
+ assert.equal(result.trace[0].reason,"blocked: hidden until discovered");
+});
+
+test("News and event records fail closed when undated or malformed, but ignore descriptive triggers as dates", () => {
+ const state={...createInitialState("event-fail"),currentStoryDate:"1912-09-02"};
+ for (const mode of ["full-match","full-scenario"]) {
+  for (const piece of [
+   {id:"undated-news",title:"News: The Dispatch",pinned:true},
+   {id:"bad-event",type:"event",title:"Festival",triggers:["31 Sep 1912"],pinned:true}
+  ]) {
+   const result=evaluateScenario({lorePieces:[piece]},"The Dispatch; Festival",state,{mode});
+   assert.equal(result.activated.length,0);
+  }
+ }
+ const valid=evaluateScenario({lorePieces:[{id:"valid-event",type:"event",title:"News: Autumn Festival",triggers:["2 Sep 1912","festival"]}]},"festival",state);
+ assert.deepEqual(valid.activated.map(x=>x.id),["valid-event"]);
+});
+
+test("News multi-date windows distinguish matches, future dates, gaps and malformed candidates", () => {
+ const make=(date,message="")=>evaluateScenario({lorePieces:[{id:"news",title:"News: Archive",triggers:["2 Sep 1912","10 Sep 1912","telegram"]}]},message,{...createInitialState("news-window"),currentStoryDate:date});
+ assert.equal(make("1912-09-02").activated.length,1);
+ assert.equal(make("1912-09-05","telegram").activated.length,1);
+ assert.equal(make("1912-09-05").activated.length,0);
+ assert.equal(make("1912-08-30","telegram").concealed.length,1);
+ const malformed=evaluateScenario({lorePieces:[{id:"bad",title:"News: Archive",triggers:["2 Sep 1912","31 Sep 1912","telegram"]}]},"telegram",{...createInitialState("bad-news"),currentStoryDate:"1912-09-02"});
+ assert.equal(malformed.activated.length,0);
+});
+
+test("primary activation sources expand linked records exactly one hop", () => {
+ const source={lorePieces:[
+  {id:"direct",triggers:["open"],linkedPieces:["direct-child"]},
+  {id:"pinned",pinned:true,linkedPieces:["pinned-child"]},
+  {id:"dated",triggers:["2 Sep 1912"],linkedPieces:["dated-child"]},
+  {id:"concealed-parent",hidden:true,triggers:["secret"],linkedPieces:["concealed-child"]},
+  {id:"direct-child",linkedPieces:["grandchild"]},{id:"pinned-child"},{id:"dated-child"},{id:"concealed-child",linkedPieces:["should-not-link"]},{id:"grandchild"},{id:"should-not-link"}
+ ]};
+ const state={...createInitialState("one-hop"),currentStoryDate:"1912-09-02"};
+ const result=evaluateScenario(source,"open; secret",state);
+ const ids=result.activated.map(x=>x.id);
+ assert.ok(ids.includes("direct-child") && ids.includes("pinned-child") && ids.includes("dated-child"));
+ assert.ok(!ids.includes("grandchild") && !ids.includes("should-not-link"));
+ assert.ok(result.concealed.some(x=>x.id==="concealed-parent"));
+ assert.ok(!result.activated.some(x=>x.id==="concealed-child"));
+});
+
+test("global index cache stays bounded and tampered supplied indexes are rejected", () => {
+ const sources=Array.from({length:40},(_,i)=>({id:"cache-"+i,lorePieces:[{id:"piece-"+i,triggers:["token"]}]}));
+ for(const source of sources) assert.equal(evaluateScenario(source,"token",createInitialState("cache")).activated.length,1);
+ const original=sources[39], tampered=JSON.parse(JSON.stringify(buildNormalizedSearchIndex(original)));
+ tampered.sourceId=original.id; tampered.recordCount=original.lorePieces.length; tampered.byId={};
+ const result=evaluateScenario(original,"token",createInitialState("tamper"),{index:tampered});
+ assert.equal(result.activated.length,1);
+ const changed={id:"images-cache",lorePieces:[{id:"portrait"}],resolvedImages:[{label:"P",url:"/new"}]};
+ const stale=buildNormalizedSearchIndex({...changed,resolvedImages:[{label:"P",url:"/old"}]});
+ assert.equal(evaluateScenario(changed,"",createInitialState("images"),{index:stale}).activated.length,0);
+});
