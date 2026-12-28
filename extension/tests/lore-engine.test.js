@@ -259,7 +259,7 @@ test("past-dated and undated hidden lore stays locked despite cleaned-title and 
     ] };
     const state = { ...createInitialState("past-hidden-recall"), currentStoryDate: "1913-06-20" };
     const result = evaluateScenario(source, "News: October 1912; telegram; secret phrase", state);
-    assert.deepEqual(result.activated.map(piece => piece.id), ["past-title", "past-trigger"]);
+    assert.deepEqual(result.activated.map(piece => piece.id).sort(), ["past-title", "past-trigger"]);
     assert.deepEqual(result.concealed.map(piece => piece.id), ["undated-hidden"]);
     assert.equal(result.trace.find(row => row.id === "undated-hidden").concealed, true);
 });

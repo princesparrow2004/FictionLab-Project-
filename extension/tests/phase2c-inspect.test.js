@@ -31,7 +31,7 @@ test("reports score and highest-priority primary band without secondary downgrad
     const text = formatInspectTrace(evaluation, prompt);
     assert.match(text, /a \| Pinned \| always \| source: pinned \| score: 900 \| band: pinned/);
     assert.match(text, /b \| Future \| future date \| source: 2027-01-01 \| score: 600 \| band: date/);
-    assert.match(text, /c \| Trimmed \| matched trigger "castle" at message 2 \| score: 350 \| band: trigger/);
+    assert.match(text, /c \| Trimmed \| matched \| source: matched trigger "castle" at message 2 \| score: 350 \| band: trigger/);
 });
 test("preserves all merged matchedBy provenance", () => {
     const text = formatInspectTrace(evaluation, prompt);

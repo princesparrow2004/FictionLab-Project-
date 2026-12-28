@@ -14,7 +14,7 @@ test("inspect popup uses SillyTavern text popup API with escaped HTML and return
     assert.equal(showInspectPopup(context, report), report);
     assert.deepEqual(calls, [[
         '<pre style="white-space: pre-wrap; text-align: left; max-height: 70vh; overflow-y: auto; overflow-wrap: anywhere; margin: 0;">' + escapeInspectHtml(report) + '</pre>',
-        "text", "", { wide: true, large: true, allowVerticalScrolling: true }
+        "text", "", { wide: true, large: true, leftAlign: true, allowVerticalScrolling: true }
     ]]);
     assert.match(calls[0][0], /FIRED \| &lt;entry&gt; &amp; details/);
 });

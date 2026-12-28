@@ -54,13 +54,13 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 - [x] Define a versioned normalized lore-record interface with source pointers.
 - [x] Implement deterministic keyword/phrase matching (exact source trigger strings; no semantic retrieval in the MVP).
-- [x] Implement pinned/always-include records where represented by source data, while applying date spoiler gates before activation. Hidden undiscovered records may activate for the model only after deterministic trigger/date gates pass; they remain excluded from player-facing lists until discovery (the player-facing browser is still future work).
+- [x] Implement pinned/always-include records with date gates. Undiscovered hidden entries remain excluded from the viewer; normal activation is allowed only for a currently matching parsed date window or a past window recalled by a direct non-date trigger/cleaned-title match. Future, inter-window-gap, and undated hidden entries may enter concealed context only after a direct match or one-hop active-parent link when futureLoreMode is concealed.
 - [x] Implement explicit `linkedPieces` expansion with cycle protection and re-apply date/state/type gates at every expansion edge.
 - [x] Implement optional intimacy variant eligibility only when explicit per-chat variant selection or type filters request it; linked intimacy entries are not suppressed by default.
-- [x] Add optional semantic retrieval behind a provider interface.
+- [x] Add optional pluggable `evaluateScenarioAsync()` semantic-provider hook (external callers only; not wired into extension runtime).
 - [x] Enforce `smartActivation: false` as strict keyword/phrase/date matching only; exclude these entries from semantic/vector retrieval and any fuzzy model retrieval path (semantic retrieval is not implemented in this MVP).
 - [x] Preserve leading/trailing whitespace boundary triggers and date-trigger representations exactly in the source and deterministic matcher.
-- [x] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state. Model activation remains possible after deterministic trigger/date gates pass.
+- [x] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered. Undiscovered hidden entries follow the narrow current-date/past-recall exceptions and concealed-only future/gap/undated rules documented below.
 - [x] Add deterministic ranking and deduplication.
 - [x] Add activation explanations to the per-entry trace and `/fl-inspect` output.
 - [x] Cache indexes and invalidate them on source/settings/state changes.
@@ -154,7 +154,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ### Thin-Slice MVP scope (R1–R3)
 
-The first runnable slice is a standalone extension under `extension/`. It loads a canonical package directory or a verified `raw/source.json` fixture, builds an immutable in-memory blueprint, maintains versioned per-chat state, evaluates pinned and deterministic triggers, expands `linkedPieces` with cycle/date/hidden spoiler protection, and injects prompt sections through SillyTavern `setExtensionPrompt()`. Default mode is Unlimited / Full-Match; cap `0` means unlimited. `/fl-inspect` reports activated IDs and reasons. ZIP import, semantic retrieval, broad UI management, and ICA rendering remain subsequent increments unless explicitly implemented and tested.
+The first runnable slice is a standalone extension under `extension/`. It loads a canonical package directory or a verified `raw/source.json` fixture, builds an immutable in-memory blueprint, maintains versioned per-chat state, evaluates pinned and deterministic triggers, expands `linkedPieces` with cycle/date/hidden spoiler protection, and injects prompt sections through SillyTavern `setExtensionPrompt()`. Default mode is Unlimited / Full-Match; cap `0` means unlimited. `/fl-inspect` reports activated IDs and reasons. ZIP import, runtime-wired semantic retrieval, broad UI management, and ICA rendering remain subsequent increments unless explicitly implemented and tested; the pluggable `evaluateScenarioAsync()` hook is not called by the extension runtime.
 
 | Decision | Current position |
 |---|---|
@@ -164,9 +164,9 @@ The first runnable slice is a standalone extension under `extension/`. It loads 
 | Configurable cap | Zero means no extension-level cap |
 | Canonical data | Immutable source blueprint in shared canonical package |
 | Mutable data | Per-chat playthrough state |
-| Retrieval | Independent, pluggable keyword/link/semantic strategies; `smartActivation: false` is strict keyword/date only |
+| Retrieval | Deterministic keyword/link runtime; optional external `evaluateScenarioAsync()` semantic hook is not runtime-wired |
 | Custom instructions | Distinct System prompt section at Depth 1 near the bottom |
-| Hidden lore | Excluded from player-facing browsers until discovered/unlocked per chat |
+| Hidden lore | Excluded from viewer until discovered; only current-date/past-recall normal activation exceptions; future/gap/undated hidden lore is concealed or blocked |
 | Character bridge | Character lore ID/title/[Name]/triggers/avatarURL mapped explicitly into optional NexusMemory-ICA |
 | Provider | SillyTavern's configured API |
 | ICA | Optional standalone integration through an adapter; not a core dependency |

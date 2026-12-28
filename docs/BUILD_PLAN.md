@@ -106,7 +106,7 @@ Candidate retrieval signals (enable only where the export/runtime supports them)
 - [ ] Implement parent/child and linked sub-card resolution based on verified schema.
 - [ ] Implement pinned/always-include records.
 - [ ] Implement conditional eligibility/state gates so mutually exclusive variants do not activate together.
-- [x] Add optional semantic retrieval behind a provider interface.
+- [x] Add optional pluggable evaluateScenarioAsync semantic-provider hook (external callers only; not wired into extension runtime).
 - [x] Add a deterministic scoring/ranking pipeline with explainable activation reasons.
 - [x] Deduplicate records reached through multiple retrieval paths.
 - [x] Cache derived indexes and invalidate them when source, settings, embeddings, or playthrough state changes.
@@ -289,7 +289,7 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 | 2026-12-28 | Keep original scenario blueprint immutable and separate from per-chat playthrough state. | Prevent state changes from corrupting imported source data. |
 | 2026-12-28 | Unlimited / Full-Match is the default lore mode; zero configurable cap means unlimited. | Do not reproduce arbitrary platform lore-budget ceilings. |
 | 2026-12-28 | Preserve original source payload and unknown fields; normalized index is derived data only. | Support lossless round-trip and future schema evolution. |
-| 2026-12-28 | Retrieval engine is an independent implementation with pluggable keyword, link, and optional semantic strategies. | Do not claim access to or exact reproduction of FictionLab's proprietary engine. |
+| 2026-12-28 | Retrieval engine is an independent deterministic keyword/link implementation; evaluateScenarioAsync exposes an optional semantic-provider hook for explicit external callers, but the extension runtime does not invoke it. | Do not claim access to or exact reproduction of FictionLab's proprietary engine. |
 | 2026-12-28 | Exporter and runtime share a versioned canonical package wrapper and manifest schema. | Keep the source payload opaque and lossless while giving both workstreams one stable handoff contract. |
 | 2026-12-28 | Standalone ICA is an optional adapter/integration, not a hard dependency. | Reuse proven avatar capabilities without coupling lore retrieval or core chat runtime to ICA. |
 
