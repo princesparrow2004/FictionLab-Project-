@@ -152,6 +152,9 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
 
     const triggers = triggerValues(piece.triggers);
     if (date.dateMatched) return { ok: true, reason: date.reason };
+    if (dateGatingActive && date.hasDateTriggers && triggers.every(isDateLikeTrigger)) {
+        return { ok: false, reason: date.reason || "blocked: date trigger is outside its exact day/month window" };
+    }
     const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger)) : triggers;
     const hit = nonDateTriggers.find(trigger => messages.some(text => exactTriggerMatch(text, trigger)));
     if (hiddenLocked && hit === undefined) return { ok: false, reason: "blocked: hidden until discovered; no deterministic trigger matched" };
