@@ -178,7 +178,8 @@ async function readZipWithNativeInflater(bytes,options={}) {
   total+=uncompressedSize;
   if(!name.endsWith("/")){
    if(localOffset+30>bytes.length||view.getUint32(localOffset,true)!==0x04034b50)throw new Error("Malformed ZIP archive: invalid local file header for "+safeName);
-   const localFlags=view.getUint16(localOffset+6,true),localMethod=view.getUint16(localOffset+8,true),localNameLength=view.getUint16(localOffset+26,true),localExtraLength=view.getUint16(localOffset+28,true),localNameStart=localOffset+30,localNameEnd=localNameStart+localNameLength,dataStart=localNameEnd+localExtraLength,dataEnd=dataStart+compressedSize;\n   if(localFlags!==flags||localMethod!==method)throw new Error("Malformed ZIP archive: local and central metadata do not match for "+safeName);
+   const localFlags=view.getUint16(localOffset+6,true),localMethod=view.getUint16(localOffset+8,true),localNameLength=view.getUint16(localOffset+26,true),localExtraLength=view.getUint16(localOffset+28,true),localNameStart=localOffset+30,localNameEnd=localNameStart+localNameLength,dataStart=localNameEnd+localExtraLength,dataEnd=dataStart+compressedSize;
+   if(localFlags!==flags||localMethod!==method)throw new Error("Malformed ZIP archive: local and central metadata do not match for "+safeName);
    if(localNameEnd>bytes.length||new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(localNameStart,localNameEnd))!==name)throw new Error("Malformed ZIP archive: local and central filenames do not match for "+safeName);
    if(dataEnd>centralOffset||dataEnd>bytes.length||dataStart<0)throw new Error("Malformed ZIP archive: truncated file data for "+safeName);
    const compressed=bytes.subarray(dataStart,dataEnd);
