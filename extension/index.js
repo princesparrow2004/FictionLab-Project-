@@ -1,4 +1,4 @@
-import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation } from "./lore-engine.js";
+import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation, getResolvedEvaluationIndex } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
@@ -106,9 +106,27 @@ async function discoverId(id, discovered) {
     renderBlueprintViewer();
 }
 
-function inspectText() {
-    if (!lastEvaluation) return "FictionLab: no generation has been evaluated yet.";
-    const rows = lastEvaluation.trace.map(row => {
+export function formatInspectTrace(evaluation, promptAssembly = null) {
+    if (!evaluation) return "FictionLab: no generation has been evaluated yet.";
+    const prompt = promptAssembly ?? evaluation.prompt ?? null;
+    const rows = [];
+    if (evaluation.indexSummary) {
+        const summary = evaluation.indexSummary;
+        rows.push(`INDEX: schemaVersion: ${summary.schemaVersion ?? "unknown"} | sourceFingerprint: ${summary.sourceFingerprint ?? "unknown"} | recordCount: ${summary.recordCount ?? "unknown"}`);
+    }
+    const retained = new Set([...(prompt?.retainedActivatedIds || []), ...(prompt?.retainedConcealedIds || [])].map(String));
+    const trimmed = new Set((prompt?.trimmedIds || prompt?.omittedIds || []).map(String));
+    const priority = ["pinned", "date", "trigger", "cleaned-title", "linked", "descriptive", "full-scenario", "semantic"];
+    const budgetExceeded = prompt?.budgetExceeded === true || prompt?.budget?.budgetExceeded === true;
+    for (const row of evaluation.trace || []) {
+        const matchedBy = Array.isArray(row.matchedBy) ? row.matchedBy : [];
+        const primaryBand = priority.find(tag => matchedBy.includes(tag)) || (priority.includes(row.activationSource?.type) ? row.activationSource.type : "none");
+        const activation = row.concealed ? "concealed" : row.activated ? "activated" : "skipped";
+        const id = String(row.id ?? "");
+        const retention = activation === "skipped" ? "not-applicable" : trimmed.has(id) ? "trimmed" : retained.has(id) ? "retained" : "not-applicable";
+        rows.push(`SCORE TRACE | ${id} | score: ${Number(row.score) || 0} | band: ${primaryBand} | matchedBy: ${matchedBy.join(", ") || "none"} | activation: ${activation} | retention: ${retention}${budgetExceeded ? " | budgetExceeded" : ""}`);
+    }
+    rows.push(...(evaluation.trace || []).map(row => {
         const source = row.activationSource;
         let provenance = "";
         if (row.activated && source?.type === "pinned") provenance = " | source: pinned";
@@ -117,14 +135,17 @@ function inspectText() {
         else if (row.activated && source?.type === "date") provenance = ` | source: ${source.trigger}`;
         else if (row.activated && source?.type === "full-scenario") provenance = " | source: Full-Scenario";
         return `${row.concealed ? "FIRED (concealed)" : row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}${provenance}`;
-    });
-    const omitted = lastEvaluation.prompt?.omittedIds || [];
-    rows.push(`STORY DATE: ${lastEvaluation.currentStoryDate || "none"} | source: ${lastEvaluation.currentStoryDateSource || "none"}`);
-    rows.push(`DATE GATING: ${lastEvaluation.dateGatingActive ? "active" : "off"}`);
-    rows.push(`BUDGET: ${formatBudgetUsage(lastEvaluation.prompt?.budget || {})}`);
+    }));
+    const omitted = prompt?.omittedIds || [];
+    rows.push(`STORY DATE: ${evaluation.currentStoryDate || "none"} | source: ${evaluation.currentStoryDateSource || "none"}`);
+    rows.push(`DATE GATING: ${evaluation.dateGatingActive ? "active" : "off"}`);
+    rows.push(`BUDGET: ${formatBudgetUsage(prompt?.budget || {})}`);
     rows.push(`OMITTED BY CAP (${omitted.length}): ${omitted.join(", ") || "none"}`);
-    if (lastEvaluation.prompt?.budget?.pinnedExceedsCap) rows.push("WARNING: pinned content exceeds the configured budget cap; all pinned content was retained.");
+    if (prompt?.budget?.pinnedExceedsCap) rows.push("WARNING: pinned content exceeds the configured budget cap; all pinned content was retained.");
     return ["FictionLab activation trace", ...rows].join("\n");
+}
+function inspectText() {
+    return formatInspectTrace(lastEvaluation, lastEvaluation?.prompt);
 }
 
 function renderStatus() {
@@ -434,127 +455,151 @@ function recentDateFromMessages(messages, adapterConfig) {
     return extractLatestStoryDate(messages, adapterConfig?.dateExtractor);
 }
 
-globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
-// Preserve the former developer-console global for existing integrations.
-globalThis.FunctionLabRuntime = globalThis.FictionLabRuntime;
-
-globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor({
-    getContext,
-    getStorage: getBlueprintStorage,
-    resolveBlueprint: resolveScenarioBlueprint,
-    toastr: globalThis.toastr,
-    onReady: async (loadedBlueprint, context, chat, contextSize, abort, type) => {
-        const requestEpoch = ++interceptorEpoch;
-        const thisChat = getChatKey(context);
-        if (thisChat !== activeChatKey) {
-            activeChatKey = thisChat;
+if (typeof globalThis.jQuery === "function") {
+    globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
+    // Preserve the former developer-console global for existing integrations.
+    globalThis.FunctionLabRuntime = globalThis.FictionLabRuntime;
+    
+    globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor({
+        getContext,
+        getStorage: getBlueprintStorage,
+        resolveBlueprint: resolveScenarioBlueprint,
+        toastr: globalThis.toastr,
+        onReady: async (loadedBlueprint, context, chat, contextSize, abort, type) => {
+            const requestEpoch = ++interceptorEpoch;
+            const thisChat = getChatKey(context);
+            if (thisChat !== activeChatKey) {
+                activeChatKey = thisChat;
+                chatEpoch++;
+            }
+            const capturedChatEpoch = chatEpoch;
+            blueprint = deepFreeze(loadedBlueprint);
+            blueprintLoadError = "";
+            blueprintChatKey = thisChat;
+            renderStatus();
+            const state = readChatState(context);
+            const adapterConfig = getScenarioAdapterConfig(blueprint);
+            const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
+            const result = evaluateScenario(blueprint, chat || [], state, {
+                mode: settings.mode, scanDepth, dateExtractor: adapterConfig.dateExtractor || null,
+                dateTriggerMap: adapterConfig.dateTriggerMap || {},
+                scanGreetingForTriggers: settings.scanGreetingForTriggers, futureLoreMode: settings.futureLoreMode
+            });
+            if (state.currentStoryDate !== result.currentStoryDate || state.currentStoryDateSource !== result.currentStoryDateSource) {
+                state.currentStoryDate = result.currentStoryDate;
+                state.currentStoryDateSource = result.currentStoryDateSource;
+                await persistChatState(context);
+            }
+            const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
+            if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
+            const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
+            injectPromptSections(setPrompt, sections, EXTENSION_NAME, { scan: true });
+            const resolvedIndex = getResolvedEvaluationIndex(result);
+            lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
+                schemaVersion: resolvedIndex.schemaVersion,
+                sourceFingerprint: resolvedIndex.sourceFingerprint,
+                recordCount: resolvedIndex.recordCount
+            } : null, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint, adapterConfig) };
+            renderStatus();
+        }
+    });
+    
+    function bindChatGuards(context) {
+        const events = context.eventSource;
+        const types = context.event_types || {};
+        const onChange = async () => {
             chatEpoch++;
+            interceptorEpoch++;
+            const nextContext = getContext();
+            activeChatKey = getChatKey(nextContext);
+            const eventChatKey = activeChatKey;
+            const eventEpoch = chatEpoch;
+            lastEvaluation = null;
+            const dateControl = document.getElementById("fl-story-date");
+            if (dateControl) dateControl.value = nextContext.chatMetadata?.functionlabPlaythroughState?.currentStoryDate || "";
+            clearFictionLabPrompts(nextContext);
+            blueprint = null;
+            blueprintLoadError = "";
+            activeRawSourceHash = null;
+            blueprintChatKey = eventChatKey;
+            renderBlueprintViewer();
+            const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
+            activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
+            if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
+            blueprint = resolution.source ? deepFreeze(resolution.source) : null;
+            blueprintLoadError = resolution.error || "";
+            blueprintChatKey = activeChatKey;
+            const storyDateControl = document.getElementById("fl-story-date");
+            if (storyDateControl) storyDateControl.value = readChatState(nextContext).currentStoryDate || "";
+            if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
+            renderStatus();
+            renderAdapterControls();
+            renderScenarioCard();
+            renderBlueprintViewer();
+        };
+        for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_ID_CHANGED"]) {
+            const eventName = types[name] || name;
+            try { events?.on?.(eventName, onChange); } catch { /* event availability differs by ST version */ }
         }
-        const capturedChatEpoch = chatEpoch;
-        blueprint = deepFreeze(loadedBlueprint);
-        blueprintLoadError = "";
-        blueprintChatKey = thisChat;
-        renderStatus();
-        const state = readChatState(context);
-        const adapterConfig = getScenarioAdapterConfig(blueprint);
-        const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
-        const result = evaluateScenario(blueprint, chat || [], state, {
-            mode: settings.mode, scanDepth, dateExtractor: adapterConfig.dateExtractor || null,
-            dateTriggerMap: adapterConfig.dateTriggerMap || {},
-            scanGreetingForTriggers: settings.scanGreetingForTriggers, futureLoreMode: settings.futureLoreMode
-        });
-        if (state.currentStoryDate !== result.currentStoryDate || state.currentStoryDateSource !== result.currentStoryDateSource) {
-            state.currentStoryDate = result.currentStoryDate;
-            state.currentStoryDateSource = result.currentStoryDateSource;
-            await persistChatState(context);
+        const refreshStoryDate = async () => {
+            const current = getContext();
+            if (!blueprint || getChatKey(current) !== blueprintChatKey) return;
+            const state = readChatState(current);
+            const adapter = getScenarioAdapterConfig(blueprint);
+            const result = resolveStoryDateForEvaluation(current.chat || [], state, adapter.dateExtractor || null);
+            const dateControl = document.getElementById("fl-story-date");
+            if (dateControl) dateControl.value = result.date || "";
+            if (state.currentStoryDate === result.date && state.currentStoryDateSource === result.source) return;
+            state.currentStoryDate = result.date;
+            state.currentStoryDateSource = result.source;
+            await persistChatState(current);
+            if (lastEvaluation) {
+                lastEvaluation.currentStoryDate = result.date;
+                lastEvaluation.currentStoryDateSource = result.source;
+                lastEvaluation.dateGatingActive = !!result.date;
+            }
+            renderStatus();
+        };
+        for (const name of ["MESSAGE_RECEIVED", "MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"]) {
+            const eventName = types[name] || name;
+            try { events?.on?.(eventName, refreshStoryDate); } catch { /* message event availability differs by ST version */ }
         }
-        const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
-        if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
-        const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-        injectPromptSections(setPrompt, sections, EXTENSION_NAME, { scan: true });
-        lastEvaluation = { ...result, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint, adapterConfig) };
-        renderStatus();
     }
-});
-
-function bindChatGuards(context) {
-    const events = context.eventSource;
-    const types = context.event_types || {};
-    const onChange = async () => {
-        chatEpoch++;
-        interceptorEpoch++;
-        const nextContext = getContext();
-        activeChatKey = getChatKey(nextContext);
-        const eventChatKey = activeChatKey;
-        const eventEpoch = chatEpoch;
-        lastEvaluation = null;
-        const dateControl = document.getElementById("fl-story-date");
-        if (dateControl) dateControl.value = nextContext.chatMetadata?.functionlabPlaythroughState?.currentStoryDate || "";
-        clearFictionLabPrompts(nextContext);
-        blueprint = null;
-        blueprintLoadError = "";
-        activeRawSourceHash = null;
-        blueprintChatKey = eventChatKey;
-        renderBlueprintViewer();
-        const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
-        activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
-        if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
-        blueprint = resolution.source ? deepFreeze(resolution.source) : null;
-        blueprintLoadError = resolution.error || "";
-        blueprintChatKey = activeChatKey;
-        const storyDateControl = document.getElementById("fl-story-date");
-        if (storyDateControl) storyDateControl.value = readChatState(nextContext).currentStoryDate || "";
-        if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
-        renderStatus();
-        renderAdapterControls();
-        renderScenarioCard();
-        renderBlueprintViewer();
-    };
-    for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_ID_CHANGED"]) {
-        const eventName = types[name] || name;
-        try { events?.on?.(eventName, onChange); } catch { /* event availability differs by ST version */ }
-    }
-    const refreshStoryDate = async () => {
-        const current = getContext();
-        if (!blueprint || getChatKey(current) !== blueprintChatKey) return;
-        const state = readChatState(current);
-        const adapter = getScenarioAdapterConfig(blueprint);
-        const result = resolveStoryDateForEvaluation(current.chat || [], state, adapter.dateExtractor || null);
-        const dateControl = document.getElementById("fl-story-date");
-        if (dateControl) dateControl.value = result.date || "";
-        if (state.currentStoryDate === result.date && state.currentStoryDateSource === result.source) return;
-        state.currentStoryDate = result.date;
-        state.currentStoryDateSource = result.source;
-        await persistChatState(current);
-        if (lastEvaluation) {
-            lastEvaluation.currentStoryDate = result.date;
-            lastEvaluation.currentStoryDateSource = result.source;
-            lastEvaluation.dateGatingActive = !!result.date;
-        }
-        renderStatus();
-    };
-    for (const name of ["MESSAGE_RECEIVED", "MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"]) {
-        const eventName = types[name] || name;
-        try { events?.on?.(eventName, refreshStoryDate); } catch { /* message event availability differs by ST version */ }
-    }
-}
-
-jQuery(async () => {
-    // Mount first: storage initialization or IndexedDB reads must never hide the controls.
-    const context = getContext();
-    loadSettings(context);
-    mountDrawer();
-    activeChatKey = getChatKey(context);
-    registerInspectCommand(context);
-    bindChatGuards(context);
-    try {
-        const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
-        activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
-        blueprint = resolution.source ? deepFreeze(resolution.source) : null;
-        blueprintLoadError = resolution.error || "";
-        blueprintChatKey = activeChatKey;
-        if (blueprintLoadError) {
-            console.error("[FictionLab] " + blueprintLoadError);
+    
+    jQuery(async () => {
+        // Mount first: storage initialization or IndexedDB reads must never hide the controls.
+        const context = getContext();
+        loadSettings(context);
+        mountDrawer();
+        activeChatKey = getChatKey(context);
+        registerInspectCommand(context);
+        bindChatGuards(context);
+        try {
+            const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
+            activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
+            blueprint = resolution.source ? deepFreeze(resolution.source) : null;
+            blueprintLoadError = resolution.error || "";
+            blueprintChatKey = activeChatKey;
+            if (blueprintLoadError) {
+                console.error("[FictionLab] " + blueprintLoadError);
+                const trace = document.getElementById("fl-runtime-trace");
+                if (trace) {
+                    trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
+                    trace.classList.add("fl-runtime-error");
+                    trace.setAttribute("role", "alert");
+                    trace.setAttribute("aria-live", "polite");
+                }
+            }
+            renderStatus();
+            renderAdapterControls();
+            renderScenarioCard();
+            renderBlueprintViewer();
+        } catch (error) {
+            blueprintLoadError = error?.message || String(error);
+            console.error("[FictionLab] Scenario storage/load failed:", error);
+            renderStatus();
+            renderScenarioCard();
+            renderBlueprintViewer();
             const trace = document.getElementById("fl-runtime-trace");
             if (trace) {
                 trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
@@ -563,26 +608,10 @@ jQuery(async () => {
                 trace.setAttribute("aria-live", "polite");
             }
         }
-        renderStatus();
-        renderAdapterControls();
-        renderScenarioCard();
-        renderBlueprintViewer();
-    } catch (error) {
-        blueprintLoadError = error?.message || String(error);
-        console.error("[FictionLab] Scenario storage/load failed:", error);
-        renderStatus();
-        renderScenarioCard();
-        renderBlueprintViewer();
-        const trace = document.getElementById("fl-runtime-trace");
-        if (trace) {
-            trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
-            trace.classList.add("fl-runtime-error");
-            trace.setAttribute("role", "alert");
-            trace.setAttribute("aria-live", "polite");
-        }
-    }
-    const initialDateControl = document.getElementById("fl-story-date");
-    if (initialDateControl) initialDateControl.value = readChatState(context).currentStoryDate || "";
-});
+        const initialDateControl = document.getElementById("fl-story-date");
+        if (initialDateControl) initialDateControl.value = readChatState(context).currentStoryDate || "";
+    });
+    
+}
 
 export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, recentDateFromMessages, startScenarioChat };

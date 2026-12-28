@@ -50,20 +50,20 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R2 — Lore model and retrieval
 
-**Runtime status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, activation traces, normalized search indexing, and a read-only developer blueprint viewer are implemented. Semantic retrieval, activation ranking/deduplication, cache invalidation, and player-facing lore browser/search UI remain open.
+**Runtime status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, activation traces, normalized search indexing, and a read-only developer blueprint viewer are implemented. Optional semantic retrieval, deterministic score bands/ranking and provenance deduplication, and source-fingerprint-based derived-index caching/invalidation are implemented and regression-tested. The player-facing lore browser/search UI remains open.
 
-- [ ] Define a versioned normalized lore-record interface with source pointers.
+- [x] Define a versioned normalized lore-record interface with source pointers.
 - [x] Implement deterministic keyword/phrase matching (exact source trigger strings; no semantic retrieval in the MVP).
 - [x] Implement pinned/always-include records where represented by source data, while applying date spoiler gates before activation. Hidden undiscovered records may activate for the model only after deterministic trigger/date gates pass; they remain excluded from player-facing lists until discovery (the player-facing browser is still future work).
 - [x] Implement explicit `linkedPieces` expansion with cycle protection and re-apply date/state/type gates at every expansion edge.
 - [x] Implement optional intimacy variant eligibility only when explicit per-chat variant selection or type filters request it; linked intimacy entries are not suppressed by default.
-- [ ] Add optional semantic retrieval behind a provider interface.
+- [x] Add optional semantic retrieval behind a provider interface.
 - [x] Enforce `smartActivation: false` as strict keyword/phrase/date matching only; exclude these entries from semantic/vector retrieval and any fuzzy model retrieval path (semantic retrieval is not implemented in this MVP).
 - [x] Preserve leading/trailing whitespace boundary triggers and date-trigger representations exactly in the source and deterministic matcher.
 - [x] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state. Model activation remains possible after deterministic trigger/date gates pass.
-- [ ] Add deterministic ranking and deduplication.
+- [x] Add deterministic ranking and deduplication.
 - [x] Add activation explanations to the per-entry trace and `/fl-inspect` output.
-- [ ] Cache indexes and invalidate them on source/settings/state changes.
+- [x] Cache indexes and invalidate them on source/settings/state changes.
 
 **Exit criteria:** retrieval paths are independently testable, explainable, and do not activate conflicting conditional variants together.
 

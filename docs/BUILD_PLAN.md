@@ -99,18 +99,18 @@ Candidate retrieval signals (enable only where the export/runtime supports them)
 - Current scene and recent conversation context.
 
 ### Checklist
-- [ ] Define a versioned internal lore record interface.
+- [x] Define a versioned internal lore record interface.
 - [ ] Preserve original record IDs and source paths.
 - [ ] Implement deterministic direct-keyword matching.
 - [ ] Implement explicit link traversal with cycle detection and maximum traversal depth safeguards.
 - [ ] Implement parent/child and linked sub-card resolution based on verified schema.
 - [ ] Implement pinned/always-include records.
 - [ ] Implement conditional eligibility/state gates so mutually exclusive variants do not activate together.
-- [ ] Add optional semantic retrieval behind a provider interface.
-- [ ] Add a deterministic scoring/ranking pipeline with explainable activation reasons.
-- [ ] Deduplicate records reached through multiple retrieval paths.
-- [ ] Cache derived indexes and invalidate them when source, settings, embeddings, or playthrough state changes.
-- [ ] Expose an activation trace showing why each lore record was selected or excluded.
+- [x] Add optional semantic retrieval behind a provider interface.
+- [x] Add a deterministic scoring/ranking pipeline with explainable activation reasons.
+- [x] Deduplicate records reached through multiple retrieval paths.
+- [x] Cache derived indexes and invalidate them when source, settings, embeddings, or playthrough state changes.
+- [x] Expose an activation trace showing why each lore record was selected or excluded.
 - [ ] Make retrieval strategies independently testable and replaceable.
 
 ### Acceptance criteria
