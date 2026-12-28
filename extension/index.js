@@ -253,9 +253,7 @@ function mountDrawer() {
             const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
             if (!sourceFile) throw new Error("Choose a scenario JSON file, or a package folder containing raw/source.json.");
             const parsed = JSON.parse(await sourceFile.text());
-            const isPackageFolder = files.some(file => (file.webkitRelativePath || "").endsWith("manifest.json"));
             if (isPackageFolder) {
-                const manifestFile = files.find(file => (file.webkitRelativePath || "").endsWith("manifest.json"));
                 const manifest = JSON.parse(await manifestFile.text());
                 const record = manifest.files?.rawSource;
                 if (manifest.packageSchemaVersion !== "1.0.0" || record?.path !== "raw/source.json") throw new Error("Unsupported or malformed canonical package manifest.");
