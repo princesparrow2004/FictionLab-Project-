@@ -159,7 +159,8 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         characterId: context.characterId ?? null,
         characterAvatar: options.characterAvatar ?? context.characters?.[context.characterId]?.avatar ?? null,
         blueprintId: scenarioId,
-        contentHash
+        contentHash,
+        ...(rawSourceHash ? { rawSourceHash } : {})
     };
     return metadata.functionlabScenarioBinding;
 }
