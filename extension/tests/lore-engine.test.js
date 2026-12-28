@@ -30,7 +30,7 @@ test("linked expansion is cycle-safe and cannot bypass hidden/date gates", () =>
     const state = createInitialState("chat-a");
     const result = evaluateScenario(source, "", state);
     assert.deepEqual(result.activated.map(piece => piece.id), ["a", "b"]);
-    assert.ok(result.trace.some(row => row.id === "c" && !row.activated));
+    assert.ok(result.trace.some(row => row.id === "c" && row.concealed && row.status === "concealed"));
 });
 
 test("Full-Scenario does not reveal undiscovered hidden or future event entries", () => {
