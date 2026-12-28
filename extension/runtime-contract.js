@@ -150,12 +150,13 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
             try { await context.unshallowCharacter(characterId); } catch { /* card metadata may remain unavailable */ }
         }
         const card = context.characters?.[characterId]?.data?.extensions?.fictionlab;
-        if (card?.blueprintId && card?.contentHash) {
+        const cardBlueprintId = card?.blueprintId ?? card?.scenarioId;
+        if (cardBlueprintId && card?.contentHash) {
             binding = metadata.functionlabScenarioBinding = {
                 chatId: metadata.functionlabPlaythroughState?.chatId || getChatKey(context),
                 characterId: characterId ?? null,
                 characterAvatar: context.characters?.[characterId]?.avatar ?? null,
-                blueprintId: String(card.blueprintId), contentHash: String(card.contentHash)
+                blueprintId: String(cardBlueprintId), contentHash: String(card.contentHash)
             };
         }
     }
