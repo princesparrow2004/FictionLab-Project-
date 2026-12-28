@@ -16,7 +16,7 @@ test("pinned records still obey future date and hidden discovery gates", () => {
     const state = { ...createInitialState("chat-a"), currentStoryDate: "2029-12-31" };
     const result = evaluateScenario(source, "", state);
     assert.deepEqual(result.activated, []);
-    assert.match(result.trace[0].reason, /future-dated/);
+    assert.match(result.trace[0].reason, /before earliest trigger date/);
     assert.match(result.trace[1].reason, /hidden/);
 });
 
