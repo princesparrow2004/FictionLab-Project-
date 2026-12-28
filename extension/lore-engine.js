@@ -135,7 +135,7 @@ function exactTriggerMatch(message, trigger) {
     const prefix = leadingSpace ? "(?<=\\s)" : "(?<![\\p{L}\\p{N}_])";
     const alternatives = [...new Map(variants.map(item => [item.stem, item])).values()]
         .map(item => "(?:" + item.stem + ")" + item.endings + "(?![\\p{L}\\p{N}_])");
-    const lastWord = needle.split(/\\s+/u).at(-1);
+    const lastWord = needle.split(/\s+/u).at(-1);
     if ([...lastWord].length >= 5) {
         // Creator stems may intentionally be incomplete. Permit any word
         // continuation after the complete trigger while retaining all normal
