@@ -1065,7 +1065,7 @@ test("concealed mode respects disabled IDs and explicit variant/type filters", (
 
 test("concealed links are one hop and concealed parents never cascade", () => {
 
-    const source={lorePieces:[{id:"active",title:"Active",triggers:["open"],linkedPieces:["future-parent"]},{id:"future-parent",type:"event",title:"Event: Future Parent",triggers:["future parent"],linkedPieces:["grandchild"]},{id:"grandchild",type:"event",title:"Event: Grandchild",triggers:["grandchild"],hidden:true}]};
+    const source={lorePieces:[{id:"active",title:"Active",triggers:["open"],linkedPieces:["future-parent"]},{id:"future-parent",type:"event",title:"Event: Future Parent",triggers:["20 Dec 1912"],linkedPieces:["grandchild"]},{id:"grandchild",type:"event",title:"Event: Grandchild",triggers:["grandchild"],hidden:true}]};
 
     const state={...createInitialState("links"),currentStoryDate:"1912-09-02"};
 
