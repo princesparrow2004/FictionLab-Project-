@@ -503,8 +503,6 @@ function bindChatGuards(context) {
         if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
         renderStatus();
         renderAdapterControls();
-        const dateControl = document.getElementById("fl-story-date");
-        if (dateControl) dateControl.value = readChatState(context).currentStoryDate || "";
         renderScenarioCard();
         renderBlueprintViewer();
     };
