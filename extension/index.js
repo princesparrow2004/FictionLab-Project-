@@ -1,6 +1,6 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
 import { selectScenarioImportFiles, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
@@ -260,9 +260,14 @@ function mountDrawer() {
             const parsed = JSON.parse(rawSourceText);
             if (isPackageFolder) {
                 const manifest = JSON.parse(await manifestFile.text());
-                const record = manifest.files?.rawSource;
-                if (manifest.packageSchemaVersion !== "1.0.0" || record?.path !== "raw/source.json") throw new Error("Unsupported or malformed canonical package manifest.");
-                if (record.sizeBytes !== sourceFile.size || String(record.sha256).toLowerCase() !== await hashFile(sourceFile)) throw new Error("raw/source.json size/checksum does not match manifest.json.");
+                const packageFiles = new Map();
+                for (const file of files) {
+                    const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\\//, "");
+                    if (relative && relative !== "manifest.json") packageFiles.set(relative, file);
+                }
+                const integrity = await validateCanonicalPackage(manifest, packageFiles);
+                if (!integrity.valid) throw new Error("Canonical package integrity validation failed: " + integrity.errors.join("; "));
+                for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
             } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
