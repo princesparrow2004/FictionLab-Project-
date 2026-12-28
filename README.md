@@ -16,7 +16,7 @@ The extension that imports and runs structured scenarios: immutable blueprint st
 
 A dedicated exporter that captures authorized FictionLab scenario exports and supplied assets, preserves source structure and unknown fields, validates completeness, and produces a canonical package for the runtime.
 
-**[Open FictionLab Scenario Exporter Build Plan](docs/FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md)**
+**[Open FictionLab Scenario Exporter Build Plan](docs/FICTIONLAB_SCENARIO_EXPORTER_PLAN.md)**
 
 ## Shared package contract
 
@@ -45,10 +45,14 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 - `docs/BUILD_PLAN.md` — overall roadmap and project-wide decisions.
 - `docs/SILLYTAVERN_RUNTIME_PLAN.md` — runtime-specific checklist and acceptance criteria.
-- `docs/FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md` — exporter-specific checklist and acceptance criteria.
+- `docs/FICTIONLAB_SCENARIO_EXPORTER_PLAN.md` — exporter-specific checklist and acceptance criteria.
 - `docs/CANONICAL_PACKAGE_FORMAT.md` — shared package layout and validation contract.
 - `schema/canonical-package.schema.json` — versioned JSON Schema for `manifest.json`.
 
 ## Current status
 
-Planning and architecture documentation only. No runtime implementation or FictionLab export schema has yet been verified. Phase completion must be based on working code and passing regression tests, not documentation alone.
+The repository contains an initial SillyTavern runtime thin slice: scenario JSON/package-folder import, immutable blueprint storage and chat binding, deterministic lore activation, linked-record expansion, date/hidden/state gates, prompt assembly, activation tracing, and a mobile-oriented settings drawer. Automated regression tests and CI are in place.
+
+**Not yet verified:** the extension has not been manually exercised inside the target SillyTavern installation. The current importer supports a single scenario JSON file and canonical package-folder selection; ZIP archive import and complete package-wide validation are not implemented. Semantic retrieval, a player-facing lore browser, the dedicated exporter, and inline character portrait rendering/ICA integration remain planned work.
+
+See the runtime plan for the implemented thin-slice scope and remaining acceptance criteria. Passing automated tests does not imply host-runtime or Android device verification.
