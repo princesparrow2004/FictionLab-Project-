@@ -157,7 +157,7 @@ function scanMessages(message, options) {
         return message.slice(start).map((item, offset) => ({ item, index: start + offset }))
             .filter(({ item, index }) => {
                 if (item?.is_system === true) return false;
-                if (index === 0 && item?.is_user !== true && options.scanGreetingForTriggers !== true) return false;
+                if (index === 0 && item && typeof item === "object" && item.is_user !== true && options.scanGreetingForTriggers !== true) return false;
                 return true;
             })
             .map(({ item, index }) => ({ text: String(item?.mes ?? item?.content ?? ""), index }))
