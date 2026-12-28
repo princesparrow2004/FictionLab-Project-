@@ -189,7 +189,8 @@ test("recall-first matching remains bounded across the untouched real export fix
             assert.equal(exactTriggerMatch(trigger, trigger), true, "fixture trigger should match itself");
             if (/^[\p{L}\p{N} ]+$/u.test(trigger.trim())) {
                 const finalWord = trigger.trim().split(/\s+/u).at(-1);
-                assert.equal(exactTriggerMatch(trigger.trim() + "xyz", trigger), [...finalWord].length >= 5, "only a 5+ letter final word enables arbitrary prefix continuation");
+                const extendedMessage = (trigger.startsWith(" ") ? " " : "") + trigger.trim() + "xyz";
+                assert.equal(exactTriggerMatch(extendedMessage, trigger), [...finalWord].length >= 5, "only a 5+ letter final word enables arbitrary prefix continuation");
                 longerWordAssertions++;
             }
             checked++;
