@@ -61,6 +61,52 @@ test("linked records expand without requiring their own trigger", () => {
     assert.deepEqual(result.activated.map(piece => piece.id), ["root", "linked"]);
 });
 
+
+test("activation trace has one final row per entry and records pinned, trigger, and linked provenance", () => {
+    const source = { lorePieces: [
+        { id: "pinned", title: "Pinned", pinned: true, linkedPieces: ["linked"] },
+        { id: "triggered", title: "Triggered", triggers: ["silver key"] },
+        { id: "linked", title: "Linked child", triggers: ["never"] },
+        { id: "skipped", title: "Skipped", triggers: ["absent"] }
+    ] };
+    const messages = [
+        { mes: "opening menu silver key", is_user: false },
+        { mes: "I found the silver key", is_user: true },
+        { mes: "absent", is_system: true, is_user: false }
+    ];
+    const result = evaluateScenario(source, messages, createInitialState("trace-chat"));
+    assert.equal(result.trace.length, source.lorePieces.length);
+    assert.equal(new Set(result.trace.map(row => row.id)).size, source.lorePieces.length);
+    const rows = Object.fromEntries(result.trace.map(row => [row.id, row]));
+    assert.equal(rows.pinned.activated, true);
+    assert.deepEqual(rows.pinned.activationSource, { type: "pinned" });
+    assert.equal(rows.triggered.activated, true);
+    assert.deepEqual(rows.triggered.activationSource, { type: "trigger", trigger: "silver key", messageIndex: 1 });
+    assert.equal(rows.linked.activated, true);
+    assert.deepEqual(rows.linked.activationSource, { type: "linked", parentId: "pinned", parentTitle: "Pinned" });
+    assert.equal(rows.skipped.activated, false);
+});
+
+test("system messages never trigger lore activation", () => {
+    const result = evaluateScenario({ lorePieces: [{ id: "system-only", triggers: ["hidden directive"] }] }, [
+        { mes: "hidden directive", is_system: true, is_user: false }
+    ], createInitialState("system-chat"));
+    assert.equal(result.trace[0].activated, false);
+});
+
+test("non-user message zero is excluded from triggers unless greeting scan override is enabled", () => {
+    const source = { lorePieces: [{ id: "start-menu", triggers: ["choose your path"] }] };
+    const messages = [
+        { mes: "Choose your path", is_user: false },
+        { mes: "The player enters the tavern", is_user: true }
+    ];
+    const normal = evaluateScenario(source, messages, createInitialState("greeting-chat"));
+    assert.equal(normal.trace[0].activated, false);
+    const override = evaluateScenario(source, messages, createInitialState("greeting-chat"), { scanGreetingForTriggers: true });
+    assert.equal(override.trace[0].activated, true);
+    assert.deepEqual(override.trace[0].activationSource, { type: "trigger", trigger: "choose your path", messageIndex: 0 });
+});
+
 test("ICA bridge requires full title or explicit alias and flags first-name collisions", () => {
     const source = { lorePieces: [
         { id: "1", type: "character", title: "Alex Morgan", aliases: ["Captain Morgan"] },
