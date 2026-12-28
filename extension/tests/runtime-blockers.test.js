@@ -84,10 +84,12 @@ test("month-only trigger blocks before month and stops after month", () => {
     assert.equal(evaluateScenario(source, "", { ...createInitialState("c"), currentStoryDate: "1912-10-01" }).activated.length, 0);
 });
 
-test("malformed active story date blocks date-like entries and reports why", () => {
+test("malformed stored story date disables date gating instead of blocking dated entries", () => {
     const result = evaluateScenario({ lorePieces: [{ id: "bad", triggers: ["Sep 1912"], pinned: true }] }, "", { ...createInitialState("c"), currentStoryDate: "yesterday" });
-    assert.equal(result.activated.length, 0);
-    assert.match(result.trace[0].reason, /story date could not be parsed/);
+    assert.equal(result.currentStoryDate, "");
+    assert.equal(result.dateGatingActive, false);
+    assert.equal(result.activated.length, 1);
+    assert.doesNotMatch(result.trace[0].reason, /story date could not be parsed/);
 });
 
 test("date extractor scans newest message first and returns normalized ISO", () => {
