@@ -251,7 +251,7 @@ test("invalid stored manual date disables date gating instead of bricking dated 
     assert.deepEqual(result.activated.map(piece => piece.id), ["dated"]);
 });
 
-test("past-dated hidden lore remains locked until discovered, including cleaned-title and trigger matches", () => {
+test("past-dated and undated hidden lore stays locked despite cleaned-title and trigger matches", () => {
     const source = { lorePieces: [
         { id: "past-title", title: "News: October 1912", hidden: true, triggers: ["Oct 1912"] },
         { id: "past-trigger", title: "The October Dispatch", hidden: true, triggers: ["Oct 1912", "telegram"] },
@@ -260,10 +260,11 @@ test("past-dated hidden lore remains locked until discovered, including cleaned-
     const state = { ...createInitialState("past-hidden-recall"), currentStoryDate: "1913-06-20" };
     const result = evaluateScenario(source, "News: October 1912; telegram; secret phrase", state);
     assert.deepEqual(result.activated, []);
-    assert.deepEqual(result.concealed.map(piece => piece.id), ["past-title", "past-trigger", "undated-hidden"]);
+    assert.deepEqual(result.concealed, []);
+    assert.ok(result.trace.every(row => row.reason === "blocked: hidden until discovered"));
 });
 
-test("linkedPieces from active non-concealed lore activates past-dated hidden targets normally", () => {
+test("linkedPieces cannot bypass discovery locks on past-dated hidden targets", () => {
     const source = { lorePieces: [
         { id: "active-parent", title: "Current Dispatch", pinned: true, linkedPieces: ["past-child"] },
         { id: "past-child", title: "September 1912 Report", hidden: true, triggers: ["2 Sep 1912"] }
@@ -271,10 +272,11 @@ test("linkedPieces from active non-concealed lore activates past-dated hidden ta
     const state = { ...createInitialState("past-linked-recall"), currentStoryDate: "1913-06-20" };
     const result = evaluateScenario(source, "", state);
     assert.deepEqual(result.activated.map(piece => piece.id), ["active-parent"]);
-    assert.deepEqual(result.concealed.map(piece => piece.id), ["past-child"]);
+    assert.deepEqual(result.concealed, []);
     const childRow = result.trace.find(row => row.id === "past-child");
-    assert.equal(childRow.status, "concealed");
-    assert.equal(childRow.concealed, true);
+    assert.equal(childRow.status, "skip");
+    assert.equal(childRow.concealed, false);
+    assert.equal(childRow.reason, "blocked: hidden until discovered");
     assert.equal(childRow.via, "active-parent");
 });
 

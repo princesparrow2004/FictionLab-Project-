@@ -131,11 +131,14 @@ test("custom calendar date triggers require and accept an explicit scenario adap
     assert.equal(past.activated.length, 0);
 });
 
-test("hidden entries can activate through deterministic triggers but remain marked hidden", () => {
+test("undiscovered hidden entries remain locked even when deterministic triggers match", () => {
     const source = { lorePieces: [{ id: "secret", hidden: true, triggers: ["password"] }] };
     const result = evaluateScenario(source, "password", createInitialState("c"));
-    assert.equal(result.concealed[0]?.id, "secret");
-    assert.equal(result.concealed[0]?.hidden, true);
+    assert.deepEqual(result.activated, []);
+    assert.deepEqual(result.concealed, []);
+    assert.equal(result.trace[0].reason, "blocked: hidden until discovered");
+    const discovered = evaluateScenario(source, "password", { ...createInitialState("c"), discoveredIds: ["secret"] });
+    assert.equal(discovered.activated[0]?.id, "secret");
 });
 
 test("intimacy linked entries are not suppressed without explicit variant/type filtering", () => {
