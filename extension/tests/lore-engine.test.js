@@ -414,3 +414,231 @@ test("global index cache stays bounded and tampered supplied indexes are rejecte
  const stale=buildNormalizedSearchIndex({...changed,resolvedImages:[{label:"P",url:"/old"}]});
  assert.equal(evaluateScenario(changed,"",createInitialState("images"),{index:stale}).activated.length,0);
 });
+
+
+function descriptiveScenario(characters, prompt, options = {}, state = createInitialState("descriptive-test")) {
+    return evaluateScenario({ lorePieces: characters }, prompt, state, options);
+}
+
+test("descriptive matching extracts all physical sections and ignores ordinary prose headings", () => {
+    const character = { id: "character-a", type: "character", title: "Named Character", triggers: ["Named Character"],
+        content: "# Appearance\nAuburn hair worn loose.\n# Backstory\nA famous appearance in the old court.\n[LOOKS]\nGreen eyes." };
+    const result = descriptiveScenario([character], "the auburn haired girl with green eyes");
+    assert.deepEqual(result.activated.map(piece => piece.id), ["character-a"]);
+    const proseOnly = descriptiveScenario([{ ...character, id: "character-b", content: "Her appearance was striking. Auburn hair and green eyes." }], "auburn hair");
+    assert.deepEqual(proseOnly.activated, []);
+});
+
+test("physical descriptor isolation excludes backstory after an appearance section", () => {
+    const result = descriptiveScenario([{ id: "isolated", type: "character", title: "Named Person", triggers: ["Named Person"],
+        content: "# Appearance\nBlack hair and green eyes.\n# Backstory\nAuburn hair and blue eyes." }], "auburn hair");
+    assert.deepEqual(result.activated, []);
+});
+
+test("descriptive normalization is symmetrical, Unicode-aware and strictly adjacent within clauses", () => {
+    const character = { id: "normal", type: "character", title: "Named Person", triggers: ["Named Person"],
+        content: "## Physical Description\nGray-eyed, Ａｕｂｕｒｎ-haired." };
+    assert.equal(descriptiveScenario([character], "ＥＹＥ, grey").activated.length, 1);
+    assert.equal(descriptiveScenario([character], "auburn curtains and long hair").activated.length, 0);
+    assert.equal(descriptiveScenario([character], "auburn, hair").activated.length, 0);
+});
+
+test("scenario lore title tokens exclude descriptive phrase matches", () => {
+    const result = descriptiveScenario([
+        { id: "character", type: "character", title: "Named Person", triggers: ["Named Person"], content: "# Appearance\nAuburn hair." },
+        { id: "lore", type: "location", title: "Auburn", content: "A location." }
+    ], "auburn hair");
+    assert.deepEqual(result.activated, []);
+});
+
+test("corpus specificity rejects traits shared by three cards and corroborates two disjoint same-clause traits", () => {
+    const shared = ["a", "b", "c"].map(id => ({ id, type: "character", title: "Person " + id, triggers: ["Person " + id],
+        content: "# Appearance\nAuburn hair." }));
+    assert.deepEqual(descriptiveScenario(shared, "auburn hair").activated, []);
+    const corpus = [
+        { id: "a", type: "character", title: "Person A", triggers: ["Person A"], content: "# Appearance\nAuburn hair and green eyes." },
+        { id: "b", type: "character", title: "Person B", triggers: ["Person B"], content: "# Appearance\nAuburn hair and blue eyes." },
+        { id: "c", type: "character", title: "Person C", triggers: ["Person C"], content: "# Appearance\nAuburn hair and brown eyes." },
+        { id: "d", type: "character", title: "Person D", triggers: ["Person D"], content: "# Appearance\nBlack hair and green eyes." }
+    ];
+    const corroborated = descriptiveScenario(corpus, "auburn hair with green eyes");
+    assert.deepEqual(corroborated.activated.map(piece => piece.id), ["a"]);
+    const overlapCorpus = ["x", "y", "z"].map(id => ({ id, type: "character", title: "Person " + id,
+        content: "# Appearance\nAuburn hair long." }));
+    const overlap = descriptiveScenario(overlapCorpus, "auburn hair long");
+    assert.deepEqual(overlap.activated, []);
+});
+
+test("small corpus specificity requires at least one phrase token in no more than two cards", () => {
+    const make = third => [
+        { id: "a", type: "character", title: "Person A", content: "# Appearance\nAuburn hair." },
+        { id: "b", type: "character", title: "Person B", content: "# Appearance\nAuburn hair." },
+        { id: "c", type: "character", title: "Person C", content: "# Appearance\n" + third }
+    ];
+    assert.deepEqual(descriptiveScenario(make("Auburn hair and blue eyes."), "auburn hair").activated, []);
+    assert.equal(descriptiveScenario(make("Black hair and blue eyes."), "auburn hair").activated.length, 2);
+});
+
+test("descriptive ties preserve every candidate and never replace primary activations", () => {
+    const tied = [
+        { id: "a", type: "character", title: "Person A", content: "# Appearance\nAuburn hair." },
+        { id: "b", type: "character", title: "Person B", content: "# Appearance\nAuburn hair." }
+    ];
+    assert.deepEqual(descriptiveScenario(tied, "auburn hair").activated.map(piece => piece.id), ["a", "b"]);
+    const primary = descriptiveScenario([
+        { id: "primary", type: "character", title: "Named Person", triggers: ["auburn"], content: "# Appearance\nAuburn hair." },
+        { id: "secondary", type: "character", title: "Other Person", content: "# Appearance\nAuburn hair." }
+    ], "auburn hair");
+    assert.equal(primary.activated.find(piece => piece.id === "primary") !== undefined, true);
+    assert.equal(primary.trace.find(row => row.id === "primary").activationSource.type, "trigger");
+});
+
+test("descriptive matching respects smartActivation, discovery, date gates and primary-only linked expansion", () => {
+    const base = [
+        { id: "disabled-smart", type: "character", title: "Person A", smartActivation: false, content: "# Appearance\nAuburn hair." },
+        { id: "hidden", type: "character", title: "Person B", hidden: true, content: "# Appearance\nAuburn hair." },
+        { id: "descriptive-parent", type: "character", title: "Person C", content: "# Appearance\nAuburn hair.", linkedPieces: ["child"] },
+        { id: "child", title: "Linked Child" }
+    ];
+    const locked = descriptiveScenario(base, "auburn hair");
+    assert.deepEqual(locked.activated, []);
+    const unlocked = descriptiveScenario([{ ...base[1], id: "discovered", hidden: true }], "auburn hair", {},
+        { ...createInitialState("discovered"), discoveredIds: ["discovered"] });
+    assert.deepEqual(unlocked.activated.map(piece => piece.id), ["discovered"]);
+    const linked = descriptiveScenario(base.slice(2), "auburn hair");
+    assert.deepEqual(linked.activated.map(piece => piece.id), ["descriptive-parent"]);
+    assert.equal(linked.trace.find(row => row.id === "child").activated, false);
+
+    for (const futureLoreMode of ["blocked", "concealed"]) {
+        const futureState = { ...createInitialState("future-descriptive"), currentStoryDate: "1912-09-01" };
+        const future = descriptiveScenario([{ id: "future", type: "character", title: "Future Person", triggers: ["2 Sep 1912"],
+            content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode }, futureState);
+        assert.deepEqual(future.activated, []);
+        const futureDirect = descriptiveScenario([{ id: "future-direct", type: "character", title: "Future Person", triggers: ["2 Sep 1912", "auburn"],
+            content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode }, futureState);
+        assert.deepEqual(futureDirect.activated, []);
+        if (futureLoreMode === "concealed") assert.equal(futureDirect.concealed.length, 1);
+    }
+    const pastState = { ...createInitialState("past-descriptive"), currentStoryDate: "1913-09-03" };
+    const past = descriptiveScenario([{ id: "past", type: "character", title: "Past Person", triggers: ["2 Sep 1912"],
+        content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode: "blocked" }, pastState);
+    assert.deepEqual(past.activated, []);
+    const pastDirect = descriptiveScenario([{ id: "past-direct", type: "character", title: "Past Person", triggers: ["2 Sep 1912", "auburn"],
+        content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode: "concealed" }, pastState);
+    assert.equal(pastDirect.activated.length, 1);
+    assert.equal(pastDirect.trace.find(row => row.id === "past-direct").activationSource.type, "trigger");
+});
+
+
+function descriptiveScenario(characters, prompt, options = {}, state = createInitialState("descriptive-test")) {
+    return evaluateScenario({ lorePieces: characters }, prompt, state, options);
+}
+
+test("descriptive matching extracts all physical sections and ignores ordinary prose headings", () => {
+    const character = { id: "character-a", type: "character", title: "Named Character", triggers: ["Named Character"],
+        content: "# Appearance\nAuburn hair worn loose.\n# Backstory\nA famous appearance in the old court.\n[LOOKS]\nGreen eyes." };
+    const result = descriptiveScenario([character], "the auburn haired girl with green eyes");
+    assert.deepEqual(result.activated.map(piece => piece.id), ["character-a"]);
+    const proseOnly = descriptiveScenario([{ ...character, id: "character-b", content: "Her appearance was striking. Auburn hair and green eyes." }], "auburn hair");
+    assert.deepEqual(proseOnly.activated, []);
+});
+
+test("physical descriptor isolation excludes backstory after an appearance section", () => {
+    const result = descriptiveScenario([{ id: "isolated", type: "character", title: "Named Person", triggers: ["Named Person"],
+        content: "# Appearance\nBlack hair and green eyes.\n# Backstory\nAuburn hair and blue eyes." }], "auburn hair");
+    assert.deepEqual(result.activated, []);
+});
+
+test("descriptive normalization is symmetrical, Unicode-aware and strictly adjacent within clauses", () => {
+    const character = { id: "normal", type: "character", title: "Named Person", triggers: ["Named Person"],
+        content: "## Physical Description\nGray-eyed, Ａｕｂｕｒｎ-haired." };
+    assert.equal(descriptiveScenario([character], "ＥＹＥ, grey").activated.length, 1);
+    assert.equal(descriptiveScenario([character], "auburn curtains and long hair").activated.length, 0);
+    assert.equal(descriptiveScenario([character], "auburn, hair").activated.length, 0);
+});
+
+test("scenario lore title tokens exclude descriptive phrase matches", () => {
+    const result = descriptiveScenario([
+        { id: "character", type: "character", title: "Named Person", triggers: ["Named Person"], content: "# Appearance\nAuburn hair." },
+        { id: "lore", type: "location", title: "Auburn", content: "A location." }
+    ], "auburn hair");
+    assert.deepEqual(result.activated, []);
+});
+
+test("corpus specificity rejects traits shared by three cards and corroborates two disjoint same-clause traits", () => {
+    const shared = ["a", "b", "c"].map(id => ({ id, type: "character", title: "Person " + id, triggers: ["Person " + id],
+        content: "# Appearance\nAuburn hair." }));
+    assert.deepEqual(descriptiveScenario(shared, "auburn hair").activated, []);
+    const corpus = [
+        { id: "a", type: "character", title: "Person A", triggers: ["Person A"], content: "# Appearance\nAuburn hair and green eyes." },
+        { id: "b", type: "character", title: "Person B", triggers: ["Person B"], content: "# Appearance\nAuburn hair and blue eyes." },
+        { id: "c", type: "character", title: "Person C", triggers: ["Person C"], content: "# Appearance\nAuburn hair and brown eyes." },
+        { id: "d", type: "character", title: "Person D", triggers: ["Person D"], content: "# Appearance\nBlack hair and green eyes." }
+    ];
+    const corroborated = descriptiveScenario(corpus, "auburn hair with green eyes");
+    assert.deepEqual(corroborated.activated.map(piece => piece.id), ["a"]);
+    const overlapCorpus = ["x", "y", "z"].map(id => ({ id, type: "character", title: "Person " + id,
+        content: "# Appearance\nAuburn hair long." }));
+    const overlap = descriptiveScenario(overlapCorpus, "auburn hair long");
+    assert.deepEqual(overlap.activated, []);
+});
+
+test("small corpus specificity requires at least one phrase token in no more than two cards", () => {
+    const make = third => [
+        { id: "a", type: "character", title: "Person A", content: "# Appearance\nAuburn hair." },
+        { id: "b", type: "character", title: "Person B", content: "# Appearance\nAuburn hair." },
+        { id: "c", type: "character", title: "Person C", content: "# Appearance\n" + third }
+    ];
+    assert.deepEqual(descriptiveScenario(make("Auburn hair and blue eyes."), "auburn hair").activated, []);
+    assert.equal(descriptiveScenario(make("Black hair and blue eyes."), "auburn hair").activated.length, 2);
+});
+
+test("descriptive ties preserve every candidate and never replace primary activations", () => {
+    const tied = [
+        { id: "a", type: "character", title: "Person A", content: "# Appearance\nAuburn hair." },
+        { id: "b", type: "character", title: "Person B", content: "# Appearance\nAuburn hair." }
+    ];
+    assert.deepEqual(descriptiveScenario(tied, "auburn hair").activated.map(piece => piece.id), ["a", "b"]);
+    const primary = descriptiveScenario([
+        { id: "primary", type: "character", title: "Named Person", triggers: ["auburn"], content: "# Appearance\nAuburn hair." },
+        { id: "secondary", type: "character", title: "Other Person", content: "# Appearance\nAuburn hair." }
+    ], "auburn hair");
+    assert.equal(primary.activated.find(piece => piece.id === "primary") !== undefined, true);
+    assert.equal(primary.trace.find(row => row.id === "primary").activationSource.type, "trigger");
+});
+
+test("descriptive matching respects smartActivation, discovery, date gates and primary-only linked expansion", () => {
+    const base = [
+        { id: "disabled-smart", type: "character", title: "Person A", smartActivation: false, content: "# Appearance\nAuburn hair." },
+        { id: "hidden", type: "character", title: "Person B", hidden: true, content: "# Appearance\nAuburn hair." },
+        { id: "descriptive-parent", type: "character", title: "Person C", content: "# Appearance\nAuburn hair.", linkedPieces: ["child"] },
+        { id: "child", title: "Linked Child" }
+    ];
+    const locked = descriptiveScenario(base, "auburn hair");
+    assert.deepEqual(locked.activated, []);
+    const unlocked = descriptiveScenario([{ ...base[1], id: "discovered", hidden: true }], "auburn hair", {},
+        { ...createInitialState("discovered"), discoveredIds: ["discovered"] });
+    assert.deepEqual(unlocked.activated.map(piece => piece.id), ["discovered"]);
+    const linked = descriptiveScenario(base.slice(2), "auburn hair");
+    assert.deepEqual(linked.activated.map(piece => piece.id), ["descriptive-parent"]);
+    assert.equal(linked.trace.find(row => row.id === "child").activated, false);
+
+    for (const futureLoreMode of ["blocked", "concealed"]) {
+        const futureState = { ...createInitialState("future-descriptive"), currentStoryDate: "1912-09-01" };
+        const future = descriptiveScenario([{ id: "future", type: "character", title: "Future Person", triggers: ["2 Sep 1912"],
+            content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode }, futureState);
+        assert.deepEqual(future.activated, []);
+        const futureDirect = descriptiveScenario([{ id: "future-direct", type: "character", title: "Future Person", triggers: ["2 Sep 1912", "auburn"],
+            content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode }, futureState);
+        assert.deepEqual(futureDirect.activated, []);
+        if (futureLoreMode === "concealed") assert.equal(futureDirect.concealed.length, 1);
+    }
+    const pastState = { ...createInitialState("past-descriptive"), currentStoryDate: "1913-09-03" };
+    const past = descriptiveScenario([{ id: "past", type: "character", title: "Past Person", triggers: ["2 Sep 1912"],
+        content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode: "blocked" }, pastState);
+    assert.deepEqual(past.activated, []);
+    const pastDirect = descriptiveScenario([{ id: "past-direct", type: "character", title: "Past Person", triggers: ["2 Sep 1912", "auburn"],
+        content: "# Appearance\nAuburn hair." }], "auburn hair", { futureLoreMode: "concealed" }, pastState);
+    assert.equal(pastDirect.activated.length, 1);
+    assert.equal(pastDirect.trace.find(row => row.id === "past-direct").activationSource.type, "trigger");
+});

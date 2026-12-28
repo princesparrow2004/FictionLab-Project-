@@ -415,6 +415,140 @@ function resolveEvaluationIndex(source, options) {
     return { index, trustedImages, fingerprint };
 }
 
+
+const DESCRIPTIVE_STOP_WORDS = new Set([
+    "a","an","the","with","and","or","of","in","on","at","to","for","is","are","was","were","has","have","had",
+    "worn","wearing","very","quite","rather","somewhat","girl","boy","woman","man","person","student","character"
+]);
+
+function normalizeDescriptiveTokens(value) {
+    return String(value ?? "").normalize("NFKC").toLowerCase()
+        .replace(/-haired\b/gu, " hair").replace(/-eyed\b/gu, " eye").replace(/-skinned\b/gu, " skin")
+        .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/u).filter(Boolean)
+        .map(token => token === "gray" ? "grey" : token === "eyes" ? "eye" : token === "hairs" ? "hair" : token)
+        .filter(token => !DESCRIPTIVE_STOP_WORDS.has(token));
+}
+
+function descriptiveClauses(value) {
+    return String(value ?? "").normalize("NFKC").split(/[.!?;:,\n]+|\s+(?:who|that|while)\s+/iu)
+        .map(clause => normalizeDescriptiveTokens(clause)).filter(tokens => tokens.length);
+}
+
+function isDescriptorHeading(line) {
+    const text = String(line || "");
+    const markdown = text.match(/^\s*#{1,6}\s+(.+?)\s*#*\s*$/u);
+    const decorated = text.match(/^\s*[『\[【〔<]\s*([^\]』】〕>]+?)\s*[』\]】〕>]\s*$/u);
+    const heading = markdown?.[1] ?? decorated?.[1];
+    return heading !== undefined ? { title: heading, physical: /\b(?:appearance|looks|physical)\b/iu.test(heading) } : null;
+}
+
+function extractPhysicalDescriptor(piece) {
+    const lines = typeof piece?.content === "string" ? piece.content.split(/\r?\n/u) : [];
+    const sections = [];
+    let collecting = false;
+    let current = [];
+    for (const line of lines) {
+        const heading = isDescriptorHeading(line);
+        if (heading) {
+            if (collecting && current.length) sections.push(current.join("\n"));
+            collecting = heading.physical;
+            current = [];
+        } else if (collecting) current.push(line);
+    }
+    if (collecting && current.length) sections.push(current.join("\n"));
+    const combined = sections.join("\n").trim();
+    if (combined) return combined;
+    return typeof piece?.description === "string" ? piece.description : "";
+}
+
+function descriptivePairs(value) {
+    const pairs = new Set();
+    for (const tokens of descriptiveClauses(value)) {
+        for (let i = 0; i + 1 < tokens.length; i++) {
+            if (tokens[i] !== tokens[i + 1]) pairs.add([tokens[i], tokens[i + 1]].sort().join(" "));
+        }
+    }
+    return pairs;
+}
+
+function descriptivePairOccurrences(value, excludedTokens) {
+    return descriptiveClauses(value).map(tokens => {
+        const occurrences = [];
+        for (let i = 0; i + 1 < tokens.length; i++) {
+            if (tokens[i] === tokens[i + 1]) continue;
+            const key = [tokens[i], tokens[i + 1]].sort().join(" ");
+            if (key.split(" ").some(word => excludedTokens.has(word))) continue;
+            occurrences.push({ key, start: i, end: i + 1 });
+        }
+        return occurrences;
+    });
+}
+
+function descriptiveCandidateEligible(piece, state, options, dateGatingActive, primaryActivated, activated, concealed) {
+    const id = asId(piece?.id);
+    if (!id || String(piece.type || "").toLowerCase() !== "character" || piece.smartActivation === false || piece.pinned === true) return false;
+    if (primaryActivated.has(id) || activated.has(id) || concealed.has(id)) return false;
+    if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) return false;
+    if (Array.isArray(options.typeFilters) && !options.typeFilters.includes(piece.type)) return false;
+    const activeVariants = state.stateOverlay?.activeVariantIds;
+    const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
+    if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return false;
+    if (piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id)) return false;
+    const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\s*:/i.test(String(piece.title || "").trim());
+    const date = isEvent ? eventDateGate(piece, state, dateGatingActive, options) : dateGate(piece, state, dateGatingActive, options);
+    const future = date.future === true;
+    const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
+    return date.ok && !future && !pastDated;
+}
+
+function runDescriptiveCharacterMatching(pieces, messages, state, options, dateGatingActive, primaryActivated, activated, concealed, trace, traceById) {
+    const excludedTokens = new Set();
+    for (const piece of pieces) for (const token of normalizeDescriptiveTokens(piece?.title)) excludedTokens.add(token);
+    const eligible = pieces.filter(piece => descriptiveCandidateEligible(piece, state, options, dateGatingActive, primaryActivated, activated, concealed))
+        .map(piece => ({ piece, pairs: descriptivePairs(extractPhysicalDescriptor(piece)), tokens: new Set(normalizeDescriptiveTokens(extractPhysicalDescriptor(piece))) }));
+    const eligibleCount = eligible.length;
+    if (!eligibleCount) return;
+    const phraseCardFreq = new Map();
+    const tokenCardFreq = new Map();
+    for (const candidate of eligible) {
+        for (const phrase of candidate.pairs) phraseCardFreq.set(phrase, (phraseCardFreq.get(phrase) || 0) + 1);
+        for (const token of candidate.tokens) tokenCardFreq.set(token, (tokenCardFreq.get(token) || 0) + 1);
+    }
+    const userClauses = messages.flatMap(message => descriptivePairOccurrences(message.text, excludedTokens));
+    const strengths = [];
+    for (const candidate of eligible) {
+        const qualifying = new Set();
+        for (const occurrences of userClauses) {
+            const matches = occurrences.filter(item => candidate.pairs.has(item.key));
+            for (const match of matches) {
+                const words = match.key.split(" ");
+                const pathA = (phraseCardFreq.get(match.key) || 0) <= 2 &&
+                    (eligibleCount > 3 || words.some(word => (tokenCardFreq.get(word) || 0) <= 2));
+                if (pathA) qualifying.add(match.key);
+            }
+            for (let i = 0; i < matches.length; i++) for (let j = i + 1; j < matches.length; j++) {
+                const left = matches[i], right = matches[j];
+                if (left.key !== right.key && (left.end < right.start || right.end < left.start)) {
+                    qualifying.add(left.key); qualifying.add(right.key);
+                }
+            }
+        }
+        if (qualifying.size) strengths.push({ candidate, strength: qualifying.size });
+    }
+    const maxStrength = strengths.reduce((max, item) => Math.max(max, item.strength), 0);
+    if (!maxStrength) return;
+    for (const { candidate, strength } of strengths) {
+        if (strength !== maxStrength) continue;
+        const piece = candidate.piece, id = asId(piece.id);
+        activated.set(id, piece);
+        const row = traceById.get(id) || { id, title: asText(piece.title) };
+        Object.assign(row, { activated: true, concealed: false, status: "fired",
+            reason: "descriptive character match: " + strength + " distinct qualifying physical phrase(s)",
+            via: "descriptive", activationSource: { type: "descriptive", strength } });
+        if (!traceById.has(id)) { trace.push(row); traceById.set(id, row); }
+    }
+}
+
 export function evaluateScenario(source, message, state, options = {}) {
     const pieces = Array.isArray(source?.lorePieces) ? source.lorePieces : [];
     const resolved = source && typeof source === "object" ? resolveEvaluationIndex(source, options) : { index: null, trustedImages: [] };
@@ -459,6 +593,8 @@ export function evaluateScenario(source, message, state, options = {}) {
             }
         }
     }
+    const primaryActivated = new Set(activated.keys());
+    runDescriptiveCharacterMatching(pieces, messages, evaluationState, options, dateGatingActive, primaryActivated, activated, concealed, trace, traceById);
     return { activated: [...activated.values()], concealed: [...concealed.values()], trace,
         counts: { total: pieces.length, activated: activated.size, concealed: concealed.size, blocked: trace.filter(item => !item.activated && byId.has(item.id)).length },
         mode, futureLoreMode: options.futureLoreMode === "blocked" ? "blocked" : "concealed", dateGatingActive, currentStoryDate: resolvedDate.date, currentStoryDateSource: resolvedDate.source };
