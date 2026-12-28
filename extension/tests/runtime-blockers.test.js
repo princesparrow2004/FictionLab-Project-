@@ -24,7 +24,8 @@ test("chat state uses camelCase chatMetadata and persists through saveMetadata",
 });
 
 test("scenario blueprint binding is isolated by active chat", () => {
-    const storage = new Map();
+    const values = new Map();
+    const storage = { setItem: (key, value) => values.set(key, value), getItem: key => values.get(key) ?? null };
     const a = { chatId: "a", chatMetadata: {}, saveMetadata() {} };
     const b = { chatId: "b", chatMetadata: {}, saveMetadata() {} };
     const source = { id: "scenario-a", lorePieces: [] };
@@ -85,6 +86,17 @@ test("date extractor scans newest message first and returns normalized ISO", () 
     ];
     const found = chat.slice(-3).reverse().map(m => extractStoryDate(m.mes, { pattern: "Date: (\\d{4}-\\d{2}-\\d{2})" })).find(Boolean);
     assert.equal(found, "1912-09-03");
+});
+
+test("recent-message scan includes assistant and user messages and respects scan depth", () => {
+    const source = { lorePieces: [{ id: "from-assistant", triggers: ["the old promise"] }, { id: "outside-window", triggers: ["too far back"] }] };
+    const chat = [
+        { is_user: true, mes: "too far back" },
+        { is_user: false, mes: "the old promise" },
+        { is_user: true, mes: "latest" }
+    ];
+    const result = evaluateScenario(source, chat, createInitialState("c"), { scanDepth: 2 });
+    assert.deepEqual(result.activated.map(x => x.id), ["from-assistant"]);
 });
 
 test("non-standard calendar without a matching adapter falls back to plain triggers", () => {
