@@ -69,7 +69,12 @@ export function parseDateTrigger(value, storyYear = null) {
 function isDateLikeTrigger(value) {
     const text = stripDatePunctuation(value);
     if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return true;
-    return !!parseDateTrigger(text);
+    if (parseDateTrigger(text, 2000)) return true;
+    const tokens = text.match(/[A-Za-z]+|\d+/g) || [];
+    const hasKnownMonth = tokens.some(token => MONTHS.has(token.toLowerCase()));
+    const hasYear = tokens.some(token => /^\d{4}$/.test(token));
+    const hasDay = tokens.some(token => /^\d{1,2}$/.test(token));
+    return hasKnownMonth && hasYear && hasDay;
 }
 
 function dateGate(piece, state, dateGatingActive, options = {}) {
@@ -227,7 +232,10 @@ export function resolveStoryDateForEvaluation(messages, state = {}, dateExtracto
     const stored = String(state.currentStoryDate || "");
     let source = state.currentStoryDateSource || "";
     if (stored && !source) source = dateExtractor ? "regex" : "manual";
-    if (source === "manual" && validIsoDate(stored)) return { date: stored, source: "manual" };
+    if (source === "manual" && stored) {
+        const manualDate = validIsoDate(stored);
+        return { date: manualDate?.iso || stored, source: "manual" };
+    }
     if (dateExtractor) {
         const date = extractLatestStoryDate(messages, dateExtractor);
         return { date: date || "", source: date ? "regex" : "" };
