@@ -1,6 +1,6 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
 import { selectScenarioImportFiles, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
@@ -30,6 +30,7 @@ function clearFictionLabPrompts(context = getContext()) {
     if (typeof setPrompt === "function") {
         setPrompt(`${EXTENSION_NAME}:custom-instructions`, "", 1, 1, true, 0);
         setPrompt(`${EXTENSION_NAME}:lore`, "", 1, 2, true, 0);
+        setPrompt(`${EXTENSION_NAME}:backstory`, "", 1, 3, true, 0);
     }
 }
 
@@ -54,10 +55,7 @@ function deepFreeze(value) {
     return value;
 }
 
-async function sha256Hex(file) {
-    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
-}
+async function hashFile(file) { return sha256Hex(new Uint8Array(await file.arrayBuffer())); }
 
 async function setBlueprint(source) {
     if (!source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
@@ -85,10 +83,13 @@ async function setActiveVariants(ids) {
     const context = getContext();
     const state = readChatState(context);
     state.stateOverlay ||= { disabledIds: [], activeVariantIds: [], values: {} };
-    state.stateOverlay.activeVariantIds = ids.map(value => value.trim()).filter(Boolean);
-    state.stateOverlay.variantSelectionEnabled = true;
+    const selected = (ids || []).map(value => String(value).trim()).filter(Boolean);
+    state.stateOverlay.activeVariantIds = selected;
+    state.stateOverlay.variantSelectionEnabled = selected.length > 0;
     await persistChatState(context);
 }
+
+async function resetVariantFilter() { return setActiveVariants([]); }
 
 async function discoverId(id, discovered) {
     const context = getContext();
@@ -115,6 +116,7 @@ function inspectText() {
     rows.push(`DATE GATING: ${lastEvaluation.dateGatingActive ? "active" : "off"}`);
     rows.push(`BUDGET: ${formatBudgetUsage(lastEvaluation.prompt?.budget || {})}`);
     rows.push(`OMITTED BY CAP (${omitted.length}): ${omitted.join(", ") || "none"}`);
+    if (lastEvaluation.prompt?.budget?.pinnedExceedsCap) rows.push("WARNING: pinned content exceeds the configured budget cap; all pinned content was retained.");
     return ["FictionLab activation trace", ...rows].join("\n");
 }
 
@@ -230,6 +232,7 @@ function mountDrawer() {
             <button id="fl-discover-button" class="menu_button" type="button">Unlock Lore ID in This Chat</button>
             <label>Active variant IDs (comma-separated) <input id="fl-variants" type="text" placeholder="variant-id-1, variant-id-2" /></label>
             <button id="fl-variants-button" class="menu_button" type="button">Apply Explicit Variant Selection</button>
+            <button id="fl-variants-reset" class="menu_button" type="button">Reset Variant Filter</button>
           </div>
         </details>
       </div>`;
@@ -258,7 +261,7 @@ function mountDrawer() {
                 const manifest = JSON.parse(await manifestFile.text());
                 const record = manifest.files?.rawSource;
                 if (manifest.packageSchemaVersion !== "1.0.0" || record?.path !== "raw/source.json") throw new Error("Unsupported or malformed canonical package manifest.");
-                if (record.sizeBytes !== sourceFile.size || String(record.sha256).toLowerCase() !== await sha256Hex(sourceFile)) throw new Error("raw/source.json size/checksum does not match manifest.json.");
+                if (record.sizeBytes !== sourceFile.size || String(record.sha256).toLowerCase() !== await hashFile(sourceFile)) throw new Error("raw/source.json size/checksum does not match manifest.json.");
             } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
@@ -292,6 +295,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-date-pattern").addEventListener("change", saveDrawerAdapterConfig);
     drawer.querySelector("#fl-scan-depth").addEventListener("change", () => { settings.scanDepth=Math.max(1,Math.min(200,Number(drawer.querySelector("#fl-scan-depth").value)||12));persistSettings();saveDrawerAdapterConfig(); });
     drawer.querySelector("#fl-variants-button").addEventListener("click", () => { void setActiveVariants(drawer.querySelector("#fl-variants").value.split(",")); });
+    drawer.querySelector("#fl-variants-reset").addEventListener("click", () => { drawer.querySelector("#fl-variants").value = ""; void resetVariantFilter(); });
     drawer.querySelector("#fl-discover-button").addEventListener("click", () => {
         const id = drawer.querySelector("#fl-discover-id").value.trim();
         if (id) void discoverId(id, true);
