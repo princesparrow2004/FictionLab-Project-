@@ -212,6 +212,8 @@ function registerInspectCommand(context) {
     }));
 }
 
+globalThis.FunctionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
+
 globalThis.functionLabGenerateInterceptor = async function(chat, contextSize, abort, type) {
     const requestEpoch = ++interceptorEpoch;
     const context = getContext();
