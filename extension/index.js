@@ -1,4 +1,4 @@
-import { createInitialState, evaluateScenario, characterBridge, extractStoryDate } from "./lore-engine.js";
+import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint } from "./runtime-contract.js";
 
@@ -210,12 +210,7 @@ function registerInspectCommand(context) {
 }
 
 function recentDateFromMessages(messages, adapterConfig, scanDepth) {
-    if (!adapterConfig?.dateExtractor) return null;
-    for (const message of [...(messages || [])].slice(-scanDepth).reverse()) {
-        const value = extractStoryDate(message?.mes ?? message?.content ?? "", adapterConfig.dateExtractor);
-        if (value) return value;
-    }
-    return null;
+    return extractLatestStoryDate(messages, adapterConfig?.dateExtractor, scanDepth);
 }
 
 globalThis.FunctionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
