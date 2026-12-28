@@ -273,7 +273,7 @@ function cleanedTitleCandidates(piece) {
 }
 function titleTriggerHit(piece, messages) {
     for (const candidate of cleanedTitleCandidates(piece)) {
-        const match = messages.find(message => exactTriggerMatch(message.text, candidate));
+        const match = messages.find(message => exactTriggerMatch(message.text, candidate) || phraseMatch(message.text, candidate));
         if (match) return { trigger: candidate, messageIndex: match.index };
     }
     return null;
