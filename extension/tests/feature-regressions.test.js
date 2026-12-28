@@ -78,3 +78,22 @@ test("root manifest installer paths exist and metadata matches extension manifes
     await readFile(new URL("../../" + root.js, import.meta.url));
     await readFile(new URL("../../" + root.css, import.meta.url));
 });
+
+test("FictionLab drawer mounts in SillyTavern settings before storage loading and exposes load errors", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const style = await readFile(new URL("../style.css", import.meta.url), "utf8");
+    const mountStart = source.indexOf("function mountDrawer()");
+    const mountEnd = source.indexOf("function registerInspectCommand", mountStart);
+    const mountCode = source.slice(mountStart, mountEnd);
+    const startupCode = source.slice(source.indexOf("jQuery(async () =>"));
+    assert.match(mountCode, /document\\.querySelector\\("#extensions_settings2"\\)\\s*\\|\\|\\s*document\\.querySelector\\("#extensions_settings"\\)/);
+    assert.match(mountCode, /className\\s*=\\s*"inline-drawer"/);
+    assert.match(mountCode, /inline-drawer-toggle inline-drawer-header/);
+    assert.match(mountCode, /inline-drawer-content/);
+    assert.match(mountCode, /mountPoint\\.appendChild\\(drawer\\)/);
+    assert.match(mountCode, /Scenario load failed:/);
+    assert.match(mountCode, /setAttribute\\("role", "alert"\\)/);
+    assert.ok(startupCode.indexOf("mountDrawer();") < startupCode.indexOf("resolveScenarioBlueprint(context, getBlueprintStorage())"));
+    assert.match(startupCode, /catch \\(error\\)[\\s\\S]*Scenario load failed:/);
+    assert.doesNotMatch(style, /position:\\s*fixed/);
+});
