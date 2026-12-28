@@ -512,6 +512,8 @@ function bindChatGuards(context) {
         const state = readChatState(current);
         const adapter = getScenarioAdapterConfig(blueprint);
         const result = resolveStoryDateForEvaluation(current.chat || [], state, adapter.dateExtractor || null);
+        const dateControl = document.getElementById("fl-story-date");
+        if (dateControl) dateControl.value = result.date || "";
         if (state.currentStoryDate === result.date && state.currentStoryDateSource === result.source) return;
         state.currentStoryDate = result.date;
         state.currentStoryDateSource = result.source;
@@ -521,8 +523,6 @@ function bindChatGuards(context) {
             lastEvaluation.currentStoryDateSource = result.source;
             lastEvaluation.dateGatingActive = !!result.date;
         }
-        const dateControl = document.getElementById("fl-story-date");
-        if (dateControl) dateControl.value = result.date || "";
         renderStatus();
     };
     for (const name of ["MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"]) {
