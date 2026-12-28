@@ -18,10 +18,11 @@ export function assemblePrompt(source, result, options = {}) {
         blocks.push(block); included.push(piece); used += cost;
         if (piece.pinned === true) pinnedUsed += cost;
     }
-    const lore = [backStory, ...blocks].filter(Boolean).join("\n\n");
+    const lore = blocks.join("\n\n");
+    const combinedPrompt = [backStory, lore].filter(Boolean).join("\n\n");
     return { lore, backStory, customInstructions: typeof source.customInstructions === "string" ? source.customInstructions : "",
         includedIds: included.map(piece => String(piece.id)), omittedIds, omittedByCap: omittedIds.length,
-        budget: { cap, unit, used, usedCharacters: lore.length, approximateTokens: Math.ceil(lore.length / 4),
+        budget: { cap, unit, used, usedCharacters: combinedPrompt.length, approximateTokens: Math.ceil(combinedPrompt.length / 4),
             pinnedExceedsCap: cap > 0 && pinnedUsed > cap, pinnedUsed } };
 }
 export function injectPromptSections(setExtensionPrompt, sections, extensionName = "FictionLab", options = {}) {
