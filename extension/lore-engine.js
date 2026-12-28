@@ -163,7 +163,7 @@ export function matchCharacterIdentity(message, bridge) {
             : { status: "unmatched", matches: [] };
 }
 
-export function characterBridge(source) {");
+export function characterBridge(source) {
             return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, "iu").test(text);
         });
         if (matchedBy) matches.push({ sourceId: character.sourceId, fullTitle: character.fullTitle, matchedBy });
