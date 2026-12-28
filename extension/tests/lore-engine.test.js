@@ -80,3 +80,10 @@ test("ICA matcher does not accept first-name-only or partial-title collisions", 
     assert.equal(matchCharacterIdentity("Alex Morgan-Smith", bridge).status, "unmatched");
     assert.equal(matchCharacterIdentity("Alex Morgan", bridge).status, "matched");
 });
+
+test("intimacy records stay inactive until selected in the per-chat overlay", () => {
+    const source = { lorePieces: [{ id: "intimacy-locked", type: "intimacy", pinned: true }] };
+    const result = evaluateScenario(source, "", createInitialState("chat-a"));
+    assert.deepEqual(result.activated, []);
+    assert.match(result.trace[0].reason, /not selected in stateOverlay/);
+});
