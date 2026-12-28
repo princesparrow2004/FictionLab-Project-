@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createFunctionLabGenerateInterceptor } from "../generation-guard.js";
+
+test("generation interceptor aborts with visible error when a bound scenario cannot load", async () => {
+    const calls = [];
+    const context = { chatId: "bound-chat", chatMetadata: {
+        functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "missing" }
+    } };
+    const interceptor = createFunctionLabGenerateInterceptor({
+        getContext: () => context,
+        getStorage: () => ({}),
+        resolveBlueprint: async () => ({ source: null, error: "Scenario missing; re-import this scenario." }),
+        toastr: { error: message => calls.push(["toastr", message]) },
+        onReady: () => calls.push(["ready"])
+    });
+    let abortValue;
+    await interceptor([], 1000, value => { abortValue = value; }, "normal");
+    assert.equal(abortValue, true);
+    assert.equal(calls[0][0], "toastr");
+    assert.match(calls[0][1], /re-import this scenario/i);
+    assert.equal(calls.some(call => call[0] === "ready"), false);
+});
+
+test("generation interceptor allows chats with no scenario binding to generate normally", async () => {
+    const calls = [];
+    const context = { chatId: "plain-chat", chatMetadata: {} };
+    const interceptor = createFunctionLabGenerateInterceptor({
+        getContext: () => context,
+        getStorage: () => ({}),
+        resolveBlueprint: async () => { throw new Error("must not resolve without a binding"); },
+        toastr: { error: message => calls.push(["toastr", message]) },
+        onReady: () => calls.push(["ready"])
+    });
+    let abortCalled = false;
+    await interceptor([], 1000, () => { abortCalled = true; }, "normal");
+    assert.equal(abortCalled, false);
+    assert.deepEqual(calls, []);
+});

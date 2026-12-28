@@ -1,0 +1,80 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
+import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
+
+test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
+    for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
+        assert.ok(parseDateTrigger(trigger), trigger);
+    }
+    const raw = " Jul 1913,";
+    const result = evaluateScenario({ lorePieces: [{ id: "dated", triggers: [raw] }] }, "", {
+        ...createInitialState("chat"), currentStoryDate: "1913-07-12"
+    });
+    assert.equal(result.activated[0]?.triggers[0], raw);
+});
+
+test("malformed date-like triggers are blocked and traced while date gating is active", () => {
+    const result = evaluateScenario({ lorePieces: [
+        { id: "bad-month-year", triggers: ["Sep 1912 extra"], pinned: true },
+        { id: "bad-day", triggers: ["31 Sep 1912"], pinned: true }
+    ] }, "", { ...createInitialState("chat"), currentStoryDate: "1912-09-02" });
+    assert.deepEqual(result.activated, []);
+    assert.match(result.trace[0].reason, /malformed date-like trigger/i);
+    assert.match(result.trace[1].reason, /malformed date-like trigger/i);
+});
+
+test("date extractor sends captured human date through shared trigger parser", () => {
+    assert.equal(extractStoryDate("Header: 3 Sep 1912", {
+        pattern: "Header: (3 Sep 1912)"
+    }), "1912-09-03");
+    assert.equal(extractStoryDate("Header: Jul 1913,", {
+        pattern: "Header: (Jul 1913,)"
+    }), "1913-07-01");
+});
+
+test("blueprint storage deduplicates by scenario ID and content hash, metadata stores only ref", async () => {
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const context = { chatId: "chat-a", characterId: 7, chatMetadata: {}, saveMetadata() {} };
+    const source = { id: "scenario-a", displayName: "Scenario A", lorePieces: [{ id: "one", content: "x".repeat(1000) }] };
+    const first = await bindScenarioBlueprint(context, source, storage);
+    const second = await bindScenarioBlueprint(context, structuredClone(source), storage);
+    assert.deepEqual(first, second);
+    assert.deepEqual(Object.keys(context.chatMetadata.functionlabScenarioBinding).sort(), ["blueprintId", "characterId", "chatId", "contentHash"]);
+    assert.equal(JSON.stringify(context.chatMetadata).includes(source.lorePieces[0].content), false);
+    assert.equal((await resolveScenarioBlueprint(context, storage)).source.lorePieces[0].id, "one");
+});
+
+test("missing blueprint reference returns explicit re-import status and never a null-success fallback", async () => {
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const context = { chatId: "chat-b", chatMetadata: {
+        functionlabScenarioBinding: { chatId: "chat-b", characterId: null, blueprintId: "scenario-a", contentHash: "missing" }
+    } };
+    const resolved = await resolveScenarioBlueprint(context, storage);
+    assert.equal(resolved.source, null);
+    assert.match(resolved.error, /re-import this scenario/i);
+});
+
+test("blueprint storage failures surface an actionable error", async () => {
+    const storage = createBlueprintStorage({ adapter: {
+        async setItem() { throw new Error("quota exceeded"); },
+        async getItem() { return null; }
+    } });
+    const context = { chatId: "chat-c", chatMetadata: {}, saveMetadata() {} };
+    await assert.rejects(() => bindScenarioBlueprint(context, {
+        id: "scenario-c", lorePieces: []
+    }, storage), /Failed to save scenario blueprint.*quota exceeded/i);
+});
+
+test("root manifest installer paths exist and metadata matches extension manifest", async () => {
+    const root = JSON.parse(await readFile(new URL("../../manifest.json", import.meta.url), "utf8"));
+    const extension = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
+    assert.equal(root.js, "extension/index.js");
+    assert.equal(root.css, "extension/style.css");
+    assert.equal(root.display_name, extension.display_name);
+    assert.equal(root.version, extension.version);
+    assert.equal(root.generate_interceptor, extension.generate_interceptor);
+    await readFile(new URL("../../" + root.js, import.meta.url));
+    await readFile(new URL("../../" + root.css, import.meta.url));
+});

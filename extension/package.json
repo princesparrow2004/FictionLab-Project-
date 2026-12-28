@@ -1,0 +1,8 @@
+{
+  "name": "functionlab-sillytavern-runtime",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

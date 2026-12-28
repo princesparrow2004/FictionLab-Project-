@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity, extractStoryDate } from "../lore-engine.js";
+
+test("preserves whitespace boundary triggers exactly", () => {
+    assert.equal(exactTriggerMatch("Hana entered", " Hana"), false);
+    assert.equal(exactTriggerMatch(" Hana entered", " Hana"), true);
+    assert.equal(exactTriggerMatch("Hana entered ", "Hana "), true);
+});
+
+test("pinned records still obey future date and hidden discovery gates", () => {
+    const source = { lorePieces: [
+        { id: "future", title: "A future rule", type: "rule", triggers: ["2030-01-01"], pinned: true, content: "spoiler" },
+        { id: "locked", title: "Secret", hidden: true, pinned: true, content: "locked" }
+    ] };
+    const state = { ...createInitialState("chat-a"), currentStoryDate: "2029-12-31" };
+    const result = evaluateScenario(source, "", state);
+    assert.deepEqual(result.activated, []);
+    assert.match(result.trace[0].reason, /before earliest trigger date/);
+    assert.match(result.trace[1].reason, /hidden/);
+});
+
+test("linked expansion is cycle-safe and cannot bypass hidden/date gates", () => {
+    const source = { lorePieces: [
+        { id: "a", title: "A", pinned: true, linkedPieces: ["b", "a"] },
+        { id: "b", title: "B", linkedPieces: ["a", "c"] },
+        { id: "c", title: "C", hidden: true }
+    ] };
+    const state = createInitialState("chat-a");
+    const result = evaluateScenario(source, "", state);
+    assert.deepEqual(result.activated.map(piece => piece.id), ["a", "b"]);
+    assert.ok(result.trace.some(row => row.id === "c" && !row.activated));
+});
+
+test("Full-Scenario does not reveal undiscovered hidden or future event entries", () => {
+    const source = { lorePieces: [
+        { id: "hidden", hidden: true, title: "Hidden", content: "x" },
+        { id: "future", type: "lore", triggers: ["2035-01-01"], pinned: true, content: "y" }
+    ] };
+    const state = { ...createInitialState("chat-a"), currentStoryDate: "2034-01-01" };
+    const result = evaluateScenario(source, "", state, { mode: "full-scenario" });
+    assert.deepEqual(result.activated, []);
+});
+
+test("explicit intimacy variant selection is sourced only from per-chat overlay", () => {
+    const source = { lorePieces: [
+        { id: "intimacy-a", type: "intimacy", title: "A", pinned: true },
+        { id: "intimacy-b", type: "intimacy", title: "B", pinned: true }
+    ] };
+    const state = { ...createInitialState("chat-a"), stateOverlay: { activeVariantIds: ["intimacy-b"], variantSelectionEnabled: true } };
+    const result = evaluateScenario(source, "", state);
+    assert.deepEqual(result.activated.map(piece => piece.id), ["intimacy-b"]);
+});
+
+test("linked records expand without requiring their own trigger", () => {
+    const source = { lorePieces: [
+        { id: "root", pinned: true, linkedPieces: ["linked"] },
+        { id: "linked", title: "Linked lore", triggers: ["never-matches"] }
+    ] };
+    const result = evaluateScenario(source, "", createInitialState("chat-a"));
+    assert.deepEqual(result.activated.map(piece => piece.id), ["root", "linked"]);
+});
+
+test("ICA bridge requires full title or explicit alias and flags first-name collisions", () => {
+    const source = { lorePieces: [
+        { id: "1", type: "character", title: "Alex Morgan", aliases: ["Captain Morgan"] },
+        { id: "2", type: "character", title: "Alex Rivera" }
+    ] };
+    const bridge = characterBridge(source, source.functionLabConfig);
+    assert.equal(bridge[0].firstNameCollision, true);
+    assert.equal(matchCharacterIdentity("Alex Morgan arrived", bridge).status, "matched");
+    assert.equal(matchCharacterIdentity("Captain Morgan arrived", bridge).character.sourceId, "1");
+    assert.equal(matchCharacterIdentity("Alex arrived", bridge).status, "unmatched");
+});
+
+test("ICA matcher does not accept first-name-only or partial-title collisions", () => {
+    const bridge = characterBridge({ lorePieces: [
+        { id: "1", type: "character", title: "Alex Morgan" }
+    ] });
+    assert.equal(matchCharacterIdentity("Alex Morgan-Smith", bridge).status, "unmatched");
+    assert.equal(matchCharacterIdentity("Alex Morgan", bridge).status, "matched");
+});
+
+test("intimacy records are not suppressed without explicit variant selection", () => {
+    const source = { lorePieces: [{ id: "intimacy-locked", type: "intimacy", pinned: true }] };
+    const result = evaluateScenario(source, "", createInitialState("chat-a"));
+    assert.deepEqual(result.activated.map(piece => piece.id), ["intimacy-locked"]);
+});
+
+
+test("numeric-leading triggers require a non-digit boundary", () => {
+    assert.equal(exactTriggerMatch("2 Sep 2029", "2 Sep"), true);
+    assert.equal(exactTriggerMatch("12 Sep 2029", "2 Sep"), false);
+    assert.equal(exactTriggerMatch("22 Sep 2029", "2 Sep"), false);
+    assert.equal(exactTriggerMatch("Chapter 2 begins", "2"), true);
+});
+
+test("date extractor is opt-in and invalid configuration falls back cleanly", () => {
+    assert.equal(extractStoryDate("Story date: 2031-09-02", undefined), null);
+    assert.equal(extractStoryDate("Story date: 2031-09-02", { pattern: "Story date: (\\d{4}-\\d{2}-\\d{2})" }), "2031-09-02");
+    assert.equal(extractStoryDate("No date here", { pattern: "(\\d{4}-\\d{2}-\\d{2})" }), null);
+    assert.equal(extractStoryDate("2031-09-02", { pattern: "[" }), null);
+});
+
+test("ICA dialogue tag override is keyed by lore piece id", () => {
+    const source = { functionLabConfig: { dialogueTagOverrides: { "1": "[Commander]" } }, lorePieces: [
+        { id: "1", type: "character", title: "Alex Morgan" },
+        { id: "2", type: "character", title: "Alex Rivera" }
+    ] };
+    const bridge = characterBridge(source, source.functionLabConfig);
+    assert.equal(bridge[0].dialogueTag, "[Commander]");
+    assert.equal(bridge[1].dialogueTag, "[Alex]");
+});

@@ -36,40 +36,47 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R1 — Blueprint storage and runtime binding
 
+**Thin-Slice status:** the extension can import a raw source fixture or package folder, verify the manifest's raw-source size/SHA-256, deep-freeze the source blueprint, persist it in browser localStorage, and keep playthrough state in chat metadata. Full package-wide manifest/schema validation, normalized index storage, host-character binding, backup/restore, and cross-device persistence remain open.
+
 - [ ] Define versioned scenario blueprint storage using the shared canonical package contract.
 - [ ] Validate the canonical manifest and declared package files before activation.
 - [ ] Store the complete imported source payload separately from normalized indexes.
-- [ ] Bind a blueprint to a host character/chat without flattening it into World Info.
+- [x] Bind a blueprint to the active chat through chatMetadata without flattening it into World Info. Character association is checked when the host context exposes a characterId.
 - [ ] Add integrity checks, backup, restore, and explicit replacement.
-- [ ] Keep the blueprint read-only during play.
-- [ ] Preserve unknown fields and source asset references.
+- [x] Keep the blueprint read-only during play (deep-frozen imported source in the Thin-Slice MVP).
+- [x] Preserve unknown fields and source asset references in the immutable imported source object.
 
 **Exit criteria:** importing and exporting a fixture preserves all source data; runtime state cannot mutate the blueprint; invalid packages are rejected before activation without affecting existing data.
 
 ## Phase R2 — Lore model and retrieval
 
+**Thin-Slice status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, and activation traces are implemented. Semantic retrieval, ranking, cache invalidation, and player-facing lore browser/search UI remain open.
+
 - [ ] Define a versioned normalized lore-record interface with source pointers.
-- [ ] Implement deterministic keyword/phrase matching.
-- [ ] Implement pinned/always-include records where represented by source data.
-- [ ] Implement explicit links and parent/child expansion with cycle protection.
-- [ ] Implement conditional eligibility and mutually exclusive state variants.
+- [x] Implement deterministic keyword/phrase matching (exact source trigger strings; no semantic retrieval in the MVP).
+- [x] Implement pinned/always-include records where represented by source data, while applying date spoiler gates before activation. Hidden undiscovered records may activate for the model only after deterministic trigger/date gates pass; they remain excluded from player-facing lists until discovery (the player-facing browser is still future work).
+- [x] Implement explicit `linkedPieces` expansion with cycle protection and re-apply date/state/type gates at every expansion edge.
+- [x] Implement optional intimacy variant eligibility only when explicit per-chat variant selection or type filters request it; linked intimacy entries are not suppressed by default.
 - [ ] Add optional semantic retrieval behind a provider interface.
-- [ ] Enforce `smartActivation: false` as strict keyword/phrase/date matching only; exclude these entries from semantic/vector retrieval and any fuzzy model retrieval path.
-- [ ] Preserve leading/trailing whitespace boundary triggers and date-trigger representations exactly in the source and deterministic matcher.
-- [ ] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state.
-- [ ] Add deterministic ranking, deduplication, and activation explanations.
+- [x] Enforce `smartActivation: false` as strict keyword/phrase/date matching only; exclude these entries from semantic/vector retrieval and any fuzzy model retrieval path (semantic retrieval is not implemented in this MVP).
+- [x] Preserve leading/trailing whitespace boundary triggers and date-trigger representations exactly in the source and deterministic matcher.
+- [ ] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state. Model activation remains possible after deterministic trigger/date gates pass.
+- [ ] Add deterministic ranking and deduplication.
+- [x] Add activation explanations to the per-entry trace and `/fl-inspect` output.
 - [ ] Cache indexes and invalidate them on source/settings/state changes.
 
 **Exit criteria:** retrieval paths are independently testable, explainable, and do not activate conflicting conditional variants together.
 
 ## Phase R3 — Prompt assembly and lore modes
 
+**Thin-Slice status:** separate lore/custom-instruction prompt injections use SillyTavern's numeric IN_CHAT (1) and SYSTEM (0) enums, with custom instructions at Depth 1. Unlimited / Full-Match is the default. Optional caps measure rendered characters or approximate tokens (four characters per token), and /fl-inspect reports omitted IDs. Provider-aware token estimation, tokenizer integration, preview/accounting, and advanced section assembly remain open.
+
 - [ ] Build separate prompt sections for scenario rules, static lore, activated lore, character context, and playthrough state.
-- [ ] Inject `customInstructions` as a distinct System section near the bottom of the prompt at Depth 1; never flatten it into static top-level background text.
+- [x] Inject `customInstructions` as a distinct System section near the bottom of the prompt at Depth 1 using numeric IN_CHAT (1) and SYSTEM (0) enums; never flatten it into static top-level background text.
 - [ ] Preserve verified source placement/depth/order metadata.
-- [ ] Implement **Unlimited / Full-Match** as the default, with no extension-imposed lore cap.
-- [ ] Implement **Full-Scenario** mode for eligible static knowledge.
-- [ ] Implement **Configurable Cap**, where zero means unlimited.
+- [x] Implement **Unlimited / Full-Match** as the default, with no extension-imposed lore cap (cap defaults to zero).
+- [x] Implement **Full-Scenario** mode for eligible static knowledge; it must not bypass future-date or undiscovered-hidden gates.
+- [x] Implement **Configurable Cap**, where zero means unlimited.
 - [ ] Estimate tokens using provider/tokenizer information where available.
 - [ ] Never silently truncate an entry or drop a matched record.
 - [ ] Report provider-context overflow and explain which content cannot fit.
@@ -81,9 +88,11 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R4 — Per-chat playthrough state
 
-- [ ] Define a versioned state schema stored in chat metadata or a verified per-chat store.
+**R1–R3 Thin-Slice MVP state contract:** `currentStoryDate` is the in-world date (not device time); `discoveredIds` is a per-chat set of unlocked lore IDs; `stateOverlay` stores explicit conditional/variant selections and values. These fields are runtime-owned and never written back into `raw/source.json`.
+
+- [ ] Define a versioned state schema stored in chat metadata or a verified per-chat store, including `currentStoryDate`, `discoveredIds`, and an explicit `stateOverlay` for conditional variants.
 - [ ] Track discoveries, current scene/location, active characters, and progression only where supported/configured.
-- [ ] Keep state isolated across chats and playthroughs.
+- [x] Keep state isolated across chats and playthroughs using per-chat metadata and explicit blueprint bindings.
 - [ ] Define and test branch/duplicate state-copy behaviour.
 - [ ] Support manual edits, reset confirmation, snapshots, and recovery.
 - [ ] Allow optional model-proposed state changes only after schema validation and user/configured policy checks.
@@ -100,13 +109,13 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Add search, filters, activation trace, and manual state controls.
 - [ ] Map portraits/assets using explicit references, not filename guesses.
 - [ ] Add missing/ambiguous asset diagnostics and safe path validation.
-- [ ] Add retrieval provider, lore mode, budget, and placement settings.
+- [x] Add drawer controls for lore mode and character/approximate-token budget. Add optional date-extractor pattern and recent-message scan-depth controls.
 - [ ] Verify AMOLED/dark theme and narrow Android layout.
 
 ### ICA adapter and feature set
 - [ ] Audit the standalone ICA project and define a versioned, narrow adapter contract; do not couple the lore engine to ICA internals.
 - [ ] Reuse compatible standalone ICA storage/resolution/rendering/management features instead of maintaining a duplicate portrait database.
-- [ ] Resolve every `type: "character"` lore piece into the NexusMemory-ICA bridge using source `id`, `title`, deterministic first-name dialogue tag `[Name]`, original `triggers`, and nullable `avatarURL`; support explicit aliases without fuzzy identity guessing.
+- [ ] Resolve every `type: "character"` lore piece into the NexusMemory-ICA bridge using source `id`, full `title`, deterministic first-name dialogue tag `[Name]`, original `triggers`, nullable `avatarURL`, and explicitly declared aliases. Match messages only by full title or explicit alias; detect colliding first names and require disambiguation instead of guessing.
 - [ ] Render character portraits inline in the SillyTavern message stream when enabled and a message identity resolves unambiguously.
 - [ ] Support multiple portraits per character and deterministic selection rules, including safe fallback when a selected portrait is unavailable.
 - [ ] Support group chats and distinct character identities; never infer identity from a coincidental filename or display-name match alone.
@@ -142,6 +151,10 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Document supported schema versions and known limitations.
 
 ## Runtime decisions
+
+### Thin-Slice MVP scope (R1–R3)
+
+The first runnable slice is a standalone extension under `extension/`. It loads a canonical package directory or a verified `raw/source.json` fixture, builds an immutable in-memory blueprint, maintains versioned per-chat state, evaluates pinned and deterministic triggers, expands `linkedPieces` with cycle/date/hidden spoiler protection, and injects prompt sections through SillyTavern `setExtensionPrompt()`. Default mode is Unlimited / Full-Match; cap `0` means unlimited. `/fl-inspect` reports activated IDs and reasons. ZIP import, semantic retrieval, broad UI management, and ICA rendering remain subsequent increments unless explicitly implemented and tested.
 
 | Decision | Current position |
 |---|---|

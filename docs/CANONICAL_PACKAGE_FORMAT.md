@@ -18,7 +18,7 @@ scenario-package/
 ```
 
 - **`manifest.json`** — package identity, wrapper schema version, source metadata, and inventory/checksums for payload files.
-- **`raw/source.json`** — complete FictionLab scenario export payload. Preserve original values, ordering, unknown keys, and meaningful whitespace; do not normalize the source in place.
+- **`raw/source.json`** — complete FictionLab scenario export payload. Preserve original values, ordering, unknown keys, and meaningful whitespace; do not normalize the source in place. The only permitted source-payload mutation is mandatory security redaction of URL query strings/fragments and embedded credentials, plus removal of captured request secrets.
 - **`assets/`** — supplied binary assets. Preserve safe relative paths. Portraits and other ICA-related images remain package assets; explicit mappings belong in the normalized index and/or manifest metadata.
 - **`normalized/index.json`** — rebuildable derived index for runtime lookup. Retain stable source IDs and pointers to raw source records. It is not a replacement for raw data.
 
@@ -35,13 +35,13 @@ The schema types known scalar fields conservatively and leaves unknown/additiona
 Each item in `lorePieces[]` may contain:
 
 - Identity/content: `id`, `title`, `type`, `content`, `description`.
-- Retrieval/relationships: `triggers`, `linkedPieces`, `weight` (2–5), `pinned`, `smartActivation`.
+- Retrieval/relationships: `triggers`, `linkedPieces`, `weight` (non-negative integer; preserve source value), `pinned`, `smartActivation`.
 - Visibility: `hidden`.
 - Assets: nullable `avatarURL` (FictionLab CDN base: `https://fictionlab.ai`).
 - Scene/play flags: `isSceneBackground`, `areaNotification`, `isStartLocation`, `isPlayable`.
 - Presentation/metadata: `traits`, `color`.
 
-Known `type` values are `rule`, `character`, `intimacy`, `location`, `faction`, `item`, `lore`, `secret`, `monster`, `starts`, and `event`. Unknown future fields must be retained.
+Known `type` values are `rule`, `character`, `intimacy`, `location`, `faction`, `item`, `lore`, `secret`, `monster`, `starts`, and `event`. Any other string value is also valid and must be retained as an unsupported-but-preserved type. `weight` accepts any non-negative integer; never reject or rewrite an export merely because a weight is outside a presumed ranking range. `avatarURL` is a URI-reference, so absolute CDN URLs and relative paths such as `characters/name.webp` are valid.
 
 ### Trigger preservation
 
@@ -57,13 +57,13 @@ Trigger data must be preserved exactly. Leading/trailing whitespace can be meani
 
 - When `smartActivation: false`, an entry is eligible only through strict deterministic keyword/phrase/date matching supported by its triggers and runtime rules.
 - Such entries must never be sent to semantic/vector retrieval, embedding similarity, or an LLM-based fuzzy retrieval path.
-- This is especially important for dated event entries and `News:` pieces: future information must not activate early merely because it is semantically related to the current scene.
+- This is especially important for dated event entries and `News:` pieces: future information must not activate early merely because it is semantically related to the current scene. Future-dated `event` records and entries whose title begins `News:` are spoiler-gated regardless of pinned status, links, or Full-Scenario mode. They are eligible only when their parsed in-world date is on or before `currentStoryDate`; unparseable dates are not auto-activated and are reported for review.
 - When `smartActivation: true`, semantic retrieval may be considered only if enabled by runtime settings and after deterministic eligibility/condition checks.
 - Preserve the original trigger values, including whitespace-boundary and date triggers, for the strict matcher.
 
 ### Hidden lore and discovery
 
-Entries with `hidden: true` must remain absent from player-facing lore browsers, search results, previews, and ordinary discovery lists until the entry is explicitly discovered/unlocked in the current playthrough. Hidden does not mean deleted or unavailable to the runtime: retain the record and evaluate it according to its activation rules. Discovery state belongs to mutable per-chat playthrough state, not the immutable blueprint. Developer/debug inspection may expose hidden entries only through an explicitly privileged diagnostic view.
+Entries with `hidden: true` must remain absent from player-facing lore browsers, search results, previews, and ordinary discovery lists until the entry is explicitly discovered/unlocked in the current playthrough. Hidden does not mean deleted or unavailable to the runtime: retain the record and evaluate it according to its activation rules. Discovery state belongs to mutable per-chat playthrough state, not the immutable blueprint. The versioned per-chat state includes `currentStoryDate` (the in-world date used to gate dated content) and `discoveredIds` (stable lore-piece IDs explicitly discovered/unlocked in that chat). A hidden entry remains locked until its ID is in `discoveredIds`; linked expansion and Full-Scenario mode must apply the same gate. Developer/debug inspection may expose hidden entries only through an explicitly privileged diagnostic view.
 
 ### Character-to-ICA bridge
 
@@ -75,7 +75,19 @@ For every lore piece with `type: "character"`, build an explicit bridge record f
 - the original `triggers` without whitespace/date normalization loss;
 - nullable `avatarURL` as the explicit portrait reference when present.
 
-Do not infer character identity from filename similarity or incidental prose mentions. Preserve the source record ID and portrait URL through the bridge. If title parsing is ambiguous or the avatar is absent, report the unresolved mapping rather than inventing one. ICA remains optional; lore import and prompt execution must work when ICA is disabled.
+ICA matching requires the full character title or an explicitly declared alias. The generated first-name dialogue tag `[Name]` is an output tag only, not a standalone identity-matching key. Detect first-name collisions across character records and flag them for explicit alias/disambiguation; never guess which character a message refers to. Do not infer character identity from filename similarity or incidental prose mentions. Preserve the source record ID and portrait URL through the bridge. If title parsing is ambiguous or the avatar is absent, report the unresolved mapping rather than inventing one. ICA remains optional; lore import and prompt execution must work when ICA is disabled.
+
+## Optional per-scenario runtime adapters
+
+Scenario-specific adaptations are extension-owned configuration, stored separately from the immutable raw/source.json blueprint and keyed by the scenario ID. They never change the native FictionLab payload or core retrieval rules.
+
+The Thin-Slice extension exposes the browser-console/developer hook globalThis.FunctionLabRuntime.setScenarioAdapterConfig(scenarioId, config) and reads these optional keys. Configuration is stored separately in extension localStorage, keyed by scenario ID:
+
+- dateExtractor: an object with pattern (regular-expression source), optional flags, and optional group (capture-group index). When configured, the regex is applied only to the latest user message. A valid YYYY-MM-DD date updates that chat's currentStoryDate; no match or invalid regex leaves the manually maintained date unchanged. No extractor is enabled by default.
+- dialogueTagOverrides: an object keyed by stable lore-piece ID, with a string dialogue-tag value (for example, character-17 mapped to [Commander]). Only the presentation tag is overridden; identity matching still requires the full title or explicit alias, and collision flags remain active.
+- dateTriggerMap: an optional object mapping a scenario's custom/fantasy-calendar trigger string to a supported ISO date or English month/day trigger (for example, Frostwane 4 mapped to 1912-09-02). Without an explicit mapping, unknown calendar names are treated as ordinary trigger text, not guessed dates.
+
+These adapters are opt-in and do not introduce scenario-specific assumptions into the core FictionLab-field retrieval engine.
 
 ## Canonical manifest
 
@@ -94,6 +106,10 @@ Required top-level fields:
 Each file inventory record includes a safe relative `path`, `sizeBytes`, and SHA-256 checksum. Asset records also include a `role`; optional `characterId`, `sourceRecordId`, and `alias` fields may record explicit associations. These fields must not be populated by filename guessing.
 
 The schema's `$defs/fictionLabScenarioSource` definition is applied separately to `raw/source.json`; the root schema document itself validates `manifest.json`. JSON Schema alone cannot verify that the referenced files exist or that checksums match.
+
+## CDN asset hydration for offline packages
+
+For referenced portrait assets hosted under the FictionLab CDN base (`https://fictionlab.ai`), the exporter should fetch the referenced image through an authorized, user-accessible asset URL and package the bytes under `assets/`. Preserve the original source reference in `raw/source.json`; add an explicit local asset mapping to the normalized index/manifest. Do not rewrite the source `avatarURL` to a local path. Resolve relative references against the verified CDN base. Record fetch failures as warnings and retain the original reference; never substitute an unrelated image. Validate content type, size limits, and safe destination paths.
 
 ## Export security: API URL sanitization
 

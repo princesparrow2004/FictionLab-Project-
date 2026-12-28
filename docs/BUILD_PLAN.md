@@ -31,7 +31,9 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 
 ### Checklist
 - [ ] Record target SillyTavern version(s) and supported browser/runtime environment.
-- [ ] Obtain a scenario export through FictionLab's supported export/save workflow, where available and authorized.
+- [ ] Obtain scenario exports for at least three diverse scenarios (for example: small/simple, character-heavy/group, and large/conditional) through FictionLab's supported export/save workflow, where available and authorized.
+- [ ] Verify every proposed schema field across all three or more scenarios; label each field **seen in all**, **seen in some**, or **assumed** (not yet observed).
+- [ ] Keep a field-evidence matrix recording scenario coverage, observed type/nullability, and the fixture/source supporting each classification. Do not promote assumed fields to verified requirements without additional evidence.
 - [ ] Obtain a sanitized sample containing top-level keys, one ordinary lore card, one linked/child card, one conditional/state card, one character, one location, and asset references.
 - [ ] Inventory all files in the export, including JSON, images, portrait assets, and any manifest.
 - [ ] Record exact field names, types, nullability, IDs, ordering, and relationship representation; do not infer fields from screenshots or marketing descriptions.
@@ -43,7 +45,7 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 - [ ] Write architecture decision records for storage, prompt hooks, package schema, and ICA integration.
 
 ### Acceptance criteria
-- We can describe the real export schema from a fixture, with unknown fields explicitly documented.
+- We can describe the real export schema from at least three diverse scenario fixtures, with each field classified as seen in all, seen in some, or assumed, and unknown fields explicitly documented.
 - A minimal extension can load in the target SillyTavern version without modifying core files.
 - Prompt hook tests prove exactly where extension content enters the final prompt.
 - No private FictionLab endpoint or credential is required.
