@@ -1,6 +1,7 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage } from "./runtime-contract.js";
+import { createFunctionLabGenerateInterceptor } from "./generation-guard.js";
 
 const EXTENSION_NAME = "FunctionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -234,44 +235,43 @@ function recentDateFromMessages(messages, adapterConfig, scanDepth) {
 
 globalThis.FunctionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
 
-globalThis.functionLabGenerateInterceptor = async function(chat, contextSize, abort, type) {
-    const requestEpoch = ++interceptorEpoch;
-    const context = getContext();
-    const thisChat = getChatKey(context);
-    if (thisChat !== activeChatKey) {
-        activeChatKey = thisChat;
-        chatEpoch++;
+globalThis.functionLabGenerateInterceptor = createFunctionLabGenerateInterceptor({
+    getContext,
+    getStorage: getBlueprintStorage,
+    resolveBlueprint: resolveScenarioBlueprint,
+    toastr: globalThis.toastr,
+    onReady: async (loadedBlueprint, context, chat, contextSize, abort, type) => {
+        const requestEpoch = ++interceptorEpoch;
+        const thisChat = getChatKey(context);
+        if (thisChat !== activeChatKey) {
+            activeChatKey = thisChat;
+            chatEpoch++;
+        }
+        const capturedChatEpoch = chatEpoch;
+        blueprint = deepFreeze(loadedBlueprint);
+        blueprintLoadError = "";
+        blueprintChatKey = thisChat;
+        renderStatus();
+        const state = readChatState(context);
+        const adapterConfig = getScenarioAdapterConfig(blueprint);
+        const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
+        const recentMessages = (chat || []).slice(-scanDepth);
+        const extractedDate = recentDateFromMessages(chat, adapterConfig, scanDepth);
+        if (extractedDate && state.currentStoryDate !== extractedDate) {
+            state.currentStoryDate = extractedDate;
+            await persistChatState(context);
+        }
+        const result = evaluateScenario(blueprint, recentMessages, state, {
+            mode: settings.mode, scanDepth, dateExtractorConfigured: !!adapterConfig.dateExtractor,
+            dateTriggerMap: adapterConfig.dateTriggerMap || {}
+        });
+        const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
+        if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
+        const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
+        injectPromptSections(setPrompt, sections, EXTENSION_NAME, { scan: true });
+        lastEvaluation = { ...result, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint, adapterConfig) };
     }
-    const capturedChatEpoch = chatEpoch;
-    const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
-    blueprint = resolution.source ? deepFreeze(resolution.source) : null;
-    blueprintLoadError = resolution.error || "";
-    blueprintChatKey = thisChat;
-    renderStatus();
-    if (!blueprint) {
-        clearFunctionLabPrompts(context);
-        if (blueprintLoadError) console.error("[FunctionLab] " + blueprintLoadError);
-        return;
-    }
-    const state = readChatState(context);
-    const adapterConfig = getScenarioAdapterConfig(blueprint);
-    const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
-    const recentMessages = (chat || []).slice(-scanDepth);
-    const extractedDate = recentDateFromMessages(chat, adapterConfig, scanDepth);
-    if (extractedDate && state.currentStoryDate !== extractedDate) {
-        state.currentStoryDate = extractedDate;
-        await persistChatState(context);
-    }
-    const result = evaluateScenario(blueprint, recentMessages, state, {
-        mode: settings.mode, scanDepth, dateExtractorConfigured: !!adapterConfig.dateExtractor,
-        dateTriggerMap: adapterConfig.dateTriggerMap || {}
-    });
-    const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
-    if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
-    const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-    injectPromptSections(setPrompt, sections, EXTENSION_NAME, { scan: true });
-    lastEvaluation = { ...result, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint, adapterConfig) };
-};
+});
 
 function bindChatGuards(context) {
     const events = context.eventSource;
