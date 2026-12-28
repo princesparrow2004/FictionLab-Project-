@@ -100,6 +100,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     metadata.functionlabScenarioBinding = {
         chatId: getChatKey(context),
         characterId: context.characterId ?? null,
+        characterAvatar: options.characterAvatar ?? context.characters?.[context.characterId]?.avatar ?? null,
         blueprintId: scenarioId,
         contentHash
     };
