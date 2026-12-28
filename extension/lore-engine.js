@@ -69,12 +69,14 @@ export function parseDateTrigger(value, storyYear = null) {
 function isDateLikeTrigger(value) {
     const text = stripDatePunctuation(value);
     if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return true;
+    const hasOrdinalWithoutYear = /\b\d{1,2}(?:st|nd|rd|th)\b/i.test(text) && !/\b\d{4}\b/.test(text);
+    if (hasOrdinalWithoutYear) return false;
     if (parseDateTrigger(text, 2000)) return true;
     const tokens = text.match(/[A-Za-z]+|\d+/g) || [];
     const hasKnownMonth = tokens.some(token => MONTHS.has(token.toLowerCase()));
     const hasYear = tokens.some(token => /^\d{4}$/.test(token));
     const hasDay = tokens.some(token => /^\d{1,2}$/.test(token));
-    return hasKnownMonth && hasYear && hasDay;
+    return hasKnownMonth && (hasYear || hasDay);
 }
 
 function dateGate(piece, state, dateGatingActive, options = {}) {
