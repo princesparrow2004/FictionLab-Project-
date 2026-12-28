@@ -118,6 +118,17 @@ test("non-standard calendar without a matching adapter falls back to plain trigg
     assert.equal(result.activated[0]?.id, "custom");
 });
 
+test("custom calendar date triggers require and accept an explicit scenario adapter map", () => {
+    const source = { lorePieces: [{ id: "custom-date", triggers: ["Frostwane 4"] }] };
+    const state = { ...createInitialState("c"), currentStoryDate: "1912-09-02" };
+    const withoutAdapter = evaluateScenario(source, "Frostwane 4", state);
+    assert.equal(withoutAdapter.activated[0]?.id, "custom-date");
+    const withAdapter = evaluateScenario(source, "", state, { dateTriggerMap: { "Frostwane 4": "1912-09-02" } });
+    assert.equal(withAdapter.activated[0]?.id, "custom-date");
+    const past = evaluateScenario(source, "", { ...state, currentStoryDate: "1912-09-03" }, { dateTriggerMap: { "Frostwane 4": "1912-09-02" } });
+    assert.equal(past.activated.length, 0);
+});
+
 test("hidden entries can activate through deterministic triggers but remain marked hidden", () => {
     const source = { lorePieces: [{ id: "secret", hidden: true, triggers: ["password"] }] };
     const result = evaluateScenario(source, "password", createInitialState("c"));
