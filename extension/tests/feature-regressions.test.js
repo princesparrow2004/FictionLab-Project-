@@ -353,7 +353,7 @@ test("shared scenario image downloader rejects HTML even when response status is
   calls.push(url);
   return {ok:true,arrayBuffer:async()=>new TextEncoder().encode("<html>blocked</html>").buffer};
  }}),/All scenario image download methods failed/);
- assert.equal(calls.length,2);
+ assert.equal(calls.length,3);
 });
 test("each scenario image download attempt receives its own 10-second abort timeout",async()=>{
  const signals=[];
