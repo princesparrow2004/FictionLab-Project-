@@ -3,7 +3,7 @@ import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
-import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "../runtime-contract.js";
+import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, bindScenarioBlueprintAtomically, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
@@ -653,15 +653,11 @@ test("re-import stores immutable content versions and never overwrites the prior
  assert.equal(JSON.parse(newStored).lorePieces[0].content,"new");
 });
 
-test("failed midway re-import leaves the previous chat binding and playthrough state intact",async()=>{
- const storage=createBlueprintStorage({memoryOnly:true}),context={chatId:"atomic-import",chatMetadata:{functionlabScenarioBinding:{blueprintId:"prior",contentHash:"prior-hash",chatId:"atomic-import"},functionlabPlaythroughState:{schemaVersion:1,chatId:"atomic-import",currentStoryDate:"1912-09-03",discoveredIds:["known"],stateOverlay:{disabledIds:[],activeVariantIds:[],variantSelectionEnabled:false,values:{}}}},saveMetadata:async()=>{throw new Error("metadata write failed");}};
- const before=structuredClone(context.chatMetadata);
- const source={id:"next",lorePieces:[{id:"one",type:"lore"}]};
- const staged=await bindScenarioBlueprint({...context,chatMetadata:{}},source,storage,{rawSourceText:JSON.stringify(source)});
- assert.ok(staged.contentHash);
- context.chatMetadata.functionlabScenarioBinding={blueprintId:source.id,contentHash:staged.contentHash,chatId:context.chatId};
- context.chatMetadata.functionlabPlaythroughState={schemaVersion:1,chatId:context.chatId,discoveredIds:[]};
- try{await context.saveMetadata();}catch{context.chatMetadata=before;}
+test("failure injected midway through re-import preserves previous binding and playthrough state",async()=>{
+ const storage=createBlueprintStorage({memoryOnly:true});
+ const context={chatId:"atomic-import",chatMetadata:{functionlabScenarioBinding:{blueprintId:"prior",contentHash:"prior-hash",chatId:"atomic-import"},functionlabPlaythroughState:{schemaVersion:1,chatId:"atomic-import",currentStoryDate:"1912-09-03",discoveredIds:["known"],stateOverlay:{disabledIds:[],activeVariantIds:[],variantSelectionEnabled:false,values:{}}}},saveMetadata:async()=>{throw new Error("metadata write failed");}};
+ const before=structuredClone(context.chatMetadata),source={id:"next",lorePieces:[{id:"one",type:"lore"}]};
+ await assert.rejects(bindScenarioBlueprintAtomically(context,source,storage,{rawSourceText:JSON.stringify(source)}),/previous chat binding and playthrough state were preserved/i);
  assert.deepEqual(context.chatMetadata,before);
 });
 
