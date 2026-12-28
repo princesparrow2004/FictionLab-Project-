@@ -283,3 +283,75 @@ test("linkedPieces from active non-concealed lore activates past-dated hidden ta
     assert.equal(childRow.concealed, false);
     assert.equal(childRow.via, "active-parent");
 });
+
+
+import { buildNormalizedSearchIndex, computeSourceFingerprint, canonicalizeValue, isValidNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex } from "../runtime-contract.js";
+
+test("normalized search index fingerprints canonical source and is immutable", () => {
+ const shared = { value: "same" };
+ const source = { id: "fingerprint", lorePieces: [{ id: "a", title: "Alpha", triggers: ["  exact  ", { value: " beta " }], linkedPieces: ["b", { id: "c" }], content: "body", extra: shared }, { id: "b", name: "Beta" }], resolvedImages: [{ label: "Z", url: "/z" }, { label: "A", url: "/a" }] };
+ const index = buildNormalizedSearchIndex(source);
+ assert.match(index.sourceFingerprint, /^[a-f0-9]{32}$/);
+ assert.deepEqual(index.lorePieces[0].triggers, ["  exact  ", " beta "]);
+ assert.deepEqual(index.lorePieces[0].linkedPieces, ["b", "c"]);
+ assert.ok(Object.isFrozen(index) && Object.isFrozen(index.lorePieces) && Object.isFrozen(index.lorePieces[0]));
+ assert.throws(() => { index.lorePieces[0].title = "changed"; }, TypeError);
+ assert.throws(() => { delete index.byId.a; }, TypeError);
+ const before = JSON.stringify(index);
+ try { index.lorePieces.push({ id: "x" }); } catch {}
+ assert.equal(JSON.stringify(index), before);
+ assert.equal(isValidNormalizedSearchIndex(index, source, source.resolvedImages), true);
+});
+test("canonical fingerprint handles DAGs, special values and circular references", () => {
+ const shared = { nested: { z: 1, a: 2 } };
+ assert.doesNotThrow(() => canonicalizeValue({ left: shared, right: shared }));
+ assert.deepEqual(canonicalizeValue([NaN, Infinity, -Infinity, 1n, new Date(), new Map(), /x/]), [null,null,null,null,null,null,null]);
+ assert.deepEqual(canonicalizeValue({ omit: 1n, date: new Date(), keep: -0 }), { keep: 0 });
+ const circular = {}; circular.self = circular;
+ assert.throws(() => canonicalizeValue(circular), TypeError);
+ const a = { id: "x", lorePieces: [{ id: "a", triggers: [{ text: "go", value: "go" }] }] };
+ const b = { lorePieces: [{ triggers: [{ value: "go", text: "go" }], id: "a" }], id: "x" };
+ assert.equal(computeSourceFingerprint(a), computeSourceFingerprint(b));
+});
+test("fingerprint tracks record order and image content but not image input order", () => {
+ const one = { id: "x", lorePieces: [{ id: "a" }, { id: "b" }], resolvedImages: [{ label: "B", url: "b" }, { label: "A", url: "a" }] };
+ const reordered = { ...one, lorePieces: [...one.lorePieces].reverse(), resolvedImages: [...one.resolvedImages].reverse() };
+ assert.notEqual(computeSourceFingerprint(one, one.resolvedImages), computeSourceFingerprint(reordered, reordered.resolvedImages));
+ const sameRecords = { ...one, resolvedImages: [...one.resolvedImages].reverse() };
+ assert.equal(computeSourceFingerprint(one, one.resolvedImages), computeSourceFingerprint(sameRecords, sameRecords.resolvedImages));
+});
+test("resolved image changes invalidate v3 index despite stable source id and count", () => {
+ const source = { id: "images", lorePieces: [{ id: "a" }], resolvedImages: [{ label: "Portrait", url: "/old" }] };
+ const old = buildNormalizedSearchIndex(source);
+ source.resolvedImages = [{ label: "Portrait", url: "/new" }];
+ assert.equal(isValidNormalizedSearchIndex(old, source, source.resolvedImages), false);
+ const fresh = buildNormalizedSearchIndex(source);
+ assert.equal(fresh.imageByLabel.portrait, "/new");
+});
+test("structural tampering and throwing getters are rejected safely", () => {
+ const source = { id: "tamper", lorePieces: [{ id: "a", type: "rule", triggers: ["go"], linkedPieces: ["b"] }], resolvedImages: [{ label: "A", url: "/a" }] };
+ const original = buildNormalizedSearchIndex(source);
+ for (const key of ["byId","byType","byTrigger","relationships","imageByLabel"]) {
+  const candidate = JSON.parse(JSON.stringify(original));
+  candidate[key] = {};
+  assert.equal(isValidNormalizedSearchIndex(candidate, source, source.resolvedImages), false, key);
+ }
+ const throwing = Object.create(null);
+ Object.defineProperty(throwing, "schemaVersion", { get() { throw new Error("getter"); } });
+ assert.equal(isValidNormalizedSearchIndex(throwing, source, source.resolvedImages), false);
+});
+test("storage rejects schema v2 and tampered v3 indexes and persists rebuilt v3", async () => {
+ const values = new Map();
+ const storage = { async getItem(k) { return values.get(k) ?? null; }, async setItem(k,v) { values.set(k,v); } };
+ const source = { id: "storage", lorePieces: [{ id: "a" }] };
+ const binding = { blueprintId: "storage", contentHash: "hash" };
+ const key = "functionlab.blueprints.v2:storage:hash:normalized-index:v1";
+ values.set(key, JSON.stringify({ schemaVersion: 2, sourceId: "storage", recordCount: 1 }));
+ const first = await loadOrRebuildNormalizedSearchIndex(source,binding,storage);
+ assert.equal(first.schemaVersion,3);
+ const tampered = JSON.parse(JSON.stringify(first)); tampered.byId.a = 99;
+ values.set(key,JSON.stringify(tampered));
+ const second = await loadOrRebuildNormalizedSearchIndex(source,binding,storage);
+ assert.equal(second.byId.a,0);
+ assert.equal(JSON.parse(values.get(key)).schemaVersion,3);
+});

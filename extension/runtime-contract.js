@@ -159,7 +159,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
             try { const previous = await storage.getItem(key + ":normalized-index:v1"); suppliedIndex = previous ? (typeof previous === "string" ? JSON.parse(previous) : previous) : null; } catch {}
             if (!suppliedIndex) { try { suppliedIndex = { resolvedImages: JSON.parse(await storage.getItem(key + ":resolved-images:v1") || "[]") }; } catch {} }
         }
-        const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, suppliedIndex);
+        const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, suppliedIndex, options.resolvedImages);
         await storage.setItem(key + ":normalized-index:v1", JSON.stringify(normalizedIndex));
         if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
     } catch (error) { console.warn("[FictionLab] Scenario loaded, but normalized search index could not be built or saved:", error); }
@@ -479,42 +479,181 @@ function valuesAsStrings(value) {
   : typeof value === "string" ? value.split(/[\n,;]+/) : [];
  return values.filter(item => item.trim().length > 0);
 }
-export function buildNormalizedSearchIndex(source, rawSourceText = null, suppliedIndex = null) {
- const records=Array.isArray(source?.lorePieces)?source.lorePieces:[];
- const byId={},byType={},byTrigger={},relationships={};
- const normalizedRecords=records.map((piece,index)=>{
-  const id=String(piece?.id??"");
-  const type=String(piece?.type??"unknown");
-  const triggers=valuesAsStrings(piece?.triggers);
-  const linkedPieces=(Array.isArray(piece?.linkedPieces)?piece.linkedPieces:[]).map(link=>String(link&&typeof link==="object"?link.id:link)).filter(Boolean);
-  const searchableText=[piece?.title,piece?.name,piece?.content,piece?.description,...triggers].filter(x=>typeof x==="string").join(" ").toLocaleLowerCase();
-  byId[id]=index;(byType[type]||=[]).push(id);
-  for(const trigger of triggers)(byTrigger[trigger.toLocaleLowerCase()]||=[]).push(id);
-  relationships[id]=linkedPieces;
-  return {sourceId:id,id,type,title:String(piece?.title??piece?.name??""),triggers,linkedPieces,searchableText};
+
+export function canonicalizeValue(value, ancestors = new WeakSet()) {
+ if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+ if (typeof value === "number") return Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : null;
+ if (typeof value !== "object") return null;
+ const proto = Object.getPrototypeOf(value);
+ if (!Array.isArray(value) && proto !== Object.prototype && proto !== null) return null;
+ if (ancestors.has(value)) throw new TypeError("Circular reference in canonical value");
+ ancestors.add(value);
+ try {
+  if (Array.isArray(value)) return value.map(item => canonicalizeValue(item, ancestors));
+  const result = {};
+  for (const key of Object.keys(value).sort((a,b) => a < b ? -1 : a > b ? 1 : 0)) {
+   const item = value[key];
+   if (item === undefined || typeof item === "bigint" || typeof item === "function" || typeof item === "symbol") continue;
+   if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+    const itemProto = Object.getPrototypeOf(item);
+    if (itemProto !== Object.prototype && itemProto !== null) continue;
+   }
+   result[key] = canonicalizeValue(item, ancestors);
+  }
+  return result;
+ } finally { ancestors.delete(value); }
+}
+
+function canonicalResolvedImages(images) {
+ return (Array.isArray(images) ? images : []).map(img => ({
+  label: String(img?.label ?? img?.name ?? ""),
+  url: String(img?.url ?? "")
+ })).sort((a,b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
+}
+function extractRawResolvedImages(rawSourceText) {
+ if (typeof rawSourceText !== "string") return null;
+ try {
+  const envelope = JSON.parse(rawSourceText);
+  const images = Array.isArray(envelope?.resolvedImages) ? envelope.resolvedImages
+   : Array.isArray(envelope?.resolvedImages?.items) ? envelope.resolvedImages.items : null;
+  return images && images.every(img => img && typeof img === "object") ? images : null;
+ } catch { return null; }
+}
+function resolveTrustedImages(source, rawSourceText, fallbackResolvedImages) {
+ const raw = extractRawResolvedImages(rawSourceText);
+ if (raw) return raw;
+ if (Array.isArray(source?.resolvedImages)) return source.resolvedImages;
+ if (Array.isArray(fallbackResolvedImages)) return fallbackResolvedImages;
+ return [];
+}
+function normalizedSourceRecords(source) {
+ const records = Array.isArray(source?.lorePieces) ? source.lorePieces : [];
+ return records.map(piece => {
+  const triggers = valuesAsStrings(piece?.triggers);
+  const linkedPieces = (Array.isArray(piece?.linkedPieces) ? piece.linkedPieces : [])
+   .map(link => String(link && typeof link === "object" ? link.id : link)).filter(Boolean);
+  return {
+   sourceId: String(piece?.id ?? ""), id: String(piece?.id ?? ""),
+   type: String(piece?.type ?? "unknown"),
+   title: String(piece?.title ?? piece?.name ?? ""),
+   triggers, linkedPieces,
+   searchableText: [piece?.title,piece?.name,piece?.content,piece?.description,...triggers]
+    .filter(x => typeof x === "string").join(" ").toLocaleLowerCase()
+  };
  });
- let resolvedImages=[];
- if(typeof rawSourceText==="string") {
-  try {const envelope=JSON.parse(rawSourceText);if(Array.isArray(envelope?.resolvedImages))resolvedImages=envelope.resolvedImages;else if(Array.isArray(envelope?.resolvedImages?.items))resolvedImages=envelope.resolvedImages.items;}
-  catch {}
+}
+export function computeSourceFingerprint(source, resolvedImages = []) {
+ const payload = canonicalizeValue({
+  sourceId: String(source?.id ?? source?.displayName ?? ""),
+  lorePieces: normalizedSourceRecords(source),
+  resolvedImages: canonicalResolvedImages(resolvedImages)
+ });
+ const bytes = new TextEncoder().encode(JSON.stringify(payload));
+ const seeds = [0x811c9dc5,0x9e3779b9,0x85ebca6b,0xc2b2ae35];
+ const primes = [0x01000193,0x010001b3,0x010001c5,0x010001d7];
+ const lanes = seeds.map((seed,i) => {
+  let h = seed >>> 0;
+  for (const byte of bytes) {
+   h ^= (byte + i * 37) & 0xff;
+   h = Math.imul(h, primes[i]) >>> 0;
+   h ^= h >>> (13 + (i % 5));
+  }
+  h ^= bytes.length; h = Math.imul(h ^ (h >>> 16), 0x85ebca6b + i * 2) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35 + i * 2) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+ });
+ return lanes.map(x => x.toString(16).padStart(8,"0")).join("");
+}
+function deepFreeze(value, seen = new WeakSet()) {
+ if (!value || typeof value !== "object" || seen.has(value)) return value;
+ seen.add(value);
+ for (const key of Object.keys(value)) deepFreeze(value[key], seen);
+ return Object.freeze(value);
+}
+function constructExpectedNormalizedSearchIndex(source, resolvedImages) {
+ const normalizedRecords = normalizedSourceRecords(source);
+ const byId = {}, byType = {}, byTrigger = {}, relationships = {};
+ normalizedRecords.forEach((piece,index) => {
+  byId[piece.id] = index;
+  (byType[piece.type] ||= []).push(piece.id);
+  for (const trigger of piece.triggers) (byTrigger[trigger.toLocaleLowerCase()] ||= []).push(piece.id);
+  relationships[piece.id] = piece.linkedPieces;
+ });
+ const images = canonicalResolvedImages(resolvedImages);
+ const imageByLabel = {};
+ for (const image of images) {
+  const key = image.label.toLocaleLowerCase();
+  if (key && !Object.prototype.hasOwnProperty.call(imageByLabel,key)) imageByLabel[key] = image.url;
  }
- if(!resolvedImages.length&&Array.isArray(source?.resolvedImages))resolvedImages=source.resolvedImages;
- if(!resolvedImages.length&&Array.isArray(suppliedIndex?.resolvedImages))resolvedImages=suppliedIndex.resolvedImages;
- const imageByLabel={};
- for(const image of resolvedImages){const label=String(image?.label??image?.name??"");if(label)(imageByLabel[label.toLocaleLowerCase()]||=[]).push(String(image?.url??""));}
- return {schemaVersion:2,sourceId:String(source?.id??source?.displayName??""),recordCount:normalizedRecords.length,lorePieces:normalizedRecords,byId,byType,byTrigger,relationships,resolvedImages,imageByLabel};
+ return {
+  schemaVersion: 3,
+  sourceId: String(source?.id ?? source?.displayName ?? ""),
+  recordCount: normalizedRecords.length,
+  sourceFingerprint: computeSourceFingerprint(source, images),
+  lorePieces: normalizedRecords,
+  byId, byType, byTrigger, relationships,
+  resolvedImages: images,
+  imageByLabel
+ };
+}
+function structurallyEqual(left, right) {
+ if (left === right) return true;
+ if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+ if (Array.isArray(left) !== Array.isArray(right)) return false;
+ const a = Object.keys(left), b = Object.keys(right);
+ if (a.length !== b.length || a.some((key,index) => key !== b[index])) return false;
+ return a.every(key => structurallyEqual(left[key],right[key]));
+}
+export function isValidNormalizedSearchIndex(candidate, source, resolvedImages = []) {
+ const expected = constructExpectedNormalizedSearchIndex(source, resolvedImages);
+ try {
+  if (!candidate || typeof candidate !== "object" || candidate.schemaVersion !== 3) return false;
+  if (candidate.sourceId !== expected.sourceId || candidate.recordCount !== expected.recordCount ||
+      candidate.sourceFingerprint !== computeSourceFingerprint(source, resolvedImages)) return false;
+  return structurallyEqual(candidate, expected);
+ } catch { return false; }
+}
+export function buildNormalizedSearchIndex(source, rawSourceText = null, suppliedIndex = null, fallbackResolvedImages = null) {
+ const resolvedImages = resolveTrustedImages(source, rawSourceText, fallbackResolvedImages);
+ const expected = constructExpectedNormalizedSearchIndex(source, resolvedImages);
+ if (suppliedIndex && isValidNormalizedSearchIndex(suppliedIndex, source, resolvedImages)) {
+  return deepFreeze(JSON.parse(JSON.stringify(suppliedIndex)));
+ }
+ return deepFreeze(expected);
 }
 export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=createBlueprintStorage(),rawSourceText=null,suppliedIndex=null) {
- const key=blueprintKey(binding.blueprintId,binding.contentHash)+":normalized-index:v1";
+ const base = blueprintKey(binding.blueprintId,binding.contentHash);
+ const key = base + ":normalized-index:v1";
+ let fallbackResolvedImages = null;
+ if (rawSourceText === null) {
+  try {
+   rawSourceText = binding.rawSourceHash
+    ? await storage.getItem(base + ":raw-source:" + binding.rawSourceHash)
+    : await storage.getItem(base + ":raw-source");
+  } catch {}
+ }
+ if (!Array.isArray(source?.resolvedImages) && !extractRawResolvedImages(rawSourceText)) {
+  try {
+   const storedImages = await storage.getItem(base + ":resolved-images:v1");
+   const parsedImages = typeof storedImages === "string" ? JSON.parse(storedImages || "[]") : storedImages;
+   if (Array.isArray(parsedImages)) fallbackResolvedImages = parsedImages;
+  } catch {}
+ }
+ const resolvedImages = resolveTrustedImages(source, rawSourceText, fallbackResolvedImages);
  try {
-  const existing=await storage.getItem(key);
-  if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===2&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
+  const existing = await storage.getItem(key);
+  if (existing) {
+   const parsed = typeof existing === "string" ? JSON.parse(existing) : existing;
+   if (isValidNormalizedSearchIndex(parsed, source, resolvedImages)) return deepFreeze(JSON.parse(JSON.stringify(parsed)));
+  }
  } catch {}
- if(rawSourceText===null){try{const base=blueprintKey(binding.blueprintId,binding.contentHash);rawSourceText=binding.rawSourceHash?await storage.getItem(base+":raw-source:"+binding.rawSourceHash):await storage.getItem(base+":raw-source");}catch{}}
- if(!suppliedIndex){try{suppliedIndex={resolvedImages:JSON.parse(await storage.getItem(blueprintKey(binding.blueprintId,binding.contentHash)+":resolved-images:v1")||"[]")};}catch{}}
  try {
-  const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
-  await storage.setItem(key,JSON.stringify(index));
+  const index = buildNormalizedSearchIndex(source, rawSourceText, suppliedIndex, fallbackResolvedImages);
+  await storage.setItem(key, JSON.stringify(index));
+  if (index.resolvedImages.length) await storage.setItem(base + ":resolved-images:v1", JSON.stringify(index.resolvedImages));
   return index;
- } catch(error) {console.warn("[FictionLab] Scenario loaded, but normalized search index could not be rebuilt or saved:",error);return null;}
+ } catch(error) {
+  console.warn("[FictionLab] Scenario loaded, but normalized search index could not be rebuilt or saved:",error);
+  return null;
+ }
 }
