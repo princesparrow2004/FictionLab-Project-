@@ -687,8 +687,10 @@ test("restore hash failure and injected second storage write failure preserve ex
  const corrupt={...backup,rawSourceHash:"f".repeat(64)};
  await assert.rejects(restoreScenarioBackup(target,corrupt,base,{confirmed:true}),/hash verification failed/i);
  assert.deepEqual(target.chatMetadata,existing);
- let writes=0;const failing={getItem:key=>base.getItem(key),setItem:async(key,value)=>{writes++;if(writes===1)throw new Error("injected raw sidecar failure");return base.setItem(key,value);},removeItem:key=>base.removeItem(key)};
+ const empty=createBlueprintStorage({memoryOnly:true});let writes=0;
+ const failing={getItem:key=>empty.getItem(key),setItem:async(key,value)=>{writes++;if(writes===2)throw new Error("injected raw sidecar failure after blueprint write");return empty.setItem(key,value);},removeItem:key=>empty.removeItem(key)};
  await assert.rejects(restoreScenarioBackup(target,backup,failing,{confirmed:true}),/failed atomically/i);
+ assert.equal(writes,2);assert.equal(await empty.getItem("functionlab.blueprints.v2:"+encodeURIComponent(source.id)+":"+binding.contentHash),null);
  assert.deepEqual(target.chatMetadata,existing);
 });
 
