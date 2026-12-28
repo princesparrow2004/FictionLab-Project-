@@ -1,8 +1,8 @@
 # Canonical Package Format
 
-**Status:** initial shared wrapper contract, version 1.0.0. This defines FunctionLab's package envelope, not FictionLab's still-unverified source schema.
+**Status:** shared wrapper contract v1.0.0, updated with the verified FictionLab API scenario-export field schema.
 
-Exporter and runtime must use this same layout and validate it independently. The original source payload remains opaque and lossless until real authorized fixtures establish its schema.
+The package envelope is shared by the exporter and SillyTavern runtime. The verified FictionLab source payload is preserved at `raw/source.json`; its known fields are described by the `$defs/fictionLabScenarioSource` definition in [canonical-package.schema.json](../schema/canonical-package.schema.json). Unknown fields remain valid and must be preserved.
 
 ## Required package layout
 
@@ -17,14 +17,69 @@ scenario-package/
     └── index.json
 ```
 
-- **`manifest.json`** — package identity, wrapper schema version, source metadata, and inventory/checksums for all payload files.
-- **`raw/source.json`** — complete source JSON payload, preserved without schema-normalizing rewrites.
-- **`assets/`** — supplied binary assets. Preserve safe relative paths where practical. Portraits and other ICA-related images remain ordinary package assets; explicit mappings belong in the normalized index and/or manifest metadata.
-- **`normalized/index.json`** — rebuildable derived index for runtime lookup. It must retain stable source IDs and pointers to raw source records. It is not a replacement for raw data.
+- **`manifest.json`** — package identity, wrapper schema version, source metadata, and inventory/checksums for payload files.
+- **`raw/source.json`** — complete FictionLab scenario export payload. Preserve original values, ordering, unknown keys, and meaningful whitespace; do not normalize the source in place.
+- **`assets/`** — supplied binary assets. Preserve safe relative paths. Portraits and other ICA-related images remain package assets; explicit mappings belong in the normalized index and/or manifest metadata.
+- **`normalized/index.json`** — rebuildable derived index for runtime lookup. Retain stable source IDs and pointers to raw source records. It is not a replacement for raw data.
 
-## Manifest shape
+## Verified FictionLab scenario root fields
 
-The root manifest is validated by [`schema/canonical-package.schema.json`](../schema/canonical-package.schema.json).
+The verified source payload includes these fields:
+
+`id`, `displayName`, `description`, `backStory`, `customGreeting`, `customInstructions`, `genres`, `mainImage`, `avatarURL`, `hidePrompts`, `hiddenFields`, `sensitiveContent`, `sensitiveFlags`, `revision`, `updatedAt`, and `lorePieces`.
+
+The schema types known scalar fields conservatively and leaves unknown/additional fields permitted. Do not infer that an omitted field is empty, and do not drop fields that a particular export does not yet recognize.
+
+## Verified lore piece fields
+
+Each item in `lorePieces[]` may contain:
+
+- Identity/content: `id`, `title`, `type`, `content`, `description`.
+- Retrieval/relationships: `triggers`, `linkedPieces`, `weight` (2–5), `pinned`, `smartActivation`.
+- Visibility: `hidden`.
+- Assets: nullable `avatarURL` (FictionLab CDN base: `https://fictionlab.ai`).
+- Scene/play flags: `isSceneBackground`, `areaNotification`, `isStartLocation`, `isPlayable`.
+- Presentation/metadata: `traits`, `color`.
+
+Known `type` values are `rule`, `character`, `intimacy`, `location`, `faction`, `item`, `lore`, `secret`, `monster`, `starts`, and `event`. Unknown future fields must be retained.
+
+### Trigger preservation
+
+Trigger data must be preserved exactly. Leading/trailing whitespace can be meaningful for boundary triggers; date triggers must retain their original representation. Never trim, lowercase, tokenize, or otherwise rewrite the raw trigger values. Derived matching indexes may add normalized forms, but must retain a pointer to the original trigger and must not erase boundary/date semantics.
+
+## Runtime semantics that must be preserved
+
+### Custom instructions placement
+
+`customInstructions` is not ordinary static background text. Inject it near the bottom of the assembled prompt at **Depth 1 / System**. Keep it as a distinct prompt section so its placement and role are preserved; do not flatten it into top-level scenario background text.
+
+### Smart activation and spoiler safety
+
+- When `smartActivation: false`, an entry is eligible only through strict deterministic keyword/phrase/date matching supported by its triggers and runtime rules.
+- Such entries must never be sent to semantic/vector retrieval, embedding similarity, or an LLM-based fuzzy retrieval path.
+- This is especially important for dated event entries and `News:` pieces: future information must not activate early merely because it is semantically related to the current scene.
+- When `smartActivation: true`, semantic retrieval may be considered only if enabled by runtime settings and after deterministic eligibility/condition checks.
+- Preserve the original trigger values, including whitespace-boundary and date triggers, for the strict matcher.
+
+### Hidden lore and discovery
+
+Entries with `hidden: true` must remain absent from player-facing lore browsers, search results, previews, and ordinary discovery lists until the entry is explicitly discovered/unlocked in the current playthrough. Hidden does not mean deleted or unavailable to the runtime: retain the record and evaluate it according to its activation rules. Discovery state belongs to mutable per-chat playthrough state, not the immutable blueprint. Developer/debug inspection may expose hidden entries only through an explicitly privileged diagnostic view.
+
+### Character-to-ICA bridge
+
+For every lore piece with `type: "character"`, build an explicit bridge record for NexusMemory-ICA containing:
+
+- source lore-piece `id` as the stable source identity;
+- `title` as the canonical display-name candidate;
+- first-name dialogue tag in the form `[Name]`, derived from the character title using a documented deterministic rule;
+- the original `triggers` without whitespace/date normalization loss;
+- nullable `avatarURL` as the explicit portrait reference when present.
+
+Do not infer character identity from filename similarity or incidental prose mentions. Preserve the source record ID and portrait URL through the bridge. If title parsing is ambiguous or the avatar is absent, report the unresolved mapping rather than inventing one. ICA remains optional; lore import and prompt execution must work when ICA is disabled.
+
+## Canonical manifest
+
+The root `manifest.json` is validated against the root of [canonical-package.schema.json](../schema/canonical-package.schema.json).
 
 Required top-level fields:
 
@@ -34,26 +89,46 @@ Required top-level fields:
 - `source`: source platform and optional source format/version/scenario metadata.
 - `files.rawSource`: inventory record for exactly `raw/source.json`.
 - `files.normalizedIndex`: inventory record for exactly `normalized/index.json`.
-- `files.assets`: array of inventory records for supplied assets.
+- `files.assets`: inventory records for supplied assets.
 
 Each file inventory record includes a safe relative `path`, `sizeBytes`, and SHA-256 checksum. Asset records also include a `role`; optional `characterId`, `sourceRecordId`, and `alias` fields may record explicit associations. These fields must not be populated by filename guessing.
 
+The schema's `$defs/fictionLabScenarioSource` definition is applied separately to `raw/source.json`; the root schema document itself validates `manifest.json`. JSON Schema alone cannot verify that the referenced files exist or that checksums match.
+
+## Export security: API URL sanitization
+
+Captured `apiPackets[].url` values can contain session-bearing query parameters such as `?token=...`. Before writing any captured packet into `raw/source.json`, the exporter must sanitize the URL:
+
+1. Parse the URL using a standards-compliant URL parser.
+2. Remove the entire query string and fragment, not merely parameters named `token`. This prevents unknown credential/session parameters from leaking.
+3. Remove embedded username/password credentials if present.
+4. Serialize only the sanitized URL; never retain the original URL in a fallback/debug field, manifest, log, error report, or package metadata.
+5. Apply the sanitizer before both raw-source serialization and manifest construction. The manifest must not contain unsanitized packet URLs either.
+6. Add regression tests for `token`, mixed-case token names, multiple query parameters, fragments, URL credentials, and URLs without query strings.
+
+Treat cookies, authorization headers, API keys, bearer tokens, and session identifiers as secrets. Do not export them in packet headers or other captured request metadata. If a safe sanitized URL cannot be produced, omit the URL value and emit a non-sensitive warning; never fall back to the original.
+
 ## Validation responsibilities
 
-JSON Schema validates manifest structure and field types. A package validator must additionally:
+JSON Schema validates manifest structure and known source field types. A package validator must additionally:
 
 1. Confirm all required paths exist exactly once in the archive.
 2. Reject absolute paths, traversal segments, duplicate normalized paths, and unsafe archive entries.
 3. Confirm actual byte sizes and SHA-256 values match the manifest.
 4. Confirm every manifest asset path resolves to a packaged file and no packaged asset is silently omitted from the inventory.
 5. Parse `raw/source.json` and `normalized/index.json` as JSON without rewriting the raw file.
-6. Validate normalized-index source pointers and explicit portrait/character references against available records/assets where the source schema makes that possible.
-7. Report unknown source fields and unsupported record types without deleting them.
-8. Fail atomically: invalid imports/exports must not replace a previously valid package or alter existing playthrough data.
+6. Validate `raw/source.json` against `$defs/fictionLabScenarioSource` in permissive mode; report validation issues without discarding unknown fields.
+7. Validate normalized-index source pointers and explicit portrait/character references against available records/assets where possible.
+8. Verify trigger strings are preserved byte-for-byte and runtime-derived indexes retain boundary/date trigger semantics.
+9. Verify smartActivation=false entries are excluded from semantic/vector retrieval and hidden entries remain absent from player-facing browsers until discovered.
+10. Verify customInstructions is inserted as a distinct Depth 1 / System section near the bottom of the prompt.
+11. Verify every character lore record's ICA bridge retains source ID, title, dialogue tag, triggers, and avatarURL.
+12. Scan all serialized URLs and captured request metadata for credentials/session secrets.
+13. Fail atomically: invalid imports/exports must not replace a previously valid package or alter existing playthrough data.
 
-## ICA and portrait handling
+## ICA and portrait ownership
 
-The canonical package owns the original supplied asset bytes. ICA may maintain its own managed references/cache through an adapter, but must not silently become a second competing source of truth.
+The canonical package owns original supplied asset bytes. ICA may maintain managed references/cache through an adapter, but must not silently become a second competing source of truth.
 
 - Keep explicit stable character IDs and portrait asset paths when available.
 - Preserve multiple portraits and source ordering/selection metadata when available.
@@ -62,13 +137,11 @@ The canonical package owns the original supplied asset bytes. ICA may maintain i
 - Missing or ambiguous mappings are warnings, not permission to invent a replacement.
 - Deleting an ICA mapping/cache must not delete the canonical package's original asset.
 
-The exact normalized-index representation for character/lore records will be finalized only after authorized source fixtures are inspected. The wrapper schema deliberately does not pretend to define FictionLab's internal record model.
-
 ## Versioning and compatibility
 
 - Package wrapper version and FictionLab source-format version are separate.
 - Add a new wrapper schema version for breaking changes to required layout or manifest semantics.
-- Unknown manifest fields should be retained by readers where possible.
+- Unknown source and manifest fields must be retained by readers where possible.
 - A runtime must reject unsupported major wrapper versions clearly, not partially import them.
 - Normalized indexes may be regenerated; raw source and original assets must remain preserved.
-- Both exporter and runtime must run the same manifest fixtures and package-integrity regression suite.
+- Exporter and runtime must run the same manifest fixtures and package-integrity regression suite.
