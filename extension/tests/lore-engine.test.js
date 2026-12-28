@@ -162,6 +162,7 @@ test("ICA dialogue tag override is keyed by lore piece id", () => {
 test("recall-first trigger matching handles allowed inflections without partial-word collisions", () => {
     const cases = [
         ["Hana arrived", "Hana", true], ["Hanas arrived", "Hana", true],
+        ["cities", "city", true], ["carried", "carry", true], ["citi", "city", false], ["carr", "carry", false],
         ["the warden", "the war", false], ["my petition", "my pet", false], ["class ii", "class i", false],
         ["pregnancy", "pregnan", true], ["contraceptive", "contracept", true],
         ["chasing", "chase", true], ["Amara", "ama", false], ["public", " pub", false],
@@ -180,17 +181,20 @@ test("recall-first matching remains bounded across the untouched real export fix
     const raw = JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url), "utf8"));
     assert.equal(raw.fullLoreAndCharacters.length, 275);
     let checked = 0;
+    let longerWordAssertions = 0;
     for (const piece of raw.fullLoreAndCharacters) {
         const triggers = Array.isArray(piece.triggers) ? piece.triggers : [];
         for (const trigger of triggers) {
             if (typeof trigger !== "string" || !trigger.trim()) continue;
             assert.equal(exactTriggerMatch(trigger, trigger), true, "fixture trigger should match itself");
-            if (/^[\\p{L}\\p{N} ]+$/u.test(trigger.trim())) {
+            if (/^[\p{L}\p{N} ]+$/u.test(trigger.trim())) {
                 const finalWord = trigger.trim().split(/\s+/u).at(-1);
                 assert.equal(exactTriggerMatch(trigger.trim() + "xyz", trigger), [...finalWord].length >= 5, "only a 5+ letter final word enables arbitrary prefix continuation");
+                longerWordAssertions++;
             }
             checked++;
         }
     }
     assert.ok(checked > 100, "fixture should exercise a substantial trigger set");
+    assert.ok(longerWordAssertions > 0, "longer-word prefix assertion must execute for real fixture triggers");
 });
