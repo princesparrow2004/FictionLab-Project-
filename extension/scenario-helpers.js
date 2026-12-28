@@ -84,11 +84,9 @@ export function detectScenarioImageExtension(bytes) {
  if(bytes.length>=6&&bytes[0]===0x47&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x38&&(bytes[4]===0x37||bytes[4]===0x39)&&bytes[5]===0x61)return "gif";
  return "";
 }
-export async function fetchScenarioImageBlob(url,{context={},fetchImpl=globalThis.fetch,timeoutMs=10000,proxyEnabled}={}) {
+export async function fetchScenarioImageBlob(url,{fetchImpl=globalThis.fetch,timeoutMs=10000}={}) {
  if(typeof url!=="string"||!/^https?:\/\//i.test(url))throw new Error("Scenario image URL must use HTTP or HTTPS.");
- const enabled=proxyEnabled??context?.power_user?.proxy_enabled??globalThis.power_user?.proxy_enabled??false;
- const candidates=[url];
- if(enabled)candidates.push("/proxy/"+encodeURIComponent(url));
+ const candidates=[url,"/proxy/"+encodeURIComponent(url)];
  const withoutProtocol=url.replace(/^https?:\/\//i,"");
  candidates.push("https://wsrv.nl/?url="+encodeURIComponent(withoutProtocol)+"&output=webp&q=85");
  const failures=[];
