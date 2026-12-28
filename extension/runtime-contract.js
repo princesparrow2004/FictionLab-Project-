@@ -182,6 +182,22 @@ export function getVisibleBlueprintRecords(source, playthroughState) {
     return (Array.isArray(source?.lorePieces) ? source.lorePieces : []).filter(piece => piece?.hidden !== true || discovered.has(String(piece?.id)));
 }
 
+export async function bindScenarioBlueprintAtomically(context, source, storage, options = {}) {
+    const metadata = context.chatMetadata || (context.chatMetadata = {});
+    const previousBinding = metadata.functionlabScenarioBinding;
+    const previousState = metadata.functionlabPlaythroughState;
+    try {
+        const binding = await bindScenarioBlueprint(context, source, storage, options);
+        if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        return binding;
+    } catch (error) {
+        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+        if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
+        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
+        throw new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved: " + (error?.message || error));
+    }
+}
+
 export async function createScenarioBackup(rawSourceText, binding, playthroughState) {
     if (typeof rawSourceText !== "string") throw new Error("The original raw scenario source is unavailable; refusing to create an incomplete backup.");
     if (!binding?.blueprintId || !binding?.contentHash) throw new Error("This chat has no complete FictionLab scenario binding.");
