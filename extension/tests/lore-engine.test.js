@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createInitialState, evaluateScenario, exactTriggerMatch } from "../lore-engine.js";
+import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity } from "../lore-engine.js";
 
 test("preserves whitespace boundary triggers exactly", () => {
     assert.equal(exactTriggerMatch("Hana entered", " Hana"), false);
@@ -50,4 +50,25 @@ test("intimacy variant selection is sourced only from explicit state overlay", (
     const state = { ...createInitialState("chat-a"), stateOverlay: { activeVariantIds: ["intimacy-b"] } };
     const result = evaluateScenario(source, "", state);
     assert.deepEqual(result.activated.map(piece => piece.id), ["intimacy-b"]);
+});
+
+test("linked records expand without requiring their own trigger", () => {
+    const source = { lorePieces: [
+        { id: "root", pinned: true, linkedPieces: ["linked"] },
+        { id: "linked", title: "Linked lore", triggers: ["never-matches"] }
+    ] };
+    const result = evaluateScenario(source, "", createInitialState("chat-a"));
+    assert.deepEqual(result.activated.map(piece => piece.id), ["root", "linked"]);
+});
+
+test("ICA bridge requires full title or explicit alias and flags first-name collisions", () => {
+    const source = { lorePieces: [
+        { id: "1", type: "character", title: "Alex Morgan", aliases: ["Captain Morgan"] },
+        { id: "2", type: "character", title: "Alex Rivera" }
+    ] };
+    const bridge = characterBridge(source);
+    assert.equal(bridge[0].firstNameCollision, true);
+    assert.equal(matchCharacterIdentity("Alex Morgan arrived", bridge).status, "matched");
+    assert.equal(matchCharacterIdentity("Captain Morgan arrived", bridge).character.sourceId, "1");
+    assert.equal(matchCharacterIdentity("Alex arrived", bridge).status, "unmatched");
 });
