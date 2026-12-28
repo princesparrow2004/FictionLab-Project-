@@ -15,3 +15,12 @@ test("package path pattern rejects absolute paths and traversal", () => {
     assert.equal(pathPattern.test("assets/../secret.txt"), false);
     assert.equal(pathPattern.test("assets\\..\\secret.txt"), false);
 });
+
+
+test("scene background and start location flags accept boolean or null", () => {
+    const lore = schema.$defs.fictionLabScenarioSource.properties.lorePieces.items.$ref;
+    assert.equal(lore, "#/$defs/lorePiece");
+    const flags = schema.$defs.lorePiece.properties;
+    assert.deepEqual(flags.isSceneBackground.type, ["boolean", "null"]);
+    assert.deepEqual(flags.isStartLocation.type, ["boolean", "null"]);
+});
