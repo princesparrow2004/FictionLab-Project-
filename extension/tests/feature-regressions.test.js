@@ -1,10 +1,11 @@
 import test from "node:test";
+import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
-import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex } from "../runtime-contract.js";
+import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
-import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
+import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
     for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
@@ -445,4 +446,132 @@ test("canonical package integrity checks files, hashes, IDs, paths, and dangling
     const rejected = await validateCanonicalPackage(unsafe, new Map([["raw/source.json", raw], ["normalized/index.json", index]]));
     assert.equal(rejected.valid, false);
     assert.match(rejected.errors.join(" "), /Unsafe package path/);
+});
+
+
+function zipCrc32(bytes) {
+ let crc=0xffffffff;
+ for(const byte of bytes){crc^=byte;for(let k=0;k<8;k++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+ return (crc^0xffffffff)>>>0;
+}
+function makeZip(entries,{deflate=false}={}) {
+ const locals=[],centrals=[];let offset=0;
+ for(const [name,value] of entries) {
+  const nameBytes=new TextEncoder().encode(name),data=typeof value==="string"?new TextEncoder().encode(value):new Uint8Array(value);
+  const compressed=deflate?new Uint8Array(deflateRawSync(data)):data,method=deflate?8:0,crc=zipCrc32(data);
+  const local=new Uint8Array(30+nameBytes.length+compressed.length),lv=new DataView(local.buffer);
+  lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x800,true);lv.setUint16(8,method,true);lv.setUint32(14,crc,true);lv.setUint32(18,compressed.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,nameBytes.length,true);local.set(nameBytes,30);local.set(compressed,30+nameBytes.length);locals.push(local);
+  const central=new Uint8Array(46+nameBytes.length),cv=new DataView(central.buffer);
+  cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x800,true);cv.setUint16(10,method,true);cv.setUint32(16,crc,true);cv.setUint32(20,compressed.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,nameBytes.length,true);cv.setUint32(42,offset,true);central.set(nameBytes,46);centrals.push(central);
+  offset+=local.length;
+ }
+ const centralSize=centrals.reduce((n,x)=>n+x.length,0),end=new Uint8Array(22),ev=new DataView(end.buffer);
+ ev.setUint32(0,0x06054b50,true);ev.setUint16(8,entries.length,true);ev.setUint16(10,entries.length,true);ev.setUint32(12,centralSize,true);ev.setUint32(16,offset,true);
+ const all=new Uint8Array(offset+centralSize+22);let p=0;for(const part of [...locals,...centrals,end]){all.set(part,p);p+=part.length;}
+ return all;
+}
+function fakeZipFile(bytes,name="fixture.zip"){return{name,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)};}
+async function makeCanonicalZipEntries(prefix="") {
+ const source=JSON.stringify({id:"zip-scenario",displayName:"ZIP Scenario",lorePieces:[{id:"one",type:"lore",triggers:["academy"],linkedPieces:[]} ]});
+ const normalized=JSON.stringify({lorePieces:[{sourceId:"one"}]});
+ const rawBytes=new TextEncoder().encode(source),indexBytes=new TextEncoder().encode(normalized);
+ const manifest={packageSchemaVersion:"1.0.0",packageId:"zip-test",createdAt:"2026-12-28T00:00:00Z",source:{platform:"fictionlab"},files:{
+  rawSource:{path:"raw/source.json",sizeBytes:rawBytes.length,sha256:await sha256Hex(rawBytes)},
+  normalizedIndex:{path:"normalized/index.json",sizeBytes:indexBytes.length,sha256:await sha256Hex(indexBytes)},assets:[]
+ }};
+ return [[prefix+"manifest.json",JSON.stringify(manifest)],[prefix+"raw/source.json",rawBytes],[prefix+"normalized/index.json",indexBytes]];
+}
+
+test("ZIP extraction fallback imports stored root canonical packages without JSZip", async()=>{
+ const entries=await makeCanonicalZipEntries();
+ const archive=await extractCanonicalZip(fakeZipFile(makeZip(entries)),{window:{}});
+ assert.ok(archive.has("manifest.json"));assert.ok(archive.has("raw/source.json"));
+ const manifest=JSON.parse(new TextDecoder().decode(archive.get("manifest.json")));
+ assert.equal((await validateCanonicalPackage(manifest,archive)).valid,true);
+});
+
+test("ZIP extraction supports deflate, one top-level folder, and ignores __MACOSX",async()=>{
+ const entries=await makeCanonicalZipEntries("ScenarioBundle/");
+ entries.push(["ScenarioBundle/__MACOSX/._manifest.json","junk"]);
+ const archive=await extractCanonicalZip(fakeZipFile(makeZip(entries,{deflate:true})),{window:{}});
+ assert.ok(archive.has("manifest.json"));assert.equal(archive.has("__MACOSX/._manifest.json"),false);
+ const manifest=JSON.parse(new TextDecoder().decode(archive.get("manifest.json")));
+ assert.equal((await validateCanonicalPackage(manifest,archive)).valid,true);
+});
+
+test("ZIP extraction rejects malformed archives, traversal, and unpacked-size bombs",async()=>{
+ await assert.rejects(extractCanonicalZip(fakeZipFile(new Uint8Array([0x50,0x4b,1,2,3]))),/Malformed ZIP/);
+ const malicious=makeZip([["../escape.txt","x"],...await makeCanonicalZipEntries()]);
+ await assert.rejects(extractCanonicalZip(fakeZipFile(malicious),{window:{}}),/Unsafe ZIP archive path/);
+ const tooLarge=makeZip([["manifest.json","x".repeat(200)]]);
+ await assert.rejects(extractCanonicalZip(fakeZipFile(tooLarge),{window:{},maxUnpackedBytes:64}),/size limit/i);
+});
+
+test("rawSourceHash persists through new chat creation and Host Card binding callbacks",async()=>{
+ const source={id:"hash-propagation",lorePieces:[]},hash="a".repeat(64),storage=createBlueprintStorage({memoryOnly:true});
+ const context={chatId:"hash-chat",characterId:0,characters:[{avatar:"hash.png"}],chat:[],chatMetadata:{},saveMetadata(){}};
+ let cardOptions,bindingOptions;
+ const result=await startScenarioChatWithSource(source,{
+  rawSourceHash:hash,getContext:()=>context,findCharacter:async()=>0,createCharacter:async()=>0,
+  writeCharacterBinding:async(_ctx,_id,_source,options)=>{cardOptions=options;},
+  selectCharacter:async()=>{},startNewChat:async()=>{},
+  bindBlueprint:async(ctx,src,store,options)=>{bindingOptions=options;await bindScenarioBlueprint(ctx,src,store,options);},
+  persistState:async()=>{},getStorage:()=>storage,getStableAvatar:getStableCharacterAvatar,getChatKey:ctx=>ctx.chatId
+ });
+ assert.equal(cardOptions.rawSourceHash,hash);assert.equal(bindingOptions.rawSourceHash,hash);
+ assert.equal(result.context.chatMetadata.functionlabScenarioBinding.rawSourceHash,hash);
+});
+
+test("branch and rename recovery preserves rawSourceHash and legacy bindings remain loadable",async()=>{
+ const storage=createBlueprintStorage({memoryOnly:true}),source={id:"branch-hash",lorePieces:[]};
+ const context={chatId:"old-name",chatMetadata:{},saveMetadata(){}};
+ await bindScenarioBlueprint(context,source,storage,{rawSourceText:"{ raw export }"});
+ const expected=context.chatMetadata.functionlabScenarioBinding.rawSourceHash;
+ context.chatId="renamed-chat";context.chatMetadata.functionlabPlaythroughState={schemaVersion:1,chatId:"old-name"};
+ assert.equal(migrateChatState(context),true);
+ assert.equal(context.chatMetadata.functionlabScenarioBinding.rawSourceHash,expected);
+ const legacy={chatId:"legacy",chatMetadata:{functionlabScenarioBinding:{chatId:"legacy",blueprintId:source.id,contentHash:context.chatMetadata.functionlabScenarioBinding.contentHash}}};
+ const resolved=await resolveScenarioBlueprint(legacy,storage);
+ assert.equal(resolved.source.id,source.id);assert.equal("rawSourceHash" in legacy.chatMetadata.functionlabScenarioBinding,false);
+});
+
+test("Host Character Card recovery restores rawSourceHash without requiring it on older cards",async()=>{
+ const storage=createBlueprintStorage({memoryOnly:true}),source={id:"card-hash",lorePieces:[]},raw="{card raw}";
+ const temp={chatId:"card-chat",chatMetadata:{}};
+ await bindScenarioBlueprint(temp,source,storage,{rawSourceText:raw});
+ const binding=temp.chatMetadata.functionlabScenarioBinding;
+ const context={chatId:"card-chat",characterId:0,characters:[{avatar:"card.png",data:{extensions:{fictionlab:{blueprintId:source.id,contentHash:binding.contentHash,rawSourceHash:binding.rawSourceHash}}}}],chatMetadata:{}};
+ const resolved=await resolveScenarioBlueprint(context,storage);
+ assert.equal(resolved.source.id,source.id);
+ assert.equal(context.chatMetadata.functionlabScenarioBinding.rawSourceHash,binding.rawSourceHash);
+});
+
+test("normalized searchable index covers fixture IDs, all record types, triggers, links and resolved images, and rebuilds",async()=>{
+ const raw=await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json",import.meta.url),"utf8");
+ const payload=JSON.parse(raw),source=(await import("../runtime-contract.js")).unwrapScenarioExport(payload);
+ const index=buildNormalizedSearchIndex(source,raw);
+ assert.equal(index.recordCount,275);assert.equal(Object.keys(index.byType).length,11);
+ assert.equal(Object.keys(index.byId).length,275);assert.ok(Object.keys(index.byTrigger).length>0);
+ assert.equal(Object.values(index.relationships).reduce((n,x)=>n+x.length,0),129);
+ assert.equal(index.resolvedImages.length,154);
+ assert.equal(index.lorePieces.some(x=>x.sourceId===String(payload.apiPackets[0].data.id)),false);
+ const values=new Map(),storage={setItem:async(k,v)=>values.set(k,v),getItem:async k=>values.get(k)??null};
+ const context={chatId:"index-rebuild",chatMetadata:{}};
+ await bindScenarioBlueprint(context,source,storage,{rawSourceText:raw});
+ const binding=context.chatMetadata.functionlabScenarioBinding,key="functionlab.blueprints.v2:"+encodeURIComponent(binding.blueprintId)+":"+binding.contentHash+":normalized-index:v1";
+ values.delete(key);
+ const resolved=await resolveScenarioBlueprint(context,storage);
+ assert.equal(resolved.source.id,source.id);
+ const rebuilt=JSON.parse(values.get(key));assert.equal(rebuilt.recordCount,275);assert.equal(rebuilt.resolvedImages.length,154);
+});
+
+test("legacy functionlab storage keys and saved chat metadata are preserved",async()=>{
+ const values=new Map([["functionlab.adapters.v1:old","legacy adapter"],["functionlab.blueprints.v2:legacy:oldhash","legacy scenario"]]);
+ const storage={setItem:async(k,v)=>values.set(k,v),getItem:async k=>values.get(k)??null};
+ const context={chatId:"legacy-chat",chatMetadata:{functionlabScenarioBinding:{chatId:"legacy-chat",blueprintId:"legacy",contentHash:"oldhash"},functionlabPlaythroughState:{schemaVersion:1,chatId:"legacy-chat",currentStoryDate:"1912-09-02"}}};
+ assert.equal((await storage.getItem("functionlab.adapters.v1:old")),"legacy adapter");
+ assert.equal((await resolveScenarioBlueprint(context,storage)).source,null);
+ assert.equal(context.chatMetadata.functionlabScenarioBinding.contentHash,"oldhash");
+ assert.equal(context.chatMetadata.functionlabPlaythroughState.currentStoryDate,"1912-09-02");
+ assert.equal(values.has("functionlab.blueprints.v2:legacy:oldhash"),true);
 });
