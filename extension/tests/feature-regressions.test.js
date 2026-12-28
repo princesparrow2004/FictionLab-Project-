@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
+import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
     for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
@@ -108,10 +109,18 @@ test("raw FictionLab browser export wrappers unwrap apiPackets data without chan
     assert.equal(unwrapScenarioExport({ unrelated: true }), null);
 });
 
-test("single JSON import accepts arbitrary .json filenames", async () => {
-    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
-    assert.match(source, /files\.length === 1 && \/\\.json\$\/i\.test\(files\[0\]\.name\)/);
-    assert.doesNotMatch(source, /files\.length === 1 && \/\\\\\.json\$\/i\.test\(files\[0\]\.name\)/);
+test("scenario import selection handles canonical packages and wrapped browser exports", async () => {
+    const sourceFile = { name: "source.json", webkitRelativePath: "bundle/raw/source.json" };
+    const manifestFile = { name: "manifest.json", webkitRelativePath: "bundle/manifest.json" };
+    const selected = selectScenarioImportFiles([manifestFile, sourceFile]);
+    assert.equal(selected.sourceFile, sourceFile);
+    assert.equal(selected.manifestFile, manifestFile);
+    assert.equal(selected.isPackageFolder, true);
+    const arbitrary = { name: "scenario-export-2026.json" };
+    assert.equal(selectScenarioImportFiles([arbitrary]).sourceFile, arbitrary);
+    const { unwrapScenarioExport } = await import("../runtime-contract.js");
+    const scenario = { id: "wrapped-behavior", lorePieces: [{ id: "entry" }] };
+    assert.equal(unwrapScenarioExport({ apiPackets: [{ data: { data: scenario } }] }), scenario);
 });
 
 test("mobile scenario drawer exposes import, scenario card, start action and collapsed advanced controls", async () => {
@@ -128,4 +137,26 @@ test("mobile scenario drawer exposes import, scenario card, start action and col
     assert.match(source, /<details class="fl-advanced">/);
     assert.match(style, /\.menu_button[\s\S]*width: 100%/);
     assert.match(style, /\.fl-scenario-card/);
+});
+
+test("shallow character records are unshallowed before duplicate scenario matching", async () => {
+    const characters = [{ avatar: "host.png", shallow: true }];
+    const context = { characters, async unshallowCharacter(index) {
+        characters[index] = { ...characters[index], shallow: false, data: { extensions: { fictionlab: { scenarioId: "scenario-a" } } } };
+    } };
+    assert.equal(await findScenarioCharacterAfterUnshallow(context, "scenario-a"), 0);
+    assert.equal(findScenarioCharacter(context.characters, "scenario-a"), 0, "re-import reuses existing Host Character Card");
+});
+test("stable avatar binding survives insertion of another character", () => {
+    const reordered = [{ avatar: "new-card.png" }, { avatar: "fictionlab-scenario.png" }];
+    assert.equal(getStableCharacterAvatar(reordered[1]), "fictionlab-scenario.png");
+});
+test("extension settings round-trip mode, cap, cap unit, and adapter configuration", () => {
+    const root = {};
+    writeFictionLabSettings(root, { mode: "full-scenario", cap: 4200, capUnit: "tokens", scanDepth: 30, adapters: { scenario: { scanDepth: 40 } } });
+    const loaded = readFictionLabSettings(structuredClone(root));
+    assert.equal(loaded.mode, "full-scenario");
+    assert.equal(loaded.cap, 4200);
+    assert.equal(loaded.capUnit, "tokens");
+    assert.deepEqual(loaded.adapters.scenario, { scanDepth: 40 });
 });
