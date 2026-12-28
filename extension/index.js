@@ -1,4 +1,4 @@
-import { createInitialState, evaluateScenario, characterBridge } from "./lore-engine.js";
+import { createInitialState, evaluateScenario, characterBridge, extractStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 
 const EXTENSION_NAME = "FunctionLab";
@@ -208,6 +208,8 @@ globalThis.functionLabGenerateInterceptor = async function(chat, contextSize, ab
     const state = readChatState(context);
     const latestUser = [...(chat || [])].reverse().find(message => message?.is_user || message?.role === "user");
     const messageText = String(latestUser?.mes ?? latestUser?.content ?? "");
+    const extractedDate = extractStoryDate(messageText, blueprint.functionLabConfig?.dateExtractor);
+    if (extractedDate) state.currentStoryDate = extractedDate;
     const result = evaluateScenario(blueprint, messageText, state, { mode: settings.mode });
     const sections = assemblePrompt(blueprint, result, { cap: settings.cap });
     if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
