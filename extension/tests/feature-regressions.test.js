@@ -43,7 +43,7 @@ test("blueprint storage deduplicates by scenario ID and content hash, metadata s
     assert.deepEqual(first, second);
     assert.deepEqual(Object.keys(context.chatMetadata.functionlabScenarioBinding).sort(), ["blueprintId", "chatId", "characterId", "contentHash"]);
     assert.equal(JSON.stringify(context.chatMetadata).includes(source.lorePieces[0].content), false);
-    assert.equal((await resolveScenarioBlueprint(context, storage)).lorePieces[0].id, "one");
+    assert.equal((await resolveScenarioBlueprint(context, storage)).source.lorePieces[0].id, "one");
 });
 
 test("missing blueprint reference returns explicit re-import status and never a null-success fallback", async () => {
