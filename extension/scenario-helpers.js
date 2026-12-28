@@ -1,6 +1,6 @@
 export function selectScenarioImportFiles(inputFiles = []) {
  const files=Array.from(inputFiles||[]);
- const sourceFile=files.find(f=>String(f.webkitRelativePath||"").endsWith("raw/source.json"))||files.find(f=>f.name==="source.json")||(files.length===1&&/\\.json$/i.test(files[0].name)?files[0]:null);
+ const sourceFile=files.find(f=>String(f.webkitRelativePath||"").endsWith("raw/source.json"))||files.find(f=>f.name==="source.json")||(files.length===1&&/\.json$/i.test(files[0].name)?files[0]:null);
  const manifestFile=files.find(f=>String(f.webkitRelativePath||"").endsWith("manifest.json"))||null;
  return {sourceFile,manifestFile,isPackageFolder:!!manifestFile};
 }
