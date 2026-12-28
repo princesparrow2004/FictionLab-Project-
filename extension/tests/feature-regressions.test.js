@@ -803,7 +803,7 @@ test("prompt budget counts custom instructions and computes token usage from exa
         { id: "small", title: "Small", content: "x" },
         { id: "large", title: "Large", content: "1234567" }
     ] }, { cap: 0, capUnit: "tokens" });
-    const combined = ["custom", "story", result.lore].filter(Boolean).join("\\n\\n");
+    const combined = ["custom", "story", result.lore].filter(Boolean).join("\n\n");
     assert.equal(result.customInstructions, "custom");
     assert.equal(result.budget.usedCharacters, combined.length);
     assert.equal(result.budget.approximateTokens, Math.ceil(combined.length / 4));
@@ -935,9 +935,11 @@ test("avatar cache preload partial failure does not block visible image refresh"
 test("runtime UI keeps date controls and file inputs synchronized on lifecycle paths", async () => {
     const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
     const chat = source.slice(source.indexOf("function bindChatGuards"), source.indexOf("jQuery(async () =>"));
-    const restore = source.slice(source.indexOf('drawer.querySelector("#fl-backup-import")'), source.indexOf('drawer.querySelector("#fl-viewer-type")'));
+    const restoreStart = source.indexOf("const restored=await restoreScenarioBackup");
+    const restore = source.slice(restoreStart, source.indexOf("FictionLab backup restored", restoreStart));
     assert.match(chat, /lastEvaluation = null/);
-    assert.match(chat, /readChatState\(nextContext\)\.currentStoryDate/);
+    assert.match(chat, /nextContext\.chatMetadata\?\.functionlabPlaythroughState\?\.currentStoryDate/);
+    assert.ok(source.indexOf("resolveScenarioBlueprint(context, getBlueprintStorage())") < source.indexOf("initialDateControl.value = readChatState(context).currentStoryDate"), "startup date sync must follow chat-state migration");
     assert.match(source, /initialDateControl\.value = readChatState\(context\)\.currentStoryDate/);
     assert.match(restore, /lastEvaluation=null/);
     assert.match(restore, /renderAdapterControls\(\)/);
