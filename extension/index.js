@@ -234,6 +234,8 @@ function recentDateFromMessages(messages, adapterConfig, scanDepth) {
 }
 
 globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
+// Preserve the former developer-console global for existing integrations.
+globalThis.FunctionLabRuntime = globalThis.FictionLabRuntime;
 
 globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor({
     getContext,
