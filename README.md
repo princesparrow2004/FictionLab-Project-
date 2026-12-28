@@ -51,8 +51,10 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 ## Current status
 
-The repository contains a standalone SillyTavern runtime with single-file JSON, canonical package-folder, and ZIP import; package manifest, path, checksum, and cross-file validation; immutable IndexedDB/localforage blueprint storage; per-chat binding and backup/restore; normalized search indexing; deterministic lore activation, linked-record expansion, date/hidden/state gates; prompt assembly and budget accounting; activation inspection; and a read-only blueprint viewer.
+**Automated verification:** main at f1c022a — **215/215 tests passing** in the extension CI suite. The implemented runtime includes validated JSON/canonical-folder/ZIP imports; immutable blueprint storage and per-chat binding; deterministic trigger, cleaned-title, date, pinned, and Full-Scenario matching; one-hop primary-parent linked traversal and deduplication; hidden-lore and multi-window date gates; descriptive character matching with demographic nouns and > 2 tie suppression; deterministic non-overlapping score bands and merged provenance; activation inspection; immutable pinned-safe prompt trimming; active date-event `SCHEDULED:` warnings; concealed secrecy header; and per-line `/fl-inspect` skipped-record output.
 
-**Not yet verified:** the extension has not been manually exercised inside the target SillyTavern 1.20.1 / Android installation. Semantic retrieval, a player-facing lore search/browser, the dedicated exporter workstream, and inline character portrait rendering/ICA integration remain outside the implemented runtime.
+**Not verified by Node CI:** live SillyTavern 1.20.1 host behaviour, Android UI/performance, and browser lifecycle. These remain open manual/runtime checks.
 
-See the runtime plan for the implemented thin-slice scope and remaining acceptance criteria. Passing automated tests does not imply host-runtime or Android device verification.
+**Deliberate boundaries:** the optional `evaluateScenarioAsync()` hook is an external-call interface only; built-in embeddings and runtime semantic retrieval are not wired in. NexusMemory-ICA portrait hooks and inline portrait rendering are not wired into the core extension. The dedicated FictionLab exporter is not implemented; its E1–E5 work remains planned. The player-facing lore browser/search UI also remains open.
+
+See the runtime and exporter plans for the exact completed evidence and remaining acceptance criteria.

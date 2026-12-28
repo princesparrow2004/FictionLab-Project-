@@ -1,5 +1,7 @@
 # FictionLab SillyTavern Runtime — Thin-Slice MVP
 
+**CI verification baseline:** main at f1c022a — **215/215 automated tests passing**. This is Node-level verification, not confirmation of live SillyTavern or Android runtime behaviour.
+
 This is an independent SillyTavern extension. It does not modify SillyTavern core and does not call FictionLab services.
 
 ## Install for development
@@ -33,14 +35,24 @@ This is an independent SillyTavern extension. It does not modify SillyTavern cor
 - Unlimited / Full-Match is the default. Budget cap `0` means unlimited; optional caps measure rendered characters or approximate tokens (four characters per token). `/fl-inspect` reports omitted lore IDs.
 - `/fl-inspect` prints the latest activation trace, date-gating status, budget usage, and omitted IDs.
 
+## Verified Phase 0–2 retrieval and prompt behaviour
+
+The automated suite at f1c022a covers deterministic trigger/keyword, cleaned-title, parsed-date, pinned, and Full-Scenario matching; one-hop primary-parent linked traversal with cycle protection and deduplication; hidden-lore and multi-window date gates; corpus-specific descriptive character matching (including demographic nouns, with suppression when more than two character candidates tie); deterministic non-overlapping score bands and merged provenance; immutable fingerprinted index caching; and the optional external `evaluateScenarioAsync()` hook.
+
+Prompt regressions cover immutable pinned-safe trimming, the active date-matched event `SCHEDULED:` prefix (excluding `News:` and past-dated entries), the concealed consistency header ending “Never state or confirm it.”, and per-line `/fl-inspect` skipped-record trace formatting.
+
 ## Deliberate MVP boundaries
 
-- Runtime-wired semantic retrieval, a player-facing lore browser/search, and ICA message-stream rendering are not implemented. Only the optional pluggable `evaluateScenarioAsync()` hook exists for explicit external callers; the extension runtime does not invoke it. ZIP extraction and complete canonical manifest/file inventory validation are implemented; the blueprint viewer is a read-only developer-facing view, not a player-facing lore browser.
+- Runtime-wired semantic retrieval, built-in embedding models, a player-facing lore browser/search, and ICA message-stream rendering are not implemented. Only the optional pluggable `evaluateScenarioAsync()` hook exists for explicit external callers; the extension runtime does not invoke it. NexusMemory-ICA portrait hooks are not wired into the core extension. ZIP extraction and complete canonical manifest/file inventory validation are implemented; the blueprint viewer is a read-only developer-facing view, not a player-facing lore browser.
 - Canonical folder and ZIP imports validate required core paths, safe paths, file inventory, declared sizes and SHA-256 checksums, lore IDs, normalized-index references, and asset bindings. Standalone JSON imports do not have a canonical manifest to validate.
 - Scenario-specific date formats must be normalized to ISO by an explicit adapter. Unsupported/custom calendars without a matching adapter use plain trigger matching rather than guessed calendar semantics.
 - State overlay is explicit runtime-owned state. No undocumented conditional fields are read from FictionLab source records.
 - Browser IndexedDB/localforage stores immutable scenario payloads; SillyTavern extension settings store optional per-scenario adapter configuration (with legacy localStorage configuration still readable). Chat metadata stores the lightweight blueprint reference and mutable playthrough state. Storage failures are shown in the drawer and console. If the referenced blueprint is absent in another browser/device, generation is blocked and the drawer instructs the user to re-import the scenario; there is no silent lore-free fallback.
 - The first-name dialogue tag is not used as an identity matcher. Character identity helper matching requires the full title or explicit aliases and flags first-name collisions.
+
+## Verification limits
+
+The 215/215 result is automated Node/CI coverage only. It does not mark live SillyTavern prompt-hook compatibility, group-chat/swipe/continuation behaviour in the host, or Android layout/performance checks complete. The dedicated FictionLab exporter is a separate unimplemented workstream.
 
 ## Tests
 

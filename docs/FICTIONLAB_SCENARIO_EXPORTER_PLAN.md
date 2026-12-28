@@ -2,6 +2,10 @@
 
 This plan covers a dedicated exporter for FictionLab scenarios. It is separate from the SillyTavern runtime plan at [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md). Its output follows the shared [Canonical Package Format](CANONICAL_PACKAGE_FORMAT.md) and [manifest schema](../schema/canonical-package.schema.json).
 
+## Implementation status
+
+**Exporter implementation: not started.** Repository inspection at f1c022a found the shared canonical package documentation/schema, the real-export discovery record, the source fixture, and the SillyTavern runtime extension, but no dedicated exporter implementation or exporter test suite. Phase E0 is completed only as documented schema/workflow discovery; it does not mean an exporter exists. All E1–E5 implementation and regression items remain unchecked. Do not infer exporter completion from runtime import support or the shared schema.
+
 ## Goal
 
 Create a FictionLab-focused exporter that captures scenario data and associated assets through supported, authorized user-facing export mechanisms and data made available to the user. Preserve the original structure and metadata so the resulting package can be archived, inspected, and imported by the FictionLab-compatible SillyTavern runtime.
@@ -33,7 +37,7 @@ The exporter must not bypass authentication, subscription/access controls, priva
 - [x] Identify portrait/ICA asset records, stable character IDs, explicit mapping fields, multiple-portrait structures, and alias fields where present; do not invent mappings when absent.
 - [x] Record fields whose meaning remains unknown; do not guess.
 
-**Exit criteria:** <strong>Complete.</strong> The verified FictionLab API export schema is documented in the shared canonical schema, including scenario root fields, lore piece fields/types, trigger preservation, and nullable avatarURL. Unknown fields remain permitted and preserved.
+**Discovery status: complete for the currently documented evidence only.** The repository contains `docs/REAL_EXPORT_DISCOVERY.md`, the Lunmere source fixture, `docs/CANONICAL_PACKAGE_FORMAT.md`, and `schema/canonical-package.schema.json`. These document one scenario/editor capture and its observed fields; they do not establish all export variants or implement export capture. The remaining source-format limitations in the discovery record still apply.
 
 ## Phase E1 — Export capture and package preservation
 

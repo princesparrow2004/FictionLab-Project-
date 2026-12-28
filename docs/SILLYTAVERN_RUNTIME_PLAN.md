@@ -2,6 +2,10 @@
 
 This plan covers only the SillyTavern extension/runtime that imports and executes structured scenarios. The dedicated FictionLab Scenario Exporter has its own plan at [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). Both workstreams use the shared [Canonical Package Format](CANONICAL_PACKAGE_FORMAT.md) and [manifest schema](../schema/canonical-package.schema.json).
 
+## Verification baseline
+
+**Automated CI baseline:** f1c022a on main, **215/215 tests passing**. This verifies Node-level regression behaviour only. Live SillyTavern host integration, browser lifecycle, and Android layout/performance checks remain open and are not marked complete by CI.
+
 ## Goal
 
 Run authorized, exported scenario packages inside SillyTavern while preserving their structure and providing an independently implemented lore retrieval and playthrough runtime connected to SillyTavern's configured AI API. Optionally integrate standalone Inline Character Avatars (ICA) for inline character portraits without making ICA a dependency of the lore engine.
@@ -50,7 +54,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R2 — Lore model and retrieval
 
-**Runtime status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, activation traces, normalized search indexing, and a read-only developer blueprint viewer are implemented. The pluggable evaluateScenarioAsync() semantic-provider hook is implemented and regression-tested, but is not wired into the extension runtime; deterministic score bands/ranking, provenance deduplication, and source-fingerprint-based index caching/invalidation are implemented. The player-facing lore browser/search UI remains open.
+**Runtime status (automated CI verified at f1c022a, 215/215):** deterministic trigger/keyword, cleaned-title, parsed-date, pinned, and Full-Scenario matching; one-hop primary-parent linked traversal with cycle protection and deduplication; hidden-lore and multi-window date gates; corpus-specific descriptive character matching (including demographic nouns, with > 2 tied-candidate suppression); deterministic non-overlapping score bands and merged provenance; immutable fingerprinted index caching/invalidation; and activation traces are implemented. The optional evaluateScenarioAsync() semantic-provider hook is tested for explicit external callers but is not invoked by the extension runtime. The player-facing lore browser/search UI remains open. This status does not claim live SillyTavern or Android verification.
 
 - [x] Define a versioned normalized lore-record interface with source pointers.
 - [x] Implement deterministic keyword/phrase matching (exact source trigger strings; no semantic retrieval in the MVP).
@@ -194,3 +198,12 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 - Future-dated, inter-window-gap, and undated undiscovered hidden entries may enter only the separate concealed consistency section after a direct trigger/cleaned-title match or a one-hop link from an active primary parent, and only when `futureLoreMode` is `concealed`. In `blocked` mode they remain excluded.
 - A future window is before the earliest parsed date; a past window is after the latest parsed date; a gap between parsed windows is neither. Undated `News:` titles and `type: "event"` records retain the fail-closed date guard.
 - Hidden entries never add themselves to `discoveredIds`. Once explicitly discovered, they follow ordinary activation rules. Concealed lore never cascades as a link parent.
+
+
+### Automated verification and integration boundaries
+
+At f1c022a, the repository's GitHub Actions extension suite reports **215/215 tests passing**. Coverage includes deterministic trigger/cleaned-title/date/pinned/Full-Scenario matching, one-hop primary-parent linked traversal and deduplication, hidden-lore and multi-window date gates, descriptive character matching with demographic nouns and > 2 tie suppression, deterministic score bands/provenance, the external `evaluateScenarioAsync()` hook, immutable pinned-safe trimming, active `SCHEDULED:` date-event prefixes, the concealed secrecy header, and per-line `/fl-inspect` trace formatting.
+
+- Built-in embedding models and runtime semantic retrieval are not wired into the core extension; `evaluateScenarioAsync()` is only an optional external-call hook.
+- NexusMemory-ICA portrait hooks and inline portrait rendering are not wired into the core extension. ICA remains optional and separate.
+- Automated Node tests do not establish live SillyTavern compatibility or Android UI/performance acceptance; all remaining R0/R3–R6 host/device checks stay open.

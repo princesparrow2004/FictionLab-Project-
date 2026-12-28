@@ -2,7 +2,7 @@
 
 > This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
-> Status: active implementation. An initial SillyTavern runtime thin slice exists and has automated regression coverage, but has not yet been manually verified inside SillyTavern. The exporter remains planned. Check items only when implementation and tests support the claim; UI presence alone is not completion.
+> Status at f1c022a: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (215/215 tests passing). This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
 
 ## Product goal
 
@@ -56,9 +56,9 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 ### Checklist
 - [x] Build an import wizard for authorized scenario export files.
 - [x] Validate archive paths, file sizes, JSON syntax, and manifest consistency before import.
-- [ ] Validate the canonical manifest and every declared package file.
-- [ ] Preserve the complete original JSON payload and original asset files.
-- [ ] Store a source checksum, import timestamp, source/version metadata when present, and import warnings.
+- [x] Validate the canonical manifest and declared package files, including safe paths, inventory, sizes, checksums, lore IDs, and cross-file references for canonical folder/ZIP imports.
+- [x] Preserve the complete imported source payload and source asset references separately from normalized indexes.
+- [x] Store and verify source/content checksums and import metadata where supplied; report validation warnings.
 - [x] Keep unknown fields and unknown nested structures intact.
 - [x] Create a normalized read/index model separately from the immutable source payload.
 - [x] Bind the imported blueprint to a SillyTavern host character/card without flattening the source into the card.
@@ -100,17 +100,17 @@ Candidate retrieval signals (enable only where the export/runtime supports them)
 
 ### Checklist
 - [x] Define a versioned internal lore record interface.
-- [ ] Preserve original record IDs and source paths.
-- [ ] Implement deterministic direct-keyword matching.
-- [ ] Implement explicit link traversal with cycle detection and maximum traversal depth safeguards.
-- [ ] Implement parent/child and linked sub-card resolution based on verified schema.
-- [ ] Implement pinned/always-include records.
-- [ ] Implement conditional eligibility/state gates so mutually exclusive variants do not activate together.
+- [x] Preserve stable source record IDs and pointers into the immutable source payload.
+- [x] Implement deterministic trigger/keyword, cleaned-title, and parsed-date matching.
+- [x] Implement bounded one-hop primary-parent linked traversal with cycle protection and deduplication.
+- [x] Resolve supported linked sub-cards using the observed `linkedPieces` relationship field; do not infer unverified parent/child semantics.
+- [x] Implement pinned/always-include eligibility subject to hidden-lore and date gates.
+- [x] Implement hidden-lore and multi-window date eligibility gates, including active, concealed, and blocked outcomes.
 - [x] Add optional pluggable evaluateScenarioAsync semantic-provider hook (external callers only; not wired into extension runtime).
-- [x] Add a deterministic scoring/ranking pipeline with explainable activation reasons.
-- [x] Deduplicate records reached through multiple retrieval paths.
-- [x] Cache derived indexes and invalidate them when source, settings, embeddings, or playthrough state changes.
-- [x] Expose an activation trace showing why each lore record was selected or excluded.
+- [x] Add deterministic, non-overlapping score bands and merged provenance with deduplication.
+- [x] Cache immutable derived indexes and invalidate them when source/settings/state fingerprints change.
+- [x] Expose activation explanations and per-line skipped-record output through `/fl-inspect`.
+- [x] Add corpus-specific descriptive character matching, including demographic nouns, with suppression when more than two character candidates tie.
 - [ ] Make retrieval strategies independently testable and replaceable.
 
 ### Acceptance criteria
@@ -121,15 +121,20 @@ Candidate retrieval signals (enable only where the export/runtime supports them)
 - Semantic retrieval can be disabled without breaking keyword/link retrieval.
 
 ### Required tests
-- [ ] Exact and case-insensitive keyword matching.
-- [ ] Phrase/token boundary and false-positive cases.
-- [ ] Semantic retrieval mocked with deterministic scores.
-- [ ] Link chains, cycles, missing targets, and duplicate paths.
-- [ ] Parent-child expansion.
-- [ ] Pinned records.
-- [ ] Conditional state exclusivity and transition.
-- [ ] Cache invalidation.
-- [ ] Stable deterministic ordering for equal scores.
+- [x] Exact/case-insensitive trigger matching, cleaned-title matching, date-window matching, and phrase/boundary regressions.
+- [x] Descriptive character matching, demographic-noun coverage, and ambiguous-tie suppression.
+- [x] Optional semantic hook contract with deterministic mocked-provider regression tests (external callers only; not runtime-wired).
+- [x] One-hop linked traversal, cycle protection, missing-target handling, and duplicate-path deduplication.
+- [x] Pinned records with hidden/date eligibility gates.
+- [x] Conditional/hidden/date gate regressions, including multi-window boundaries.
+- [x] Immutable index fingerprinting, invalidation, deterministic score bands, and stable tie ordering.
+
+
+### Verified Phase 0–2 implementation snapshot (f1c022a)
+
+Automated CI on this commit reports **215/215 tests passing**. The completed runtime behaviours covered by the current regression suite include deterministic trigger/keyword, cleaned-title, parsed-date, pinned, and Full-Scenario eligibility; one-hop primary-parent linked traversal with cycle protection and deduplication; hidden-lore and multi-window date gates; corpus-specific descriptive character matching (including demographic nouns) with suppression when more than two candidates tie; deterministic non-overlapping score bands and merged provenance; the optional `evaluateScenarioAsync()` semantic-provider hook; immutable, pinned-safe prompt trimming; the `SCHEDULED:` prefix for eligible active date-matched events; the concealed consistency header ending **“Never state or confirm it.”**; and per-line `/fl-inspect` skipped-record output.
+
+The semantic hook is an external-call boundary only: built-in embedding models and runtime semantic retrieval are not wired into the extension. NexusMemory-ICA portrait hooks are also not wired into the core runtime. The Phase 0 discovery evidence is based on the documented real-export fixture and does not satisfy the still-open multi-scenario/platform validation tasks. Passing Node tests does not complete live SillyTavern, browser, or Android checks.
 
 ## Phase 3 — Prompt assembler and lore-loading modes
 
