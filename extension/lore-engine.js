@@ -37,6 +37,21 @@ function dateEligible(piece, state) {
     return { ok: true, reason: `date eligible on ${storyDate}` };
 }
 
+function phraseMatch(text, phrase) {
+    const haystack = String(text || "").toLocaleLowerCase();
+    const needle = String(phrase || "").toLocaleLowerCase();
+    if (!needle) return false;
+    let index = haystack.indexOf(needle);
+    while (index !== -1) {
+        const before = index > 0 ? haystack[index - 1] : "";
+        const after = haystack[index + needle.length] || "";
+        const word = char => !!char && /[\\p{L}\\p{N}]/u.test(char);
+        if (!word(before) && !word(after)) return true;
+        index = haystack.indexOf(needle, index + 1);
+    }
+    return false;
+}
+
 function exactTriggerMatch(message, trigger) {
     if (!trigger.length) return false;
     // Do not trim: leading/trailing whitespace is part of boundary-trigger semantics.
@@ -138,7 +153,7 @@ export function matchCharacterIdentity(message, bridge) {
     const matches = [];
     for (const character of bridge || []) {
         const candidates = [character.fullTitle, ...(character.aliases || [])].filter(Boolean);
-        const matchedBy = candidates.find(candidate => text.includes(String(candidate).toLocaleLowerCase()));
+        const matchedBy = candidates.find(candidate => phraseMatch(text, candidate));
         if (matchedBy) matches.push({ sourceId: character.sourceId, fullTitle: character.fullTitle, matchedBy });
     }
     return matches.length === 1
