@@ -40,3 +40,10 @@ Run:
 ```sh
 npm test
 ```
+
+
+### Story-date headers, past events, and concealed lore
+
+Automatic `Date:` labels are line-anchored in the first three non-empty assistant-header lines; a mid-line label such as `Letter | Date: 4 May 1920` is not a date header. A leading `📅` marker remains accepted, as do bare-date first pipe segments. Past-dated entries can be recalled when a non-date trigger or cleaned title is mentioned; generic category prefixes (such as `Event:`) and a leading English article (`The`, `A`, or `An`) are ignored for title matching.
+
+`futureLoreMode` is a persisted extension setting: `concealed` is the default and `blocked` restores strict blocking. Concealed future or undiscovered-hidden lore is included only after a deterministic direct trigger/title match, in a separate consistency-only prompt section that explicitly says characters do not know it. The section is injected at IN_CHAT position 1, Depth 1, System role 0 with `scan = false`, so it cannot activate SillyTavern World Info. Concealed entries never update discovery state, obey disabled IDs/type/variant filters, and linked expansion may reach them by one hop only; concealed parents do not cascade.
