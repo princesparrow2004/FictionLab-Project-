@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity, extractStoryDate } from "../lore-engine.js";
+import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity, extractStoryDate, extractAutoHeaderStoryDate, resolveStoryDateForEvaluation, parseDateTrigger } from "../lore-engine.js";
 
 test("preserves whitespace boundary triggers exactly", () => {
     assert.equal(exactTriggerMatch("Hana entered", " Hana"), false);
@@ -198,4 +198,48 @@ test("recall-first matching remains bounded across the untouched real export fix
     }
     assert.ok(checked > 100, "fixture should exercise a substantial trigger set");
     assert.ok(longerWordAssertions > 0, "longer-word prefix assertion must execute for real fixture triggers");
+});
+
+
+test("numeric triggers reject trailing digits while preserving exact whitespace boundaries", () => {
+    assert.equal(exactTriggerMatch("19120 appeared", "1912"), false);
+    assert.equal(exactTriggerMatch("1912 appeared", "1912"), true);
+    assert.equal(exactTriggerMatch("2 Sep 19120", "2 Sep 1912"), false);
+    assert.equal(exactTriggerMatch("2 Sep 1912 arrived", "2 Sep 1912"), true);
+    assert.equal(exactTriggerMatch("Hana", "Hana "), false);
+    assert.equal(exactTriggerMatch("Hana entered", "Hana "), true);
+    assert.equal(exactTriggerMatch(" Hana entered", " Hana"), true);
+});
+
+test("creator wildcard length ignores trailing punctuation without rewriting trigger", () => {
+    const trigger = "contrapt.";
+    assert.equal(exactTriggerMatch("the contrapt.xyz", trigger), true);
+    assert.equal(trigger, "contrapt.");
+});
+
+test("ordinal dates parse cleanly without treating month-plus-ordinal noise as a date", () => {
+    assert.equal(parseDateTrigger("2nd Sep 1912")?.start.iso, "1912-09-02");
+    assert.equal(parseDateTrigger("May 1st"), null);
+    const result = evaluateScenario({ lorePieces: [{ id: "ordinal-noise", triggers: ["May 1st"] }] },
+        [{ is_user: true, mes: "May 1st" }], { ...createInitialState("chat"), currentStoryDate: "1912-05-01" });
+    assert.equal(result.trace[0].activated, true, "unparseable ordinal phrase remains an ordinary deterministic trigger");
+});
+
+test("header date parser checks later matches after invalid candidates", () => {
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "📅 31 Sep 1912 / 2 Sep 1912" }]), "1912-09-02");
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "📅 3 hours 1912 | 2 Sep 1912" }]), "1912-09-02");
+});
+
+test("header detection accepts markdown Date labels and rejects prose/table pipe false positives", () => {
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "**Date:** September 2, 1912" }]), "1912-09-02");
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "| 2 Sep 1912 | Location |" }]), "1912-09-02");
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "| Note | September 2, 1912 |" }]), null);
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "|---|---|" }]), null);
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "The date was September 2, 1912." }]), null);
+});
+
+test("invalid stored manual date does not override a valid detected header", () => {
+    const resolved = resolveStoryDateForEvaluation([{ is_user: false, mes: "Date: 2 Sep 1912" }],
+        { currentStoryDate: "1912-02-30", currentStoryDateSource: "manual" });
+    assert.deepEqual(resolved, { date: "1912-09-02", source: "auto-header" });
 });
