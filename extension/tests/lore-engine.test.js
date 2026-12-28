@@ -157,3 +157,15 @@ test("ICA dialogue tag override is keyed by lore piece id", () => {
     assert.equal(bridge[0].dialogueTag, "[Commander]");
     assert.equal(bridge[1].dialogueTag, "[Alex]");
 });
+
+test("recall-first trigger matching handles allowed inflections without partial-word collisions", () => {
+    const cases = [
+        ["Hana arrived", "Hana", true], ["Hanas arrived", "Hana", true],
+        ["chasing the suspect", "chase", true], ["planned carefully", "plan", true],
+        ["the plan's outcome", "plan", true], ["two planners", "plan", true],
+        ["Hanako arrived", "Hana", false], ["Amara arrived", "ama", false],
+        ["xHana arrived", "Hana", false], [" Hana arrived", " Hana", true],
+        ["Hanas arrived", " Hana", false], ["we are chasing", " chase", true]
+    ];
+    for (const [message, trigger, expected] of cases) assert.equal(exactTriggerMatch(message, trigger), expected, message + " / " + trigger);
+});
