@@ -1,6 +1,6 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
@@ -83,6 +83,7 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     blueprintChatKey = getChatKey(context);
     renderStatus();
     renderAdapterControls();
+    renderBlueprintViewer();
 }
 
 async function setStoryDate(value) {
@@ -152,8 +153,8 @@ function renderBlueprintViewer(drawer=document) {
     const root=drawer.querySelector("#fl-viewer-records"),typeSelect=drawer.querySelector("#fl-viewer-type");
     if(!root||!typeSelect||!blueprint)return;
     const state=readChatState(getContext()),discovered=new Set(state.discoveredIds||[]);
-    const records=(blueprint.lorePieces||[]).filter(piece=>piece.hidden!==true||discovered.has(String(piece.id)));
-    const types=[...new Set(records.map(piece=>String(piece.type||"unknown")))].sort();
+    const records=getVisibleBlueprintRecords(blueprint,state);
+    const types=[...new Set([...FICTIONLAB_RECORD_TYPES,...records.map(piece=>String(piece.type||"unknown"))])].sort();
     const selected=typeSelect.value||"all";
     typeSelect.replaceChildren(new Option("All visible types","all"),...types.map(type=>new Option(type,type)));
     typeSelect.value=types.includes(selected)?selected:"all";
@@ -360,7 +361,7 @@ function mountDrawer() {
             const backup=await createScenarioBackup(raw,binding,readChatState(context));
             const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json"});
             const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="fictionlab-chat-backup.json";a.click();URL.revokeObjectURL(url);
-            toastr?.info?.("Backup exported. Note: raw source may include an unrelated homepage packet from the original export.","FictionLab");
+            globalThis.toastr?.info?.("Backup exported. Note: raw source may include an unrelated homepage packet from the original export.","FictionLab");
         } catch(error){showImportError(error);}
     });
     drawer.querySelector("#fl-backup-import-button").addEventListener("click",()=>drawer.querySelector("#fl-backup-import").click());
@@ -373,7 +374,7 @@ function mountDrawer() {
             const restored=await restoreScenarioBackup(getContext(),backup,getBlueprintStorage(),{confirmed:true});
             blueprint=deepFreeze(restored.source);activeRawSourceHash=restored.binding.rawSourceHash;blueprintChatKey=restored.chatId;
             renderStatus();renderScenarioCard();renderBlueprintViewer(drawer);
-            toastr?.success?.("FictionLab backup restored into this chat.","FictionLab");
+            globalThis.toastr?.success?.("FictionLab backup restored into this chat.","FictionLab");
         }catch(error){showImportError(error);}finally{event.target.value="";}
     });
     drawer.querySelector("#fl-viewer-type").addEventListener("change",()=>renderBlueprintViewer(drawer));
