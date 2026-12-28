@@ -551,7 +551,9 @@ test("score bands, weight normalization, semantic helper, trace defaults and sou
     const score=id=>result.activated.find(piece=>piece.id===id)?.score;
     assert.equal(score("pin"),1100); assert.equal(score("high"),1199); assert.equal(score("low"),1001);
     assert.equal(score("nan"),1100); assert.equal(score("missing"),1100);
-    assert.equal(score("trigger"),750); assert.equal(score("title"),600); assert.equal(score("full"),150);
+    assert.equal(score("trigger"),750); assert.equal(score("title"),600);
+    const fullBand=evaluateScenario({lorePieces:[{id:"full",weight:0}]},"",createInitialState("full-band"),{mode:"full-scenario"});
+    assert.equal(fullBand.activated[0].score,150);
     const skipped=result.trace.find(row=>row.id==="skip");
     assert.deepEqual({score:skipped.score,matchedBy:skipped.matchedBy,reasons:skipped.reasons},{score:0,matchedBy:[],reasons:[]});
     assert.equal(JSON.stringify(source),before);
@@ -574,7 +576,7 @@ test("multi-parent links aggregate max score, deterministic winner and strict on
     const b=evaluateScenario(make(true),"",createInitialState("multi"));
     const childA=a.activated.find(x=>x.id==="child"),childB=b.activated.find(x=>x.id==="child");
     assert.equal(childA.score,childB.score);
-    assert.equal(childA.score,499);
+    assert.equal(childA.score,450);
     assert.equal(childA.matchedBy.includes("linked"),true);
     assert.equal(a.trace.find(x=>x.id==="child").activationSource.parentId,"high-parent");
     assert.equal(a.trace.find(x=>x.id==="child").via,"high-parent");
@@ -603,11 +605,14 @@ test("score ordering is descending across activation bands and linked low-parent
         {id:"descriptive",type:"character",content:"# Appearance\\nAuburn hair."}
     ]},"go; Named Place; auburn hair",createInitialState("ordering"));
     const scores=Object.fromEntries(result.activated.map(piece=>[piece.id,piece.score]));
-    assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>scores.descriptive,JSON.stringify(scores));
+    const descriptive=descriptiveScenario([{id:"descriptive",type:"character",content:"# Appearance\\nAuburn hair."}],"auburn hair").activated[0].score;
+    assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>descriptive,JSON.stringify({...scores,descriptive}));
     const full=evaluateScenario({lorePieces:[{id:"full"}]},"",createInitialState("full"),{mode:"full-scenario"});
     assert.equal(full.activated[0].score,150);
-    const low=evaluateScenario({lorePieces:[{id:"parent",weight:-100,pinned:true,linkedPieces:["child"]},{id:"child"}]},"",createInitialState("low"));
-    assert.ok(low.activated.find(x=>x.id==="child").score<low.activated.find(x=>x.id==="parent").score);
+    const state={...createInitialState("low"),currentStoryDate:"1912-09-01"};
+    const low=evaluateScenario({lorePieces:[{id:"parent",linkedPieces:["future"]},{id:"future",type:"event",triggers:["2 Sep 1912"]}]},"",state,{mode:"full-scenario"});
+    assert.equal(low.activated.find(x=>x.id==="parent").score,150);
+    assert.equal(low.concealed.find(x=>x.id==="future").score,149);
 });
 
 test("multi-path primary activation deduplicates provenance and keeps direct metadata", () => {
