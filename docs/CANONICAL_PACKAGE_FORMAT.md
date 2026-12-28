@@ -77,6 +77,17 @@ For every lore piece with `type: "character"`, build an explicit bridge record f
 
 ICA matching requires the full character title or an explicitly declared alias. The generated first-name dialogue tag `[Name]` is an output tag only, not a standalone identity-matching key. Detect first-name collisions across character records and flag them for explicit alias/disambiguation; never guess which character a message refers to. Do not infer character identity from filename similarity or incidental prose mentions. Preserve the source record ID and portrait URL through the bridge. If title parsing is ambiguous or the avatar is absent, report the unresolved mapping rather than inventing one. ICA remains optional; lore import and prompt execution must work when ICA is disabled.
 
+## Optional per-scenario runtime adapters
+
+Scenario-specific adaptations are extension-owned configuration, stored separately from the immutable raw/source.json blueprint and keyed by the scenario ID. They never change the native FictionLab payload or core retrieval rules.
+
+The Thin-Slice extension exposes setScenarioAdapterConfig(scenarioId, config) and reads these optional keys:
+
+- dateExtractor: an object with pattern (regular-expression source), optional flags, and optional group (capture-group index). When configured, the regex is applied only to the latest user message. A valid YYYY-MM-DD date updates that chat's currentStoryDate; no match or invalid regex leaves the manually maintained date unchanged. No extractor is enabled by default.
+- dialogueTagOverrides: an object keyed by stable lore-piece ID, with a string dialogue-tag value (for example, character-17 mapped to [Commander]). Only the presentation tag is overridden; identity matching still requires the full title or explicit alias, and collision flags remain active.
+
+These adapters are opt-in and do not introduce scenario-specific assumptions into the core FictionLab-field retrieval engine.
+
 ## Canonical manifest
 
 The root `manifest.json` is validated against the root of [canonical-package.schema.json](../schema/canonical-package.schema.json).
