@@ -1,9 +1,9 @@
-import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
+import { createInitialState, evaluateScenario, characterBridge, resolveStoryDateForEvaluation } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
-import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
+import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -137,9 +137,6 @@ function renderStatus() {
          : (blueprintLoadError || "No scenario bound to this chat.");
 }
 
-function escapeViewerText(value) {
-    return String(value ?? "").replace(/[&<>"']/g, character => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[character]));
-}
 function renderBlueprintViewer(drawer=document) {
     const root=drawer.querySelector("#fl-viewer-records"),typeSelect=drawer.querySelector("#fl-viewer-type");
     if(!root)return;
@@ -204,7 +201,7 @@ function saveDrawerAdapterConfig() {
     const existing = getScenarioAdapterConfig(blueprint);
     setScenarioAdapterConfig(blueprint.id ?? blueprint.displayName ?? "default", {
         ...existing,
-        dateExtractor: pattern.trim() ? { pattern: pattern.trim(), group: 1 } : null,
+        dateExtractor: mergeDateExtractorConfig(existing, pattern),
         scanDepth: depth
     });
 }
@@ -349,6 +346,7 @@ function mountDrawer() {
         try {
             const context=getContext(),binding=context.chatMetadata?.functionlabScenarioBinding;
             if(!binding)throw new Error("No scenario is bound to this chat.");
+            if(!binding.rawSourceHash)throw new Error("This scenario binding has no preserved raw-source hash; re-import the scenario before exporting a backup.");
             const key="functionlab.blueprints.v2:"+encodeURIComponent(binding.blueprintId)+":"+binding.contentHash;
             const raw=await getBlueprintStorage().getItem(key+":raw-source:"+binding.rawSourceHash);
             const backup=await createScenarioBackup(raw,binding,readChatState(context));
@@ -366,7 +364,9 @@ function mountDrawer() {
             if(!accepted)return;
             const restored=await restoreScenarioBackup(getContext(),backup,getBlueprintStorage(),{confirmed:true});
             blueprint=deepFreeze(restored.source);activeRawSourceHash=restored.binding.rawSourceHash;blueprintChatKey=restored.chatId;
-            renderStatus();renderScenarioCard();renderBlueprintViewer(drawer);
+            activeChatKey=getChatKey(getContext());lastEvaluation=null;
+            renderStatus();renderAdapterControls();renderScenarioCard();renderBlueprintViewer(drawer);
+            const dateControl=drawer.querySelector("#fl-story-date");if(dateControl)dateControl.value=readChatState(getContext()).currentStoryDate||"";
             globalThis.toastr?.success?.("FictionLab backup restored into this chat.","FictionLab");
         }catch(error){showImportError(error);}finally{event.target.value="";}
     });
@@ -374,8 +374,8 @@ function mountDrawer() {
     drawer.querySelector("#fl-viewer-search").addEventListener("input",()=>renderBlueprintViewer(drawer));
     drawer.querySelector("#fl-import-json-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-source").click());
     drawer.querySelector("#fl-import-folder-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-folder").click());
-    drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
-    drawer.querySelector("#fl-runtime-source").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
+    drawer.querySelector("#fl-runtime-folder").addEventListener("change", async event => { try { await loadFiles([...(event.target.files || [])]); } finally { event.target.value = ""; } });
+    drawer.querySelector("#fl-runtime-source").addEventListener("change", async event => { try { await loadFiles([...(event.target.files || [])]); } finally { event.target.value = ""; } });
     drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });
     drawer.querySelector("#fl-set-cover-button").addEventListener("click", () => { void setScenarioCoverForCharacter(blueprint, {
         getContext,
@@ -420,13 +420,10 @@ function registerInspectCommand(context) {
     if (!parser?.addCommandObject || !command?.fromProps || parser.commands?.["fl-inspect"]) return;
     parser.addCommandObject(command.fromProps({ name: "fl-inspect", callback: () => {
         const report = inspectText();
-        showInspectPopup(getContext(), report);
+        try { showInspectPopup(getContext(), report); }
+        catch (error) { console.warn("[FictionLab] Inspect popup unavailable:", error); globalThis.toastr?.info?.(report, "FictionLab Inspect"); }
         return report;
     }, aliases: ["functionlab-inspect"], returns: "FictionLab lore activation trace" }));
-}
-
-function recentDateFromMessages(messages, adapterConfig) {
-    return extractLatestStoryDate(messages, adapterConfig?.dateExtractor);
 }
 
 globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
@@ -482,6 +479,9 @@ function bindChatGuards(context) {
         activeChatKey = getChatKey(nextContext);
         const eventChatKey = activeChatKey;
         const eventEpoch = chatEpoch;
+        lastEvaluation = null;
+        const dateControl = document.getElementById("fl-story-date");
+        if (dateControl) dateControl.value = readChatState(nextContext).currentStoryDate || "";
         clearFictionLabPrompts(nextContext);
         blueprint = null;
         blueprintLoadError = "";
@@ -497,6 +497,8 @@ function bindChatGuards(context) {
         if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
         renderStatus();
         renderAdapterControls();
+        const dateControl = document.getElementById("fl-story-date");
+        if (dateControl) dateControl.value = readChatState(context).currentStoryDate || "";
         renderScenarioCard();
         renderBlueprintViewer();
     };
@@ -509,16 +511,18 @@ function bindChatGuards(context) {
         if (!blueprint || getChatKey(current) !== blueprintChatKey) return;
         const state = readChatState(current);
         const adapter = getScenarioAdapterConfig(blueprint);
-        const result = evaluateScenario(blueprint, current.chat || [], state, { dateExtractor: adapter.dateExtractor || null });
+        const result = resolveStoryDateForEvaluation(current.chat || [], state, adapter.dateExtractor || null);
         if (state.currentStoryDate === result.currentStoryDate && state.currentStoryDateSource === result.currentStoryDateSource) return;
-        state.currentStoryDate = result.currentStoryDate;
-        state.currentStoryDateSource = result.currentStoryDateSource;
+        state.currentStoryDate = result.date;
+        state.currentStoryDateSource = result.source;
         await persistChatState(current);
         if (lastEvaluation) {
-            lastEvaluation.currentStoryDate = result.currentStoryDate;
-            lastEvaluation.currentStoryDateSource = result.currentStoryDateSource;
-            lastEvaluation.dateGatingActive = result.dateGatingActive;
+            lastEvaluation.currentStoryDate = result.date;
+            lastEvaluation.currentStoryDateSource = result.source;
+            lastEvaluation.dateGatingActive = !!result.date;
         }
+        const dateControl = document.getElementById("fl-story-date");
+        if (dateControl) dateControl.value = result.date || "";
         renderStatus();
     };
     for (const name of ["MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"]) {
