@@ -134,8 +134,8 @@ test("custom calendar date triggers require and accept an explicit scenario adap
 test("hidden entries can activate through deterministic triggers but remain marked hidden", () => {
     const source = { lorePieces: [{ id: "secret", hidden: true, triggers: ["password"] }] };
     const result = evaluateScenario(source, "password", createInitialState("c"));
-    assert.equal(result.activated[0]?.id, "secret");
-    assert.equal(result.activated[0]?.hidden, true);
+    assert.equal(result.concealed[0]?.id, "secret");
+    assert.equal(result.concealed[0]?.hidden, true);
 });
 
 test("intimacy linked entries are not suppressed without explicit variant/type filtering", () => {
