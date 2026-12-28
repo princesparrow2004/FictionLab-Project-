@@ -98,8 +98,8 @@ test("numeric-leading triggers require a non-digit boundary", () => {
 
 test("date extractor is opt-in and invalid configuration falls back cleanly", () => {
     assert.equal(extractStoryDate("Story date: 2031-09-02", undefined), null);
-    assert.equal(extractStoryDate("Story date: 2031-09-02", { pattern: "Story date: (\\\\d{4}-\\\\d{2}-\\\\d{2})" }), "2031-09-02");
-    assert.equal(extractStoryDate("No date here", { pattern: "(\\\\d{4}-\\\\d{2}-\\\\d{2})" }), null);
+    assert.equal(extractStoryDate("Story date: 2031-09-02", { pattern: "Story date: (\\d{4}-\\d{2}-\\d{2})" }), "2031-09-02");
+    assert.equal(extractStoryDate("No date here", { pattern: "(\\d{4}-\\d{2}-\\d{2})" }), null);
     assert.equal(extractStoryDate("2031-09-02", { pattern: "[" }), null);
 });
 
