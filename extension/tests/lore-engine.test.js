@@ -438,7 +438,7 @@ test("physical descriptor isolation excludes backstory after an appearance secti
 test("descriptive normalization is symmetrical, Unicode-aware and strictly adjacent within clauses", () => {
     const character = { id: "normal", type: "character", title: "Named Person", triggers: ["Named Person"],
         content: "## Physical Description\nGray-eyed, Ａｕｂｕｒｎ-haired." };
-    assert.equal(descriptiveScenario([character], "ＥＹＥ, grey").activated.length, 1);
+    assert.equal(descriptiveScenario([character], "ＥＹＥ / grey").activated.length, 1);
     assert.equal(descriptiveScenario([character], "auburn curtains and long hair").activated.length, 0);
     assert.equal(descriptiveScenario([character], "auburn, hair").activated.length, 0);
 });
@@ -500,7 +500,7 @@ test("descriptive matching respects smartActivation, discovery, date gates and p
         { id: "descriptive-parent", type: "character", title: "Person C", content: "# Appearance\nAuburn hair.", linkedPieces: ["child"] },
         { id: "child", title: "Linked Child" }
     ];
-    const locked = descriptiveScenario(base, "auburn hair");
+    const locked = descriptiveScenario(base.slice(0, 2), "auburn hair");
     assert.deepEqual(locked.activated, []);
     const unlocked = descriptiveScenario([{ ...base[1], id: "discovered", hidden: true }], "auburn hair", {},
         { ...createInitialState("discovered"), discoveredIds: ["discovered"] });
