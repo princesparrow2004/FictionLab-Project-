@@ -193,3 +193,10 @@ test("one-hop links can place an undiscovered undated hidden secret in concealed
     assert.deepEqual(blocked.activated.map(x => x.id), ["parent"]);
     assert.deepEqual(blocked.concealed, []);
 });
+
+test("hidden News/event multi-date gaps are concealed rather than treated as past recalls", () => {
+    const piece = { id: "news-gap", type: "event", hidden: true, title: "News: Archive", triggers: ["September 1912", "November 1912", "gap phrase"] };
+    const result = evaluateScenario({ lorePieces: [piece] }, "gap phrase", stateAt("1912-10-15"), { futureLoreMode: "concealed" });
+    assert.deepEqual(result.activated, []);
+    assert.deepEqual(result.concealed.map(x => x.id), ["news-gap"]);
+});

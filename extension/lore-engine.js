@@ -388,7 +388,7 @@ function evaluateEligibilityGates(piece, state, options, dateGatingActive) {
     const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\s*:/i.test(String(piece.title || "").trim());
     const date = isEvent ? eventDateGate(piece,state,dateGatingActive,options) : dateGate(piece,state,dateGatingActive,options);
     const future = date.future === true;
-    const pastDated = date.pastDated === true;
+    const pastDated = date.pastDated === true || (!hiddenUndiscovered && !isEvent && dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future);
     const gap = date.gap === true;
     return { ok:date.ok || (future && options.futureLoreMode !== "blocked"), isEvent, date, future, pastDated, gap, hiddenUndiscovered, reason:date.reason || "" };
 }
