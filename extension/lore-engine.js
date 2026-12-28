@@ -35,7 +35,7 @@ function monthRange(year, month) {
     return { kind: "month", start: iso(year, month, 1), end: iso(year, month, lastDay), label: `${year}-${String(month).padStart(2,"0")}` };
 }
 
-export function parseDateTrigger(value) {
+export function parseDateTrigger(value, storyYear = null) {
     const text = String(value || "").trim();
     const fullIso = validIsoDate(text);
     if (fullIso) return { kind: "day", start: fullIso, end: fullIso, label: fullIso };
@@ -44,9 +44,14 @@ export function parseDateTrigger(value) {
         const date = iso(Number(dayMatch[3]), MONTHS.get(String(dayMatch[2]).toLowerCase()), Number(dayMatch[1]));
         return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
-    dayMatch = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
-    if (dayMatch && MONTHS.has(dayMatch[1].toLowerCase())) {
-        const date = iso(Number(dayMatch[3]), MONTHS.get(dayMatch[1].toLowerCase()), Number(dayMatch[2]));
+    dayMatch = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})?$/);
+    if (dayMatch && MONTHS.has(dayMatch[1].toLowerCase()) && (dayMatch[3] || storyYear)) {
+        const date = iso(Number(dayMatch[3] || storyYear), MONTHS.get(dayMatch[1].toLowerCase()), Number(dayMatch[2]));
+        return date ? { kind: "day", start: date, end: date, label: text } : null;
+    }
+    dayMatch = text.match(/^(\d{1,2})\s+([A-Za-z]+)(?:\s+(\d{4}))?$/);
+    if (dayMatch && MONTHS.has(dayMatch[2].toLowerCase()) && (dayMatch[3] || storyYear)) {
+        const date = iso(Number(dayMatch[3] || storyYear), MONTHS.get(dayMatch[2].toLowerCase()), Number(dayMatch[1]));
         return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
     const monthMatch = text.match(/^([A-Za-z]+)\s+(\d{4})$/);
@@ -57,7 +62,7 @@ export function parseDateTrigger(value) {
 function isDateLikeTrigger(value) {
     const text = String(value || "").trim();
     return /^\d{4}-\d{1,2}-\d{1,2}$/.test(text)
-        || /^(?:\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2},?\s+\d{4}|[A-Za-z]+\s+\d{4})$/i.test(text);
+        || /^(?:\d{1,2}\s+[A-Za-z]+(?:\s+\d{4})?|[A-Za-z]+\s+\d{1,2},?(?:\s+\d{4})?|[A-Za-z]+\s+\d{4})$/i.test(text);
 }
 
 function dateGate(piece, state, dateGatingActive) {
@@ -67,7 +72,7 @@ function dateGate(piece, state, dateGatingActive) {
     }
     const story = validIsoDate(state.currentStoryDate);
     if (!story) return { ok: false, hasDateTriggers: true, reason: "blocked: story date could not be parsed while date gating is active" };
-    const parsed = candidates.map(parseDateTrigger);
+    const parsed = candidates.map(value => parseDateTrigger(value, story.year));
     if (parsed.some(value => !value)) return { ok: false, hasDateTriggers: true, reason: "blocked: a date-like trigger could not be parsed by the configured calendar adapter" };
     const ordered = parsed.sort((a,b) => a.start.iso.localeCompare(b.start.iso));
     const earliest = ordered[0].start.iso;
