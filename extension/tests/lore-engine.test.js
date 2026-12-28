@@ -108,7 +108,7 @@ test("ICA dialogue tag override is keyed by lore piece id", () => {
         { id: "1", type: "character", title: "Alex Morgan" },
         { id: "2", type: "character", title: "Alex Rivera" }
     ] };
-    const bridge = characterBridge(source);
+    const bridge = characterBridge(source, source.functionLabConfig);
     assert.equal(bridge[0].dialogueTag, "[Commander]");
     assert.equal(bridge[1].dialogueTag, "[Alex]");
 });
