@@ -160,3 +160,23 @@ test("explicit scenario binding clears a prior detached flag", async () => {
     await bindScenarioBlueprint(context, { id: "reimport", lorePieces: [] }, storage);
     assert.equal(context.chatMetadata.functionlabScenarioDetached, undefined);
 });
+
+test("Host Character Card updates use the SillyTavern 1.20.1 merge-attributes JSON API", async () => {
+    const { updateHostCharacterCardFromScenario } = await import("../scenario-helpers.js");
+    let request;
+    const context = { getRequestHeaders: () => ({ "Content-Type": "application/json" }), getCharacters: async () => {} };
+    const body = await updateHostCharacterCardFromScenario(context, { avatar: "host.png" }, {
+        customGreeting: "New greeting", description: "New description", personality: "New personality",
+        scenario: "New scenario", mes_example: "New example"
+    }, { fetchImpl: async (url, options) => {
+        request = { url, options };
+        return { ok: true, status: 200 };
+    } });
+    assert.equal(request.url, "/api/characters/merge-attributes");
+    assert.equal(request.options.method, "POST");
+    assert.deepEqual(JSON.parse(request.options.body), {
+        avatar: "host.png", first_mes: "New greeting", description: "New description",
+        personality: "New personality", scenario: "New scenario", mes_example: "New example"
+    });
+    assert.deepEqual(body, JSON.parse(request.options.body));
+});

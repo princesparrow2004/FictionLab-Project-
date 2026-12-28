@@ -19,6 +19,27 @@ export function getUniqueScenarioAvatarFilename(characters = [], scenarioId = ""
  while(used.has((base+"-"+suffix).toLowerCase()))suffix++;
  return base+"-"+suffix;
 }
+export async function updateHostCharacterCardFromScenario(context, character, source, { fetchImpl = globalThis.fetch } = {}) {
+ if (!character?.avatar) throw new Error("Host Character Card avatar is required for updating.");
+ const headerFactory=context?.getRequestHeaders||globalThis.getRequestHeaders;
+ if(typeof headerFactory!=="function")throw new Error("SillyTavern request headers are unavailable.");
+ const body={
+  avatar:String(character.avatar),
+  first_mes:String(source?.customGreeting??source?.first_mes??""),
+  description:String(source?.description||""),
+  personality:String(source?.personality||""),
+  scenario:String(source?.scenario||""),
+  mes_example:String(source?.mes_example||"")
+ };
+ const response=await fetchImpl("/api/characters/merge-attributes",{
+  method:"POST",headers:headerFactory.call(context),body:JSON.stringify(body),cache:"no-cache"
+ });
+ if(!response?.ok)throw new Error("SillyTavern could not update the Host Character Card ("+(response?.status??"request failed")+").");
+ const refresh=context.getCharacters||globalThis.getCharacters;
+ if(typeof refresh==="function")await refresh.call(context);
+ return body;
+}
+
 export async function startScenarioChatWithSource(source,deps) {
  const {getContext,findCharacter,createCharacter,writeCharacterBinding,selectCharacter,startNewChat,bindBlueprint,persistState,getStorage,getStableAvatar,getChatKey,rawSourceHash,contentHash,confirmCharacterUpdate,updateCharacterCard}=deps;
  let context=getContext();

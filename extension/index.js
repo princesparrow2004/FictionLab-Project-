@@ -3,7 +3,7 @@ import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
-import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
+import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -208,19 +208,7 @@ async function startScenarioChat(){const source=blueprint;if(!source)throw new E
         updateCharacterCard: async (context, characterId, value) => {
             const character = context.characters?.[characterId];
             if (!character) throw new Error("Host Character Card is unavailable for updating.");
-            const form = new FormData();
-            form.append("avatar_url", String(character.avatar || ""));
-            form.append("first_mes", String(value.customGreeting ?? value.first_mes ?? ""));
-            form.append("description", String(value.description || ""));
-            form.append("personality", String(value.personality || ""));
-            form.append("scenario", String(value.scenario || ""));
-            form.append("mes_example", String(value.mes_example || ""));
-            const headerFactory = context.getRequestHeaders || globalThis.getRequestHeaders;
-            const headers = typeof headerFactory === "function" ? headerFactory.call(context, { omitContentType: true }) : {};
-            const response = await fetch("/api/characters/edit", { method: "POST", headers, body: form, cache: "no-cache" });
-            if (!response.ok) throw new Error("SillyTavern could not update the Host Character Card (" + response.status + ").");
-            const refresh = context.getCharacters || globalThis.getCharacters;
-            if (typeof refresh === "function") await refresh.call(context);
+            await updateHostCharacterCardFromScenario(context, character, value, { fetchImpl: fetch });
         },
         selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprint,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
 
