@@ -504,6 +504,27 @@ function bindChatGuards(context) {
         const eventName = types[name] || name;
         try { events?.on?.(eventName, onChange); } catch { /* event availability differs by ST version */ }
     }
+    const refreshStoryDate = async () => {
+        const current = getContext();
+        if (!blueprint || getChatKey(current) !== blueprintChatKey) return;
+        const state = readChatState(current);
+        const adapter = getScenarioAdapterConfig(blueprint);
+        const result = evaluateScenario(blueprint, current.chat || [], state, { dateExtractor: adapter.dateExtractor || null });
+        if (state.currentStoryDate === result.currentStoryDate && state.currentStoryDateSource === result.currentStoryDateSource) return;
+        state.currentStoryDate = result.currentStoryDate;
+        state.currentStoryDateSource = result.currentStoryDateSource;
+        await persistChatState(current);
+        if (lastEvaluation) {
+            lastEvaluation.currentStoryDate = result.currentStoryDate;
+            lastEvaluation.currentStoryDateSource = result.currentStoryDateSource;
+            lastEvaluation.dateGatingActive = result.dateGatingActive;
+        }
+        renderStatus();
+    };
+    for (const name of ["MESSAGE_EDITED", "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_UPDATED"]) {
+        const eventName = types[name] || name;
+        try { events?.on?.(eventName, refreshStoryDate); } catch { /* message event availability differs by ST version */ }
+    }
 }
 
 jQuery(async () => {
