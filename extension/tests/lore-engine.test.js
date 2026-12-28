@@ -258,7 +258,7 @@ test("past-dated hidden lore recalled by cleaned title or trigger activates norm
         { id: "undated-hidden", title: "Undiscovered Secret", hidden: true, triggers: ["secret phrase"] }
     ] };
     const state = { ...createInitialState("past-hidden-recall"), currentStoryDate: "1913-06-20" };
-    const result = evaluateScenario(source, "News: October 1912; secret phrase", state);
+    const result = evaluateScenario(source, "News: October 1912; telegram; secret phrase", state);
     assert.deepEqual(result.activated.map(piece => piece.id), ["past-title", "past-trigger"]);
     assert.deepEqual(result.concealed.map(piece => piece.id), ["undated-hidden"]);
     const rows = Object.fromEntries(result.trace.map(row => [row.id, row]));
