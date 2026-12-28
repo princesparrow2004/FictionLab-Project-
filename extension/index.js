@@ -79,6 +79,7 @@ async function setStoryDate(value) {
     const state = readChatState(context);
     if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("Use YYYY-MM-DD for currentStoryDate.");
     state.currentStoryDate = value;
+    state.currentStoryDateSource = value ? "manual" : "";
     await persistChatState(context);
 }
 
@@ -117,6 +118,7 @@ function inspectText() {
         return `${row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}${provenance}`;
     });
     const omitted = lastEvaluation.prompt?.omittedIds || [];
+    rows.push(`STORY DATE: ${lastEvaluation.currentStoryDate || "none"} | source: ${lastEvaluation.currentStoryDateSource || "none"}`);
     rows.push(`DATE GATING: ${lastEvaluation.dateGatingActive ? "active" : "off"}`);
     rows.push(`BUDGET: ${formatBudgetUsage(lastEvaluation.prompt?.budget || {})}`);
     rows.push(`OMITTED BY CAP (${omitted.length}): ${omitted.join(", ") || "none"}`);
@@ -423,8 +425,8 @@ function registerInspectCommand(context) {
     }, aliases: ["functionlab-inspect"], returns: "FictionLab lore activation trace" }));
 }
 
-function recentDateFromMessages(messages, adapterConfig, scanDepth) {
-    return extractLatestStoryDate(messages, adapterConfig?.dateExtractor, scanDepth);
+function recentDateFromMessages(messages, adapterConfig) {
+    return extractLatestStoryDate(messages, adapterConfig?.dateExtractor);
 }
 
 globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
@@ -451,16 +453,16 @@ globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor(
         const state = readChatState(context);
         const adapterConfig = getScenarioAdapterConfig(blueprint);
         const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
-        const extractedDate = recentDateFromMessages(chat, adapterConfig, scanDepth);
-        if (extractedDate && state.currentStoryDate !== extractedDate) {
-            state.currentStoryDate = extractedDate;
-            await persistChatState(context);
-        }
         const result = evaluateScenario(blueprint, chat || [], state, {
-            mode: settings.mode, scanDepth, dateExtractorConfigured: !!adapterConfig.dateExtractor,
+            mode: settings.mode, scanDepth, dateExtractor: adapterConfig.dateExtractor || null,
             dateTriggerMap: adapterConfig.dateTriggerMap || {},
             scanGreetingForTriggers: settings.scanGreetingForTriggers
         });
+        if (state.currentStoryDate !== result.currentStoryDate || state.currentStoryDateSource !== result.currentStoryDateSource) {
+            state.currentStoryDate = result.currentStoryDate;
+            state.currentStoryDateSource = result.currentStoryDateSource;
+            await persistChatState(context);
+        }
         const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
         if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
         const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
