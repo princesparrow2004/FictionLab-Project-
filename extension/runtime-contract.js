@@ -150,7 +150,12 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         if (typeof options.rawSourceText === "string") {
             await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
         }
-        let suppliedIndex = options.normalizedIndex || null;\n        if (!suppliedIndex && typeof options.rawSourceText !== "string") {\n            try { const previous = await storage.getItem(key + ":normalized-index:v1"); suppliedIndex = previous ? (typeof previous === "string" ? JSON.parse(previous) : previous) : null; } catch {}\n            if (!suppliedIndex) { try { suppliedIndex = { resolvedImages: JSON.parse(await storage.getItem(key + ":resolved-images:v1") || "[]") }; } catch {} }\n        }\n        const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, suppliedIndex);
+        let suppliedIndex = options.normalizedIndex || null;
+        if (!suppliedIndex && typeof options.rawSourceText !== "string") {
+            try { const previous = await storage.getItem(key + ":normalized-index:v1"); suppliedIndex = previous ? (typeof previous === "string" ? JSON.parse(previous) : previous) : null; } catch {}
+            if (!suppliedIndex) { try { suppliedIndex = { resolvedImages: JSON.parse(await storage.getItem(key + ":resolved-images:v1") || "[]") }; } catch {} }
+        }
+        const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, suppliedIndex);
         await storage.setItem(key + ":normalized-index:v1", JSON.stringify(normalizedIndex));
         if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
     } catch (error) {
