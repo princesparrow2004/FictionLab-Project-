@@ -142,15 +142,24 @@ function findZipEnd(bytes) {
  for(let i=bytes.length-22;i>=min;i--)if(bytes[i]===0x50&&bytes[i+1]===0x4b&&bytes[i+2]===0x05&&bytes[i+3]===0x06)return i;
  return -1;
 }
-async function inflateZipEntry(compressed,options={}) {
+async function inflateZipEntry(compressed,maxOutputBytes,options={}) {
  const DS=options.DecompressionStream||globalThis.DecompressionStream;
- if(typeof DS==="function") {
-  try { const stream=new Blob([compressed]).stream().pipeThrough(new DS("deflate-raw")); return new Uint8Array(await new Response(stream).arrayBuffer()); }
-  catch(error) { const inflater=options.inflateRawSync||globalThis.SillyTavern?.libs?.inflateRawSync||globalThis.window?.SillyTavern?.libs?.inflateRawSync; if(typeof inflater==="function")return new Uint8Array(inflater(compressed)); throw new Error("ZIP deflate extraction failed: "+(error?.message||String(error))); }
- }
- const inflater=options.inflateRawSync||globalThis.SillyTavern?.libs?.fflate?.inflateSync||globalThis.window?.SillyTavern?.libs?.fflate?.inflateSync;
- if(typeof inflater==="function")return new Uint8Array(inflater(compressed));
- throw new Error("This browser cannot extract deflated ZIP files. Update the browser or use a ZIP with stored entries.");
+ if(typeof DS!=="function")throw new Error("Safe bounded ZIP inflation is unavailable; refusing deflated archive rather than risk an unpacked-size overflow.");
+ let reader;
+ try {
+  reader=new Blob([compressed]).stream().pipeThrough(new DS("deflate-raw")).getReader();
+  const chunks=[];let total=0;
+  while(true){const {done,value}=await reader.read();if(done)break;const chunk=value instanceof Uint8Array?value:new Uint8Array(value);total+=chunk.byteLength;if(total>maxOutputBytes){try{await reader.cancel();}catch{}throw new Error("ZIP archive exceeds the configured unpacked size limit.");}chunks.push(chunk);}
+  const output=new Uint8Array(total);let offset=0;for(const chunk of chunks){output.set(chunk,offset);offset+=chunk.length;}return output;
+ } catch(error) {try{await reader?.cancel();}catch{}throw new Error(/size limit/i.test(error?.message||"")?error.message:"ZIP deflate extraction failed; no unbounded inflater fallback is permitted: "+(error?.message||String(error)));}
+}
+async function readZipEntryBounded(entry,maxOutputBytes) {
+ if(typeof entry?.internalStream!=="function")throw new Error("JSZip does not expose a bounded streaming reader; refusing archive.");
+ return await new Promise((resolve,reject)=>{const stream=entry.internalStream("uint8array"),chunks=[];let total=0,settled=false;
+  const fail=error=>{if(settled)return;settled=true;try{stream.pause();}catch{}reject(error);};
+  stream.on("data",chunk=>{if(settled)return;const bytes=chunk instanceof Uint8Array?chunk:new Uint8Array(chunk);total+=bytes.byteLength;if(total>maxOutputBytes){fail(new Error("ZIP archive exceeds the configured unpacked size limit."));return;}chunks.push(bytes);}).on("error",fail).on("end",()=>{if(settled)return;settled=true;const output=new Uint8Array(total);let offset=0;for(const chunk of chunks){output.set(chunk,offset);offset+=chunk.length;}resolve(output);});
+  stream.resume();
+ });
 }
 function crc32(bytes) {
  let crc=0xffffffff;
@@ -185,7 +194,7 @@ async function readZipWithNativeInflater(bytes,options={}) {
    const compressed=bytes.subarray(dataStart,dataEnd);
    let data;
    if(method===0)data=new Uint8Array(compressed);
-   else if(method===8)data=await inflateZipEntry(compressed,options);
+   else if(method===8)data=await inflateZipEntry(compressed,max-total,options);
    else throw new Error("Unsupported ZIP compression method "+method+" for "+safeName);
    if(data.length!==uncompressedSize||crc32(data)!==crc)throw new Error("ZIP entry is corrupt or has an invalid checksum: "+safeName);
    if(!isZipJunkPath(safeName)){if(files.has(safeName))throw new Error("Duplicate ZIP entry path: "+safeName);files.set(safeName,data);}
@@ -209,13 +218,13 @@ export async function extractCanonicalZip(file,options={}) {
    let totalUnpacked=0;
    const maxUnpacked=options.maxUnpackedBytes??DEFAULT_ZIP_UNPACK_LIMIT;
    for(const [name,entry] of Object.entries(archive.files)){
+    if(typeof entry.unsafeOriginalName==="string")validateZipEntryPath(entry.unsafeOriginalName);
     const safe=validateZipEntryPath(name);
     if(entry.dir||isZipJunkPath(safe))continue;
     const declaredSize=entry._data?.uncompressedSize;
     if(Number.isFinite(declaredSize)&&totalUnpacked+declaredSize>maxUnpacked)throw new Error("ZIP archive exceeds the configured unpacked size limit.");
-    const data=await entry.async("uint8array");
-    totalUnpacked+=data.length;
-    if(totalUnpacked>maxUnpacked)throw new Error("ZIP archive exceeds the configured unpacked size limit.");
+    const data=await readZipEntryBounded(entry,maxUnpacked-totalUnpacked);
+    totalUnpacked+=data.byteLength;
     if(files.has(safe))throw new Error("Duplicate ZIP entry path: "+safe);
     files.set(safe,data);
    }
