@@ -126,7 +126,7 @@ function exactTriggerMatch(message, trigger) {
     const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const variants = [escaped];
     if (/e$/u.test(needle)) variants.push(escaped.slice(0, -1));
-    if (/[^aeiou\W_]([a-z])$/u.test(needle)) {
+    if (/[aeiou]([b-df-hj-np-tv-z])$/u.test(needle)) {
         const last = needle.at(-1);
         variants.push(escaped.slice(0, -1) + last + last);
     }
