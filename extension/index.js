@@ -143,9 +143,13 @@ function mountDrawer() {
     if (document.getElementById("fl-runtime-drawer")) return;
     const drawer = document.createElement("section");
     drawer.id = "fl-runtime-drawer";
+    drawer.className = "inline-drawer";
     drawer.innerHTML = `
-      <button id="fl-runtime-toggle" class="menu_button">FictionLab</button>
-      <div id="fl-runtime-panel" hidden>
+      <div class="inline-drawer-toggle inline-drawer-header">
+        <b>FictionLab</b>
+        <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+      </div>
+      <div id="fl-runtime-panel" class="inline-drawer-content">
         <strong>FictionLab Scenario Runtime</strong>
         <p id="fl-runtime-status">No scenario bound to this chat.</p>
         <label>Load canonical package folder
@@ -171,11 +175,12 @@ function mountDrawer() {
         <button id="fl-inspect-button" class="menu_button">Show activation trace</button>
         <pre id="fl-runtime-trace"></pre>
       </div>`;
-    document.body.appendChild(drawer);
-    drawer.querySelector("#fl-runtime-toggle").addEventListener("click", () => {
-        const panel = drawer.querySelector("#fl-runtime-panel");
-        panel.hidden = !panel.hidden;
-    });
+    const mountPoint = document.querySelector("#extensions_settings2") || document.querySelector("#extensions_settings");
+    if (!mountPoint) {
+        console.error("[FictionLab] Could not find SillyTavern extension settings container.");
+        return;
+    }
+    mountPoint.appendChild(drawer);
     const loadFiles = async files => {
         const epoch = ++chatEpoch;
         try {
@@ -197,9 +202,13 @@ function mountDrawer() {
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario bound to this chat. Start a generation to evaluate lore.";
         } catch (error) {
             console.error("[FictionLab] Scenario import/storage failed:", error);
-            blueprintLoadError = error.message;
+            blueprintLoadError = error?.message || String(error);
             renderStatus();
-            drawer.querySelector("#fl-runtime-trace").textContent = error.message;
+            const trace = drawer.querySelector("#fl-runtime-trace");
+            trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
+            trace.classList.add("fl-runtime-error");
+            trace.setAttribute("role", "alert");
+            trace.setAttribute("aria-live", "polite");
         }
     };
     drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
@@ -302,16 +311,41 @@ function bindChatGuards(context) {
 }
 
 jQuery(async () => {
+    // Mount first: storage initialization or IndexedDB reads must never hide the controls.
+    mountDrawer();
     const context = getContext();
     activeChatKey = getChatKey(context);
-    const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
-    blueprint = resolution.source ? deepFreeze(resolution.source) : null;
-    blueprintLoadError = resolution.error || "";
-    blueprintChatKey = activeChatKey;
-    if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
-    mountDrawer();
     registerInspectCommand(context);
     bindChatGuards(context);
+    try {
+        const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
+        blueprint = resolution.source ? deepFreeze(resolution.source) : null;
+        blueprintLoadError = resolution.error || "";
+        blueprintChatKey = activeChatKey;
+        if (blueprintLoadError) {
+            console.error("[FictionLab] " + blueprintLoadError);
+            const trace = document.getElementById("fl-runtime-trace");
+            if (trace) {
+                trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
+                trace.classList.add("fl-runtime-error");
+                trace.setAttribute("role", "alert");
+                trace.setAttribute("aria-live", "polite");
+            }
+        }
+        renderStatus();
+        renderAdapterControls();
+    } catch (error) {
+        blueprintLoadError = error?.message || String(error);
+        console.error("[FictionLab] Scenario storage/load failed:", error);
+        renderStatus();
+        const trace = document.getElementById("fl-runtime-trace");
+        if (trace) {
+            trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
+            trace.classList.add("fl-runtime-error");
+            trace.setAttribute("role", "alert");
+            trace.setAttribute("aria-live", "polite");
+        }
+    }
 });
 
 export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, recentDateFromMessages };
