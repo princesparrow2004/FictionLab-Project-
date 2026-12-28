@@ -162,6 +162,7 @@ test("ICA dialogue tag override is keyed by lore piece id", () => {
 test("recall-first trigger matching handles allowed inflections without partial-word collisions", () => {
     const cases = [
         ["Hana arrived", "Hana", true], ["Hanas arrived", "Hana", true],
+        ["the warden", "the war", false], ["my petition", "my pet", false], ["class ii", "class i", false],
         ["pregnancy", "pregnan", true], ["contraceptive", "contracept", true],
         ["chasing", "chase", true], ["Amara", "ama", false], ["public", " pub", false],
         ["cane", "cane", true], ["can", "cane", false],
@@ -185,7 +186,8 @@ test("recall-first matching remains bounded across the untouched real export fix
             if (typeof trigger !== "string" || !trigger.trim()) continue;
             assert.equal(exactTriggerMatch(trigger, trigger), true, "fixture trigger should match itself");
             if (/^[\\p{L}\\p{N} ]+$/u.test(trigger.trim())) {
-                assert.equal(exactTriggerMatch(trigger.trim() + "xyz", trigger), false, "fixture trigger must not match a longer unrelated word");
+                const finalWord = trigger.trim().split(/\\s+/u).at(-1);
+                assert.equal(exactTriggerMatch(trigger.trim() + "xyz", trigger), [...finalWord].length >= 5, "only a 5+ letter final word enables arbitrary prefix continuation");
             }
             checked++;
         }
