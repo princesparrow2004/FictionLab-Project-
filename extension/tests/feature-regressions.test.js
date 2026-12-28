@@ -104,7 +104,7 @@ test("raw FictionLab browser export wrappers unwrap apiPackets data without chan
     const scenario = { id: "wrapped-1", displayName: "Wrapped Scenario", customGreeting: "Begin.", lorePieces: [{ id: "c1", type: "character" }] };
     const wrapped = { apiPackets: [{ url: "/api/scenario", data: { data: scenario } }] };
     assert.equal(unwrapScenarioExport(wrapped), scenario);
-    assert.equal(unwrapScenarioExport(JSON.stringify(wrapped)), scenario);
+    assert.deepEqual(unwrapScenarioExport(JSON.stringify(wrapped)), scenario);
     assert.equal(unwrapScenarioExport({ unrelated: true }), null);
 });
 
