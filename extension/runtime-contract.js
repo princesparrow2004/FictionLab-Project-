@@ -113,9 +113,15 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
     if (binding.characterAvatar) {
         const activeAvatar = context.characters?.[context.characterId]?.avatar;
         if (activeAvatar && String(binding.characterAvatar) !== String(activeAvatar)) return { source: null, error: null };
-    } else if (binding.characterId !== null && binding.characterId !== undefined
-        && context.characterId !== undefined && String(binding.characterId) !== String(context.characterId)) {
-        return { source: null, error: null };
+    } else {
+        // Legacy bindings are chat-scoped. Character indexes are unstable when
+        // SillyTavern inserts or reorders cards, so chatId is the authority.
+        const activeAvatar = context.characters?.[context.characterId]?.avatar;
+        if (activeAvatar) {
+            binding.characterAvatar = activeAvatar;
+            binding.characterId = context.characterId ?? null;
+            if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        }
     }
     if (!binding.blueprintId || !binding.contentHash) {
         return { source: null, error: "This chat has an older FictionLab scenario binding. Please re-import this scenario." };
