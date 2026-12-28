@@ -481,7 +481,7 @@ function bindChatGuards(context) {
         const eventEpoch = chatEpoch;
         lastEvaluation = null;
         const dateControl = document.getElementById("fl-story-date");
-        if (dateControl) dateControl.value = readChatState(nextContext).currentStoryDate || "";
+        if (dateControl) dateControl.value = nextContext.chatMetadata?.functionlabPlaythroughState?.currentStoryDate || "";
         clearFictionLabPrompts(nextContext);
         blueprint = null;
         blueprintLoadError = "";
@@ -494,6 +494,8 @@ function bindChatGuards(context) {
         blueprint = resolution.source ? deepFreeze(resolution.source) : null;
         blueprintLoadError = resolution.error || "";
         blueprintChatKey = activeChatKey;
+        const storyDateControl = document.getElementById("fl-story-date");
+        if (storyDateControl) storyDateControl.value = readChatState(nextContext).currentStoryDate || "";
         if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
         renderStatus();
         renderAdapterControls();
@@ -537,8 +539,6 @@ jQuery(async () => {
     loadSettings(context);
     mountDrawer();
     activeChatKey = getChatKey(context);
-    const initialDateControl = document.getElementById("fl-story-date");
-    if (initialDateControl) initialDateControl.value = readChatState(context).currentStoryDate || "";
     registerInspectCommand(context);
     bindChatGuards(context);
     try {
@@ -575,6 +575,8 @@ jQuery(async () => {
             trace.setAttribute("aria-live", "polite");
         }
     }
+    const initialDateControl = document.getElementById("fl-story-date");
+    if (initialDateControl) initialDateControl.value = readChatState(context).currentStoryDate || "";
 });
 
 export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, startScenarioChat };
