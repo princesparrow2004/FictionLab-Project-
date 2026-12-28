@@ -734,3 +734,64 @@ test("blueprint viewer never leaks unlocked hidden records across chat changes",
     const change = source.slice(source.indexOf("function bindChatGuards"), source.indexOf("jQuery(async () =>"));
     assert.match(change, /blueprint = null;[\s\S]*renderBlueprintViewer\(\);[\s\S]*await resolveScenarioBlueprint/);
 });
+
+
+test("automatic story-date header detection uses the real evaluation path", () => {
+    const source = { lorePieces: [{ id: "dated", type: "lore", triggers: ["3 Sep 1912"] }] };
+    const chat = [{ is_user: false, mes: "📅 Mon, 2 Sep 1912\\nThe scene begins." }];
+    const result = evaluateScenario(source, chat, createInitialState("chat"));
+    assert.equal(result.currentStoryDate, "1912-09-02");
+    assert.equal(result.currentStoryDateSource, "auto-header");
+    assert.equal(result.dateGatingActive, true);
+});
+
+test("automatic date detection ignores ordinary prose and user messages", () => {
+    const source = { lorePieces: [{ id: "plain", triggers: ["arrival"] }] };
+    const prose = evaluateScenario(source, [{ is_user: false, mes: "I remember September 2, 1912 vividly." }], createInitialState("chat"));
+    const user = evaluateScenario(source, [{ is_user: true, mes: "📅 1912-09-02" }], createInitialState("chat"));
+    assert.equal(prose.currentStoryDate, "");
+    assert.equal(user.currentStoryDate, "");
+    assert.equal(prose.dateGatingActive, false);
+    assert.equal(user.dateGatingActive, false);
+});
+
+test("manual story date always overrides detected headers", () => {
+    const state = { ...createInitialState("chat"), currentStoryDate: "1910-01-01", currentStoryDateSource: "manual" };
+    const result = evaluateScenario({ lorePieces: [] }, [{ is_user: false, mes: "Date: September 2, 1912" }], state);
+    assert.equal(result.currentStoryDate, "1910-01-01");
+    assert.equal(result.currentStoryDateSource, "manual");
+});
+
+test("newest assistant header wins and swipe to an earlier date recalculates", () => {
+    const source = { lorePieces: [] };
+    const chat = [{ is_user: false, mes: "📅 2 Sep 1912" }, { is_user: false, mes: "Date: 3 Sep 1912" }];
+    const newest = evaluateScenario(source, chat, createInitialState("chat"));
+    assert.equal(newest.currentStoryDate, "1912-09-03");
+    const swiped = evaluateScenario(source, [chat[0]], { ...createInitialState("chat"), currentStoryDate: newest.currentStoryDate, currentStoryDateSource: newest.currentStoryDateSource });
+    assert.equal(swiped.currentStoryDate, "1912-09-02");
+    assert.equal(swiped.currentStoryDateSource, "auto-header");
+});
+
+test("regex source has priority over auto-header and scans beyond trigger depth", () => {
+    const chat = [{ is_user: false, mes: "Date: 2 Sep 1912" }, { is_user: true, mes: "story marker 1912-09-04" }, { is_user: false, mes: "story marker 1912-09-05" }];
+    const result = evaluateScenario({ lorePieces: [] }, chat, createInitialState("chat"), { dateExtractor: { pattern: "story marker (\\\\d{4}-\\\\d{2}-\\\\d{2})" }, scanDepth: 1 });
+    assert.equal(result.currentStoryDate, "1912-09-05");
+    assert.equal(result.currentStoryDateSource, "regex");
+});
+
+test("no matching header clears a prior auto date and leaves date gating off", () => {
+    const state = { ...createInitialState("chat"), currentStoryDate: "1912-09-02", currentStoryDateSource: "auto-header" };
+    const result = evaluateScenario({ lorePieces: [] }, [{ is_user: false, mes: "The afternoon was warm." }], state);
+    assert.equal(result.currentStoryDate, "");
+    assert.equal(result.currentStoryDateSource, "");
+    assert.equal(result.dateGatingActive, false);
+});
+
+test("legacy date source is inferred as manual or regex", () => {
+    const legacy = { ...createInitialState("chat"), currentStoryDate: "1912-09-02" };
+    const manual = evaluateScenario({ lorePieces: [] }, [], legacy);
+    const regex = evaluateScenario({ lorePieces: [] }, [{ is_user: false, mes: "story 1912-09-03" }], legacy, { dateExtractor: { pattern: "story (\\\\d{4}-\\\\d{2}-\\\\d{2})" } });
+    assert.equal(manual.currentStoryDateSource, "manual");
+    assert.equal(regex.currentStoryDate, "1912-09-03");
+    assert.equal(regex.currentStoryDateSource, "regex");
+});
