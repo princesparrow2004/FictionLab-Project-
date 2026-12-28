@@ -303,7 +303,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     }
     const titleHit = titleTriggerHit(piece, messages);
     const pastDated = dateGatingActive && date.hasDateTriggers && !date.dateMatched && !future;
-    if (pastDated && !hit && !titleHit) return { ok: false, reason: date.reason || "date window passed; no title or non-date trigger matched" };
+    if (pastDated && !hit && !titleHit && !(mode === "linked" && hiddenLocked && futureLoreMode === "concealed")) return { ok: false, reason: date.reason || "date window passed; no title or non-date trigger matched" };
     if (future || hiddenLocked) {
         if (mode === "linked" && futureLoreMode === "concealed") return { ok: true, concealed: true, reason: "linked from active entry; retained as concealed consistency context", activationSource: null };
         if (futureLoreMode === "blocked") {
