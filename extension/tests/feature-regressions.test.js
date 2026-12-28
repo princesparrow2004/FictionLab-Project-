@@ -774,7 +774,7 @@ test("newest assistant header wins and swipe to an earlier date recalculates", (
 
 test("regex source has priority over auto-header and scans beyond trigger depth", () => {
     const chat = [{ is_user: false, mes: "Date: 2 Sep 1912" }, { is_user: true, mes: "story marker 1912-09-04" }, { is_user: false, mes: "story marker 1912-09-05" }];
-    const result = evaluateScenario({ lorePieces: [] }, chat, createInitialState("chat"), { dateExtractor: { pattern: "story marker (\\d{4}-\\d{2}-\\d{2})" }, scanDepth: 1 });
+    const result = evaluateScenario({ lorePieces: [] }, chat, createInitialState("chat"), { dateExtractor: { pattern: "story marker ([0-9]{4}-[0-9]{2}-[0-9]{2})" }, scanDepth: 1 });
     assert.equal(result.currentStoryDate, "1912-09-05");
     assert.equal(result.currentStoryDateSource, "regex");
 });
@@ -790,7 +790,7 @@ test("no matching header clears a prior auto date and leaves date gating off", (
 test("legacy date source is inferred as manual or regex", () => {
     const legacy = { ...createInitialState("chat"), currentStoryDate: "1912-09-02" };
     const manual = evaluateScenario({ lorePieces: [] }, [], legacy);
-    const regex = evaluateScenario({ lorePieces: [] }, [{ is_user: false, mes: "story 1912-09-03" }], legacy, { dateExtractor: { pattern: "story (\\d{4}-\\d{2}-\\d{2})" } });
+    const regex = evaluateScenario({ lorePieces: [] }, [{ is_user: false, mes: "story 1912-09-03" }], legacy, { dateExtractor: { pattern: "story ([0-9]{4}-[0-9]{2}-[0-9]{2})" } });
     assert.equal(manual.currentStoryDateSource, "manual");
     assert.equal(regex.currentStoryDate, "1912-09-03");
     assert.equal(regex.currentStoryDateSource, "regex");
