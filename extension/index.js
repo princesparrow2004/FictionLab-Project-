@@ -62,7 +62,8 @@ async function setBlueprint(source, rawSourceText = null) {
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
     const context = getContext();
-    assertUniqueLoreIds(source);\n    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText });
+    assertUniqueLoreIds(source);
+    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText });
     await persistChatState(context);
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
@@ -201,8 +202,10 @@ function mountDrawer() {
           </div>
           <div class="fl-scenario-card-body">
             <h3 id="fl-scenario-title">Scenario</h3>
-            <p id="fl-scenario-summary"></p>\n            <p id="fl-cover-status" role="status" aria-live="polite"></p>
-            <button id="fl-start-scenario-button" class="menu_button" type="button">Start New Scenario Chat</button>\n            <button id="fl-set-cover-button" class="menu_button" type="button">Set cover from scenario</button>
+            <p id="fl-scenario-summary"></p>
+            <p id="fl-cover-status" role="status" aria-live="polite"></p>
+            <button id="fl-start-scenario-button" class="menu_button" type="button">Start New Scenario Chat</button>
+            <button id="fl-set-cover-button" class="menu_button" type="button">Set cover from scenario</button>
           </div>
         </div>
         <div class="fl-status-block">
