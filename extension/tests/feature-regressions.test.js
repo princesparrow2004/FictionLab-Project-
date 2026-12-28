@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
-import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
+import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
     for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
@@ -291,4 +291,21 @@ test("cover action aborts clearly when no Host Character Card matches the scenar
     });
     assert.equal(result.reason, "character-not-found");
     assert.match(messages[0], /No Host Character Card matches this scenario ID/);
+});
+
+
+test('real avatar refresh reloads SillyTavern thumbnail and full image URLs while preserving query parameters', async () => {
+ const calls=[];
+ const images=[
+  {src:'/thumbnail?type=avatar&file=fictionlab-demo.png',getAttribute(){return this.src;},setAttribute(_k,v){this.src=v;}},
+  {src:'/characters/fictionlab-demo.png',getAttribute(){return this.src;},setAttribute(_k,v){this.src=v;}},
+  {src:'/thumbnail?type=avatar&file=other.png',getAttribute(){return this.src;},setAttribute(_k,v){this.src=v;}}
+ ];
+ const context={getThumbnailUrl:(type,file)=>'/thumbnail?type='+type+'&file='+encodeURIComponent(file)};
+ const result=await refreshScenarioAvatarImages({context,character:{avatar:'fictionlab-demo.png'},document:{querySelectorAll:()=>images},fetchImpl:async(url,options)=>{calls.push([url,options.cache]);return {ok:true};},cacheBust:123});
+ assert.deepEqual(calls,[['/thumbnail?type=avatar&file=fictionlab-demo.png','reload'],['/characters/fictionlab-demo.png','reload']]);
+ assert.match(images[0].src,/type=avatar/); assert.match(images[0].src,/file=fictionlab-demo\\.png/); assert.match(images[0].src,/flcb=123/);
+ assert.match(images[1].src,/\\/characters\\/fictionlab-demo\\.png/); assert.match(images[1].src,/flcb=123/);
+ assert.equal(images[2].src,'/thumbnail?type=avatar&file=other.png');
+ assert.match(result.thumbnailUrl,/type=avatar/); assert.match(result.thumbnailUrl,/file=fictionlab-demo\\.png/);
 });
