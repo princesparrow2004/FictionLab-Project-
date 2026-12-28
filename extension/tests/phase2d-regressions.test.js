@@ -113,7 +113,7 @@ test("inspect popup keeps line breaks and supports bounded mobile scrolling", ()
     assert.match(args[0], /text-align: left/);
     assert.match(args[0], /overflow-y: auto/);
     assert.match(args[0], /max-height: 70vh/);
-    assert.deepEqual(args[4], { wide: true, large: true, allowVerticalScrolling: true });
+    assert.deepEqual(args[3], { wide: true, large: true, allowVerticalScrolling: true });
 });
 
 test("detached chat ignores chat binding and Host Character Card auto-binding", async () => {
