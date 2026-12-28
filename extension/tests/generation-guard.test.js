@@ -50,3 +50,18 @@ test("generation interceptor recognizes a scenario bound only to the Host Charac
     await interceptor([], 1000, () => calls.push("abort"), "normal");
     assert.deepEqual(calls, ["ready"]);
 });
+
+test("generation interceptor unshallows a Host Character Card before checking its binding", async () => {
+    const context = { chatId: "branch-chat", characterId: 0, chatMetadata: {},
+        characters: [{ shallow: true }] };
+    const interceptor = createFictionLabGenerateInterceptor({
+        getContext: () => context, getStorage: () => ({}),
+        resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] }, error: null }),
+        onReady: () => "ready"
+    });
+    context.unshallowCharacter = async index => {
+        assert.equal(index, 0);
+        context.characters[0] = { data: { extensions: { fictionlab: { blueprintId: "scenario", contentHash: "hash" } } } };
+    };
+    assert.equal(await interceptor([], 1000, () => assert.fail("should not abort"), "normal"), "ready");
+});
