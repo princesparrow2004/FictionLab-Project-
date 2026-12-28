@@ -97,3 +97,29 @@ test("FictionLab drawer mounts in SillyTavern settings before storage loading an
     assert.match(startupCode, /catch \(error\)[\s\S]*Scenario load failed:/);
     assert.doesNotMatch(style, /position:\s*fixed/);
 });
+
+
+test("raw FictionLab browser export wrappers unwrap apiPackets data without changing source records", async () => {
+    const { unwrapScenarioExport } = await import("../runtime-contract.js");
+    const scenario = { id: "wrapped-1", displayName: "Wrapped Scenario", customGreeting: "Begin.", lorePieces: [{ id: "c1", type: "character" }] };
+    const wrapped = { apiPackets: [{ url: "/api/scenario", data: { data: scenario } }] };
+    assert.equal(unwrapScenarioExport(wrapped), scenario);
+    assert.equal(unwrapScenarioExport(JSON.stringify(wrapped)), scenario);
+    assert.equal(unwrapScenarioExport({ unrelated: true }), null);
+});
+
+test("mobile scenario drawer exposes import, scenario card, start action and collapsed advanced controls", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const style = await readFile(new URL("../style.css", import.meta.url), "utf8");
+    assert.match(source, /Import Scenario JSON \/ Package/);
+    assert.match(source, /fl-import-json-button/);
+    assert.match(source, /fl-runtime-source.*accept="application\/json/);
+    assert.match(source, /fl-runtime-folder.*webkitdirectory/);
+    assert.match(source, /unwrapScenarioExport\(parsed\)/);
+    assert.match(source, /Start New Scenario Chat/);
+    assert.match(source, /customGreeting/);
+    assert.match(source, /Advanced &amp; Debug Overrides/);
+    assert.match(source, /<details class="fl-advanced">/);
+    assert.match(style, /\.menu_button[\s\S]*width: 100%/);
+    assert.match(style, /\.fl-scenario-card/);
+});
