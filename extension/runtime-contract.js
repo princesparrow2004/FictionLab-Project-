@@ -127,6 +127,9 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     try {
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
+        if (typeof options.rawSourceText === "string") {
+            await storage.setItem(key + ":raw-source", options.rawSourceText);
+        }
     } catch (error) {
         throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
     }
@@ -221,4 +224,71 @@ export function unwrapScenarioExport(payload, depth = 0, seen = new Set()) {
         if (unwrapped) return unwrapped;
     }
     return null;
+}
+
+
+function safePackagePath(value) {
+    if (typeof value !== "string" || !value || value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.includes("\\\\")) return false;
+    return value.split("/").every(segment => segment && segment !== "." && segment !== "..");
+}
+
+export async function validateCanonicalPackage(manifest, suppliedFiles, options = {}) {
+    const errors = [], warnings = [];
+    const files = suppliedFiles instanceof Map ? suppliedFiles : new Map(Object.entries(suppliedFiles || {}));
+    const declared = [...(manifest?.files?.assets || [])];
+    if (manifest?.files?.rawSource) declared.push(manifest.files.rawSource);
+    if (manifest?.files?.normalizedIndex) declared.push(manifest.files.normalizedIndex);
+    if (manifest?.packageSchemaVersion !== "1.0.0") errors.push("Unsupported canonical package schema version.");
+    if (!manifest?.packageId || !manifest?.createdAt || manifest?.source?.platform !== "fictionlab") errors.push("Manifest identity, timestamp, or FictionLab source metadata is invalid.");
+    const seenPaths = new Set();
+    for (const record of declared) {
+        const path = record?.path;
+        if (!safePackagePath(path)) { errors.push("Unsafe package path: " + String(path)); continue; }
+        if (seenPaths.has(path)) errors.push("Duplicate declared package path: " + path);
+        seenPaths.add(path);
+        const file = files.get(path);
+        if (file === undefined) { errors.push("Declared package file is missing: " + path); continue; }
+        let bytes;
+        if (typeof file === "string") bytes = new TextEncoder().encode(file);
+        else if (file instanceof Uint8Array) bytes = file;
+        else if (file instanceof ArrayBuffer) bytes = new Uint8Array(file);
+        else if (file && typeof file.arrayBuffer === "function") bytes = new Uint8Array(await file.arrayBuffer());
+        else { errors.push("Unsupported package file value: " + path); continue; }
+        if (Number(record.sizeBytes) !== bytes.byteLength) errors.push("Package file size mismatch: " + path);
+        if (record.sha256 && String(record.sha256).toLowerCase() !== await sha256Hex(bytes)) errors.push("Package file SHA-256 mismatch: " + path);
+    }
+    for (const path of files.keys()) if (path !== "manifest.json" && !seenPaths.has(path)) errors.push("Unlisted package file: " + path);
+    let source = null, normalized = null;
+    const rawRecord = manifest?.files?.rawSource;
+    if (rawRecord && files.has(rawRecord.path)) {
+        try { source = JSON.parse(typeof files.get(rawRecord.path) === "string" ? files.get(rawRecord.path) : new TextDecoder().decode(files.get(rawRecord.path))); }
+        catch { errors.push("raw/source.json is not valid JSON."); }
+    }
+    const indexRecord = manifest?.files?.normalizedIndex;
+    if (indexRecord && files.has(indexRecord.path)) {
+        try { normalized = JSON.parse(typeof files.get(indexRecord.path) === "string" ? files.get(indexRecord.path) : new TextDecoder().decode(files.get(indexRecord.path))); }
+        catch { errors.push("normalized/index.json is not valid JSON."); }
+    }
+    if (source && !Array.isArray(source.lorePieces)) errors.push("Canonical raw source must contain lorePieces.");
+    if (source?.lorePieces) {
+        const ids = new Set();
+        for (const piece of source.lorePieces) {
+            const id = String(piece?.id ?? "");
+            if (!id) errors.push("Lore record has no stable ID.");
+            else if (ids.has(id)) errors.push("Duplicate lore ID: " + id);
+            ids.add(id);
+        }
+        for (const piece of source.lorePieces) for (const target of piece.linkedPieces || []) {
+            const id = String(target && typeof target === "object" ? target.id : target);
+            if (id && !ids.has(id)) warnings.push("Broken linkedPieces reference: " + String(piece.id) + " -> " + id);
+        }
+    }
+    for (const asset of manifest?.files?.assets || []) {
+        if (!safePackagePath(asset.path) || !String(asset.path).startsWith("assets/")) errors.push("Asset path binding is invalid: " + String(asset.path));
+    }
+    if (normalized && Array.isArray(normalized.lorePieces)) {
+        const ids = new Set((source?.lorePieces || []).map(piece => String(piece.id)));
+        for (const item of normalized.lorePieces) if (item.sourceId !== undefined && !ids.has(String(item.sourceId))) warnings.push("Normalized index references unknown source ID: " + String(item.sourceId));
+    }
+    return { valid: errors.length === 0, errors, warnings, source, normalized };
 }
