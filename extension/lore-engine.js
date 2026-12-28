@@ -49,8 +49,8 @@ export function parseDateTrigger(value) {
         const date = iso(Number(dayMatch[3]), MONTHS.get(dayMatch[1].toLowerCase()), Number(dayMatch[2]));
         return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
-    match = text.match(/^([A-Za-z]+)\s+(\d{4})$/);
-    if (match && MONTHS.has(match[1].toLowerCase())) return monthRange(Number(match[2]), MONTHS.get(match[1].toLowerCase()));
+    const monthMatch = text.match(/^([A-Za-z]+)\s+(\d{4})$/);
+    if (monthMatch && MONTHS.has(monthMatch[1].toLowerCase())) return monthRange(Number(monthMatch[2]), MONTHS.get(monthMatch[1].toLowerCase()));
     return null;
 }
 
