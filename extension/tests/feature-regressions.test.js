@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
-import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
+import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
     for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
@@ -168,4 +168,56 @@ test("extension settings round-trip mode, cap, cap unit, and adapter configurati
     assert.equal(loaded.cap, 4200);
     assert.equal(loaded.capUnit, "tokens");
     assert.deepEqual(loaded.adapters.scenario, { scanDepth: 40 });
+});
+
+test("startScenarioChat keeps its captured blueprint across awaited CHAT_CHANGED during character selection", async () => {
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const source = { id: "chat-switch-source", lorePieces: [{ id: "opening" }] };
+    let currentBlueprint = source;
+    const context = { chatId: "new-chat", characterId: 0, characters: [{ avatar: "fictionlab-chat-switch-source.png" }], chat: [], chatMetadata: {}, saveMetadata() {} };
+    const result = await startScenarioChatWithSource(source, {
+        getContext: () => context,
+        findCharacter: async () => 0,
+        createCharacter: async () => { throw new Error("must reuse card"); },
+        writeCharacterBinding: async () => {},
+        selectCharacter: async () => {
+            // Simulate SillyTavern awaiting CHAT_CHANGED handlers while switching.
+            currentBlueprint = null;
+            await Promise.resolve();
+        },
+        startNewChat: async () => {},
+        bindBlueprint: bindScenarioBlueprint,
+        persistState: async () => {},
+        getStorage: () => storage,
+        getStableAvatar: getStableCharacterAvatar,
+        getChatKey: ctx => String(ctx.chatId)
+    });
+    assert.equal(currentBlueprint, null, "the event really cleared the ambient blueprint");
+    assert.equal(result.chatKey, "new-chat");
+    assert.equal((await resolveScenarioBlueprint(context, storage)).source.id, source.id, "the captured source is rebound after the awaited switch");
+});
+
+test("new Host Character Card filename never overwrites an avatar owned by another card", () => {
+    const characters = [
+        { avatar: "fictionlab-scenario-x.png", data: { extensions: { fictionlab: { scenarioId: "different-scenario" } } } },
+        { avatar: "fictionlab-scenario-x-2.png" }
+    ];
+    assert.equal(getUniqueScenarioAvatarFilename(characters, "scenario-x"), "fictionlab-scenario-x-3");
+});
+
+test("legacy chat binding survives a shifted character index and migrates to avatar binding", async () => {
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const source = { id: "legacy-shift", lorePieces: [] };
+    const context = { chatId: "legacy-chat", characterId: 1, characters: [{ avatar: "new-card.png" }, { avatar: "original-card.png" }], chatMetadata: {
+        functionlabScenarioBinding: { chatId: "legacy-chat", characterId: 0, characterAvatar: null, blueprintId: source.id }
+    }, saveMetadata() { this.saved = true; } };
+    // Store the referenced blueprint under the same scenario/hash via normal binding,
+    // then restore the legacy shape that predates characterAvatar.
+    await bindScenarioBlueprint(context, source, storage);
+    context.chatMetadata.functionlabScenarioBinding.characterId = 0;
+    context.chatMetadata.functionlabScenarioBinding.characterAvatar = null;
+    const resolved = await resolveScenarioBlueprint(context, storage);
+    assert.equal(resolved.source.id, source.id);
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.characterAvatar, "original-card.png");
+    assert.equal(context.saved, true);
 });
