@@ -649,3 +649,45 @@ test("scored evaluation of the complete real fixture is deterministic, unique an
     assert.deepEqual(first.concealed.map(({id,score,matchedBy,reasons})=>({id,score,matchedBy,reasons})),
         second.concealed.map(({id,score,matchedBy,reasons})=>({id,score,matchedBy,reasons})));
 });
+
+test("date, title, linked, descriptive and full-scenario score formulas honor fixed weight clamps", () => {
+    const dateState={...createInitialState("date-band"),currentStoryDate:"1912-09-02"};
+    const date=evaluateScenario({lorePieces:[{id:"date",triggers:["2 Sep 1912","bell"],weight:0}]},"bell",dateState);
+    assert.equal(date.activated[0].score,765);
+    const dateLow=evaluateScenario({lorePieces:[{id:"date-low",triggers:["2 Sep 1912"],weight:-999999}]},"",dateState);
+    assert.equal(dateLow.activated[0].score,700);
+    const title=evaluateScenario({lorePieces:[{id:"title",title:"The Old Tower",weight:0}]},"The Old Tower; Old Tower",createInitialState("title-band"));
+    assert.equal(title.activated[0].score,610);
+    const linked=evaluateScenario({lorePieces:[
+        {id:"parent",pinned:true,linkedPieces:["up","down"]},
+        {id:"up",weight:999999},{id:"down",weight:-999999}
+    ]},"",createInitialState("linked-band"));
+    assert.equal(linked.activated.find(piece=>piece.id==="up").score,499);
+    assert.equal(linked.activated.find(piece=>piece.id==="down").score,401);
+    const descriptive=(weight,prompt)=>descriptiveScenario([{id:"descriptor",type:"character",weight,content:"# Appearance\\nAuburn hair and green eyes."}],prompt).activated[0].score;
+    assert.equal(descriptive(0,"auburn hair with green eyes"),265);
+    assert.equal(descriptive(999999,"auburn hair with green eyes"),314);
+    assert.equal(descriptive(-999999,"auburn hair with green eyes"),216);
+    const fullHigh=evaluateScenario({lorePieces:[{id:"full-high",weight:999999}]},"",createInitialState("full-high"),{mode:"full-scenario"});
+    const fullLow=evaluateScenario({lorePieces:[{id:"full-low",weight:-999999}]},"",createInitialState("full-low"),{mode:"full-scenario"});
+    assert.equal(fullHigh.activated[0].score,199);
+    assert.equal(fullLow.activated[0].score,101);
+});
+
+test("shuffling source records preserves per-ID score and provenance while source order breaks score ties", () => {
+    const pieces=[
+        {id:"parent-pinned",pinned:true,linkedPieces:["child"]},
+        {id:"parent-trigger",triggers:["go"],linkedPieces:["child"]},
+        {id:"child"},
+        {id:"tie-a",pinned:true},
+        {id:"tie-b",pinned:true}
+    ];
+    const evaluate=items=>evaluateScenario({lorePieces:items},"go",createInitialState("shuffle"));
+    const first=evaluate(pieces),second=evaluate([pieces[4],pieces[2],pieces[1],pieces[0],pieces[3]]);
+    const project=result=>Object.fromEntries([...result.activated,...result.concealed].map(piece=>[piece.id,{score:piece.score,matchedBy:piece.matchedBy,reasons:piece.reasons}]));
+    assert.deepEqual(project(first),project(second));
+    assert.deepEqual(first.activated.filter(piece=>piece.score===1100).map(piece=>piece.id),["parent-pinned","tie-a","tie-b"]);
+    assert.deepEqual(second.activated.filter(piece=>piece.score===1100).map(piece=>piece.id),["tie-b","parent-pinned","tie-a"]);
+    assert.equal(first.trace.find(row=>row.id==="child").via,"parent-pinned");
+    assert.equal(second.trace.find(row=>row.id==="child").via,"parent-pinned");
+});
