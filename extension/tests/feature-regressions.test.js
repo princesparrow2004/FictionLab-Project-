@@ -819,6 +819,18 @@ test("non-pinned lore is weight-sorted before a nonzero prompt cap", () => {
     assert.deepEqual(result.omittedIds, ["low"]);
 });
 
+test("weight ties preserve original activation order and custom instructions stay untruncated under a cap", () => {
+    const customInstructions = "Always preserve this full system instruction.";
+    const result = assemblePrompt({ customInstructions, lorePieces: [] }, { activated: [
+        { id: "low", title: "Low", content: "low", weight: 1 },
+        { id: "tie-first", title: "Tie first", content: "one", weight: 8 },
+        { id: "tie-second", title: "Tie second", content: "two", weight: 8 }
+    ] }, { cap: "[Tie first]\\none\\n\\n[Tie second]\\ntwo".length, capUnit: "characters" });
+    assert.equal(result.customInstructions, customInstructions);
+    assert.deepEqual(result.includedIds, ["tie-first", "tie-second"]);
+    assert.deepEqual(result.omittedIds, ["low"]);
+});
+
 test("pinned budget warning includes backStory and retains all pinned content", () => {
     const result = assemblePrompt({ backStory: "long static background" }, { activated: [
         { id: "pinned", title: "Pinned", content: "always", pinned: true }
@@ -940,9 +952,11 @@ test("runtime UI keeps date controls and file inputs synchronized on lifecycle p
     assert.match(chat, /nextContext\.chatMetadata\?\.functionlabPlaythroughState\?\.currentStoryDate/);
     assert.ok(source.indexOf("resolveScenarioBlueprint(context, getBlueprintStorage())") < source.indexOf("initialDateControl.value = readChatState(context).currentStoryDate"), "startup date sync must follow chat-state migration");
     assert.match(source, /initialDateControl\.value = readChatState\(context\)\.currentStoryDate/);
+    assert.ok(source.includes("dateExtractor: mergeDateExtractorConfig(existing, pattern)"), "saveDrawerAdapterConfig must use the tested preservation merge helper");
     const restoreStart = source.indexOf("const restored=await restoreScenarioBackup");
     const restoreSnippet = source.slice(restoreStart, restoreStart + 500);
     assert.ok(restoreSnippet.includes("lastEvaluation=null"));
+    assert.ok(restoreSnippet.includes("activeChatKey=getChatKey(getContext())"));
     assert.ok(restoreSnippet.includes("renderAdapterControls()"));
     assert.ok(restoreSnippet.includes("#fl-story-date"));
     assert.match(source, /await loadFiles\(\[\.\.\.\(event\.target\.files \|\| \[\]\)\]\); } finally { event\.target\.value = ""/);
