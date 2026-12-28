@@ -219,6 +219,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     if (typeof backup.rawSourceText !== "string" || await sha256Hex(backup.rawSourceText) !== backup.rawSourceHash) throw new Error("Backup raw source hash verification failed.");
     const source = unwrapScenarioExport(backup.rawSourceText);
     if (!source || await sha256Hex(JSON.stringify(source)) !== backup.sourceContentHash) throw new Error("Backup scenario content hash verification failed.");
+    assertUniqueLoreIds(source);
     if (String(source.id ?? source.displayName ?? "") !== String(backup.binding?.blueprintId) ||
         String(backup.binding?.contentHash) !== backup.sourceContentHash) throw new Error("Backup binding does not match its scenario payload.");
     const currentChatId = getChatKey(context);
@@ -276,7 +277,8 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
     if (!binding) return { source: null, error: null };
     const activeCardBinding = context.characters?.[context.characterId]?.data?.extensions?.fictionlab;
     if (!binding.rawSourceHash && activeCardBinding?.blueprintId === binding.blueprintId && activeCardBinding?.contentHash === binding.contentHash && typeof activeCardBinding.rawSourceHash === "string") binding.rawSourceHash = activeCardBinding.rawSourceHash;
-    migrateChatState(context);
+    const migrated = migrateChatState(context);
+    if (migrated && typeof context.saveMetadata === "function") await context.saveMetadata();
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
     if (binding.characterAvatar) {
         const activeAvatar = context.characters?.[context.characterId]?.avatar;
@@ -324,8 +326,15 @@ export function unwrapScenarioExport(payload, depth = 0, seen = new Set()) {
 
     const candidates = [];
     if (Array.isArray(payload.apiPackets)) {
+        const feedKeys = new Set(["featured", "trending", "popular", "customCarousels", "announcements"]);
+        const containsFeedContainer = (value, depth = 0, visited = new Set()) => {
+            if (!value || typeof value !== "object" || depth > 5 || visited.has(value)) return false;
+            visited.add(value);
+            if ([...feedKeys].some(key => Object.hasOwn(value, key))) return true;
+            return Object.values(value).some(child => containsFeedContainer(child, depth + 1, visited));
+        };
         for (const packet of payload.apiPackets) {
-            if (packet && typeof packet === "object" && packet.data !== undefined) candidates.push(packet.data);
+            if (packet && typeof packet === "object" && packet.data !== undefined && !containsFeedContainer(packet.data)) candidates.push(packet.data);
         }
     }
     for (const key of ["data", "scenario", "source", "payload", "result", "response", "body"]) {
@@ -341,10 +350,12 @@ export function unwrapScenarioExport(payload, depth = 0, seen = new Set()) {
 
 
 function safePackagePath(value) {
-    if (typeof value !== "string" || !value || value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.includes("\\")) return false;
+    if (typeof value !== "string" || !value || value !== value.trim() || /[\x00-\x1f]/.test(value) ||
+        value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.includes("\\")) return false;
     return value.split("/").every(segment => {
         let decoded = segment; try { decoded = decodeURIComponent(segment); } catch { return false; }
-        return decoded && decoded !== "." && decoded !== ".." && !decoded.includes("/") && !decoded.includes("\\");
+        return decoded && decoded === decoded.trim() && !/[\x00-\x1f]/.test(decoded) &&
+            decoded !== "." && decoded !== ".." && !decoded.includes("/") && !decoded.includes("\\");
     });
 }
 
@@ -355,8 +366,14 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
     if (!manifest?.files?.rawSource) errors.push("Manifest is missing files.rawSource.");
     if (!manifest?.files?.normalizedIndex) errors.push("Manifest is missing files.normalizedIndex.");
     if (!Array.isArray(manifest?.files?.assets)) errors.push("Manifest files.assets must be an array.");
-    if (manifest?.files?.rawSource) declared.push(manifest.files.rawSource);
-    if (manifest?.files?.normalizedIndex) declared.push(manifest.files.normalizedIndex);
+    if (manifest?.files?.rawSource) {
+        if (manifest.files.rawSource.path !== "raw/source.json") errors.push("manifest.files.rawSource.path must be raw/source.json.");
+        declared.push(manifest.files.rawSource);
+    }
+    if (manifest?.files?.normalizedIndex) {
+        if (manifest.files.normalizedIndex.path !== "normalized/index.json") errors.push("manifest.files.normalizedIndex.path must be normalized/index.json.");
+        declared.push(manifest.files.normalizedIndex);
+    }
     if (manifest?.packageSchemaVersion !== "1.0.0") errors.push("Unsupported canonical package schema version.");
     if (!manifest?.packageId || !manifest?.createdAt || !Number.isFinite(Date.parse(manifest.createdAt)) || manifest?.source?.platform !== "fictionlab") errors.push("Manifest identity, timestamp, or FictionLab source metadata is invalid.");
     const seenPaths = new Set();
@@ -380,7 +397,11 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         if (record.sha256 && String(record.sha256).toLowerCase() !== await sha256Hex(bytes)) errors.push("Package file SHA-256 mismatch: " + path);
     }
     const isOsJunkFile = path => String(path).split("/").some(part => part === "__MACOSX") || [".ds_store", "thumbs.db"].includes(String(path).split("/").pop().toLowerCase());
-    for (const path of files.keys()) if (path !== "manifest.json" && !isOsJunkFile(path) && !seenPaths.has(path)) errors.push("Unlisted package file: " + path);
+    for (const path of files.keys()) {
+        let normalizedPath = path;
+        try { normalizedPath = decodeURIComponent(path); } catch {}
+        if (path !== "manifest.json" && !isOsJunkFile(path) && !seenPaths.has(normalizedPath)) errors.push("Unlisted package file: " + path);
+    }
     let source = null, normalized = null;
     const rawRecord = manifest?.files?.rawSource;
     if (rawRecord && files.has(rawRecord.path)) {
@@ -411,7 +432,6 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
             for (const flag of ["isSceneBackground", "isStartLocation"]) if (piece?.[flag] !== undefined && piece[flag] !== null && typeof piece[flag] !== "boolean") errors.push("Lore record has an invalid " + flag + ": " + id);
             if (piece?.linkedPieces !== undefined && piece.linkedPieces !== null && !Array.isArray(piece.linkedPieces)) errors.push("Lore record has invalid linkedPieces: " + id);
             if (piece?.triggers !== undefined && piece.triggers !== null && !Array.isArray(piece.triggers) && typeof piece.triggers !== "string") errors.push("Lore record has invalid triggers: " + id);
-            else if (ids.has(id)) errors.push("Duplicate lore ID: " + id);
             ids.add(id);
         }
         for (const piece of source.lorePieces) for (const target of piece.linkedPieces || []) {
@@ -450,7 +470,7 @@ export function buildNormalizedSearchIndex(source, rawSourceText = null, supplie
  const normalizedRecords=records.map((piece,index)=>{
   const id=String(piece?.id??"");
   const type=String(piece?.type??"unknown");
-  const triggers=valuesAsStrings(piece?.triggers);
+  const triggers=valuesAsStrings(piece?.triggers).concat(Array.isArray(piece?.triggers) ? piece.triggers.flatMap(item => item && typeof item === "object" ? [item.value ?? item.trigger ?? item.text].filter(value => typeof value === "string" && value.trim()) : []) : []);
   const linkedPieces=(Array.isArray(piece?.linkedPieces)?piece.linkedPieces:[]).map(link=>String(link&&typeof link==="object"?link.id:link)).filter(Boolean);
   const searchableText=[piece?.title,piece?.name,piece?.content,piece?.description,...triggers].filter(x=>typeof x==="string").join(" ").toLocaleLowerCase();
   byId[id]=index;(byType[type]||=[]).push(id);
