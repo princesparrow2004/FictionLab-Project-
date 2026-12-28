@@ -101,6 +101,7 @@ async function discoverId(id, discovered) {
     if (discovered) set.add(String(id)); else set.delete(String(id));
     state.discoveredIds = [...set];
     await persistChatState(context);
+    renderBlueprintViewer();
 }
 
 function inspectText() {
@@ -139,7 +140,10 @@ function escapeViewerText(value) {
 }
 function renderBlueprintViewer(drawer=document) {
     const root=drawer.querySelector("#fl-viewer-records"),typeSelect=drawer.querySelector("#fl-viewer-type");
-    if(!root||!typeSelect||!blueprint)return;
+    if(!root)return;
+    root.replaceChildren();
+    if(!blueprint){const empty=document.createElement("p");empty.textContent=blueprintLoadError?"Scenario unavailable. "+blueprintLoadError:"No scenario is bound to this chat.";root.append(empty);return;}
+    if(!typeSelect)return;
     const state=readChatState(getContext()),discovered=new Set(state.discoveredIds||[]);
     const records=getVisibleBlueprintRecords(blueprint,state);
     const types=[...new Set([...FICTIONLAB_RECORD_TYPES,...records.map(piece=>String(piece.type||"unknown"))])].sort();
@@ -147,7 +151,6 @@ function renderBlueprintViewer(drawer=document) {
     typeSelect.replaceChildren(new Option("All visible types","all"),...types.map(type=>new Option(type,type)));
     typeSelect.value=types.includes(selected)?selected:"all";
     const query=(drawer.querySelector("#fl-viewer-search")?.value||"").toLocaleLowerCase();
-    root.replaceChildren();
     const visible=records.filter(piece=>(typeSelect.value==="all"||String(piece.type||"unknown")===typeSelect.value)&&(!query||[piece.title,piece.id,piece.type,piece.description,piece.content].some(value=>String(value??"").toLocaleLowerCase().includes(query))));
     for(const piece of visible){
         const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("pre");
@@ -181,7 +184,7 @@ function renderScenarioCard() {
 
 async function createHostScenarioCharacter(context,source){const id=String(source.id??source.displayName);const filename=getUniqueScenarioAvatarFilename(context.characters||[],id);const form=new FormData();form.append("ch_name",String(source.displayName||source.title||id));form.append("file_name",filename);form.append("first_mes",String(source.customGreeting||""));form.append("description",String(source.description||""));form.append("personality",String(source.personality||""));form.append("scenario",String(source.scenario||""));form.append("mes_example",String(source.mes_example||""));form.append("creator_notes","Created by FictionLab. Scenario ID: "+id);form.append("fav","false");const url=resolveScenarioCoverUrl(source);if(url)try{const blob=await fetchScenarioImageBlob(url,{context,fetchImpl:fetch});const ext=blob.type==="image/jpeg"?"jpg":blob.type==="image/webp"?"webp":blob.type==="image/gif"?"gif":"png";form.append("avatar",new File([blob],filename+"."+ext,{type:blob.type}));}catch(error){const message="Scenario cover could not be downloaded (the image host may block browser CORS). Save it and set it manually in SillyTavern: "+url;const node=document.getElementById("fl-cover-status");if(node)node.textContent=message;const status=document.getElementById("fl-runtime-status");if(status)status.textContent=message;if(typeof toastr!=="undefined")toastr.warning(message,"FictionLab");console.warn("[FictionLab] Cover download failed; SillyTavern will use its default avatar.",error);}const headers=typeof context.getRequestHeaders==="function"?context.getRequestHeaders({omitContentType:true}):(typeof globalThis.getRequestHeaders==="function"?globalThis.getRequestHeaders({omitContentType:true}):{});const response=await fetch("/api/characters/create",{method:"POST",headers,body:form,cache:"no-cache"});if(!response.ok)throw new Error("SillyTavern could not create the Host Character Card ("+response.status+").");const avatar=(await response.text()).trim();const refresh=context.getCharacters||globalThis.getCharacters;if(typeof refresh==="function")await refresh.call(context);const latest=getContext();const index=(latest.characters||[]).findIndex(ch=>ch.avatar===avatar);if(index<0)throw new Error("Created Host Character Card was not returned in the character list.");return index;}
 async function writeScenarioCharacterBinding(context,characterId,source,{rawSourceHash:sourceHash=activeRawSourceHash}={}){const value={scenarioId:String(source.id??source.displayName),blueprintId:String(source.id??source.displayName),contentHash:await sha256Hex(JSON.stringify(source)),...(sourceHash?{rawSourceHash:sourceHash}:{}),updatedAt:Date.now()};const write=context.writeExtensionField||globalThis.writeExtensionField;if(typeof write!=="function")throw new Error("SillyTavern character extension-field API is unavailable.");await write.call(context,characterId,"fictionlab",value);}
-async function startScenarioChat(){const source=blueprint;if(!source)throw new Error("Import a scenario before starting a scenario chat.");const scenarioId=String(source.id??source.displayName??"");if(!scenarioId)throw new Error("Scenario has no stable ID.");const result=await startScenarioChatWithSource(source,{getContext,findCharacter:async(context,value)=>findScenarioCharacterAfterUnshallow(context,String(value.id??value.displayName)),createCharacter:createHostScenarioCharacter,writeCharacterBinding:writeScenarioCharacterBinding,selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprint,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
+async function startScenarioChat(){const source=blueprint;if(!source)throw new Error("Import a scenario before starting a scenario chat.");const scenarioId=String(source.id??source.displayName??"");if(!scenarioId)throw new Error("Scenario has no stable ID.");const result=await startScenarioChatWithSource(source,{getContext,findCharacter:async(context,value)=>findScenarioCharacterAfterUnshallow(context,String(value.id??value.displayName)),createCharacter:createHostScenarioCharacter,writeCharacterBinding:writeScenarioCharacterBinding,selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprint,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
 
 function renderAdapterControls() {
     const pattern = document.getElementById("fl-date-pattern");
@@ -478,6 +481,11 @@ function bindChatGuards(context) {
         const eventChatKey = activeChatKey;
         const eventEpoch = chatEpoch;
         clearFictionLabPrompts(nextContext);
+        blueprint = null;
+        blueprintLoadError = "";
+        activeRawSourceHash = null;
+        blueprintChatKey = eventChatKey;
+        renderBlueprintViewer();
         const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
         activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
         if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
@@ -488,6 +496,7 @@ function bindChatGuards(context) {
         renderStatus();
         renderAdapterControls();
         renderScenarioCard();
+        renderBlueprintViewer();
     };
     for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_ID_CHANGED"]) {
         const eventName = types[name] || name;
@@ -522,11 +531,13 @@ jQuery(async () => {
         renderStatus();
         renderAdapterControls();
         renderScenarioCard();
+        renderBlueprintViewer();
     } catch (error) {
         blueprintLoadError = error?.message || String(error);
         console.error("[FictionLab] Scenario storage/load failed:", error);
         renderStatus();
         renderScenarioCard();
+        renderBlueprintViewer();
         const trace = document.getElementById("fl-runtime-trace");
         if (trace) {
             trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
