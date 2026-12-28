@@ -128,7 +128,7 @@ export async function refreshScenarioAvatarImages({ context, character, document
 
 const DEFAULT_ZIP_UNPACK_LIMIT = 64 * 1024 * 1024;
 function validateZipEntryPath(path) {
- if(typeof path!=="string"||!path||path.includes("\\0")||path.startsWith("/")||path.includes("\\\\"))throw new Error("Unsafe ZIP archive path: "+String(path));
+ if(typeof path!=="string"||!path||path.includes(String.fromCharCode(0))||path.startsWith("/")||path.includes(String.fromCharCode(92)))throw new Error("Unsafe ZIP archive path: "+String(path));
  const normalized=path.endsWith("/")?path.slice(0,-1):path;
  if(!normalized||normalized.split("/").some(part=>part===".."||part==="."||!part))throw new Error("Unsafe ZIP archive path: "+path);
  return normalized;
