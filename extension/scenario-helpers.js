@@ -75,6 +75,40 @@ export async function setScenarioCoverForCharacter(source,deps) {
 }
 
 
+
+export function detectScenarioImageExtension(bytes) {
+ if(!(bytes instanceof Uint8Array)) bytes=new Uint8Array(bytes||[]);
+ if(bytes.length>=12&&bytes[0]===0x52&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x46&&bytes[8]===0x57&&bytes[9]===0x45&&bytes[10]===0x42&&bytes[11]===0x50)return "webp";
+ if(bytes.length>=8&&bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47&&bytes[4]===0x0d&&bytes[5]===0x0a&&bytes[6]===0x1a&&bytes[7]===0x0a)return "png";
+ if(bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff)return "jpg";
+ if(bytes.length>=6&&bytes[0]===0x47&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x38&&(bytes[4]===0x37||bytes[4]===0x39)&&bytes[5]===0x61)return "gif";
+ return "";
+}
+export async function fetchScenarioImageBlob(url,{context={},fetchImpl=globalThis.fetch,timeoutMs=10000,proxyEnabled}={}) {
+ if(typeof url!=="string"||!/^https?:\/\//i.test(url))throw new Error("Scenario image URL must use HTTP or HTTPS.");
+ const enabled=proxyEnabled??context?.power_user?.proxy_enabled??globalThis.power_user?.proxy_enabled??false;
+ const candidates=[url];
+ if(enabled)candidates.push("/proxy/"+encodeURIComponent(url));
+ const withoutProtocol=url.replace(/^https?:\/\//i,"");
+ candidates.push("https://wsrv.nl/?url="+encodeURIComponent(withoutProtocol)+"&output=webp&q=85");
+ const failures=[];
+ for(const candidate of candidates){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeoutMs);
+  try{
+   const response=await fetchImpl(candidate,{signal:controller.signal,cache:"no-cache"});
+   if(!response?.ok)throw new Error("HTTP "+(response?.status??"request failed"));
+   const bytes=new Uint8Array(await response.arrayBuffer());
+   const ext=detectScenarioImageExtension(bytes);
+   if(!ext)throw new Error("Response did not contain a supported image signature.");
+   const mime={webp:"image/webp",png:"image/png",jpg:"image/jpeg",gif:"image/gif"}[ext];
+   return new Blob([bytes],{type:mime});
+  }catch(error){failures.push(error?.message||String(error));}
+  finally{clearTimeout(timer);}
+ }
+ throw new Error("All scenario image download methods failed: "+failures.join("; "));
+}
+
 export async function refreshScenarioAvatarImages({ context, character, document: doc = globalThis.document, fetchImpl = globalThis.fetch, cacheBust = Date.now() }) {
  const file=String(character?.avatar||'').split('/').pop();
  if(!file) throw new Error('Character avatar filename is missing.');
