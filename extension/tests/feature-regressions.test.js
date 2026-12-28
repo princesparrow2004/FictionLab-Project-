@@ -406,6 +406,13 @@ test("real FictionLab export retains exact raw wrapper while selecting only the 
     const source = unwrapScenarioExport(payload);
     assert.equal(source.id, payload.apiPackets[1].data.id);
     assert.equal(source.lorePieces.length, 275);
+    assert.equal(new Set(payload.fullLoreAndCharacters.map(piece => piece.type)).size, 11);
+    assert.equal(new Set(payload.fullLoreAndCharacters.map(piece => String(piece.id))).size, 275);
+    const fixtureIds = new Set(payload.fullLoreAndCharacters.map(piece => String(piece.id)));
+    const fixtureLinks = payload.fullLoreAndCharacters.flatMap(piece => piece.linkedPieces || []);
+    assert.equal(fixtureLinks.length, 129);
+    assert.ok(fixtureLinks.every(id => fixtureIds.has(String(id))), "all 129 linkedPieces targets must resolve");
+    assert.equal(source.lorePieces.reduce((n, piece) => n + (piece.linkedPieces?.length || 0), 0), 129);
     assert.equal(source.lorePieces.some(piece => JSON.stringify(piece).includes("featured")), false);
     assert.equal(payload.apiPackets[0].data.lorePieces, undefined);
     assert.equal(Object.keys(payload.resolvedImages).length, 154);
