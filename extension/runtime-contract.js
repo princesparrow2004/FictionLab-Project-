@@ -186,7 +186,7 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
             };
         }
     }
-    if (!binding) return { source: null, error: null };
+    if (!binding) return { source: null, error: null };\n    const activeCardBinding = context.characters?.[context.characterId]?.data?.extensions?.fictionlab;\n    if (!binding.rawSourceHash && activeCardBinding?.blueprintId === binding.blueprintId && activeCardBinding?.contentHash === binding.contentHash && typeof activeCardBinding.rawSourceHash === "string") binding.rawSourceHash = activeCardBinding.rawSourceHash;
     migrateChatState(context);
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
     if (binding.characterAvatar) {
@@ -383,7 +383,7 @@ export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=
   const existing=await storage.getItem(key);
   if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===1&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
  } catch {}
- if(rawSourceText===null&&binding.rawSourceHash){try{rawSourceText=await storage.getItem(blueprintKey(binding.blueprintId,binding.contentHash)+":raw-source:"+binding.rawSourceHash);}catch{}}
+ if(rawSourceText===null){try{const base=blueprintKey(binding.blueprintId,binding.contentHash);rawSourceText=binding.rawSourceHash?await storage.getItem(base+":raw-source:"+binding.rawSourceHash):await storage.getItem(base+":raw-source");}catch{}}
  const index=buildNormalizedSearchIndex(source,rawSourceText);
  await storage.setItem(key,JSON.stringify(index));
  return index;
