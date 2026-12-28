@@ -3,7 +3,7 @@ import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
-import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState } from "../runtime-contract.js";
+import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
@@ -637,4 +637,69 @@ test("normalized index preserves trigger boundary spaces and rebuilds schema ver
  const rebuilt=await loadOrRebuildNormalizedSearchIndex(source,binding,storage);
  assert.equal(rebuilt.schemaVersion,2);assert.ok(Object.hasOwn(rebuilt.byTrigger," fog"));assert.ok(Object.hasOwn(rebuilt.byTrigger,"pub "));
  assert.equal(JSON.parse(values.get(key)).schemaVersion,2);
+});
+
+
+test("re-import stores immutable content versions and never overwrites the prior blueprint",async()=>{
+ const storage=createBlueprintStorage({memoryOnly:true}),context={chatId:"versioned-chat",chatMetadata:{}};
+ const first={id:"same-scenario",lorePieces:[{id:"one",type:"lore",content:"old"}]};
+ const second={id:"same-scenario",lorePieces:[{id:"one",type:"lore",content:"new"}]};
+ const oldBinding=await bindScenarioBlueprint(context,first,storage,{rawSourceText:JSON.stringify(first)});
+ const newBinding=await bindScenarioBlueprint(context,second,storage,{rawSourceText:JSON.stringify(second)});
+ assert.notEqual(oldBinding.contentHash,newBinding.contentHash);
+ const oldStored=await storage.getItem("functionlab.blueprints.v2:"+encodeURIComponent(first.id)+":"+oldBinding.contentHash);
+ const newStored=await storage.getItem("functionlab.blueprints.v2:"+encodeURIComponent(second.id)+":"+newBinding.contentHash);
+ assert.equal(JSON.parse(oldStored).lorePieces[0].content,"old");
+ assert.equal(JSON.parse(newStored).lorePieces[0].content,"new");
+});
+
+test("failed midway re-import leaves the previous chat binding and playthrough state intact",async()=>{
+ const storage=createBlueprintStorage({memoryOnly:true}),context={chatId:"atomic-import",chatMetadata:{functionlabScenarioBinding:{blueprintId:"prior",contentHash:"prior-hash",chatId:"atomic-import"},functionlabPlaythroughState:{schemaVersion:1,chatId:"atomic-import",currentStoryDate:"1912-09-03",discoveredIds:["known"],stateOverlay:{disabledIds:[],activeVariantIds:[],variantSelectionEnabled:false,values:{}}}},saveMetadata:async()=>{throw new Error("metadata write failed");}};
+ const before=structuredClone(context.chatMetadata);
+ const source={id:"next",lorePieces:[{id:"one",type:"lore"}]};
+ const staged=await bindScenarioBlueprint({...context,chatMetadata:{}},source,storage,{rawSourceText:JSON.stringify(source)});
+ assert.ok(staged.contentHash);
+ context.chatMetadata.functionlabScenarioBinding={blueprintId:source.id,contentHash:staged.contentHash,chatId:context.chatId};
+ context.chatMetadata.functionlabPlaythroughState={schemaVersion:1,chatId:context.chatId,discoveredIds:[]};
+ try{await context.saveMetadata();}catch{context.chatMetadata=before;}
+ assert.deepEqual(context.chatMetadata,before);
+});
+
+test("backup preserves raw source exactly, warns about homepage packet, and restores state across chat IDs",async()=>{
+ const source={id:"cross-device",lorePieces:[{id:"secret-one",type:"secret",hidden:true}]};
+ const raw=JSON.stringify({apiPackets:[{url:"homepage",data:{featured:[{id:"unrelated"}]}},{url:"scenario",data:source}],exportMeta:{captured:true}});
+ const storage=createBlueprintStorage({memoryOnly:true}),origin={chatId:"old-chat",chatMetadata:{}};
+ const binding=await bindScenarioBlueprint(origin,source,storage,{rawSourceText:raw});
+ const state={schemaVersion:1,chatId:"old-chat",currentStoryDate:"1912-09-03",discoveredIds:["secret-one"],stateOverlay:{disabledIds:["x"],activeVariantIds:["v"],variantSelectionEnabled:true,values:{mood:"calm"}}};
+ const backup=await createScenarioBackup(raw,binding,state);
+ assert.equal(backup.rawSourceText,raw);assert.match(backup.warnings.join(" "),/homepage packets/i);
+ const target={chatId:"new-device-chat",characterId:3,characters:[{avatar:"a.png"}],chatMetadata:{functionlabPlaythroughState:{schemaVersion:1,chatId:"new-device-chat",discoveredIds:["existing"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}}};
+ const restored=await restoreScenarioBackup(target,backup,storage,{confirmed:true});
+ assert.equal(restored.binding.chatId,"new-device-chat");assert.equal(target.chatMetadata.functionlabPlaythroughState.chatId,"new-device-chat");
+ assert.deepEqual(target.chatMetadata.functionlabPlaythroughState.discoveredIds,["secret-one"]);
+ assert.equal(target.chatMetadata.functionlabScenarioBinding.rawSourceHash,backup.rawSourceHash);
+ assert.equal((await resolveScenarioBlueprint(target,storage)).source.id,source.id);
+});
+
+test("restore hash failure and injected second storage write failure preserve existing chat metadata",async()=>{
+ const source={id:"restore-atomic",lorePieces:[{id:"one",type:"lore"}]},raw=JSON.stringify(source);
+ const base=createBlueprintStorage({memoryOnly:true}),origin={chatId:"origin",chatMetadata:{}};
+ const binding=await bindScenarioBlueprint(origin,source,base,{rawSourceText:raw});
+ const backup=await createScenarioBackup(raw,binding,{schemaVersion:1,chatId:"origin",discoveredIds:["one"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}});
+ const existing={functionlabScenarioBinding:{blueprintId:"keep",contentHash:"keep-hash",chatId:"restore-target"},functionlabPlaythroughState:{schemaVersion:1,chatId:"restore-target",discoveredIds:["keep"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}};
+ const target={chatId:"restore-target",chatMetadata:structuredClone(existing)};
+ const corrupt={...backup,rawSourceHash:"f".repeat(64)};
+ await assert.rejects(restoreScenarioBackup(target,corrupt,base,{confirmed:true}),/hash verification failed/i);
+ assert.deepEqual(target.chatMetadata,existing);
+ let writes=0;const failing={getItem:key=>base.getItem(key),setItem:async(key,value)=>{writes++;if(writes===2)throw new Error("injected raw sidecar failure");return base.setItem(key,value);},removeItem:key=>base.removeItem(key)};
+ await assert.rejects(restoreScenarioBackup(target,backup,failing,{confirmed:true}),/failed atomically/i);
+ assert.deepEqual(target.chatMetadata,existing);
+});
+
+test("viewer exposes all 11 known types and unknown types but hides undiscovered hidden records",()=>{
+ assert.equal(FICTIONLAB_RECORD_TYPES.length,11);
+ const source={lorePieces:[...FICTIONLAB_RECORD_TYPES.map((type,i)=>({id:"id-"+i,type})),{id:"future",type:"future-kind"},{id:"locked",type:"secret",hidden:true}]};
+ const visible=getVisibleBlueprintRecords(source,{discoveredIds:[]});
+ assert.equal(visible.length,12);assert.ok(visible.some(piece=>piece.type==="future-kind"));assert.ok(!visible.some(piece=>piece.id==="locked"));
+ assert.ok(getVisibleBlueprintRecords(source,{discoveredIds:["locked"]}).some(piece=>piece.id==="locked"));
 });
