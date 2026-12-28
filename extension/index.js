@@ -2,6 +2,7 @@ import { createInitialState, evaluateScenario, characterBridge, extractLatestSto
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
+import { selectScenarioImportFiles, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -14,6 +15,9 @@ let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
 let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12 };
+function getExtensionSettings(context=getContext()){context.extensionSettings||={};context.extensionSettings.fictionlab||={};return context.extensionSettings.fictionlab;}
+function persistSettings(){const context=getContext();const root=context.extensionSettings||(context.extensionSettings={});writeFictionLabSettings(root,{...settings,adapters:root.fictionlab?.adapters||{}});const save=context.saveSettingsDebounced||globalThis.saveSettingsDebounced;if(typeof save==="function")save.call(context);}
+function loadSettings(context=getContext()){const x=readFictionLabSettings(context.extensionSettings||{});settings={mode:x.mode,cap:x.cap,capUnit:x.capUnit,scanDepth:x.scanDepth};}
 
 function getBlueprintStorage() {
     if (!blueprintStorage) blueprintStorage = createBlueprintStorage({ localforage: window.SillyTavern?.libs?.localforage });
@@ -32,20 +36,13 @@ function getContext() {
     return window.SillyTavern?.getContext?.() || {};
 }
 
-function getScenarioAdapterConfig(source = blueprint) {
-    if (!source) return {};
-    try {
-        return JSON.parse(localStorage.getItem(ADAPTER_CONFIG_PREFIX + String(source.id ?? source.displayName ?? "default")) || "{}");
-    } catch {
-        return {};
-    }
-}
+function getScenarioAdapterConfig(source=blueprint){if(!source)return{};const id=String(source.id??source.displayName??"default");const adapters=getExtensionSettings().adapters||{};if(adapters[id])return structuredClone(adapters[id]);try{return JSON.parse(localStorage.getItem(ADAPTER_CONFIG_PREFIX+id)||"{}");}catch{return{};}}
 
 export function setScenarioAdapterConfig(scenarioId, config = {}) {
     if (scenarioId === null || scenarioId === undefined || !config || typeof config !== "object" || Array.isArray(config)) {
         throw new Error("Provide a scenario ID and an adapter configuration object.");
     }
-    localStorage.setItem(ADAPTER_CONFIG_PREFIX + String(scenarioId), JSON.stringify(config));
+    const stored=getExtensionSettings();stored.adapters||={};stored.adapters[String(scenarioId)]=structuredClone(config);persistSettings();
     if (blueprint && String(blueprint.id ?? blueprint.displayName) === String(scenarioId)) renderAdapterControls();
 }
 
@@ -140,45 +137,10 @@ function renderScenarioCard() {
     }
 }
 
-async function startScenarioChat() {
-    if (!blueprint) throw new Error("Import a scenario before starting a scenario chat.");
-    const greeting = String(blueprint.customGreeting || "").trim();
-    if (!greeting) throw new Error("This scenario has no customGreeting to use as its opening message.");
-    const contextBefore = getContext();
-    const createChat = contextBefore.createNewChat || contextBefore.newChat || globalThis.newChat;
-    if (typeof createChat === "function") {
-        await createChat.call(contextBefore);
-    } else {
-        const nativeButton = document.querySelector("#option_start_new_chat");
-        if (!nativeButton) throw new Error("Could not find SillyTavern's native New Chat action.");
-        nativeButton.click();
-        await new Promise(resolve => setTimeout(resolve, 350));
-    }
-    const context = getContext();
-    const chat = context.chat;
-    if (!Array.isArray(chat)) throw new Error("SillyTavern did not expose the newly created chat. Open a chat, then try again.");
-    await bindScenarioBlueprint(context, blueprint, getBlueprintStorage());
-    const message = {
-        name: context.name || context.characterName || "Assistant",
-        is_user: false,
-        is_system: false,
-        mes: greeting,
-        send_date: Date.now()
-    };
-    if (typeof globalThis.addOneMessage === "function") {
-        await globalThis.addOneMessage(message, { force_add: true });
-    } else {
-        chat.push(message);
-        if (typeof context.saveChat === "function") await context.saveChat();
-        else throw new Error("SillyTavern's message insertion API is unavailable; the scenario was bound but the greeting could not be added.");
-    }
-    activeChatKey = getChatKey(context);
-    blueprintChatKey = activeChatKey;
-    renderStatus();
-    renderScenarioCard();
-    const trace = document.getElementById("fl-runtime-trace");
-    if (trace) trace.textContent = "New scenario chat started with the scenario greeting.";
-}
+function resolveScenarioCoverUrl(source){const cover=source?.mainImage||source?.avatarURL||source?.cover;const path=typeof cover==="object"?(cover.url||cover.path||cover.src):cover;if(!path)return"";if(/^https?:\\/\\//i.test(path))return path;const meta=source?.assetMetadata||source?.exportMeta?.assetMetadata||source?.resolvedImages?.metadata||{};const base=meta.cdnBaseUrl||meta.baseUrl||meta.origin||meta.assetBaseUrl;if(!base)return"";try{return new URL(String(path).replace(/^\\/+/, ""),base.endsWith("/")?base:base+"/").href;}catch{return"";}}
+async function createHostScenarioCharacter(context,source){const id=String(source.id??source.displayName);const safe=id.replace(/[^a-z0-9_-]+/gi,"-").slice(0,48)||"scenario";const form=new FormData();form.append("ch_name",String(source.displayName||source.title||id));form.append("file_name","fictionlab-"+safe);form.append("first_mes",String(source.customGreeting||""));form.append("description",String(source.description||""));form.append("personality",String(source.personality||""));form.append("scenario",String(source.scenario||""));form.append("mes_example",String(source.mes_example||""));form.append("creator_notes","Created by FictionLab. Scenario ID: "+id);form.append("fav","false");const url=resolveScenarioCoverUrl(source);if(url)try{const response=await fetch(url);if(!response.ok)throw new Error("Cover download returned "+response.status);const blob=await response.blob();const ext=blob.type==="image/jpeg"?"jpg":blob.type==="image/webp"?"webp":"png";form.append("avatar",new File([blob],"fictionlab-"+safe+"."+ext,{type:blob.type||"image/png"}));}catch(error){console.warn("[FictionLab] Cover download failed; SillyTavern will use its default avatar.",error);}const headers=typeof context.getRequestHeaders==="function"?context.getRequestHeaders({omitContentType:true}):(typeof globalThis.getRequestHeaders==="function"?globalThis.getRequestHeaders({omitContentType:true}):{});const response=await fetch("/api/characters/create",{method:"POST",headers,body:form,cache:"no-cache"});if(!response.ok)throw new Error("SillyTavern could not create the Host Character Card ("+response.status+").");const avatar=(await response.text()).trim();const refresh=context.getCharacters||globalThis.getCharacters;if(typeof refresh==="function")await refresh.call(context);const latest=getContext();const index=(latest.characters||[]).findIndex(ch=>ch.avatar===avatar);if(index<0)throw new Error("Created Host Character Card was not returned in the character list.");return index;}
+async function writeScenarioCharacterBinding(context,characterId,source){const value={scenarioId:String(source.id??source.displayName),blueprintId:String(source.id??source.displayName),updatedAt:Date.now()};const write=context.writeExtensionField||globalThis.writeExtensionField;if(typeof write!=="function")throw new Error("SillyTavern character extension-field API is unavailable.");await write.call(context,characterId,"fictionlab",value);}
+async function startScenarioChat(){if(!blueprint)throw new Error("Import a scenario before starting a scenario chat.");const scenarioId=String(blueprint.id??blueprint.displayName??"");if(!scenarioId)throw new Error("Scenario has no stable ID.");let context=getContext();let characterId=await findScenarioCharacterAfterUnshallow(context,scenarioId);if(characterId<0)characterId=await createHostScenarioCharacter(context,blueprint);context=getContext();if(!context.characters?.[characterId])throw new Error("Host Character Card could not be loaded.");await writeScenarioCharacterBinding(context,characterId,blueprint);const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});const selected=getContext();if(Array.isArray(selected.chat)&&selected.chat.length>0){const execute=selected.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(selected,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}}const finalContext=getContext();await bindScenarioBlueprint(finalContext,blueprint,getBlueprintStorage(),{characterAvatar:getStableCharacterAvatar(finalContext.characters?.[characterId])});await persistChatState(finalContext);activeChatKey=getChatKey(finalContext);blueprintChatKey=activeChatKey;renderStatus();renderScenarioCard();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
 
 function renderAdapterControls() {
     const pattern = document.getElementById("fl-date-pattern");
@@ -274,9 +236,7 @@ function mountDrawer() {
     const loadFiles = async files => {
         const epoch = ++chatEpoch;
         try {
-            const sourceFile = files.find(file => (file.webkitRelativePath || "").endsWith("raw/source.json"))
-                || files.find(file => file.name === "source.json")
-                || (files.length === 1 && /\.json$/i.test(files[0].name) ? files[0] : null);
+            const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
             if (!sourceFile) throw new Error("Choose a scenario JSON file, or a package folder containing raw/source.json.");
             const parsed = JSON.parse(await sourceFile.text());
             const isPackageFolder = files.some(file => (file.webkitRelativePath || "").endsWith("manifest.json"));
@@ -306,15 +266,15 @@ function mountDrawer() {
     drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });
     drawer.querySelector("#fl-story-date").addEventListener("change", event => { void setStoryDate(event.target.value); });
     drawer.querySelector("#fl-date-pattern").addEventListener("change", saveDrawerAdapterConfig);
-    drawer.querySelector("#fl-scan-depth").addEventListener("change", saveDrawerAdapterConfig);
+    drawer.querySelector("#fl-scan-depth").addEventListener("change", () => { settings.scanDepth=Math.max(1,Math.min(200,Number(drawer.querySelector("#fl-scan-depth").value)||12));persistSettings();saveDrawerAdapterConfig(); });
     drawer.querySelector("#fl-variants-button").addEventListener("click", () => { void setActiveVariants(drawer.querySelector("#fl-variants").value.split(",")); });
     drawer.querySelector("#fl-discover-button").addEventListener("click", () => {
         const id = drawer.querySelector("#fl-discover-id").value.trim();
         if (id) void discoverId(id, true);
     });
-    drawer.querySelector("#fl-mode").addEventListener("change", event => { settings.mode = event.target.value; });
-    drawer.querySelector("#fl-cap").addEventListener("change", event => { settings.cap = Math.max(0, Number(event.target.value) || 0); });
-    drawer.querySelector("#fl-cap-unit").addEventListener("change", event => { settings.capUnit = event.target.value; });
+    drawer.querySelector("#fl-mode").addEventListener("change", event => { settings.mode = event.target.value; persistSettings(); });
+    drawer.querySelector("#fl-cap").addEventListener("change", event => { settings.cap = Math.max(0, Number(event.target.value) || 0); persistSettings(); });
+    drawer.querySelector("#fl-cap-unit").addEventListener("change", event => { settings.capUnit = event.target.value; persistSettings(); });
     drawer.querySelector("#fl-inspect-button").addEventListener("click", () => {
         drawer.querySelector("#fl-runtime-trace").textContent = inspectText();
     });
@@ -443,4 +403,4 @@ jQuery(async () => {
     }
 });
 
-export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, recentDateFromMessages };
+export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, recentDateFromMessages, startScenarioChat };
