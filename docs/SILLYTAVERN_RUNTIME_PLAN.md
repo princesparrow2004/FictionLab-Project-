@@ -61,7 +61,8 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [x] Enforce `smartActivation: false` as strict keyword/phrase/date matching only; exclude these entries from semantic/vector retrieval and any fuzzy model retrieval path (semantic retrieval is not implemented in this MVP).
 - [x] Preserve leading/trailing whitespace boundary triggers and date-trigger representations exactly in the source and deterministic matcher.
 - [ ] Keep `hidden: true` entries out of player-facing lore browsers and search results until explicitly discovered/unlocked in that chat's playthrough state.
-- [ ] Add deterministic ranking, deduplication, and activation explanations.
+- [ ] Add deterministic ranking and deduplication.
+- [x] Add activation explanations to the per-entry trace and `/fl-inspect` output.
 - [ ] Cache indexes and invalidate them on source/settings/state changes.
 
 **Exit criteria:** retrieval paths are independently testable, explainable, and do not activate conflicting conditional variants together.
@@ -71,11 +72,11 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 **Thin-Slice status:** separate lore/custom-instruction prompt injections, Depth 1 / System custom instructions, Unlimited / Full-Match default, Full-Scenario gating, and a zero-means-unlimited cap are implemented. Provider-aware token estimation, overflow reporting, tokenizer integration, preview/accounting, and advanced section assembly remain open.
 
 - [ ] Build separate prompt sections for scenario rules, static lore, activated lore, character context, and playthrough state.
-- [ ] Inject `customInstructions` as a distinct System section near the bottom of the prompt at Depth 1; never flatten it into static top-level background text.
+- [x] Inject `customInstructions` as a distinct System section near the bottom of the prompt at Depth 1; never flatten it into static top-level background text.
 - [ ] Preserve verified source placement/depth/order metadata.
-- [ ] Implement **Unlimited / Full-Match** as the default, with no extension-imposed lore cap.
-- [ ] Implement **Full-Scenario** mode for eligible static knowledge; it must not bypass future-date or undiscovered-hidden gates.
-- [ ] Implement **Configurable Cap**, where zero means unlimited.
+- [x] Implement **Unlimited / Full-Match** as the default, with no extension-imposed lore cap (cap defaults to zero).
+- [x] Implement **Full-Scenario** mode for eligible static knowledge; it must not bypass future-date or undiscovered-hidden gates.
+- [x] Implement **Configurable Cap**, where zero means unlimited.
 - [ ] Estimate tokens using provider/tokenizer information where available.
 - [ ] Never silently truncate an entry or drop a matched record.
 - [ ] Report provider-context overflow and explain which content cannot fit.
