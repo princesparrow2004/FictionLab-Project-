@@ -139,7 +139,7 @@ function exactTriggerMatch(message, trigger) {
     const prefix = leadingSpace ? "(?<=\\s)" : "(?<![\\p{L}\\p{N}_])";
     const alternatives = [...new Map(variants.map(item => [item.stem, item])).values()]
         .map(item => "(?:" + item.stem + ")" + item.endings + "(?![\\p{L}\\p{N}_])");
-    const lastWord = needle.split(/\s+/u).at(-1).replace(/[\\p{P}\\p{S}]+$/gu, "");
+    const lastWord = needle.split(/\s+/u).at(-1).replace(/[\p{P}\p{S}]+$/gu, "");
     if ([...lastWord].length >= 5) {
         // Creator stems may intentionally be incomplete. Permit any word
         // continuation after the complete trigger while retaining all normal
@@ -185,7 +185,8 @@ function parseFullHeaderDate(value) {
         /\b\d{4}-\d{2}-\d{2}\b/
     ];
     for (const candidate of candidates) {
-        const pattern = new RegExp(candidate.source, candidate.flags.replace("i", "ig"));
+        const flags = candidate.flags.includes("g") ? candidate.flags : candidate.flags + "g";
+        const pattern = new RegExp(candidate.source, flags);
         for (const match of text.matchAll(pattern)) {
             const normalized = match[0].replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+/i, "");
             const parsed = parseDateTrigger(normalized);
