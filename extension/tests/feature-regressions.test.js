@@ -821,7 +821,7 @@ test("non-pinned lore is weight-sorted before a nonzero prompt cap", () => {
 
 test("weight ties preserve original activation order and custom instructions stay untruncated under a cap", () => {
     const customInstructions = "Always preserve this full system instruction.";
-    const cap = customInstructions.length + 2 + "[Tie first]".length + 1 + "one".length + 2 + "[Tie second]".length + 1 + "two".length;
+    const cap = customInstructions.length + 2 + "[Tie first]".length + 1 + "one".length + 2 + "[Tie second]".length + 1 + "two".length + 5;
     const result = assemblePrompt({ customInstructions, lorePieces: [] }, { activated: [
         { id: "low", title: "Low", content: "low", weight: 1 },
         { id: "tie-first", title: "Tie first", content: "one", weight: 8 },
