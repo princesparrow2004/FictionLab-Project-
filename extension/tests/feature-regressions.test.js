@@ -528,10 +528,10 @@ test("ZIP extraction rejects malformed archives, traversal, and unpacked-size bo
 });
 
 test("rawSourceHash persists through new chat creation and Host Card binding callbacks",async()=>{
- const source={id:"hash-propagation",lorePieces:[]},hash="a".repeat(64),storage=createBlueprintStorage({memoryOnly:true});
+ const source={id:"hash-propagation",lorePieces:[],resolvedImages:[{label:"kept-image",url:"assets/kept.webp"}]},hash="a".repeat(64),storage=createBlueprintStorage({memoryOnly:true});
  const context={chatId:"hash-chat",characterId:0,characters:[{avatar:"hash.png"}],chat:[],chatMetadata:{},saveMetadata(){}};
  let cardOptions,bindingOptions;
- await bindScenarioBlueprint(context,source,storage,{resolvedImages:[{label:"kept-image",url:"assets/kept.webp"}]});
+ await bindScenarioBlueprint(context,source,storage);
  const result=await startScenarioChatWithSource(source,{
   rawSourceHash:hash,getContext:()=>context,findCharacter:async()=>0,createCharacter:async()=>0,
   writeCharacterBinding:async(_ctx,_id,_source,options)=>{cardOptions=options;},
