@@ -153,9 +153,17 @@ export function extractLatestStoryDate(messages, config, scanDepth = 12) {
 function scanMessages(message, options) {
     if (Array.isArray(message)) {
         const depth = Math.max(1, Math.floor(Number(options.scanDepth) || 12));
-        return message.slice(-depth).map(item => String(item?.mes ?? item?.content ?? "")).filter(Boolean);
+        const start = Math.max(0, message.length - depth);
+        return message.slice(start).map((item, offset) => ({ item, index: start + offset }))
+            .filter(({ item, index }) => {
+                if (item?.is_system === true) return false;
+                if (index === 0 && item?.is_user !== true && options.scanGreetingForTriggers !== true) return false;
+                return true;
+            })
+            .map(({ item, index }) => ({ text: String(item?.mes ?? item?.content ?? ""), index }))
+            .filter(item => item.text.length > 0);
     }
-    return [String(message || "")];
+    return [{ text: String(message || ""), index: 0 }];
 }
 
 function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) {
@@ -177,17 +185,21 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     }
 
     const triggers = triggerValues(piece.triggers);
-    if (date.dateMatched) return { ok: true, reason: date.reason };
+    if (date.dateMatched) return { ok: true, reason: date.reason, activationSource: { type: "date", trigger: date.reason } };
     if (dateGatingActive && date.hasDateTriggers && triggers.every(trigger => isDateLikeTrigger(trigger) || Object.hasOwn(options.dateTriggerMap || {}, trigger))) {
         return { ok: false, reason: date.reason || "blocked: date trigger is outside its exact day/month window" };
     }
     const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger) && !Object.hasOwn(options.dateTriggerMap || {}, trigger)) : triggers;
-    const hit = nonDateTriggers.find(trigger => messages.some(text => exactTriggerMatch(text, trigger)));
+    let hit = null;
+    for (const trigger of nonDateTriggers) {
+        const match = messages.find(message => exactTriggerMatch(message.text, trigger));
+        if (match) { hit = { trigger, messageIndex: match.index }; break; }
+    }
     if (hiddenLocked && hit === null) return { ok: false, reason: "blocked: hidden until discovered; no deterministic trigger matched" };
-    if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates" };
-    if (piece.pinned === true && !(dateGatingActive && date.hasDateTriggers && !date.dateMatched && triggers.every(isDateLikeTrigger))) return { ok: true, reason: "pinned; passed date/state/type gates" };
-    if (mode === "full-scenario" && !hiddenLocked) return { ok: true, reason: "Full-Scenario; passed date/state/type gates" };
-    if (hit !== undefined) return { ok: true, reason: `${dateGatingActive ? "" : "date gating off; " }exact trigger match: ${JSON.stringify(hit)}` };
+    if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates", activationSource: null };
+    if (piece.pinned === true && !(dateGatingActive && date.hasDateTriggers && !date.dateMatched && triggers.every(isDateLikeTrigger))) return { ok: true, reason: "pinned; passed date/state/type gates", activationSource: { type: "pinned" } };
+    if (mode === "full-scenario" && !hiddenLocked) return { ok: true, reason: "Full-Scenario; passed date/state/type gates", activationSource: { type: "full-scenario" } };
+    if (hit !== null) return { ok: true, reason: `${dateGatingActive ? "" : "date gating off; " }exact trigger match: ${JSON.stringify(hit.trigger)}`, activationSource: { type: "trigger", trigger: hit.trigger, messageIndex: hit.messageIndex } };
     const base = date.reason || "";
     return { ok: false, reason: base ? `${base}; no deterministic trigger matched` : (piece.smartActivation === false
         ? "no strict keyword/date trigger matched (semantic retrieval disabled)"
@@ -207,9 +219,12 @@ export function evaluateScenario(source, message, state, options = {}) {
     const byId = new Map(pieces.map(piece => [asId(piece.id), piece]));
     const activated = new Map();
     const trace = [];
+    const traceById = new Map();
     for (const piece of pieces) {
         const result = evaluatePiece(piece, messages, state || createInitialState(), mode, options, dateGatingActive);
-        trace.push({ id: asId(piece.id), title: asText(piece.title), activated: result.ok, reason: result.reason, via: "direct" });
+        const row = { id: asId(piece.id), title: asText(piece.title), activated: result.ok, reason: result.reason, via: "direct", activationSource: result.activationSource || null };
+        trace.push(row);
+        traceById.set(row.id, row);
         if (result.ok) activated.set(asId(piece.id), piece);
     }
     const queue = [...activated.values()];
@@ -222,18 +237,27 @@ export function evaluateScenario(source, message, state, options = {}) {
             expanded.add(id);
             const linked = byId.get(id);
             if (!linked) {
-                trace.push({ id, title: "", activated: false, reason: "linkedPieces target not found", via: asId(parent.id) });
+                trace.push({ id, title: "", activated: false, reason: "linkedPieces target not found", via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } });
                 continue;
             }
             const gate = evaluatePiece(linked, [], state || createInitialState(), "linked", options, dateGatingActive);
+            const row = traceById.get(id);
             if (gate.ok) {
                 activated.set(id, linked); queue.push(linked);
-                trace.push({ id, title: asText(linked.title), activated: true, reason: "linked from active piece; date/state/type gates passed", via: asId(parent.id) });
-            } else trace.push({ id, title: asText(linked.title), activated: false, reason: gate.reason, via: asId(parent.id) });
+                if (row) {
+                    if (!row.activated) Object.assign(row, { activated: true, reason: "linked from active piece; date/state/type gates passed", via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } });
+                } else {
+                    const linkedRow = { id, title: asText(linked.title), activated: true, reason: "linked from active piece; date/state/type gates passed", via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } };
+                    trace.push(linkedRow); traceById.set(id, linkedRow);
+                }
+            } else if (!row) {
+                const linkedRow = { id, title: asText(linked.title), activated: false, reason: gate.reason, via: asId(parent.id), activationSource: null };
+                trace.push(linkedRow); traceById.set(id, linkedRow);
+            }
         }
     }
     return { activated: [...activated.values()], trace,
-        counts: { total: pieces.length, activated: activated.size, blocked: trace.filter(item => !item.activated).length },
+        counts: { total: pieces.length, activated: activated.size, blocked: trace.filter(item => !item.activated && byId.has(item.id)).length },
         mode, dateGatingActive };
 }
 
