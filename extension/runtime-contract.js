@@ -40,6 +40,7 @@ function createMemoryAdapter() {
     const values = new Map();
     return {
         async setItem(key, value) { values.set(key, value); return value; },
+        async removeItem(key) { values.delete(key); },
         async getItem(key) { return values.has(key) ? values.get(key) : null; }
     };
 }
@@ -69,6 +70,7 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
     };
     return {
         setItem: (key, value) => transact("readwrite", store => store.put(value, key)),
+        removeItem: key => transact("readwrite", store => store.delete(key)),
         getItem: key => transact("readonly", store => store.get(key))
     };
 }
@@ -174,6 +176,12 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
 }
 
 
+export const FICTIONLAB_RECORD_TYPES = Object.freeze(["rule","character","intimacy","location","faction","item","lore","secret","monster","starts","event"]);
+export function getVisibleBlueprintRecords(source, playthroughState) {
+    const discovered = new Set(playthroughState?.discoveredIds || []);
+    return (Array.isArray(source?.lorePieces) ? source.lorePieces : []).filter(piece => piece?.hidden !== true || discovered.has(String(piece?.id)));
+}
+
 export async function createScenarioBackup(rawSourceText, binding, playthroughState) {
     if (typeof rawSourceText !== "string") throw new Error("The original raw scenario source is unavailable; refusing to create an incomplete backup.");
     if (!binding?.blueprintId || !binding?.contentHash) throw new Error("This chat has no complete FictionLab scenario binding.");
@@ -223,6 +231,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
         try { if (wroteRaw) await storage.removeItem?.(key + ":raw-source:" + backup.rawSourceHash); } catch {}
         try { if (wroteBlueprint) await storage.removeItem?.(key); } catch {}
+        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
         throw new Error("Restore failed atomically; the current chat binding and playthrough state were preserved: " + (error?.message || error));
     }
 }
