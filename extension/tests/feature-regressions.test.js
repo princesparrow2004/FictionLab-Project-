@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
-import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
+import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
     for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
@@ -223,4 +223,72 @@ test("legacy chat binding survives a shifted character index and migrates to ava
     assert.equal(resolved.source.id, source.id);
     assert.equal(context.chatMetadata.functionlabScenarioBinding.characterAvatar, "original-card.png");
     assert.equal(context.saved, true);
+});
+
+test("scenario cover URL resolves relative, leading-slash, and absolute references", () => {
+    const source = path => ({ mainImage: path });
+    assert.equal(resolveScenarioCoverUrl(source("covers/hero.webp")), "https://fictionlab.ai/image-cdn/covers/hero.webp");
+    assert.equal(resolveScenarioCoverUrl(source("/covers/hero.webp")), "https://fictionlab.ai/image-cdn/covers/hero.webp");
+    assert.equal(resolveScenarioCoverUrl(source("https://cdn.example/hero.webp")), "https://cdn.example/hero.webp");
+    assert.equal(resolveScenarioCoverUrl(source("http://cdn.example/hero.webp")), "http://cdn.example/hero.webp");
+    assert.equal(resolveScenarioCoverUrl(source("data:image/png;base64,abc")), "data:image/png;base64,abc");
+    assert.equal(resolveScenarioCoverUrl(source("blob:https://fictionlab.ai/asset-id")), "blob:https://fictionlab.ai/asset-id");
+});
+
+test("manual cover upload targets only matching scenario card, confirms replacement, and refreshes avatar", async () => {
+    const context = { characters: [
+        { name: "Wrong card", avatar: "wrong.png", shallow: true },
+        { name: "Scenario card", avatar: "scenario.png", data: { extensions: { fictionlab: { scenarioId: "cover-scenario" } } } }
+    ] };
+    const calls = [];
+    const result = await setScenarioCoverForCharacter({ id: "cover-scenario", mainImage: "/covers/main.webp" }, {
+        getContext: () => context,
+        unshallowCharacter: async (_ctx, index) => { calls.push(["unshallow", index]); context.characters[index].shallow = false; },
+        findCharacterByScenarioId: async (ctx, id) => findScenarioCharacter(ctx.characters, id),
+        confirmReplace: async character => { calls.push(["confirm", character.avatar]); return true; },
+        fetchImage: async url => { calls.push(["fetch", url]); return new Blob(["image"], { type: "image/webp" }); },
+        getRequestHeaders: () => ({ "X-CSRF": "token" }),
+        uploadAvatar: async args => { calls.push(["upload", args.character.avatar, args.headers]); },
+        refreshAvatar: async args => { calls.push(["refresh", args.character.avatar]); },
+        showStatus: message => calls.push(["status", message])
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls.find(x => x[0] === "confirm"), ["confirm", "scenario.png"]);
+    assert.deepEqual(calls.find(x => x[0] === "upload"), ["upload", "scenario.png", { "X-CSRF": "token" }]);
+    assert.deepEqual(calls.find(x => x[0] === "refresh"), ["refresh", "scenario.png"]);
+    assert.equal(calls.some(x => x[0] === "upload" && x[1] === "wrong.png"), false);
+});
+
+test("cover CORS failure gives a visible manual-save URL fallback", async () => {
+    const messages = [];
+    const context = { characters: [{ name: "Target", avatar: "target.png", data: { extensions: { fictionlab: { scenarioId: "cors-scenario" } } } }] };
+    const result = await setScenarioCoverForCharacter({ id: "cors-scenario", mainImage: "images/cover.webp" }, {
+        getContext: () => context,
+        findCharacterByScenarioId: async ctx => findScenarioCharacter(ctx.characters, "cors-scenario"),
+        confirmReplace: async () => true,
+        fetchImage: async () => { throw new TypeError("Failed to fetch"); },
+        getRequestHeaders: () => ({}),
+        uploadAvatar: async () => assert.fail("must not upload after CORS failure"),
+        refreshAvatar: async () => assert.fail("must not refresh after CORS failure"),
+        showStatus: message => messages.push(message)
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "cover-fetch-or-upload-failed");
+    assert.equal(result.url, "https://fictionlab.ai/image-cdn/images/cover.webp");
+    assert.match(messages[0], /browser CORS/i);
+    assert.match(messages[0], /https:\/\/fictionlab\.ai\/image-cdn\/images\/cover\.webp/);
+});
+
+test("cover action aborts clearly when no Host Character Card matches the scenario ID", async () => {
+    const messages = [];
+    const result = await setScenarioCoverForCharacter({ id: "missing-card", mainImage: "cover.webp" }, {
+        getContext: () => ({ characters: [{ avatar: "selected-but-unrelated.png" }] }),
+        findCharacterByScenarioId: async () => -1,
+        confirmReplace: async () => assert.fail("must not ask to replace unrelated card"),
+        fetchImage: async () => assert.fail("must not fetch for unrelated card"),
+        getRequestHeaders: () => ({}), uploadAvatar: async () => {}, refreshAvatar: async () => {},
+        showStatus: message => messages.push(message)
+    });
+    assert.equal(result.reason, "character-not-found");
+    assert.match(messages[0], /No Host Character Card matches this scenario ID/);
 });
