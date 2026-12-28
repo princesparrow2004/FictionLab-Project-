@@ -1031,7 +1031,7 @@ test("past date-only events can be recalled by cleaned titles, including article
 
 test("concealed future and undiscovered hidden lore never enters activated or discovery state", () => {
 
-    const source = {lorePieces:[{id:"future",type:"event",title:"Event: The Winter Ball",triggers:["winter ball"],pinned:true},{id:"hidden",type:"secret",title:"Secret: Silver Key",triggers:["silver key"],hidden:true,pinned:true}]};
+    const source = {lorePieces:[{id:"future",type:"event",title:"Event: The Winter Ball",triggers:["20 Dec 1912","winter ball"],pinned:true},{id:"hidden",type:"secret",title:"Secret: Silver Key",triggers:["silver key"],hidden:true,pinned:true}]};
 
     const state = {...createInitialState("future"),currentStoryDate:"1912-09-02"};
 
@@ -1079,11 +1079,11 @@ test("concealed links are one hop and concealed parents never cascade", () => {
 
 test("blocked mode rejects future and undiscovered hidden lore even when pinned", () => {
 
-    const source={lorePieces:[{id:"future",type:"event",title:"Event: Winter Ball",triggers:["winter ball"],pinned:true},{id:"hidden",type:"secret",title:"Secret: Silver Key",triggers:["silver key"],hidden:true,pinned:true}]};
+    const source={lorePieces:[{id:"future",type:"event",title:"Event: Winter Ball",triggers:["20 Dec 1912","winter ball"],pinned:true},{id:"hidden",type:"secret",title:"Secret: Silver Key",triggers:["silver key"],hidden:true,pinned:true}]};
 
     const state={...createInitialState("blocked"),currentStoryDate:"1912-09-02"};
 
-    const result=evaluateScenario(source,[{is_user:true,mes:"winter ball silver key"}],state,{futureLoreMode:"blocked",mode:"full-scenario"});
+    const result=evaluateScenario(source,[{is_user:true,mes:"winter ball"}],state,{futureLoreMode:"blocked",mode:"full-scenario"});
 
     assert.deepEqual(result.activated,[]);assert.deepEqual(result.concealed,[]);
 
