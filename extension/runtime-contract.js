@@ -143,7 +143,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     const serialized = JSON.stringify(source);
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
-    const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : null;
+    const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : (typeof options.rawSourceHash === "string" ? options.rawSourceHash : null);
     try {
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
@@ -210,7 +210,7 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
         if (!source || String(source.id ?? source.displayName ?? "") !== String(binding.blueprintId)) {
             return { source: null, error: "Stored FictionLab scenario data does not match this chat. Please re-import this scenario." };
         }
-        return { source, error: null };
+        await loadOrRebuildNormalizedSearchIndex(source, binding, storage);\n        return { source, error: null };
     } catch (error) {
         return { source: null, error: `Could not load FictionLab scenario data: ${error?.message || error}. Please re-import this scenario; lore injection is disabled.` };
     }
@@ -342,4 +342,46 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         }
     }
     return { valid: errors.length === 0, errors, warnings, source, normalized };
+}
+
+
+function valuesAsStrings(value) {
+ if(Array.isArray(value))return value.map(item=>String(item??"").trim()).filter(Boolean);
+ if(typeof value==="string")return value.split(/[\\n,;]+/).map(item=>item.trim()).filter(Boolean);
+ return [];
+}
+export function buildNormalizedSearchIndex(source, rawSourceText = null) {
+ const records=Array.isArray(source?.lorePieces)?source.lorePieces:[];
+ const byId={},byType={},byTrigger={},relationships={};
+ const normalizedRecords=records.map((piece,index)=>{
+  const id=String(piece?.id??"");
+  const type=String(piece?.type??"unknown");
+  const triggers=valuesAsStrings(piece?.triggers);
+  const linkedPieces=(Array.isArray(piece?.linkedPieces)?piece.linkedPieces:[]).map(link=>String(link&&typeof link==="object"?link.id:link)).filter(Boolean);
+  const searchableText=[piece?.title,piece?.name,piece?.content,piece?.description,...triggers].filter(x=>typeof x==="string").join(" ").toLocaleLowerCase();
+  byId[id]=index;(byType[type]||=[]).push(id);
+  for(const trigger of triggers)(byTrigger[trigger.toLocaleLowerCase()]||=[]).push(id);
+  relationships[id]=linkedPieces;
+  return {sourceId:id,id,type,title:String(piece?.title??piece?.name??""),triggers,linkedPieces,searchableText};
+ });
+ let resolvedImages=[];
+ if(typeof rawSourceText==="string") {
+  try {const envelope=JSON.parse(rawSourceText);if(Array.isArray(envelope?.resolvedImages))resolvedImages=envelope.resolvedImages;else if(Array.isArray(envelope?.resolvedImages?.items))resolvedImages=envelope.resolvedImages.items;}
+  catch {}
+ }
+ if(!resolvedImages.length&&Array.isArray(source?.resolvedImages))resolvedImages=source.resolvedImages;
+ const imageByLabel={};
+ for(const image of resolvedImages){const label=String(image?.label??image?.name??"");if(label)(imageByLabel[label.toLocaleLowerCase()]||=[]).push(String(image?.url??""));}
+ return {schemaVersion:1,sourceId:String(source?.id??source?.displayName??""),recordCount:normalizedRecords.length,lorePieces:normalizedRecords,byId,byType,byTrigger,relationships,resolvedImages,imageByLabel};
+}
+export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=createBlueprintStorage(),rawSourceText=null) {
+ const key=blueprintKey(binding.blueprintId,binding.contentHash)+":normalized-index:v1";
+ try {
+  const existing=await storage.getItem(key);
+  if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===1&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
+ } catch {}
+ if(rawSourceText===null&&binding.rawSourceHash){try{rawSourceText=await storage.getItem(blueprintKey(binding.blueprintId,binding.contentHash)+":raw-source:"+binding.rawSourceHash);}catch{}}
+ const index=buildNormalizedSearchIndex(source,rawSourceText);
+ await storage.setItem(key,JSON.stringify(index));
+ return index;
 }
