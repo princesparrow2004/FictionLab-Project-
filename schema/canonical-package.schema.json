@@ -426,13 +426,15 @@
           "description": "FictionLab avatar/CDN URL; source base is https://fictionlab.ai. Null is valid."
         },
         "isSceneBackground": {
-          "type": "boolean"
+          "type": ["boolean", "null"],
+          "description": "Nullable source flag; null is preserved when the source database leaves it unset."
         },
         "areaNotification": {
           "$ref": "#/$defs/flexibleValue"
         },
         "isStartLocation": {
-          "type": "boolean"
+          "type": ["boolean", "null"],
+          "description": "Nullable source flag; null is preserved when the source database leaves it unset."
         },
         "isPlayable": {
           "type": "boolean"
