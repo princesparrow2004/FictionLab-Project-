@@ -610,7 +610,7 @@ test("score ordering is descending across activation bands and linked low-parent
     const full=evaluateScenario({lorePieces:[{id:"full"}]},"",createInitialState("full"),{mode:"full-scenario"});
     assert.equal(full.activated[0].score,150);
     const state={...createInitialState("low"),currentStoryDate:"1912-09-01"};
-    const low=evaluateScenario({lorePieces:[{id:"parent",linkedPieces:["future"]},{id:"future",type:"event",triggers:["2 Sep 1912"]}]},"",state,{mode:"full-scenario"});
+    const low=evaluateScenario({lorePieces:[{id:"parent",linkedPieces:["future"]},{id:"future",type:"lore",triggers:["2 Sep 1912"]}]},"",state,{mode:"full-scenario"});
     assert.equal(low.activated.find(x=>x.id==="parent").score,150);
     assert.equal(low.concealed.find(x=>x.id==="future").score,149);
 });
