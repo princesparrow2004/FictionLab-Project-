@@ -42,11 +42,11 @@ The exporter must not bypass authentication, subscription/access controls, priva
 - [ ] Preserve all original files and directory relationships inside the canonical package where appropriate; record source paths in manifest metadata.
 - [ ] Add a manifest with schema version, exporter version, source format/version when known, timestamps, file list, sizes, media types, and checksums.
 - [ ] Preserve source IDs and record ordering.
-- [ ] Preserve unknown JSON keys and nested structures.
+- [ ] Preserve unknown JSON keys and nested structures. `raw/source.json` is lossless except mandatory URL query/fragment and credential redaction plus removal of captured request secrets; never rewrite `avatarURL` values when adding local asset copies.
 - [ ] Sanitize every captured `apiPackets[].url` before writing `raw/source.json` or `manifest.json`: remove the complete query string and fragment, strip embedded URL credentials, and never retain the original unsanitized value in logs or fallback metadata.
 - [ ] Exclude cookies, authorization headers, API keys, bearer tokens, and session identifiers from exported packet metadata.
-- [ ] Include associated portraits and other assets only when supplied by the authorized export.
-- [ ] Record portrait/ICA asset paths and explicit character associations in manifest/index metadata without assuming a source naming convention.
+- [ ] Include associated portraits and other assets supplied by the authorized export; fetch referenced FictionLab CDN portraits under `https://fictionlab.ai` into `assets/` for offline use when the URL is authorized and accessible.
+- [ ] Record portrait/ICA asset paths and explicit character associations in manifest/index metadata without assuming a source naming convention; preserve both original CDN reference and local packaged asset mapping.
 - [ ] Preserve multiple portraits per character and source ordering/selection metadata where available.
 - [ ] Detect missing referenced assets and report them without silently substituting a different portrait.
 - [ ] Validate archive paths and reject traversal or unsafe paths.
