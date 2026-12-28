@@ -232,11 +232,12 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     const metadata = context.chatMetadata || (context.chatMetadata = {});
     const previousBinding = metadata.functionlabScenarioBinding;
     const previousState = metadata.functionlabPlaythroughState;
-    let wroteBlueprint = false, wroteRaw = false;
+    let wroteBlueprint = false, wroteRaw = false, previousRaw = null;
     try {
         const existing = await storage.getItem(key);
         if (existing && await sha256Hex(typeof existing === "string" ? existing : JSON.stringify(existing)) !== nextBinding.contentHash) throw new Error("An existing blueprint version conflicts with the backup.");
         if (!existing) { await storage.setItem(key, JSON.stringify(source)); wroteBlueprint = true; }
+        previousRaw = await storage.getItem(key + ":raw-source:" + backup.rawSourceHash);
         await storage.setItem(key + ":raw-source:" + backup.rawSourceHash, backup.rawSourceText); wroteRaw = true;
         metadata.functionlabScenarioBinding = nextBinding;
         metadata.functionlabPlaythroughState = nextState;
@@ -245,7 +246,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
-        try { if (wroteRaw) await storage.removeItem?.(key + ":raw-source:" + backup.rawSourceHash); } catch {}
+        try { if (wroteRaw) { if (previousRaw !== null && previousRaw !== undefined) await storage.setItem(key + ":raw-source:" + backup.rawSourceHash, previousRaw); else await storage.removeItem?.(key + ":raw-source:" + backup.rawSourceHash); } } catch {}
         try { if (wroteBlueprint) await storage.removeItem?.(key); } catch {}
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
         throw new Error("Restore failed atomically; the current chat binding and playthrough state were preserved: " + (error?.message || error));
