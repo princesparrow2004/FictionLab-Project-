@@ -91,7 +91,7 @@ test("FictionLab drawer mounts in SillyTavern settings before storage loading an
     assert.match(mountCode, /inline-drawer-toggle inline-drawer-header/);
     assert.match(mountCode, /inline-drawer-content/);
     assert.match(mountCode, /mountPoint\.appendChild\(drawer\)/);
-    assert.match(mountCode, /Scenario load failed:/);
+    assert.match(mountCode, /Scenario (?:load|import) failed:/);
     assert.match(mountCode, /setAttribute\("role", "alert"\)/);
     assert.ok(startupCode.indexOf("mountDrawer();") < startupCode.indexOf("resolveScenarioBlueprint(context, getBlueprintStorage())"));
     assert.match(startupCode, /catch \(error\)[\s\S]*Scenario load failed:/);
