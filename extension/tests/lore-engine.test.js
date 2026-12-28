@@ -66,7 +66,7 @@ test("ICA bridge requires full title or explicit alias and flags first-name coll
         { id: "1", type: "character", title: "Alex Morgan", aliases: ["Captain Morgan"] },
         { id: "2", type: "character", title: "Alex Rivera" }
     ] };
-    const bridge = characterBridge(source);
+    const bridge = characterBridge(source, source.functionLabConfig);
     assert.equal(bridge[0].firstNameCollision, true);
     assert.equal(matchCharacterIdentity("Alex Morgan arrived", bridge).status, "matched");
     assert.equal(matchCharacterIdentity("Captain Morgan arrived", bridge).character.sourceId, "1");
