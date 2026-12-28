@@ -174,17 +174,20 @@ test("startScenarioChat keeps its captured blueprint across awaited CHAT_CHANGED
     const storage = createBlueprintStorage({ memoryOnly: true });
     const source = { id: "chat-switch-source", lorePieces: [{ id: "opening" }] };
     let currentBlueprint = source;
+    const chatChangedHandlers = [];
     const context = { chatId: "new-chat", characterId: 0, characters: [{ avatar: "fictionlab-chat-switch-source.png" }], chat: [], chatMetadata: {}, saveMetadata() {} };
+    context.eventSource = { on: (event, handler) => { if (event === "CHAT_CHANGED") chatChangedHandlers.push(handler); } };
+    context.eventSource.on("CHAT_CHANGED", async () => { currentBlueprint = null; });
+    context.selectCharacterById = async () => {
+        // SillyTavern waits for the registered CHAT_CHANGED listeners before resolving selection.
+        await Promise.all(chatChangedHandlers.map(handler => handler()));
+    };
     const result = await startScenarioChatWithSource(source, {
         getContext: () => context,
         findCharacter: async () => 0,
         createCharacter: async () => { throw new Error("must reuse card"); },
         writeCharacterBinding: async () => {},
-        selectCharacter: async () => {
-            // Simulate SillyTavern awaiting CHAT_CHANGED handlers while switching.
-            currentBlueprint = null;
-            await Promise.resolve();
-        },
+        selectCharacter: async (ctx, id) => await ctx.selectCharacterById(id),
         startNewChat: async () => {},
         bindBlueprint: bindScenarioBlueprint,
         persistState: async () => {},
