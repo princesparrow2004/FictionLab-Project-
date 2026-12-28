@@ -24,3 +24,22 @@ test("scene background and start location flags accept boolean or null", () => {
     assert.deepEqual(flags.isSceneBackground.type, ["boolean", "null"]);
     assert.deepEqual(flags.isStartLocation.type, ["boolean", "null"]);
 });
+
+
+test("real FictionLab export envelope schema preserves string scenario root and all observed lore types", async () => {
+    const fixture = JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url), "utf8"));
+    const envelope = schema.$defs.fictionLabExportEnvelope;
+    assert.equal(envelope.properties.scenarioRoot.properties.scenario.type, "string");
+    for (const key of Object.keys(fixture)) assert.ok(envelope.properties[key] || envelope.additionalProperties === true, key);
+    assert.equal(fixture.fullLoreAndCharacters.length, 275);
+    assert.equal(new Set(fixture.fullLoreAndCharacters.map(piece => piece.type)).size, 11);
+    assert.equal(Object.keys(fixture.resolvedImages).length, 154);
+    assert.equal(fixture.fullLoreAndCharacters.reduce((n, piece) => n + piece.linkedPieces.length, 0), 129);
+    for (const piece of fixture.fullLoreAndCharacters) {
+        assert.equal(typeof piece.id, "string");
+        assert.equal(typeof piece.type, "string");
+        assert.ok(Number.isInteger(piece.weight) && piece.weight >= 0);
+        assert.ok(Array.isArray(piece.triggers));
+        assert.ok(Array.isArray(piece.linkedPieces));
+    }
+});
