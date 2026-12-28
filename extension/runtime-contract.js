@@ -150,7 +150,9 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         if (typeof options.rawSourceText === "string") {
             await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
         }
-        const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, options.normalizedIndex);\n        await storage.setItem(key + ":normalized-index:v1", JSON.stringify(normalizedIndex));\n        if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
+        const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, options.normalizedIndex);
+        await storage.setItem(key + ":normalized-index:v1", JSON.stringify(normalizedIndex));
+        if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
     } catch (error) {
         throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
     }
@@ -374,7 +376,8 @@ export function buildNormalizedSearchIndex(source, rawSourceText = null, supplie
   try {const envelope=JSON.parse(rawSourceText);if(Array.isArray(envelope?.resolvedImages))resolvedImages=envelope.resolvedImages;else if(Array.isArray(envelope?.resolvedImages?.items))resolvedImages=envelope.resolvedImages.items;}
   catch {}
  }
- if(!resolvedImages.length&&Array.isArray(source?.resolvedImages))resolvedImages=source.resolvedImages;\n if(!resolvedImages.length&&Array.isArray(suppliedIndex?.resolvedImages))resolvedImages=suppliedIndex.resolvedImages;
+ if(!resolvedImages.length&&Array.isArray(source?.resolvedImages))resolvedImages=source.resolvedImages;
+ if(!resolvedImages.length&&Array.isArray(suppliedIndex?.resolvedImages))resolvedImages=suppliedIndex.resolvedImages;
  const imageByLabel={};
  for(const image of resolvedImages){const label=String(image?.label??image?.name??"");if(label)(imageByLabel[label.toLocaleLowerCase()]||=[]).push(String(image?.url??""));}
  return {schemaVersion:1,sourceId:String(source?.id??source?.displayName??""),recordCount:normalizedRecords.length,lorePieces:normalizedRecords,byId,byType,byTrigger,relationships,resolvedImages,imageByLabel};
