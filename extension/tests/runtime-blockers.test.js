@@ -163,6 +163,7 @@ test("backStory is injected once and counted in character and token budgets", ()
     injectPromptSections((...args) => calls.push(args), prompt);
     assert.equal(calls.filter(call => call[0] === "FictionLab:backstory").length, 1);
     assert.equal(calls.find(call => call[0] === "FictionLab:backstory")[1], "Scenario backstory");
+    assert.equal(calls.find(call => call[0] === "FictionLab:lore")[1].includes("Scenario backstory"), false);
     assert.equal(prompt.budget.usedCharacters, "Scenario backstory".length);
     assert.equal(prompt.budget.approximateTokens, Math.ceil("Scenario backstory".length / 4));
 });
@@ -192,7 +193,7 @@ test("chat ID changes copy playthrough state and detach future mutations", () =>
     assert.deepEqual(copied.discoveredIds, ["lore-1"]);
     assert.deepEqual(copied.stateOverlay.activeVariantIds, ["v1"]);
     copied.discoveredIds.push("branch-only");
-    assert.deepEqual(["lore-1"], ["lore-1"]); // source state snapshot is no longer referenced
+    assert.deepEqual(originalState.discoveredIds, ["lore-1"]);
     assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId, "branch-b");
 });
 
@@ -213,4 +214,24 @@ test("pure JavaScript SHA-256 fallback matches Web Crypto", async () => {
     } finally {
         Object.defineProperty(globalThis, "crypto", { configurable: true, value: original });
     }
+});
+
+test("a Host Character Card binding can restore a branched chat scenario", async () => {
+    const source = { id: "scenario-card", lorePieces: [] };
+    const values = new Map();
+    const storage = { setItem: async (key, value) => values.set(key, value), getItem: async key => values.get(key) ?? null };
+    const original = { chatId: "before", chatMetadata: {}, characterId: 0,
+        characters: [{ avatar: "host.png", data: { extensions: { fictionlab: {} } } }] };
+    await bindScenarioBlueprint(original, source, storage, { characterAvatar: "host.png" });
+    const binding = original.chatMetadata.functionlabScenarioBinding;
+    original.characters[0].data.extensions.fictionlab = { blueprintId: binding.blueprintId, contentHash: binding.contentHash };
+    const branch = { chatId: "after", chatMetadata: { functionlabPlaythroughState: {
+        schemaVersion: 1, chatId: "before", currentStoryDate: "1912-09-02", discoveredIds: ["d1"],
+        stateOverlay: { disabledIds: [], activeVariantIds: ["v1"], variantSelectionEnabled: true, values: { flag: true } }
+    } }, characterId: 0, characters: original.characters };
+    const resolved = await resolveScenarioBlueprint(branch, storage);
+    assert.equal(resolved.source.id, "scenario-card");
+    assert.equal(branch.chatMetadata.functionlabPlaythroughState.chatId, "after");
+    assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.discoveredIds, ["d1"]);
+    assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.stateOverlay.values, { flag: true });
 });
