@@ -124,15 +124,18 @@ function exactTriggerMatch(message, trigger) {
     const needle = raw.trim();
     if (!needle) return false;
     const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const variants = [escaped];
-    if (/e$/u.test(needle)) variants.push(escaped.slice(0, -1));
+    const variants = [{ stem: escaped, endings: "(?:s|es|d|ed|ing|er|ers|'s|’s)?" }];
+    // Stems produced by dropping a terminal e or doubling a final consonant
+    // are valid only when followed by an inflection that requires that stem.
+    if (/e$/u.test(needle)) variants.push({ stem: escaped.slice(0, -1), endings: "(?:ed|ing|er|ers)" });
     if (/[aeiou]([b-df-hj-np-tv-z])$/u.test(needle)) {
         const last = needle.at(-1);
-        variants.push(escaped.slice(0, -1) + last + last);
+        variants.push({ stem: escaped.slice(0, -1) + last + last, endings: "(?:ed|ing|er|ers)" });
     }
-    const endings = "(?:s|es|d|ed|ing|er|ers|'s|’s)?";
     const prefix = leadingSpace ? "(?<=\\s)" : "(?<![\\p{L}\\p{N}_])";
-    return new RegExp(prefix + "(?:" + [...new Set(variants)].join("|") + ")" + endings + "(?![\\p{L}\\p{N}_])", "iu").test(haystack);
+    const alternatives = [...new Map(variants.map(item => [item.stem, item])).values()]
+        .map(item => "(?:" + item.stem + ")" + item.endings);
+    return new RegExp(prefix + "(?:" + alternatives.join("|") + ")" + "(?![\\p{L}\\p{N}_])", "iu").test(haystack);
 }
 
 export function extractStoryDate(message, config) {
