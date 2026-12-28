@@ -1,8 +1,8 @@
 # Overall Build Plan — FictionLab Scenario Project
 
-> This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md](FUNCTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
+> This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
-> Status: planning baseline. This document is intentionally editable. Check items as they are implemented and tested; add decisions and schema discoveries with dates. Do not mark a feature complete merely because its UI exists.
+> Status: active implementation. An initial SillyTavern runtime thin slice exists and has automated regression coverage, but has not yet been manually verified inside SillyTavern. The exporter remains planned. Check items only when implementation and tests support the claim; UI presence alone is not completion.
 
 ## Product goal
 
