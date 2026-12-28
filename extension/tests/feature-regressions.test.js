@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
-import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
+import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
@@ -395,4 +395,46 @@ test("each scenario image download attempt receives its own 10-second abort time
  }});
  assert.equal(signals.length,1);
  assert.ok(signals[0] instanceof AbortSignal);
+});
+
+
+test("real FictionLab export retains exact raw wrapper while selecting only the scenario packet", async () => {
+    const rawText = await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url), "utf8");
+    const payload = JSON.parse(rawText);
+    assert.equal(typeof payload.scenarioRoot.scenario, "string");
+    const { unwrapScenarioExport } = await import("../runtime-contract.js");
+    const source = unwrapScenarioExport(payload);
+    assert.equal(source.id, payload.apiPackets[1].data.id);
+    assert.equal(source.lorePieces.length, 275);
+    assert.equal(source.lorePieces.some(piece => JSON.stringify(piece).includes("featured")), false);
+    assert.equal(payload.apiPackets[0].data.lorePieces, undefined);
+    assert.equal(Object.keys(payload.resolvedImages).length, 154);
+    assert.equal(payload.fullLoreAndCharacters.reduce((n, piece) => n + (piece.linkedPieces?.length || 0), 0), 129);
+    assert.equal(new Set(payload.fullLoreAndCharacters.map(piece => String(piece.id))).size, 275);
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const context = { chatId: "raw-fixture", chatMetadata: {}, saveMetadata() {} };
+    await bindScenarioBlueprint(context, source, storage, { rawSourceText: rawText });
+    const binding = context.chatMetadata.functionlabScenarioBinding;
+    const key = "functionlab.blueprints.v2:" + encodeURIComponent(binding.blueprintId) + ":" + binding.contentHash;
+    assert.equal(await storage.getItem(key + ":raw-source"), rawText);
+    const active = JSON.parse(await storage.getItem(key));
+    assert.equal(active.lorePieces.length, 275);
+    assert.equal(active.resolvedImages, undefined);
+    assert.equal(active.apiPackets, undefined);
+});
+
+test("canonical package integrity checks files, hashes, IDs, paths, and dangling links", async () => {
+    const raw = JSON.stringify({ id: "canonical-test", lorePieces: [{ id: "one", linkedPieces: ["missing"] }] });
+    const index = JSON.stringify({ lorePieces: [{ sourceId: "one" }] });
+    const rawBytes = new TextEncoder().encode(raw), indexBytes = new TextEncoder().encode(index);
+    const manifest = { packageSchemaVersion: "1.0.0", packageId: "test", createdAt: "2026-12-28T00:00:00Z", source: { platform: "fictionlab" },
+        files: { rawSource: { path: "raw/source.json", sizeBytes: rawBytes.length, sha256: await sha256Hex(rawBytes) },
+            normalizedIndex: { path: "normalized/index.json", sizeBytes: indexBytes.length, sha256: await sha256Hex(indexBytes) }, assets: [] } };
+    const result = await validateCanonicalPackage(manifest, new Map([["raw/source.json", raw], ["normalized/index.json", index]]));
+    assert.equal(result.valid, true);
+    assert.equal(result.warnings.length, 1);
+    const unsafe = structuredClone(manifest); unsafe.files.assets.push({ path: "../escape.webp", sizeBytes: 0, sha256: "0".repeat(64), role: "portrait" });
+    const rejected = await validateCanonicalPackage(unsafe, new Map([["raw/source.json", raw], ["normalized/index.json", index]]));
+    assert.equal(rejected.valid, false);
+    assert.match(rejected.errors.join(" "), /Unsafe package path/);
 });
