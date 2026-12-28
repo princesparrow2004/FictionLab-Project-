@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateScenario, createInitialState, extractStoryDate, extractLatestStoryDate } from "../lore-engine.js";
 import { injectPromptSections, assemblePrompt } from "../prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, sha256Hex, migrateChatState } from "../runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, sha256Hex, migrateChatState, findDuplicateLoreIds, assertUniqueLoreIds, validateCanonicalPackage } from "../runtime-contract.js";
 
 test("custom instructions use SillyTavern numeric IN_CHAT and SYSTEM enums", () => {
     const calls = [];
@@ -235,4 +235,50 @@ test("a Host Character Card binding can restore a branched chat scenario", async
     assert.equal(branch.chatMetadata.functionlabPlaythroughState.chatId, "after");
     assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.discoveredIds, ["d1"]);
     assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.stateOverlay.values, { flag: true });
+});
+
+
+test("duplicate lore IDs are rejected before binding or storage", async () => {
+    const values = new Map();
+    const storage = { setItem: async (key, value) => values.set(key, value), getItem: async key => values.get(key) ?? null };
+    const context = { chatId: "duplicate-import", chatMetadata: {} };
+    const source = { id: "duplicate-source", lorePieces: [{ id: "same", type: "lore" }, { id: "same", type: "character" }] };
+    assert.deepEqual(findDuplicateLoreIds(source), ["same"]);
+    assert.throws(() => assertUniqueLoreIds(source), /Duplicate lore ID/);
+    await assert.rejects(bindScenarioBlueprint(context, source, storage), /Duplicate lore ID/);
+    assert.equal(values.size, 0);
+    assert.equal(context.chatMetadata.functionlabScenarioBinding, undefined);
+});
+
+test("raw source storage is content-hash keyed and preserves earlier exports", async () => {
+    const values = new Map();
+    const storage = { setItem: async (key, value) => values.set(key, value), getItem: async key => values.get(key) ?? null };
+    const source = { id: "same-scenario", lorePieces: [{ id: "one", type: "lore" }] };
+    const firstText = '{"export":1}', secondText = '{"export":2}';
+    const first = { chatId: "raw-a", chatMetadata: {} }, second = { chatId: "raw-b", chatMetadata: {} };
+    await bindScenarioBlueprint(first, source, storage, { rawSourceText: firstText });
+    await bindScenarioBlueprint(second, source, storage, { rawSourceText: secondText });
+    const firstBinding = first.chatMetadata.functionlabScenarioBinding;
+    const secondBinding = second.chatMetadata.functionlabScenarioBinding;
+    assert.equal(firstBinding.rawSourceHash, await sha256Hex(firstText));
+    assert.equal(secondBinding.rawSourceHash, await sha256Hex(secondText));
+    const prefix = "functionlab.blueprints.v2:" + encodeURIComponent("same-scenario") + ":" + firstBinding.contentHash + ":raw-source:";
+    assert.equal(await storage.getItem(prefix + firstBinding.rawSourceHash), firstText);
+    assert.equal(await storage.getItem(prefix + secondBinding.rawSourceHash), secondText);
+    assert.notEqual(firstBinding.rawSourceHash, secondBinding.rawSourceHash);
+});
+
+test("canonical package validation ignores OS junk files but still rejects other unlisted files", async () => {
+    const raw = JSON.stringify({ id: "junk-test", lorePieces: [{ id: "one", type: "lore" }] });
+    const index = JSON.stringify({ lorePieces: [{ sourceId: "one" }] });
+    const manifest = { packageSchemaVersion: "1.0.0", packageId: "junk", createdAt: "2026-12-28T00:00:00Z", source: { platform: "fictionlab" }, files: {
+        rawSource: { path: "raw/source.json", sizeBytes: new TextEncoder().encode(raw).length, sha256: await sha256Hex(raw) },
+        normalizedIndex: { path: "normalized/index.json", sizeBytes: new TextEncoder().encode(index).length, sha256: await sha256Hex(index) }, assets: []
+    } };
+    const files = new Map([["raw/source.json", raw], ["normalized/index.json", index], [".DS_Store", "junk"], ["assets/Thumbs.db", "junk"]]);
+    assert.equal((await validateCanonicalPackage(manifest, files)).valid, true);
+    files.set("notes.txt", "unexpected");
+    const rejected = await validateCanonicalPackage(manifest, files);
+    assert.equal(rejected.valid, false);
+    assert.match(rejected.errors.join(" "), /Unlisted package file: notes.txt/);
 });
