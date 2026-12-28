@@ -305,7 +305,7 @@ test('real avatar refresh reloads SillyTavern thumbnail and full image URLs whil
  const result=await refreshScenarioAvatarImages({context,character:{avatar:'fictionlab-demo.png'},document:{querySelectorAll:()=>images},fetchImpl:async(url,options)=>{calls.push([url,options.cache]);return {ok:true};},cacheBust:123});
  assert.deepEqual(calls,[['/thumbnail?type=avatar&file=fictionlab-demo.png','reload'],['/characters/fictionlab-demo.png','reload']]);
  assert.match(images[0].src,/type=avatar/); assert.match(images[0].src,/file=fictionlab-demo\\.png/); assert.match(images[0].src,/flcb=123/);
- assert.match(images[1].src,/\\/characters\\/fictionlab-demo\\.png/); assert.match(images[1].src,/flcb=123/);
+  assert.ok(images[1].src.includes('/characters/fictionlab-demo.png')); assert.match(images[1].src,/flcb=123/);
  assert.equal(images[2].src,'/thumbnail?type=avatar&file=other.png');
  assert.match(result.thumbnailUrl,/type=avatar/); assert.match(result.thumbnailUrl,/file=fictionlab-demo\\.png/);
 });
