@@ -610,7 +610,6 @@ function runDescriptiveCharacterMatching(pieces,messages,state,options,dateGatin
     const latestUserMessage = [...messages].filter(message => message.isUser === true).at(-1);
     if (!latestUserMessage) return;
     const userClauses=descriptivePairOccurrences(latestUserMessage.text,excludedTokens);
-    console.log("DESCRIPTIVE_DEBUG", JSON.stringify({eligible:eligible.map(item=>({title:item.piece.title,descriptor:extractPhysicalDescriptor(item.piece),pairs:[...item.pairs],tokens:[...item.tokens]})),excluded:[...excludedTokens],userClauses}));
     const strengths=[];
     for (const candidate of eligible) {
         const qualifying=new Set();

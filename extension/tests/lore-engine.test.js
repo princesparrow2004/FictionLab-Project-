@@ -696,11 +696,11 @@ test("shuffling source records preserves per-ID score and provenance while sourc
 
 test("Japanese girl appearance descriptors match while ambiguous generic traits stay out", () => {
     const japaneseGirl = { id: "japanese-girl", type: "character", title: "Hana", triggers: ["Hana"],
-        content: "# APPEARANCE\\nA small Japanese girl." };
+        content: "# APPEARANCE\nA small Japanese girl." };
     const japaneseResult = descriptiveScenario([japaneseGirl], "Japanese girl");
     assert.deepEqual(japaneseResult.activated.map(piece => piece.id), ["japanese-girl"], JSON.stringify({ trace: japaneseResult.trace, concealed: japaneseResult.concealed }));
     assert.deepEqual(descriptiveScenario([japaneseGirl], "small Japanese girl").activated.map(piece => piece.id), ["japanese-girl"]);
     const candidates = ["a", "b", "c"].map(id => ({ id, type: "character", title: id.toUpperCase(),
-        content: "# APPEARANCE\\nBlack hair." }));
+        content: "# APPEARANCE\nBlack hair." }));
     assert.deepEqual(descriptiveScenario(candidates, "black hair").activated, []);
 });
