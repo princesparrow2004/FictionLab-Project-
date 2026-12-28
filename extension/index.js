@@ -271,6 +271,8 @@ function mountDrawer() {
                 for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
                 rawSourceText = new TextDecoder().decode(archive.get(rawPath));
                 parsed = JSON.parse(rawSourceText);
+                const indexPath = manifest?.files?.normalizedIndex?.path;
+                if (indexPath && archive.has(indexPath)) suppliedIndex = JSON.parse(new TextDecoder().decode(archive.get(indexPath)));
             } else {
                 const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
                 if (!sourceFile) throw new Error("Choose a scenario JSON file, a .zip canonical package, or a package folder containing raw/source.json.");
