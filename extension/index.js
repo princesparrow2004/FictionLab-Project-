@@ -262,7 +262,7 @@ function mountDrawer() {
                 const manifest = JSON.parse(await manifestFile.text());
                 const packageFiles = new Map();
                 for (const file of files) {
-                    const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\\//, "");
+                    const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\//, "");
                     if (relative && relative !== "manifest.json") packageFiles.set(relative, file);
                 }
                 const integrity = await validateCanonicalPackage(manifest, packageFiles);
