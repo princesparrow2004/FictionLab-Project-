@@ -65,6 +65,18 @@ test("day triggers fire only on exact day and month triggers only within that mo
     assert.deepEqual(nextMonth.activated, []);
 });
 
+test("day-month triggers without an explicit year use the current story year", () => {
+    const source = { lorePieces: [{ id: "day", triggers: ["2 Sep"] }] };
+    assert.equal(evaluateScenario(source, "", { ...createInitialState("c"), currentStoryDate: "1912-09-02" }).activated.length, 1);
+    assert.equal(evaluateScenario(source, "", { ...createInitialState("c"), currentStoryDate: "1912-09-03" }).activated.length, 0);
+});
+
+test("Full-Scenario cannot reactivate a date-only entry after its trigger window", () => {
+    const source = { lorePieces: [{ id: "day", triggers: ["2 Sep 1912"] }] };
+    const state = { ...createInitialState("c"), currentStoryDate: "1912-09-03" };
+    assert.equal(evaluateScenario(source, "", state, { mode: "full-scenario" }).activated.length, 0);
+});
+
 test("month-only trigger blocks before month and stops after month", () => {
     const source = { lorePieces: [{ id: "month", triggers: ["Sep 1912"], pinned: true }] };
     assert.equal(evaluateScenario(source, "", { ...createInitialState("c"), currentStoryDate: "1912-08-31" }).activated.length, 0);
