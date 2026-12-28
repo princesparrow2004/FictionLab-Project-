@@ -133,3 +133,21 @@
   #fl-start-scenario-button { width: 100%; min-height: 3rem; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; }
   #fl-runtime-panel { padding-inline: 0; }
 }
+
+.fl-blueprint-viewer {
+  margin-top: 0.75rem;
+  min-width: 0;
+  border: 1px solid var(--SmartThemeBorderColor, #555);
+  border-radius: 0.55rem;
+  overflow: hidden;
+}
+.fl-blueprint-viewer > summary { padding: 0.7rem; cursor: pointer; font-weight: 700; }
+.fl-blueprint-viewer > label { display: block; padding: 0.25rem 0.7rem; }
+#fl-viewer-records { max-height: 26rem; overflow: auto; padding: 0.45rem; min-width: 0; }
+#fl-viewer-records details { margin: 0.25rem 0; border: 1px solid var(--SmartThemeBorderColor, #555); border-radius: 0.4rem; min-width: 0; }
+#fl-viewer-records summary { padding: 0.55rem; cursor: pointer; overflow-wrap: anywhere; }
+#fl-viewer-records pre { margin: 0; padding: 0.65rem; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: 0.75rem; }
+@media (max-width: 600px) {
+  #fl-viewer-records { max-height: 55vh; }
+  #fl-viewer-records pre { font-size: 0.7rem; }
+}
