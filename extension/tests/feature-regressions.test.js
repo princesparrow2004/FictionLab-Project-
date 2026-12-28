@@ -803,11 +803,11 @@ test("prompt budget counts custom instructions and computes token usage from exa
         { id: "small", title: "Small", content: "x" },
         { id: "large", title: "Large", content: "1234567" }
     ] }, { cap: 0, capUnit: "tokens" });
-    const combined = ["custom", "story", result.lore].filter(Boolean).join("\n\n");
+    const combinedLength = "custom".length + "story".length + result.lore.length + 4;
     assert.equal(result.customInstructions, "custom");
-    assert.equal(result.budget.usedCharacters, combined.length);
-    assert.equal(result.budget.approximateTokens, Math.ceil(combined.length / 4));
-    assert.equal(result.budget.used, Math.ceil(combined.length / 4));
+    assert.equal(result.budget.usedCharacters, combinedLength);
+    assert.equal(result.budget.approximateTokens, Math.ceil(combinedLength / 4));
+    assert.equal(result.budget.used, Math.ceil(combinedLength / 4));
 });
 
 test("non-pinned lore is weight-sorted before a nonzero prompt cap", () => {
@@ -935,15 +935,14 @@ test("avatar cache preload partial failure does not block visible image refresh"
 test("runtime UI keeps date controls and file inputs synchronized on lifecycle paths", async () => {
     const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
     const chat = source.slice(source.indexOf("function bindChatGuards"), source.indexOf("jQuery(async () =>"));
-    const restoreStart = source.indexOf("const restored=await restoreScenarioBackup");
-    const restore = source.slice(restoreStart, source.indexOf("FictionLab backup restored", restoreStart));
+
     assert.match(chat, /lastEvaluation = null/);
     assert.match(chat, /nextContext\.chatMetadata\?\.functionlabPlaythroughState\?\.currentStoryDate/);
     assert.ok(source.indexOf("resolveScenarioBlueprint(context, getBlueprintStorage())") < source.indexOf("initialDateControl.value = readChatState(context).currentStoryDate"), "startup date sync must follow chat-state migration");
     assert.match(source, /initialDateControl\.value = readChatState\(context\)\.currentStoryDate/);
-    assert.match(restore, /lastEvaluation=null/);
-    assert.match(restore, /renderAdapterControls\(\)/);
-    assert.match(restore, /#fl-story-date/);
+    assert.match(source, /const restored=await restoreScenarioBackup[\\s\\S]{0,500}lastEvaluation=null/);
+    assert.match(source, /const restored=await restoreScenarioBackup[\\s\\S]{0,500}renderAdapterControls\\(\\)/);
+    assert.match(source, /const restored=await restoreScenarioBackup[\\s\\S]{0,500}#fl-story-date/);
     assert.match(source, /await loadFiles\(\[\.\.\.\(event\.target\.files \|\| \[\]\)\]\); } finally { event\.target\.value = ""/);
     assert.match(chat, /resolveStoryDateForEvaluation\(current\.chat \|\| \[\], state/);
     assert.match(source, /binding\.rawSourceHash\)throw new Error\("This scenario binding has no preserved raw-source hash/);
