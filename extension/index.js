@@ -244,7 +244,8 @@ globalThis.functionLabGenerateInterceptor = async function(chat, contextSize, ab
         await persistChatState(context);
     }
     const result = evaluateScenario(blueprint, recentMessages, state, {
-        mode: settings.mode, scanDepth, dateExtractorConfigured: !!adapterConfig.dateExtractor
+        mode: settings.mode, scanDepth, dateExtractorConfigured: !!adapterConfig.dateExtractor,
+        dateTriggerMap: adapterConfig.dateTriggerMap || {}
     });
     const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
     if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
