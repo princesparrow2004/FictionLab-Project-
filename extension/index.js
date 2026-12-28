@@ -537,6 +537,8 @@ jQuery(async () => {
     loadSettings(context);
     mountDrawer();
     activeChatKey = getChatKey(context);
+    const initialDateControl = document.getElementById("fl-story-date");
+    if (initialDateControl) initialDateControl.value = readChatState(context).currentStoryDate || "";
     registerInspectCommand(context);
     bindChatGuards(context);
     try {
@@ -575,4 +577,4 @@ jQuery(async () => {
     }
 });
 
-export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, recentDateFromMessages, startScenarioChat };
+export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig, startScenarioChat };
