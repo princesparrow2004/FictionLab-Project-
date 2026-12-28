@@ -65,3 +65,22 @@ test("generation interceptor unshallows a Host Character Card before checking it
     };
     assert.equal(await interceptor([], 1000, () => assert.fail("should not abort"), "normal"), "ready");
 });
+
+test("generation interceptor treats legacy Host Character Cards without a content hash as unbound", async () => {
+    for (const legacyBinding of [{ blueprintId: "legacy-scenario" }, { scenarioId: "legacy-scenario" }]) {
+        const calls = [];
+        const context = { chatId: "new-chat", characterId: 0, chatMetadata: {},
+            characters: [{ data: { extensions: { fictionlab: legacyBinding } } }] };
+        const interceptor = createFictionLabGenerateInterceptor({
+            getContext: () => context,
+            getStorage: () => ({}),
+            resolveBlueprint: async () => { throw new Error("legacy card must not be resolved"); },
+            toastr: { error: message => calls.push(["toastr", message]) },
+            onReady: () => calls.push(["ready"])
+        });
+        let aborted = false;
+        await interceptor([], 1000, () => { aborted = true; }, "normal");
+        assert.equal(aborted, false);
+        assert.deepEqual(calls, []);
+    }
+});
