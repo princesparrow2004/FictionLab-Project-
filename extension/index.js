@@ -57,12 +57,12 @@ function deepFreeze(value) {
 
 async function hashFile(file) { return sha256Hex(new Uint8Array(await file.arrayBuffer())); }
 
-async function setBlueprint(source) {
+async function setBlueprint(source, rawSourceText = null) {
     if (!source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
     const context = getContext();
-    await bindScenarioBlueprint(context, source, getBlueprintStorage());
+    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText });
     await persistChatState(context);
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
@@ -256,7 +256,8 @@ function mountDrawer() {
         try {
             const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
             if (!sourceFile) throw new Error("Choose a scenario JSON file, or a package folder containing raw/source.json.");
-            const parsed = JSON.parse(await sourceFile.text());
+            const rawSourceText = await sourceFile.text();
+            const parsed = JSON.parse(rawSourceText);
             if (isPackageFolder) {
                 const manifest = JSON.parse(await manifestFile.text());
                 const record = manifest.files?.rawSource;
@@ -266,7 +267,7 @@ function mountDrawer() {
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
             if (epoch !== chatEpoch) return;
-            await setBlueprint(unwrapped);
+            await setBlueprint(unwrapped, rawSourceText);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
             drawer.querySelector("#fl-runtime-trace").classList.remove("fl-runtime-error");
             renderScenarioCard();
