@@ -128,13 +128,13 @@ export async function refreshScenarioAvatarImages({ context, character, document
 
 const DEFAULT_ZIP_UNPACK_LIMIT = 64 * 1024 * 1024;
 function validateZipEntryPath(path) {
- if(typeof path!=="string"||!path||path.includes(String.fromCharCode(0))||path.startsWith("/")||path.includes(String.fromCharCode(92)))throw new Error("Unsafe ZIP archive path: "+String(path));
+ if(typeof path!=="string"||!path||path.includes(String.fromCharCode(0))||path.startsWith("/")||/^[A-Za-z]:/.test(path)||path.includes(String.fromCharCode(92)))throw new Error("Unsafe ZIP archive path: "+String(path));
  const normalized=path.endsWith("/")?path.slice(0,-1):path;
- if(!normalized||normalized.split("/").some(part=>part===".."||part==="."||!part))throw new Error("Unsafe ZIP archive path: "+path);
+ if(!normalized||normalized.split("/").some(part=>{let decoded;try{decoded=decodeURIComponent(part);}catch{return true;}return !decoded||decoded===".."||decoded==="."||decoded.includes("/")||decoded.includes(String.fromCharCode(92))||decoded.includes(String.fromCharCode(0));}))throw new Error("Unsafe ZIP archive path: "+path);
  return normalized;
 }
 function isZipJunkPath(path) {
- const clean=path.replace(/\\/$/,"");
+ const clean=path.endsWith("/")?path.slice(0,-1):path;
  return clean.split("/").some(part=>part==="__MACOSX") || [".DS_Store","Thumbs.db"].includes(clean.split("/").pop());
 }
 function findZipEnd(bytes) {
