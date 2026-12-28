@@ -108,6 +108,12 @@ test("raw FictionLab browser export wrappers unwrap apiPackets data without chan
     assert.equal(unwrapScenarioExport({ unrelated: true }), null);
 });
 
+test("single JSON import accepts arbitrary .json filenames", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    assert.match(source, /files\.length === 1 && \/\\.json\$\/i\.test\(files\[0\]\.name\)/);
+    assert.doesNotMatch(source, /files\.length === 1 && \/\\\\\.json\$\/i\.test\(files\[0\]\.name\)/);
+});
+
 test("mobile scenario drawer exposes import, scenario card, start action and collapsed advanced controls", async () => {
     const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
     const style = await readFile(new URL("../style.css", import.meta.url), "utf8");
