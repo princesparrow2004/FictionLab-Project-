@@ -51,8 +51,9 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 ## Current status
 
-The repository contains an initial SillyTavern runtime thin slice: scenario JSON/package-folder import, immutable blueprint storage and chat binding, deterministic lore activation, linked-record expansion, date/hidden/state gates, prompt assembly, activation tracing, and a mobile-oriented settings drawer. Automated regression tests and CI are in place.
+The repository contains a standalone SillyTavern runtime with single-file JSON, canonical package-folder, and ZIP import; package manifest, path, checksum, and cross-file validation; immutable IndexedDB/localforage blueprint storage; per-chat binding and backup/restore; normalized search indexing; deterministic lore activation, linked-record expansion, date/hidden/state gates; prompt assembly and budget accounting; activation inspection; and a read-only blueprint viewer.
 
-**Not yet verified:** the extension has not been manually exercised inside the target SillyTavern installation. The current importer supports a single scenario JSON file and canonical package-folder selection; ZIP archive import and complete package-wide validation are not implemented. Semantic retrieval, a player-facing lore browser, the dedicated exporter, and inline character portrait rendering/ICA integration remain planned work.
+**Not yet verified:** the extension has not been manually exercised inside the target SillyTavern 1.20.1 / Android installation. Semantic retrieval, a player-facing lore search/browser, the dedicated exporter workstream, and inline character portrait rendering/ICA integration remain outside the implemented runtime.
 
+See the runtime plan for remaining acceptance criteria. Passing automated tests does not imply host-runtime or Android device verification.
 See the runtime plan for the implemented thin-slice scope and remaining acceptance criteria. Passing automated tests does not imply host-runtime or Android device verification.
