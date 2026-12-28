@@ -529,3 +529,93 @@ test("descriptive matching respects smartActivation, discovery, date gates and p
     assert.equal(pastDirect.activated.length, 1);
     assert.equal(pastDirect.trace.find(row => row.id === "past-direct").activationSource.type, "trigger");
 });
+
+
+test("score bands, weight normalization, semantic helper, trace defaults and source immutability", async () => {
+    const { scoreSemanticMatch } = await import("../lore-engine.js");
+    assert.equal(scoreSemanticMatch(0),50); assert.equal(scoreSemanticMatch(0.5),75); assert.equal(scoreSemanticMatch(1),99);
+    for(const value of [-0.1,1.1,NaN,"0.5"]) assert.equal(scoreSemanticMatch(value),null);
+    const source={lorePieces:[
+        {id:"pin",pinned:true,weight:0},
+        {id:"trigger",triggers:["go"],weight:0},
+        {id:"title",title:"Named Place",weight:0},
+        {id:"full",weight:0},
+        {id:"skip",triggers:["never"]},
+        {id:"high",pinned:true,weight:999999},
+        {id:"low",pinned:true,weight:-999999},
+        {id:"nan",pinned:true,weight:NaN},
+        {id:"missing",pinned:true}
+    ]};
+    const before=JSON.stringify(source);
+    const result=evaluateScenario(source,"go; Named Place",createInitialState("scores"),{mode:"full-scenario"});
+    const score=id=>result.activated.find(piece=>piece.id===id)?.score;
+    assert.equal(score("pin"),1100); assert.equal(score("high"),1199); assert.equal(score("low"),1001);
+    assert.equal(score("nan"),1100); assert.equal(score("missing"),1100);
+    assert.equal(score("trigger"),750); assert.equal(score("title"),600); assert.equal(score("full"),150);
+    const skipped=result.trace.find(row=>row.id==="skip");
+    assert.deepEqual({score:skipped.score,matchedBy:skipped.matchedBy,reasons:skipped.reasons},{score:0,matchedBy:[],reasons:[]});
+    assert.equal(JSON.stringify(source),before);
+    assert.ok(result.activated.every(piece=>Number.isInteger(piece.score)&&Array.isArray(piece.matchedBy)&&Array.isArray(piece.reasons)));
+});
+
+test("multi-parent links aggregate max score, deterministic winner and strict one-hop exclusion", () => {
+    const make=reverse=>({lorePieces:(reverse?[
+        {id:"low-parent",pinned:true,linkedPieces:["child"]},
+        {id:"high-parent",pinned:true,weight:100,linkedPieces:["child"]},
+        {id:"child",pinned:true,linkedPieces:["grandchild"]},
+        {id:"grandchild"}
+    ]:[
+        {id:"high-parent",pinned:true,weight:100,linkedPieces:["child"]},
+        {id:"low-parent",pinned:true,linkedPieces:["child"]},
+        {id:"child",pinned:true,linkedPieces:["grandchild"]},
+        {id:"grandchild"}
+    ])});
+    const a=evaluateScenario(make(false),"",createInitialState("multi"));
+    const b=evaluateScenario(make(true),"",createInitialState("multi"));
+    const childA=a.activated.find(x=>x.id==="child"),childB=b.activated.find(x=>x.id==="child");
+    assert.equal(childA.score,childB.score);
+    assert.equal(childA.score,1198);
+    assert.equal(childA.matchedBy.includes("linked"),true);
+    assert.equal(childA.activationSource,undefined);
+    assert.equal(a.trace.find(x=>x.id==="child").via,"direct");
+    assert.equal(b.trace.find(x=>x.id==="child").via,"direct");
+    assert.equal(a.activated.some(x=>x.id==="grandchild"),false);
+});
+
+test("future linked records remain concealed and provenance is merged without gate bypass", () => {
+    const state={...createInitialState("future-linked"),currentStoryDate:"1912-09-01"};
+    const result=evaluateScenario({lorePieces:[
+        {id:"parent",pinned:true,linkedPieces:["future"]},
+        {id:"future",title:"Future Event",type:"event",triggers:["2 Sep 1912"]}
+    ]},"",state);
+    assert.equal(result.activated.some(x=>x.id==="future"),false);
+    const item=result.concealed.find(x=>x.id==="future");
+    assert.ok(item); assert.ok(item.matchedBy.includes("linked"));
+    assert.equal(result.trace.find(x=>x.id==="future").concealed,true);
+});
+
+test("score ordering is descending across activation bands and linked low-parent exception", () => {
+    const result=evaluateScenario({lorePieces:[
+        {id:"pin",pinned:true,weight:0,linkedPieces:["linked"]},
+        {id:"trigger",triggers:["go"]},
+        {id:"title",title:"Named Place"},
+        {id:"linked"},
+        {id:"descriptive",type:"character",content:"# Appearance\nAuburn hair."},
+        {id:"full"}
+    ]},"go; Named Place; auburn hair",createInitialState("ordering"),{mode:"full-scenario"});
+    const scores=Object.fromEntries(result.activated.map(piece=>[piece.id,piece.score]));
+    assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>scores.descriptive&&scores.descriptive>scores.full);
+    const low=evaluateScenario({lorePieces:[{id:"parent",weight:-100,pinned:true,linkedPieces:["child"]},{id:"child"}]},"",createInitialState("low"));
+    assert.ok(low.activated.find(x=>x.id==="child").score<low.activated.find(x=>x.id==="parent").score);
+});
+
+test("multi-path primary activation deduplicates provenance and keeps direct metadata", () => {
+    const result=evaluateScenario({lorePieces:[
+        {id:"parent",pinned:true,linkedPieces:["multi"]},
+        {id:"multi",pinned:true,triggers:["go"],title:"Multi Place"}
+    ]},"go; Multi Place",createInitialState("paths"));
+    const item=result.activated.find(x=>x.id==="multi"),row=result.trace.find(x=>x.id==="multi");
+    assert.equal(result.activated.filter(x=>x.id==="multi").length,1);
+    assert.deepEqual(item.matchedBy,["pinned","trigger","cleaned-title","linked"]);
+    assert.equal(row.via,"direct"); assert.equal(row.activationSource.type,"pinned");
+});
