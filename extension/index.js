@@ -9,7 +9,8 @@ const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
 let blueprint = null;
 let blueprintLoadError = "";
-let blueprintStorage = null;\nlet activeRawSourceHash = null;
+let blueprintStorage = null;
+let activeRawSourceHash = null;
 let blueprintChatKey = "";
 let lastEvaluation = null;
 let interceptorEpoch = 0;
@@ -63,7 +64,8 @@ async function setBlueprint(source, rawSourceText = null) {
     }
     const context = getContext();
     assertUniqueLoreIds(source);
-    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText });\n    activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
+    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText });
+    activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
     await persistChatState(context);
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
