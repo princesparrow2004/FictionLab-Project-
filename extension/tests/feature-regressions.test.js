@@ -566,11 +566,11 @@ test("normalized searchable index covers fixture IDs, all record types, triggers
 });
 
 test("legacy functionlab storage keys and saved chat metadata are preserved",async()=>{
- const values=new Map([["functionlab.adapters.v1:old","legacy adapter"],["functionlab.blueprints.v2:legacy:oldhash","legacy scenario"]]);
+ const values=new Map([["functionlab.adapters.v1:old","legacy adapter"],["functionlab.blueprints.v2:legacy:oldhash",JSON.stringify({id:"legacy",lorePieces:[]})]]);
  const storage={setItem:async(k,v)=>values.set(k,v),getItem:async k=>values.get(k)??null};
  const context={chatId:"legacy-chat",chatMetadata:{functionlabScenarioBinding:{chatId:"legacy-chat",blueprintId:"legacy",contentHash:"oldhash"},functionlabPlaythroughState:{schemaVersion:1,chatId:"legacy-chat",currentStoryDate:"1912-09-02"}}};
  assert.equal((await storage.getItem("functionlab.adapters.v1:old")),"legacy adapter");
- assert.equal((await resolveScenarioBlueprint(context,storage)).source,null);
+ assert.equal((await resolveScenarioBlueprint(context,storage)).source.id,"legacy");
  assert.equal(context.chatMetadata.functionlabScenarioBinding.contentHash,"oldhash");
  assert.equal(context.chatMetadata.functionlabPlaythroughState.currentStoryDate,"1912-09-02");
  assert.equal(values.has("functionlab.blueprints.v2:legacy:oldhash"),true);
