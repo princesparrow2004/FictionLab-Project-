@@ -2,6 +2,7 @@ import { createInitialState, evaluateScenario, characterBridge, extractLatestSto
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
+import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
 import { selectScenarioImportFiles, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
@@ -14,10 +15,10 @@ let lastEvaluation = null;
 let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
-let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12 };
+let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: false };
 function getExtensionSettings(context=getContext()){context.extensionSettings||={};context.extensionSettings.fictionlab||={};return context.extensionSettings.fictionlab;}
 function persistSettings(){const context=getContext();const root=context.extensionSettings||(context.extensionSettings={});writeFictionLabSettings(root,{...settings,adapters:root.fictionlab?.adapters||{}});const save=context.saveSettingsDebounced||globalThis.saveSettingsDebounced;if(typeof save==="function")save.call(context);}
-function loadSettings(context=getContext()){const x=readFictionLabSettings(context.extensionSettings||{});settings={mode:x.mode,cap:x.cap,capUnit:x.capUnit,scanDepth:x.scanDepth};}
+function loadSettings(context=getContext()){const x=readFictionLabSettings(context.extensionSettings||{});settings={mode:x.mode,cap:x.cap,capUnit:x.capUnit,scanDepth:x.scanDepth,scanGreetingForTriggers:x.scanGreetingForTriggers};}
 
 function getBlueprintStorage() {
     if (!blueprintStorage) blueprintStorage = createBlueprintStorage({ localforage: window.SillyTavern?.libs?.localforage });
@@ -100,15 +101,28 @@ async function discoverId(id, discovered) {
 
 function inspectText() {
     if (!lastEvaluation) return "FictionLab: no generation has been evaluated yet.";
-    const rows = lastEvaluation.trace.map(row => `${row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}`);
+    const rows = lastEvaluation.trace.map(row => {
+        const source = row.activationSource;
+        let provenance = "";
+        if (row.activated && source?.type === "pinned") provenance = " | source: pinned";
+        else if (row.activated && source?.type === "trigger") provenance = ` | source: matched trigger "${source.trigger}" at message ${source.messageIndex}`;
+        else if (row.activated && source?.type === "linked") provenance = ` | source: linked from "${source.parentTitle || source.parentId}"`;
+        else if (row.activated && source?.type === "date") provenance = ` | source: ${source.trigger}`;
+        else if (row.activated && source?.type === "full-scenario") provenance = " | source: Full-Scenario";
+        return `${row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}${provenance}`;
+    });
     const omitted = lastEvaluation.prompt?.omittedIds || [];
     rows.push(`DATE GATING: ${lastEvaluation.dateGatingActive ? "active" : "off"}`);
-    rows.push(`BUDGET: ${lastEvaluation.prompt?.budget?.used ?? 0}/${lastEvaluation.prompt?.budget?.cap ?? 0} ${lastEvaluation.prompt?.budget?.unit ?? "characters"}`);
+    rows.push(`BUDGET: ${formatBudgetUsage(lastEvaluation.prompt?.budget || {})}`);
     rows.push(`OMITTED BY CAP (${omitted.length}): ${omitted.join(", ") || "none"}`);
     return ["FictionLab activation trace", ...rows].join("\n");
 }
 
 function renderStatus() {
+    const budgetStatus = document.getElementById("fl-budget-status");
+    if (budgetStatus) budgetStatus.textContent = lastEvaluation?.prompt?.budget
+        ? `Prompt budget: ${formatBudgetUsage(lastEvaluation.prompt.budget)}`
+        : "Prompt budget: not evaluated yet.";
     const status = document.getElementById("fl-runtime-status");
     if (status) status.textContent = blueprint
         ? `Loaded for this chat: ${blueprint.displayName || blueprint.id || "scenario"} · ${blueprint.lorePieces.length} lore pieces`
@@ -192,6 +206,7 @@ function mountDrawer() {
         <div class="fl-status-block">
           <span class="fl-section-label">Active Scenario Status</span>
           <p id="fl-runtime-status" role="status" aria-live="polite">No scenario bound to this chat.</p>
+          <p id="fl-budget-status" role="status" aria-live="polite">Prompt budget: not evaluated yet.</p>
         </div>
         <label class="fl-primary-field">Mode
           <select id="fl-mode"><option value="full-match">Unlimited / Full-Match</option><option value="full-scenario">Full-Scenario</option></select>
@@ -208,6 +223,7 @@ function mountDrawer() {
             <label>Recent-message scan depth
               <input id="fl-scan-depth" type="number" min="1" max="200" value="12" />
             </label>
+            <label><input id="fl-scan-greeting" type="checkbox" /> Scan non-user opening greeting for triggers (default off)</label>
             <label>Prompt budget cap (0 = unlimited) <input id="fl-cap" type="number" min="0" value="0" /></label>
             <label>Budget unit <select id="fl-cap-unit"><option value="characters">Characters</option><option value="tokens">Approximate tokens</option></select></label>
             <label>Discover / unlock lore ID <input id="fl-discover-id" type="text" placeholder="Lore piece ID" /></label>
@@ -283,6 +299,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-mode").addEventListener("change", event => { settings.mode = event.target.value; persistSettings(); });
     drawer.querySelector("#fl-cap").addEventListener("change", event => { settings.cap = Math.max(0, Number(event.target.value) || 0); persistSettings(); });
     drawer.querySelector("#fl-cap-unit").addEventListener("change", event => { settings.capUnit = event.target.value; persistSettings(); });
+    drawer.querySelector("#fl-scan-greeting").addEventListener("change", event => { settings.scanGreetingForTriggers = event.target.checked; persistSettings(); });
     drawer.querySelector("#fl-inspect-button").addEventListener("click", () => {
         drawer.querySelector("#fl-runtime-trace").textContent = inspectText();
     });
@@ -290,6 +307,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-cap").value = String(settings.cap);
     drawer.querySelector("#fl-cap-unit").value = settings.capUnit;
     drawer.querySelector("#fl-scan-depth").value = String(settings.scanDepth);
+    drawer.querySelector("#fl-scan-greeting").checked = settings.scanGreetingForTriggers;
     renderStatus();
     renderScenarioCard();
 }
@@ -298,8 +316,11 @@ function registerInspectCommand(context) {
     const parser = context.SlashCommandParser;
     const command = context.SlashCommand;
     if (!parser?.addCommandObject || !command?.fromProps || parser.commands?.["fl-inspect"]) return;
-    parser.addCommandObject(command.fromProps({ name: "fl-inspect", callback: () => inspectText(),
-        aliases: ["functionlab-inspect"], returns: "FictionLab lore activation trace" }));
+    parser.addCommandObject(command.fromProps({ name: "fl-inspect", callback: () => {
+        const report = inspectText();
+        showInspectPopup(getContext(), report);
+        return report;
+    }, aliases: ["functionlab-inspect"], returns: "FictionLab lore activation trace" }));
 }
 
 function recentDateFromMessages(messages, adapterConfig, scanDepth) {
@@ -330,21 +351,22 @@ globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor(
         const state = readChatState(context);
         const adapterConfig = getScenarioAdapterConfig(blueprint);
         const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
-        const recentMessages = (chat || []).slice(-scanDepth);
         const extractedDate = recentDateFromMessages(chat, adapterConfig, scanDepth);
         if (extractedDate && state.currentStoryDate !== extractedDate) {
             state.currentStoryDate = extractedDate;
             await persistChatState(context);
         }
-        const result = evaluateScenario(blueprint, recentMessages, state, {
+        const result = evaluateScenario(blueprint, chat || [], state, {
             mode: settings.mode, scanDepth, dateExtractorConfigured: !!adapterConfig.dateExtractor,
-            dateTriggerMap: adapterConfig.dateTriggerMap || {}
+            dateTriggerMap: adapterConfig.dateTriggerMap || {},
+            scanGreetingForTriggers: settings.scanGreetingForTriggers
         });
         const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
         if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
         const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
         injectPromptSections(setPrompt, sections, EXTENSION_NAME, { scan: true });
         lastEvaluation = { ...result, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint, adapterConfig) };
+        renderStatus();
     }
 });
 
