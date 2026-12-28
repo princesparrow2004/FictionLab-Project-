@@ -232,7 +232,8 @@ export function evaluateScenario(source, message, state, options = {}) {
     const activated = new Map();
     const trace = [];
     const traceById = new Map();
-    for (const piece of pieces) {
+    const evaluationOrder = [...pieces].sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true));
+    for (const piece of evaluationOrder) {
         const result = evaluatePiece(piece, messages, state || createInitialState(), mode, options, dateGatingActive);
         const row = { id: asId(piece.id), title: asText(piece.title), activated: result.ok, reason: result.reason, via: "direct", activationSource: result.activationSource || null };
         trace.push(row);
