@@ -180,10 +180,11 @@ test("all pinned lore survives a cap and reports pinned overflow", () => {
 });
 
 test("chat ID changes copy playthrough state and detach future mutations", () => {
+    const originalState = { schemaVersion: 1, chatId: "branch-a", currentStoryDate: "1912-09-02",
+        discoveredIds: ["lore-1"], stateOverlay: { activeVariantIds: ["v1"], variantSelectionEnabled: true, values: { x: 1 } } };
     const context = { chatId: "branch-a", chatMetadata: {
         functionlabScenarioBinding: { chatId: "branch-a", blueprintId: "scenario", contentHash: "hash" },
-        functionlabPlaythroughState: { schemaVersion: 1, chatId: "branch-a", currentStoryDate: "1912-09-02",
-            discoveredIds: ["lore-1"], stateOverlay: { activeVariantIds: ["v1"], variantSelectionEnabled: true, values: { x: 1 } } }
+        functionlabPlaythroughState: originalState
     } };
     context.chatId = "branch-b";
     assert.equal(migrateChatState(context), true);
