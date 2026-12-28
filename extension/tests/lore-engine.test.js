@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity, extractStoryDate, extractAutoHeaderStoryDate, resolveStoryDateForEvaluation, parseDateTrigger } from "../lore-engine.js";
+import { createInitialState, evaluateScenario, exactTriggerMatch, characterBridge, matchCharacterIdentity, extractStoryDate, extractAutoHeaderStoryDate, resolveStoryDateForEvaluation, parseDateTrigger, isDateLikeTrigger } from "../lore-engine.js";
 
 test("preserves whitespace boundary triggers exactly", () => {
     assert.equal(exactTriggerMatch("Hana entered", " Hana"), false);
@@ -211,16 +211,18 @@ test("numeric triggers reject trailing digits while preserving exact whitespace 
     assert.equal(exactTriggerMatch(" Hana entered", " Hana"), true);
 });
 
-test("creator wildcard length ignores trailing punctuation without rewriting trigger", () => {
-    const trigger = "contrapt.";
-    assert.equal(exactTriggerMatch("the contrapt.xyz", trigger), true);
-    assert.equal(trigger, "contrapt.");
+test("creator wildcard length requires five letters before punctuation and preserves the raw trigger", () => {
+    const trigger = "abcd,";
+    assert.equal(exactTriggerMatch("abcd,xyz", trigger), false);
+    assert.equal(exactTriggerMatch("abcd,", trigger), true);
+    assert.equal(trigger, "abcd,");
+    assert.equal(exactTriggerMatch("silverware ", "silver "), false);
 });
 
 test("ordinal dates parse cleanly without treating month-plus-ordinal noise as a date", () => {
     assert.equal(parseDateTrigger("2nd Sep 1912")?.start.iso, "1912-09-02");
-    assert.equal(parseDateTrigger("May 1st"), null);
     assert.equal(parseDateTrigger("May 1st"), null, "a partial ordinal date needs a story year before it is parseable");
+    assert.equal(isDateLikeTrigger("May 1st"), false);
 });
 
 test("header date parser checks later matches after invalid candidates", () => {
@@ -228,16 +230,23 @@ test("header date parser checks later matches after invalid candidates", () => {
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "📅 3 hours 1912 | 2 Sep 1912" }]), "1912-09-02");
 });
 
-test("header detection accepts markdown Date labels and rejects prose/table pipe false positives", () => {
+test("header detection accepts weekday, time, ordinal and italic pipe dates while rejecting prose/table false positives", () => {
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "**Date:** September 2, 1912" }]), "1912-09-02");
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "2 Sep 1912 | Location" }]), "1912-09-02");
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "Mon, 2 Sep 1912, 16:30 | Location" }]), "1912-09-02");
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "2nd Sep 1912 | Location" }]), "1912-09-02");
+    assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "*2 Sep 1912* | Location" }]), "1912-09-02");
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "| Note | September 2, 1912 |" }]), null);
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "|---|---|" }]), null);
     assert.equal(extractAutoHeaderStoryDate([{ is_user: false, mes: "The date was September 2, 1912." }]), null);
 });
 
-test("invalid stored manual date is not treated as a valid date and remains an explicit manual value", () => {
-    const resolved = resolveStoryDateForEvaluation([{ is_user: false, mes: "Date: 2 Sep 1912" }],
-        { currentStoryDate: "1912-02-30", currentStoryDateSource: "manual" });
-    assert.deepEqual(resolved, { date: "1912-02-30", source: "manual" });
+test("invalid stored manual date disables date gating instead of bricking dated lore", () => {
+    const state = { ...createInitialState("invalid-manual-date"), currentStoryDate: "1912-02-30", currentStoryDateSource: "manual" };
+    const resolved = resolveStoryDateForEvaluation([{ is_user: false, mes: "Date: 2 Sep 1912" }], state);
+    assert.deepEqual(resolved, { date: "", source: "manual-invalid" });
+    const result = evaluateScenario({ lorePieces: [{ id: "dated", pinned: true, triggers: ["2 Sep 1912"] }] }, "", state);
+    assert.equal(result.currentStoryDate, "");
+    assert.equal(result.dateGatingActive, false);
+    assert.deepEqual(result.activated.map(piece => piece.id), ["dated"]);
 });

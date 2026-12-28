@@ -55,5 +55,4 @@ The repository contains a standalone SillyTavern runtime with single-file JSON, 
 
 **Not yet verified:** the extension has not been manually exercised inside the target SillyTavern 1.20.1 / Android installation. Semantic retrieval, a player-facing lore search/browser, the dedicated exporter workstream, and inline character portrait rendering/ICA integration remain outside the implemented runtime.
 
-See the runtime plan for remaining acceptance criteria. Passing automated tests does not imply host-runtime or Android device verification.
 See the runtime plan for the implemented thin-slice scope and remaining acceptance criteria. Passing automated tests does not imply host-runtime or Android device verification.

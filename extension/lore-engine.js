@@ -66,7 +66,7 @@ export function parseDateTrigger(value, storyYear = null) {
     return null;
 }
 
-function isDateLikeTrigger(value) {
+export function isDateLikeTrigger(value) {
     const text = stripDatePunctuation(value);
     if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return true;
     const hasOrdinalWithoutYear = /\b\d{1,2}(?:st|nd|rd|th)\b/i.test(text) && !/\b\d{4}\b/.test(text);
@@ -147,7 +147,7 @@ function exactTriggerMatch(message, trigger) {
     const alternatives = [...new Map(variants.map(item => [item.stem, item])).values()]
         .map(item => "(?:" + item.stem + ")" + item.endings + "(?![\\p{L}\\p{N}_])");
     const lastWord = needle.split(/\s+/u).at(-1).replace(/[\p{P}\p{S}]+$/gu, "");
-    if ([...lastWord].length >= 5) {
+    if (!trailingSpace && [...lastWord].length >= 5) {
         // Creator stems may intentionally be incomplete. Permit any word
         // continuation after the complete trigger while retaining all normal
         // inflection and boundary checks above.
@@ -186,8 +186,8 @@ export function extractLatestStoryDate(messages, config) {
 function parseFullHeaderDate(value) {
     const text = String(value || "").trim();
     const candidates = [
-        /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}\b/i,
-        /\b\d{1,2}\s+[A-Za-z]+\s+\d{4}\b/i,
+        /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s+\d{4}\b/i,
+        /\b\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s+\d{4}\b/i,
         /\b[A-Za-z]+\s+\d{1,2},\s*\d{4}\b/i,
         /\b\d{4}-\d{2}-\d{2}\b/
     ];
@@ -204,10 +204,11 @@ function parseFullHeaderDate(value) {
 }
 
 function isBarePipeHeaderDate(segment) {
-    const text = String(segment || "").trim().replace(/^\*\*|\*\*$/g, "").replace(/^__|__$/g, "");
+    let text = String(segment || "").trim();
+    text = text.replace(/^([*_])([\s\S]*)\1$/, "$2").replace(/^\*\*([\s\S]*)\*\*$/, "$1").replace(/^__([\s\S]*)__$/, "$1");
     const normalized = text.replace(/^📅\s*/, "").replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\s+/i, "");
-    if (/^(?:\*\*|__)?date\s*[*_]*\s*:\s*/i.test(normalized)) return !!parseFullHeaderDate(normalized.replace(/^(?:\*\*|__)?date\s*[*_]*\s*:\s*/i, ""));
-    const dateOnly = /^(?:\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2},\s*\d{4}|\d{4}-\d{2}-\d{2})[.!]?$/i;
+    if (/^date\s*[*_]*\s*:\s*/i.test(normalized)) return !!parseFullHeaderDate(normalized.replace(/^date\s*[*_]*\s*:\s*/i, ""));
+    const dateOnly = /^(?:\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{4}|\d{4}-\d{2}-\d{2})(?:,\s*\d{2}:\d{2}(?::\d{2})?)?[.!]?$/i;
     return dateOnly.test(normalized);
 }
 
@@ -236,7 +237,7 @@ export function resolveStoryDateForEvaluation(messages, state = {}, dateExtracto
     if (stored && !source) source = dateExtractor ? "regex" : "manual";
     if (source === "manual" && stored) {
         const manualDate = validIsoDate(stored);
-        return { date: manualDate?.iso || stored, source: "manual" };
+        return manualDate ? { date: manualDate.iso, source: "manual" } : { date: "", source: "manual-invalid" };
     }
     if (dateExtractor) {
         const date = extractLatestStoryDate(messages, dateExtractor);
@@ -313,7 +314,7 @@ export function evaluateScenario(source, message, state, options = {}) {
     const messages = scanMessages(message, options);
     const resolvedDate = options.resolveStoryDate === false ? { date: state?.currentStoryDate || "", source: state?.currentStoryDateSource || "" } : resolveStoryDateForEvaluation(Array.isArray(message) ? message : [], state || {}, options.dateExtractor || null);
     const evaluationState = { ...(state || createInitialState()), currentStoryDate: resolvedDate.date, currentStoryDateSource: resolvedDate.source };
-    const dateGatingActive = !!evaluationState.currentStoryDate;
+    const dateGatingActive = !!validIsoDate(evaluationState.currentStoryDate);
     const byId = new Map(pieces.map(piece => [asId(piece.id), piece]));
     const activated = new Map();
     const trace = [];

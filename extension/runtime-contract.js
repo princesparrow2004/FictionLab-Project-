@@ -327,15 +327,21 @@ export function unwrapScenarioExport(payload, depth = 0, seen = new Set()) {
     const candidates = [];
     if (Array.isArray(payload.apiPackets)) {
         const feedKeys = new Set(["featured", "trending", "popular", "customCarousels", "announcements"]);
-        const containsFeedContainer = (value, depth = 0, visited = new Set()) => {
-            if (!value || typeof value !== "object" || depth > 5 || visited.has(value)) return false;
-            visited.add(value);
-            if ([...feedKeys].some(key => Object.hasOwn(value, key))) return true;
-            return Object.values(value).some(child => containsFeedContainer(child, depth + 1, visited));
+        const containsFeedContainer = value => {
+            if (!value || typeof value !== "object" || Array.isArray(value.lorePieces)) return false;
+            return [...feedKeys].some(key => Object.hasOwn(value, key));
         };
+        const directScenarioCandidates = [];
         for (const packet of payload.apiPackets) {
-            if (packet && typeof packet === "object" && packet.data !== undefined && !containsFeedContainer(packet.data)) candidates.push(packet.data);
+            if (!packet || typeof packet !== "object" || !packet.data || typeof packet.data !== "object") continue;
+            const roots = [packet.data];
+            if (packet.data.data && typeof packet.data.data === "object") roots.push(packet.data.data);
+            for (const root of roots) {
+                if (Array.isArray(root.lorePieces)) directScenarioCandidates.push(root);
+                else if (!containsFeedContainer(root)) candidates.push(root);
+            }
         }
+        candidates.unshift(...directScenarioCandidates);
     }
     for (const key of ["data", "scenario", "source", "payload", "result", "response", "body"]) {
         if (payload[key] !== undefined) candidates.push(payload[key]);

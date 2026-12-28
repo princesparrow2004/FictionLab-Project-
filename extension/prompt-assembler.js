@@ -11,7 +11,7 @@ export function assemblePrompt(source, result, options = {}) {
     const included = [], omittedIds = [], blocks = [];
     const backStory = typeof source.backStory === "string" ? source.backStory.trim() : "";
     const customInstructions = typeof source.customInstructions === "string" ? source.customInstructions : "";
-    let pinnedUsed = 0;
+
     const activated = [...(result.activated || [])]
         .map((piece, index) => ({ piece, index }))
         .sort((a, b) => Number(b.piece.pinned === true) - Number(a.piece.pinned === true) ||
@@ -25,13 +25,14 @@ export function assemblePrompt(source, result, options = {}) {
         const candidateUsed = unit === "tokens" ? Math.ceil(candidateLength / 4) : candidateLength;
         if (piece.pinned !== true && cap > 0 && candidateUsed > cap) { omittedIds.push(String(piece.id)); continue; }
         blocks.push(block); included.push(piece);
-        if (piece.pinned === true) pinnedUsed += block.length + (blocks.length > 1 || backStory || customInstructions ? 2 : 0);
+
     }
     const lore = blocks.join("\n\n");
     const usedCharacters = combinedLength(customInstructions, backStory, blocks);
     const used = unit === "tokens" ? Math.ceil(usedCharacters / 4) : usedCharacters;
     const pinnedCombinedLength = combinedLength(customInstructions, backStory, blocks.filter((_block, index) => included[index]?.pinned === true));
     const pinnedBudgetUsed = unit === "tokens" ? Math.ceil(pinnedCombinedLength / 4) : pinnedCombinedLength;
+    const pinnedUsed = pinnedBudgetUsed;
     return { lore, backStory, customInstructions,
         includedIds: included.map(piece => String(piece.id)), omittedIds, omittedByCap: omittedIds.length,
         budget: { cap, unit, used, usedCharacters, approximateTokens: Math.ceil(usedCharacters / 4),

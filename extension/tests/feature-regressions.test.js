@@ -2,7 +2,7 @@ import test from "node:test";
 import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
+import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState, isDateLikeTrigger } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, bindScenarioBlueprintAtomically, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES, unwrapScenarioExport } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
@@ -16,6 +16,14 @@ test("date triggers tolerate surrounding punctuation without changing raw trigge
         ...createInitialState("chat"), currentStoryDate: "1913-07-12"
     });
     assert.equal(result.activated[0]?.triggers[0], raw);
+});
+
+test("month-plus-ordinal without a year is not treated as a malformed date trigger", () => {
+    assert.equal(isDateLikeTrigger("May 1st"), false);
+    const result = evaluateScenario({ lorePieces: [{ id: "ordinal-text", triggers: ["May 1st"], pinned: true }] }, "",
+        { ...createInitialState("ordinal-date"), currentStoryDate: "1912-09-02" });
+    assert.deepEqual(result.activated.map(piece => piece.id), ["ordinal-text"]);
+    assert.doesNotMatch(result.trace[0].reason, /malformed date-like trigger/i);
 });
 
 test("malformed date-like triggers are blocked and traced while date gating is active", () => {
@@ -169,6 +177,18 @@ test("scanGreetingForTriggers defaults off and persists only when explicitly ena
     assert.equal(readFictionLabSettings(root).scanGreetingForTriggers, true);
     writeFictionLabSettings(root, { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12 });
     assert.equal(readFictionLabSettings(root).scanGreetingForTriggers, false);
+});
+
+test("pinned budget usage follows token units and includes static prompt sections", () => {
+    const source = { customInstructions: "custom", backStory: "story", lorePieces: [] };
+    const result = assemblePrompt(source, { activated: [
+        { id: "pinned", title: "Pinned", content: "always", pinned: true },
+        { id: "normal", title: "Normal", content: "maybe" }
+    ] }, { cap: 1, capUnit: "tokens" });
+    const pinnedOnlyCharacters = "custom".length + "story".length + "[Pinned]\\nalways".length + 4;
+    assert.equal(result.budget.unit, "tokens");
+    assert.equal(result.budget.pinnedUsed, Math.ceil(pinnedOnlyCharacters / 4));
+    assert.equal(result.budget.pinnedExceedsCap, true);
 });
 
 test("zero prompt budget remains unlimited beyond 32k characters", () => {
@@ -896,14 +916,17 @@ test("normalized search index extracts values from trigger objects", () => {
     assert.equal(Object.hasOwn(index.byTrigger, "[object object]"), false);
 });
 
-test("scenario export unwrapping skips homepage feed containers inside apiPackets", () => {
+test("scenario export unwrapping ignores feed keys inside real scenario data but skips homepage packets", () => {
     const feedScenario = { id: "feed-not-scenario", lorePieces: [{ id: "feed" }] };
-    const actualScenario = { id: "actual-scenario", lorePieces: [{ id: "real" }] };
+    const actualScenario = { id: "actual-scenario", announcements: [{ title: "scenario field" }], lorePieces: [{ id: "real", metadata: { popular: true } }] };
     const payload = { apiPackets: [
         { data: { featured: [{ scenario: feedScenario }] } },
+        { data: { popular: [{ scenario: feedScenario }] } },
         { data: { data: actualScenario } }
     ] };
     assert.equal(unwrapScenarioExport(payload), actualScenario);
+    const topLevelScenario = { id: "top-level-feed-key", popular: { note: "scenario property" }, lorePieces: [{ id: "top" }] };
+    assert.equal(unwrapScenarioExport({ apiPackets: [{ data: topLevelScenario }] }), topLevelScenario);
 });
 
 test("restore rejects duplicate lore IDs before any storage write", async () => {
