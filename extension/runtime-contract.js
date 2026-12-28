@@ -1,5 +1,7 @@
 import { createInitialState } from "./lore-engine.js";
 
+const BLUEPRINT_PREFIX = "functionlab.blueprints.v2:";
+
 export function getChatKey(context = {}) {
     return String(context.chatId ?? context.chatMetadata?.chatId ?? context.groupId ?? context.characterId ?? "active-chat");
 }
@@ -18,36 +20,111 @@ export async function persistChatState(context = {}) {
     if (typeof context.saveMetadata === "function") await context.saveMetadata();
 }
 
-function storageKey(context) {
-    return `functionlab.blueprint.v1:${getChatKey(context)}`;
+function createMemoryAdapter() {
+    const values = new Map();
+    return {
+        async setItem(key, value) { values.set(key, value); return value; },
+        async getItem(key) { return values.has(key) ? values.get(key) : null; }
+    };
 }
 
-export function bindScenarioBlueprint(context, source, storage = globalThis.localStorage) {
+function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
+    if (!indexedDb) return null;
+    let databasePromise;
+    const open = () => databasePromise ||= new Promise((resolve, reject) => {
+        const request = indexedDb.open("FunctionLabBlueprints", 1);
+        request.onupgradeneeded = () => {
+            if (!request.result.objectStoreNames.contains("blueprints")) request.result.createObjectStore("blueprints");
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("IndexedDB open failed"));
+    });
+    const transact = async (mode, operation) => {
+        const db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("blueprints", mode);
+            const store = tx.objectStore("blueprints");
+            let request;
+            try { request = operation(store); } catch (error) { reject(error); return; }
+            tx.oncomplete = () => resolve(request?.result ?? null);
+            tx.onerror = () => reject(tx.error || request?.error || new Error("IndexedDB transaction failed"));
+            tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+        });
+    };
+    return {
+        setItem: (key, value) => transact("readwrite", store => store.put(value, key)),
+        getItem: key => transact("readonly", store => store.get(key))
+    };
+}
+
+export function createBlueprintStorage(options = {}) {
+    if (options.adapter) return options.adapter;
+    if (options.memoryOnly) return createMemoryAdapter();
+    const localforage = options.localforage;
+    if (localforage) {
+        const store = typeof localforage.createInstance === "function"
+            ? localforage.createInstance({ name: "SillyTavern", storeName: "functionlab_blueprints" })
+            : localforage;
+        return store;
+    }
+    return createIndexedDbAdapter(options.indexedDB) || createMemoryAdapter();
+}
+
+async function sha256Hex(value) {
+    if (!globalThis.crypto?.subtle) throw new Error("Web Crypto SHA-256 is unavailable in this browser.");
+    const bytes = new TextEncoder().encode(value);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function blueprintKey(id, hash) {
+    return BLUEPRINT_PREFIX + encodeURIComponent(String(id)) + ":" + hash;
+}
+
+export async function bindScenarioBlueprint(context, source, storage = createBlueprintStorage()) {
     if (!context || !source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected an active chat context and a FictionLab scenario source.");
     }
-    const key = storageKey(context);
-    storage.setItem(key, JSON.stringify(source));
+    const scenarioId = String(source.id ?? source.displayName ?? "");
+    if (!scenarioId) throw new Error("Scenario blueprint must have a stable scenario ID.");
+    const serialized = JSON.stringify(source);
+    const contentHash = await sha256Hex(serialized);
+    const key = blueprintKey(scenarioId, contentHash);
+    try {
+        const existing = await storage.getItem(key);
+        if (!existing) await storage.setItem(key, serialized);
+    } catch (error) {
+        throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
+    }
     const metadata = context.chatMetadata || (context.chatMetadata = {});
     metadata.functionlabScenarioBinding = {
         chatId: getChatKey(context),
         characterId: context.characterId ?? null,
-        scenarioId: source.id ?? source.displayName ?? null,
-        storageKey: key
+        blueprintId: scenarioId,
+        contentHash
     };
     return metadata.functionlabScenarioBinding;
 }
 
-export function resolveScenarioBlueprint(context, storage = globalThis.localStorage) {
+export async function resolveScenarioBlueprint(context, storage = createBlueprintStorage()) {
     const binding = context?.chatMetadata?.functionlabScenarioBinding;
-    if (!binding || binding.chatId !== getChatKey(context)) return null;
+    if (!binding || binding.chatId !== getChatKey(context)) return { source: null, error: null };
     if (binding.characterId !== null && binding.characterId !== undefined
-        && context.characterId !== undefined && String(binding.characterId) !== String(context.characterId)) return null;
+        && context.characterId !== undefined && String(binding.characterId) !== String(context.characterId)) {
+        return { source: null, error: null };
+    }
+    if (!binding.blueprintId || !binding.contentHash) {
+        return { source: null, error: "This chat has an older FunctionLab scenario binding. Please re-import this scenario." };
+    }
     try {
-        const raw = storage.getItem(binding.storageKey);
-        const source = raw ? JSON.parse(raw) : null;
-        return source && String(source.id ?? source.displayName ?? "") === String(binding.scenarioId ?? "") ? source : null;
-    } catch {
-        return null;
+        const raw = await storage.getItem(blueprintKey(binding.blueprintId, binding.contentHash));
+        if (!raw) return { source: null, error: "FunctionLab scenario data is missing from this browser's storage. Please re-import this scenario before generating; lore injection is disabled." };
+        const source = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (!source || String(source.id ?? source.displayName ?? "") !== String(binding.blueprintId)) {
+            return { source: null, error: "Stored FunctionLab scenario data does not match this chat. Please re-import this scenario." };
+        }
+        return { source, error: null };
+    } catch (error) {
+        return { source: null, error: `Could not load FunctionLab scenario data: ${error?.message || error}. Please re-import this scenario; lore injection is disabled.` };
     }
 }
