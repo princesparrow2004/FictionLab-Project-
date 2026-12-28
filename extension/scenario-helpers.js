@@ -205,11 +205,17 @@ export async function extractCanonicalZip(file,options={}) {
   try {
    const archive=await JSZip.loadAsync(bytes,{checkCRC32:true});
    files=new Map();
+   let totalUnpacked=0;
+   const maxUnpacked=options.maxUnpackedBytes??DEFAULT_ZIP_UNPACK_LIMIT;
    for(const [name,entry] of Object.entries(archive.files)){
-    if(entry.dir)continue;
     const safe=validateZipEntryPath(name);
-    if(isZipJunkPath(safe))continue;
+    if(entry.dir||isZipJunkPath(safe))continue;
+    const declaredSize=entry._data?.uncompressedSize;
+    if(Number.isFinite(declaredSize)&&totalUnpacked+declaredSize>maxUnpacked)throw new Error("ZIP archive exceeds the configured unpacked size limit.");
     const data=await entry.async("uint8array");
+    totalUnpacked+=data.length;
+    if(totalUnpacked>maxUnpacked)throw new Error("ZIP archive exceeds the configured unpacked size limit.");
+    if(files.has(safe))throw new Error("Duplicate ZIP entry path: "+safe);
     files.set(safe,data);
    }
   } catch(error) { throw new Error("Could not extract ZIP archive: "+(error?.message||String(error))); }
