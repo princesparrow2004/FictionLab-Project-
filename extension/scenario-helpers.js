@@ -135,7 +135,7 @@ function validateZipEntryPath(path) {
 }
 function isZipJunkPath(path) {
  const clean=path.endsWith("/")?path.slice(0,-1):path;
- return clean.split("/").some(part=>part==="__MACOSX") || [".DS_Store","Thumbs.db"].includes(clean.split("/").pop());
+ return clean.split("/").some(part=>part==="__MACOSX") || [".ds_store","thumbs.db"].includes(clean.split("/").pop().toLowerCase());
 }
 function findZipEnd(bytes) {
  const min=Math.max(0,bytes.length-65557);
@@ -161,7 +161,7 @@ async function readZipWithNativeInflater(bytes,options={}) {
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),end=findZipEnd(bytes);
  if(end<0)throw new Error("Malformed ZIP archive: end-of-central-directory record is missing.");
  const disk=view.getUint16(end+4,true),centralDisk=view.getUint16(end+6,true),entries=view.getUint16(end+10,true),centralSize=view.getUint32(end+12,true),centralOffset=view.getUint32(end+16,true);
- if(disk||centralDisk||entries===0xffff||centralOffset===0xffffffff||centralSize===0xffffffff)throw new Error("Unsupported ZIP archive layout (multi-disk or ZIP64).");
+ if(disk||centralDisk||view.getUint16(end+8,true)!==entries||entries===0xffff||centralOffset===0xffffffff||centralSize===0xffffffff)throw new Error("Unsupported ZIP archive layout (multi-disk or ZIP64).");
  if(centralOffset+centralSize>end||centralOffset+centralSize>bytes.length)throw new Error("Malformed ZIP archive: central directory is outside the file.");
  const max=options.maxUnpackedBytes??DEFAULT_ZIP_UNPACK_LIMIT;
  let offset=centralOffset,total=0;const files=new Map();
@@ -178,9 +178,9 @@ async function readZipWithNativeInflater(bytes,options={}) {
   total+=uncompressedSize;
   if(!name.endsWith("/")){
    if(localOffset+30>bytes.length||view.getUint32(localOffset,true)!==0x04034b50)throw new Error("Malformed ZIP archive: invalid local file header for "+safeName);
-   const localNameLength=view.getUint16(localOffset+26,true),localExtraLength=view.getUint16(localOffset+28,true),localNameStart=localOffset+30,localNameEnd=localNameStart+localNameLength,dataStart=localNameEnd+localExtraLength,dataEnd=dataStart+compressedSize;
+   const localFlags=view.getUint16(localOffset+6,true),localMethod=view.getUint16(localOffset+8,true),localNameLength=view.getUint16(localOffset+26,true),localExtraLength=view.getUint16(localOffset+28,true),localNameStart=localOffset+30,localNameEnd=localNameStart+localNameLength,dataStart=localNameEnd+localExtraLength,dataEnd=dataStart+compressedSize;\n   if(localFlags!==flags||localMethod!==method)throw new Error("Malformed ZIP archive: local and central metadata do not match for "+safeName);
    if(localNameEnd>bytes.length||new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(localNameStart,localNameEnd))!==name)throw new Error("Malformed ZIP archive: local and central filenames do not match for "+safeName);
-   if(dataEnd>bytes.length||dataStart<0)throw new Error("Malformed ZIP archive: truncated file data for "+safeName);
+   if(dataEnd>centralOffset||dataEnd>bytes.length||dataStart<0)throw new Error("Malformed ZIP archive: truncated file data for "+safeName);
    const compressed=bytes.subarray(dataStart,dataEnd);
    let data;
    if(method===0)data=new Uint8Array(compressed);
