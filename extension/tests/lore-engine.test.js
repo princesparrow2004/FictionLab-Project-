@@ -602,10 +602,10 @@ test("score ordering is descending across activation bands and linked low-parent
         {id:"trigger",triggers:["go"]},
         {id:"title",title:"Named Place"},
         {id:"linked"},
-        {id:"descriptive",type:"character",content:"# Appearance\\nAuburn hair."}
+        {id:"descriptive",type:"character",content:"# Appearance\nAuburn hair."}
     ]},"go; Named Place; auburn hair",createInitialState("ordering"));
     const scores=Object.fromEntries(result.activated.map(piece=>[piece.id,piece.score]));
-    const descriptive=descriptiveScenario([{id:"descriptive",type:"character",content:"# Appearance\\nAuburn hair."}],"auburn hair").activated[0].score;
+    const descriptive=descriptiveScenario([{id:"descriptive",type:"character",content:"# Appearance\nAuburn hair."}],"auburn hair").activated[0].score;
     assert.ok(scores.pin>scores.trigger&&scores.trigger>scores.title&&scores.title>scores.linked&&scores.linked>descriptive,JSON.stringify({...scores,descriptive}));
     const full=evaluateScenario({lorePieces:[{id:"full"}]},"",createInitialState("full"),{mode:"full-scenario"});
     assert.equal(full.activated[0].score,150);
