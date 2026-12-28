@@ -134,12 +134,21 @@ export function evaluateScenario(source, message, state, options = {}) {
 }
 
 export function matchCharacterIdentity(message, bridge) {
-    const text = String(message || "");
+    const text = String(message || "").toLocaleLowerCase();
     const matches = [];
     for (const character of bridge || []) {
         const candidates = [character.fullTitle, ...(character.aliases || [])].filter(Boolean);
-        const matchedBy = candidates.find(candidate => {
-            const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\export function characterBridge(source) {");
+        const matchedBy = candidates.find(candidate => text.includes(String(candidate).toLocaleLowerCase()));
+        if (matchedBy) matches.push({ sourceId: character.sourceId, fullTitle: character.fullTitle, matchedBy });
+    }
+    return matches.length === 1
+        ? { status: "matched", character: matches[0] }
+        : matches.length > 1
+            ? { status: "ambiguous", matches }
+            : { status: "unmatched", matches: [] };
+}
+
+export function characterBridge(source) {");
             return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, "iu").test(text);
         });
         if (matchedBy) matches.push({ sourceId: character.sourceId, fullTitle: character.fullTitle, matchedBy });
