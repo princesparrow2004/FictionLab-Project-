@@ -105,9 +105,8 @@ function eventDateGate(piece, state, dateGatingActive, options = {}) {
     const dateCandidates = values.filter(value => isDateLikeTrigger(value) || Object.hasOwn(triggerMap, value));
     const nonDateTriggers = values.filter(value => !isDateLikeTrigger(value) && !Object.hasOwn(triggerMap, value));
     const title = asText(piece.title).trim().replace(/^(?:news|event)\\s*:\\s*/i, "").trim();
-    if (!dateGatingActive) return { ok: true, hasDateTriggers: false, nonDateTriggers, reason: "date gating off" };
     const story = validIsoDate(state.currentStoryDate);
-    if (!story) return { ok: false, hasDateTriggers: dateCandidates.length > 0, nonDateTriggers, reason: "blocked: story date could not be parsed while date gating is active" };
+    if (!story) return { ok: false, hasDateTriggers: true, nonDateTriggers, reason: "blocked: News/Event date validation requires a valid story date" };
     let parsed = [];
     if (dateCandidates.length) {
         parsed = dateCandidates.map(value => parseDateTrigger(triggerMap[value] ?? value, story.year));
@@ -392,7 +391,11 @@ function resolveEvaluationIndex(source, options) {
         : sourceEntries?.values().next().value?.resolvedImages || [];
     const fingerprint = computeSourceFingerprint(source, trustedImages);
     if (options.index !== undefined && isValidNormalizedSearchIndex(options.index, source, trustedImages)) {
-        return { index: deepFreezeIndex(options.index), trustedImages, fingerprint };
+        const index = deepFreezeIndex(options.index);
+        sourceEntries ||= new Map(); sourceIndexCache.set(source, sourceEntries); sourceEntries.set(fingerprint, index);
+        globalIndexLru.delete(fingerprint); globalIndexLru.set(fingerprint, index);
+        while (globalIndexLru.size > GLOBAL_INDEX_CACHE_LIMIT) globalIndexLru.delete(globalIndexLru.keys().next().value);
+        return { index, trustedImages, fingerprint };
     }
     const cached = sourceEntries?.get(fingerprint);
     if (cached && isValidNormalizedSearchIndex(cached, source, trustedImages)) {
