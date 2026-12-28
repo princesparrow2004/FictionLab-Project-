@@ -3,6 +3,7 @@ name: FunctionLab extension tests
 on:
   push:
     paths:
+      - "manifest.json"
       - "extension/**"
       - "schema/**"
       - ".github/workflows/extension-tests.yml"
