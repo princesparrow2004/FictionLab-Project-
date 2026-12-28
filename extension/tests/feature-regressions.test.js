@@ -321,7 +321,7 @@ test("scenario image signature detection accepts real PNG, WebP, JPEG and GIF by
  for(const ext of ["png","webp","jpg","gif"])assert.equal(detectScenarioImageExtension(fakeImageBytes(ext)),ext);
  for(const bytes of [new Uint8Array(),new TextEncoder().encode("<html>not an image</html>"),new TextEncoder().encode("image/png")])assert.equal(detectScenarioImageExtension(bytes),"");
 });
-test("shared scenario image downloader tries direct, enabled ST proxy, then wsrv in order",async()=>{
+test("shared scenario image downloader tries direct, ST proxy, then wsrv in order",async()=>{
  const calls=[];
  const blob=await fetchScenarioImageBlob("https://cdn.example/path/cover.png?x=1",{context:{power_user:{proxy_enabled:true}},timeoutMs:10000,fetchImpl:async(url,options)=>{
   calls.push({url,signal:!!options.signal});
@@ -336,13 +336,15 @@ test("shared scenario image downloader tries direct, enabled ST proxy, then wsrv
  assert.ok(calls.every(x=>x.signal));
  assert.equal(blob.type,"image/webp");
 });
-test("shared scenario image downloader silently skips disabled SillyTavern proxy",async()=>{
+test("shared scenario image downloader continues from a 404 ST proxy to wsrv",async()=>{
  const calls=[];
- const blob=await fetchScenarioImageBlob("https://cdn.example/cover.png",{context:{power_user:{proxy_enabled:false}},fetchImpl:async url=>{
+ const blob=await fetchScenarioImageBlob("https://cdn.example/cover.png",{fetchImpl:async url=>{
   calls.push(url);
-  return calls.length===1?{ok:false,status:403}:{ok:true,arrayBuffer:async()=>fakeImageBytes("png").buffer};
+  if(calls.length===1)return {ok:false,status:403};
+  if(calls.length===2)return {ok:false,status:404};
+  return {ok:true,arrayBuffer:async()=>fakeImageBytes("png").buffer};
  }});
- assert.deepEqual(calls,["https://cdn.example/cover.png","https://wsrv.nl/?url=cdn.example%2Fcover.png&output=webp&q=85"]);
+ assert.deepEqual(calls,["https://cdn.example/cover.png","/proxy/"+encodeURIComponent("https://cdn.example/cover.png"),"https://wsrv.nl/?url=cdn.example%2Fcover.png&output=webp&q=85"]);
  assert.equal(blob.type,"image/png");
 });
 test("shared scenario image downloader rejects HTML even when response status is successful",async()=>{
