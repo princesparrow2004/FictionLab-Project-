@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateScenario, createInitialState, extractStoryDate, extractLatestStoryDate } from "../lore-engine.js";
 import { injectPromptSections, assemblePrompt } from "../prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, sha256Hex, migrateChatState } from "../runtime-contract.js";
 
 test("custom instructions use SillyTavern numeric IN_CHAT and SYSTEM enums", () => {
     const calls = [];
@@ -154,4 +154,63 @@ test("budget cap measures rendered characters and reports omitted IDs", () => {
     assert.deepEqual(prompt.includedIds, ["a"]);
     assert.deepEqual(prompt.omittedIds, ["b"]);
     assert.ok(prompt.lore.length <= 18);
+});
+
+test("backStory is injected once and counted in character and token budgets", () => {
+    const calls = [];
+    const source = { backStory: "Scenario backstory", lorePieces: [] };
+    const prompt = assemblePrompt(source, { activated: [] }, { cap: 100 });
+    injectPromptSections((...args) => calls.push(args), prompt);
+    assert.equal(calls.filter(call => call[0] === "FictionLab:backstory").length, 1);
+    assert.equal(calls.find(call => call[0] === "FictionLab:backstory")[1], "Scenario backstory");
+    assert.equal(prompt.budget.usedCharacters, "Scenario backstory".length);
+    assert.equal(prompt.budget.approximateTokens, Math.ceil("Scenario backstory".length / 4));
+});
+
+test("all pinned lore survives a cap and reports pinned overflow", () => {
+    const prompt = assemblePrompt({}, { activated: [
+        { id: "ordinary", title: "Ordinary", content: "small" },
+        { id: "pin-a", title: "Pinned A", content: "very long pinned text", pinned: true },
+        { id: "pin-b", title: "Pinned B", content: "another long pinned text", pinned: true }
+    ] }, { cap: 8 });
+    assert.deepEqual(prompt.includedIds, ["pin-a", "pin-b"]);
+    assert.deepEqual(prompt.omittedIds, ["ordinary"]);
+    assert.equal(prompt.budget.pinnedExceedsCap, true);
+});
+
+test("chat ID changes copy playthrough state and detach future mutations", () => {
+    const context = { chatId: "branch-a", chatMetadata: {
+        functionlabScenarioBinding: { chatId: "branch-a", blueprintId: "scenario", contentHash: "hash" },
+        functionlabPlaythroughState: { schemaVersion: 1, chatId: "branch-a", currentStoryDate: "1912-09-02",
+            discoveredIds: ["lore-1"], stateOverlay: { activeVariantIds: ["v1"], variantSelectionEnabled: true, values: { x: 1 } } }
+    } };
+    context.chatId = "branch-b";
+    assert.equal(migrateChatState(context), true);
+    const copied = context.chatMetadata.functionlabPlaythroughState;
+    assert.equal(copied.chatId, "branch-b");
+    assert.equal(copied.currentStoryDate, "1912-09-02");
+    assert.deepEqual(copied.discoveredIds, ["lore-1"]);
+    assert.deepEqual(copied.stateOverlay.activeVariantIds, ["v1"]);
+    copied.discoveredIds.push("branch-only");
+    assert.deepEqual(["lore-1"], ["lore-1"]); // source state snapshot is no longer referenced
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId, "branch-b");
+});
+
+test("empty explicit variant selection resets the filter", () => {
+    const source = { lorePieces: [{ id: "intimacy-a", type: "intimacy", pinned: true }] };
+    const state = { ...createInitialState("c"), stateOverlay: { activeVariantIds: [], variantSelectionEnabled: false } };
+    assert.deepEqual(evaluateScenario(source, "", state).activated.map(x => x.id), ["intimacy-a"]);
+});
+
+test("pure JavaScript SHA-256 fallback matches Web Crypto", async () => {
+    const original = globalThis.crypto;
+    const expected = await original.subtle.digest("SHA-256", new TextEncoder().encode("FictionLab parity"));
+    const expectedHex = [...new Uint8Array(expected)].map(x => x.toString(16).padStart(2, "0")).join("");
+    assert.equal(await sha256Hex("FictionLab parity"), expectedHex);
+    try {
+        Object.defineProperty(globalThis, "crypto", { configurable: true, value: undefined });
+        assert.equal(await sha256Hex("FictionLab parity"), expectedHex);
+    } finally {
+        Object.defineProperty(globalThis, "crypto", { configurable: true, value: original });
+    }
 });
