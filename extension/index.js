@@ -58,13 +58,13 @@ function deepFreeze(value) {
 
 async function hashFile(file) { return sha256Hex(new Uint8Array(await file.arrayBuffer())); }
 
-async function setBlueprint(source, rawSourceText = null) {
+async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) {
     if (!source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
     const context = getContext();
     assertUniqueLoreIds(source);
-    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText });
+    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText, normalizedIndex: suppliedIndex });
     activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
     await persistChatState(context);
     blueprintLoadError = "";
@@ -259,8 +259,8 @@ function mountDrawer() {
     const loadFiles = async files => {
         const epoch = ++chatEpoch;
         try {
-            let rawSourceText, parsed;
-            const isZip = files.length === 1 && /\\.zip$/i.test(files[0].name || "");
+            let rawSourceText, parsed, suppliedIndex = null;
+            const isZip = files.length === 1 && /\.zip$/i.test(files[0].name || "");
             if (isZip) {
                 const archive = await extractCanonicalZip(files[0]);
                 const manifest = JSON.parse(new TextDecoder().decode(archive.get("manifest.json")));
@@ -283,7 +283,7 @@ function mountDrawer() {
                         const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\//, "");
                         if (relative && relative !== "manifest.json" && !relative.split("/").includes("__MACOSX")) packageFiles.set(relative, file);
                     }
-                    const integrity = await validateCanonicalPackage(manifest, packageFiles);
+                    const integrity = await validateCanonicalPackage(manifest, packageFiles);\n                    const indexPath = manifest?.files?.normalizedIndex?.path;\n                    if (indexPath && packageFiles.has(indexPath)) { const value = packageFiles.get(indexPath); suppliedIndex = JSON.parse(typeof value.text === "function" ? await value.text() : new TextDecoder().decode(value)); }
                     if (!integrity.valid) throw new Error("Canonical package integrity validation failed: " + integrity.errors.join("; "));
                     for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
                 } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
@@ -291,7 +291,7 @@ function mountDrawer() {
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
             if (epoch !== chatEpoch) return;
-            await setBlueprint(unwrapped, rawSourceText);
+            await setBlueprint(unwrapped, rawSourceText, suppliedIndex);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
             drawer.querySelector("#fl-runtime-trace").classList.remove("fl-runtime-error");
             renderScenarioCard();
