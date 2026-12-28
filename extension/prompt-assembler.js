@@ -2,7 +2,6 @@ function renderEntry(piece) {
     const heading = piece.title ? `[${piece.title}]` : "[Untitled lore]";
     return `${heading}\n${piece.content || piece.description || ""}`;
 }
-function estimateCost(text, unit) { return unit === "tokens" ? Math.ceil(text.length / 4) : text.length; }
 function combinedLength(customInstructions, backStory, blocks) {
     return [customInstructions, backStory, blocks.join("\n\n")].filter(Boolean).join("\n\n").length;
 }
@@ -12,7 +11,6 @@ export function assemblePrompt(source, result, options = {}) {
     const included = [], omittedIds = [], blocks = [];
     const backStory = typeof source.backStory === "string" ? source.backStory.trim() : "";
     const customInstructions = typeof source.customInstructions === "string" ? source.customInstructions : "";
-    const baseLength = combinedLength(customInstructions, backStory, []);
     let pinnedUsed = 0;
     const activated = [...(result.activated || [])]
         .map((piece, index) => ({ piece, index }))
