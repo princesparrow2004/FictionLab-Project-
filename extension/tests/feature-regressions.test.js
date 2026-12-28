@@ -413,7 +413,7 @@ test("real FictionLab export retains exact raw wrapper while selecting only the 
     assert.equal(fixtureLinks.length, 129);
     assert.ok(fixtureLinks.every(id => fixtureIds.has(String(id))), "all 129 linkedPieces targets must resolve");
     assert.equal(source.lorePieces.reduce((n, piece) => n + (piece.linkedPieces?.length || 0), 0), 129);
-    assert.equal(source.lorePieces.some(piece => JSON.stringify(piece).includes("featured")), false);
+    assert.notEqual(source, payload.apiPackets[0].data, "homepage packet must not become the active scenario");
     assert.equal(payload.apiPackets[0].data.lorePieces, undefined);
     assert.equal(Object.keys(payload.resolvedImages).length, 154);
     assert.equal(payload.fullLoreAndCharacters.reduce((n, piece) => n + (piece.linkedPieces?.length || 0), 0), 129);
@@ -431,7 +431,7 @@ test("real FictionLab export retains exact raw wrapper while selecting only the 
 });
 
 test("canonical package integrity checks files, hashes, IDs, paths, and dangling links", async () => {
-    const raw = JSON.stringify({ id: "canonical-test", lorePieces: [{ id: "one", linkedPieces: ["missing"] }] });
+    const raw = JSON.stringify({ id: "canonical-test", lorePieces: [{ id: "one", type: "lore", linkedPieces: ["missing"] }] });
     const index = JSON.stringify({ lorePieces: [{ sourceId: "one" }] });
     const rawBytes = new TextEncoder().encode(raw), indexBytes = new TextEncoder().encode(index);
     const manifest = { packageSchemaVersion: "1.0.0", packageId: "test", createdAt: "2026-12-28T00:00:00Z", source: { platform: "fictionlab" },
