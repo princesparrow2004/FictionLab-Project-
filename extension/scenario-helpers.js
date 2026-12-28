@@ -35,3 +35,38 @@ export async function startScenarioChatWithSource(source,deps) {
  await persistState(finalContext);
  return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
 }
+
+export function resolveScenarioCoverUrl(source) {
+ const cover=source?.mainImage||source?.avatarURL||source?.cover;
+ const path=typeof cover==="object"?(cover.url||cover.path||cover.src):cover;
+ if(typeof path!=="string"||!path.trim())return "";
+ if(/^(https?:\/\/|data:|blob:)/i.test(path))return path;
+ return "https://fictionlab.ai/image-cdn/"+path.replace(/^\/+/, "");
+}
+export async function setScenarioCoverForCharacter(source,deps) {
+ const {getContext,unshallowCharacter,findCharacterByScenarioId,confirmReplace,fetchImage,getRequestHeaders,uploadAvatar,refreshAvatar,showStatus}=deps;
+ let context=getContext();
+ if(typeof unshallowCharacter==="function") {
+  for(let i=0;i<(context.characters||[]).length;i++) if(context.characters[i]?.shallow) await unshallowCharacter(context,i);
+ }
+ context=getContext();
+ const characterId=await findCharacterByScenarioId(context,String(source?.id??source?.displayName??""));
+ if(characterId<0){showStatus("No Host Character Card matches this scenario ID. Import or start this scenario first.");return {ok:false,reason:"character-not-found"};}
+ const character=context.characters?.[characterId];
+ const url=resolveScenarioCoverUrl(source);
+ if(!url){showStatus("This scenario does not contain a cover image.");return {ok:false,reason:"cover-missing"};}
+ const approved=await confirmReplace(character);
+ if(!approved)return {ok:false,reason:"cancelled"};
+ try {
+  const blob=await fetchImage(url);
+  const headers=getRequestHeaders();
+  await uploadAvatar({context,character,characterId,blob,url,headers});
+  await refreshAvatar({context,character,characterId});
+  showStatus("Scenario cover updated for "+(character.name||character.avatar)+".");
+  return {ok:true,characterId,url};
+ } catch(error) {
+  const message="Could not download the scenario cover (the image host may block browser CORS). Save this image and set it manually in SillyTavern: "+url;
+  showStatus(message);
+  return {ok:false,reason:"cover-fetch-or-upload-failed",url,error};
+ }
+}
