@@ -184,7 +184,6 @@ async function readZipWithNativeInflater(bytes,options={}) {
   if(flags&1)throw new Error("Encrypted ZIP entries are not supported: "+safeName);
   if(compressedSize===0xffffffff||uncompressedSize===0xffffffff||localOffset===0xffffffff)throw new Error("ZIP64 entries are not supported.");
   if(uncompressedSize>max||total+uncompressedSize>max)throw new Error("ZIP archive exceeds the "+Math.round(max/1024/1024)+" MB unpacked size limit.");
-  total+=uncompressedSize;
   if(!name.endsWith("/")){
    if(localOffset+30>bytes.length||view.getUint32(localOffset,true)!==0x04034b50)throw new Error("Malformed ZIP archive: invalid local file header for "+safeName);
    const localFlags=view.getUint16(localOffset+6,true),localMethod=view.getUint16(localOffset+8,true),localNameLength=view.getUint16(localOffset+26,true),localExtraLength=view.getUint16(localOffset+28,true),localNameStart=localOffset+30,localNameEnd=localNameStart+localNameLength,dataStart=localNameEnd+localExtraLength,dataEnd=dataStart+compressedSize;
@@ -197,6 +196,7 @@ async function readZipWithNativeInflater(bytes,options={}) {
    else if(method===8)data=await inflateZipEntry(compressed,max-total,options);
    else throw new Error("Unsupported ZIP compression method "+method+" for "+safeName);
    if(data.length!==uncompressedSize||crc32(data)!==crc)throw new Error("ZIP entry is corrupt or has an invalid checksum: "+safeName);
+   total+=data.byteLength;
    if(!isZipJunkPath(safeName)){if(files.has(safeName))throw new Error("Duplicate ZIP entry path: "+safeName);files.set(safeName,data);}
   }
   offset+=46+nameLength+extraLength+commentLength;
