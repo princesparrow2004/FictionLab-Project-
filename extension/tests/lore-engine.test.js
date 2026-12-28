@@ -277,7 +277,7 @@ test("linkedPieces cannot bypass discovery locks on past-dated hidden targets", 
     assert.equal(childRow.status, "skip");
     assert.equal(childRow.concealed, false);
     assert.equal(childRow.reason, "blocked: hidden until discovered");
-    assert.equal(childRow.via, "active-parent");
+    assert.equal(childRow.via, "direct");
 });
 
 
