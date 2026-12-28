@@ -39,10 +39,14 @@ export function parseDateTrigger(value) {
     const text = String(value || "").trim();
     const fullIso = validIsoDate(text);
     if (fullIso) return { kind: "day", start: fullIso, end: fullIso, label: fullIso };
-    let match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
-    if (!match) match = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/) && [null, RegExp.$2, RegExp.$1, RegExp.$3];
-    if (match && MONTHS.has(String(match[2]).toLowerCase())) {
-        const date = iso(Number(match[3]), MONTHS.get(String(match[2]).toLowerCase()), Number(match[1]));
+    let dayMatch = text.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+    if (dayMatch) {
+        const date = iso(Number(dayMatch[3]), MONTHS.get(String(dayMatch[2]).toLowerCase()), Number(dayMatch[1]));
+        return date ? { kind: "day", start: date, end: date, label: text } : null;
+    }
+    dayMatch = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+    if (dayMatch && MONTHS.has(dayMatch[1].toLowerCase())) {
+        const date = iso(Number(dayMatch[3]), MONTHS.get(dayMatch[1].toLowerCase()), Number(dayMatch[2]));
         return date ? { kind: "day", start: date, end: date, label: text } : null;
     }
     match = text.match(/^([A-Za-z]+)\s+(\d{4})$/);
@@ -141,18 +145,19 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
 
     const activeVariants = state.stateOverlay?.activeVariantIds;
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
+    const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
     if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) {
         return { ok: false, reason: "blocked: intimacy variant not selected in explicit stateOverlay" };
     }
-
-    if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates" };
-    if (piece.pinned === true && !(dateGatingActive && date.hasDateTriggers && !date.dateMatched && triggerValues(piece.triggers).every(isDateLikeTrigger))) return { ok: true, reason: "pinned; passed date/state/type gates" };
-    if (mode === "full-scenario") return { ok: true, reason: "Full-Scenario; passed date/state/type gates" };
 
     const triggers = triggerValues(piece.triggers);
     if (date.dateMatched) return { ok: true, reason: date.reason };
     const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger)) : triggers;
     const hit = nonDateTriggers.find(trigger => messages.some(text => exactTriggerMatch(text, trigger)));
+    if (hiddenLocked && hit === undefined) return { ok: false, reason: "blocked: hidden until discovered; no deterministic trigger matched" };
+    if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates" };
+    if (piece.pinned === true && !(dateGatingActive && date.hasDateTriggers && !date.dateMatched && triggers.every(isDateLikeTrigger))) return { ok: true, reason: "pinned; passed date/state/type gates" };
+    if (mode === "full-scenario" && !hiddenLocked) return { ok: true, reason: "Full-Scenario; passed date/state/type gates" };
     if (hit !== undefined) return { ok: true, reason: `${dateGatingActive ? "" : "date gating off; " }exact trigger match: ${JSON.stringify(hit)}` };
     const base = date.reason || "";
     return { ok: false, reason: base ? `${base}; no deterministic trigger matched` : (piece.smartActivation === false
