@@ -531,7 +531,7 @@ test("rawSourceHash persists through new chat creation and Host Card binding cal
  const source={id:"hash-propagation",lorePieces:[]},hash="a".repeat(64),storage=createBlueprintStorage({memoryOnly:true});
  const context={chatId:"hash-chat",characterId:0,characters:[{avatar:"hash.png"}],chat:[],chatMetadata:{},saveMetadata(){}};
  let cardOptions,bindingOptions;
- await bindScenarioBlueprint(context,source,storage,{normalizedIndex:{resolvedImages:[{label:"kept-image",url:"assets/kept.webp"}]}});
+ await bindScenarioBlueprint(context,source,storage,{resolvedImages:[{label:"kept-image",url:"assets/kept.webp"}]});
  const result=await startScenarioChatWithSource(source,{
   rawSourceHash:hash,getContext:()=>context,findCharacter:async()=>0,createCharacter:async()=>0,
   writeCharacterBinding:async(_ctx,_id,_source,options)=>{cardOptions=options;},
@@ -648,15 +648,15 @@ test("JSZip rejects unsafeOriginalName before trusting its sanitized entry name"
 test("normalized index preserves trigger boundary spaces and rebuilds schema version 1 cache",async()=>{
  const source={id:"spaced-triggers",lorePieces:[{id:"one",triggers:[" fog","pub "," pub"," fog "]}]};
  const index=buildNormalizedSearchIndex(source);
- assert.equal(index.schemaVersion,2);
+ assert.equal(index.schemaVersion,3);
  assert.deepEqual(Object.keys(index.byTrigger).sort(),[" fog"," fog ","pub "," pub"].sort());
  const values=new Map(),storage={getItem:async k=>values.get(k)??null,setItem:async(k,v)=>values.set(k,v)};
  const binding={blueprintId:source.id,contentHash:"hash"};
  const key="functionlab.blueprints.v2:"+encodeURIComponent(source.id)+":hash:normalized-index:v1";
  values.set(key,JSON.stringify({schemaVersion:1,sourceId:source.id,recordCount:1,byTrigger:{"fog":["one"]}}));
  const rebuilt=await loadOrRebuildNormalizedSearchIndex(source,binding,storage);
- assert.equal(rebuilt.schemaVersion,2);assert.ok(Object.hasOwn(rebuilt.byTrigger," fog"));assert.ok(Object.hasOwn(rebuilt.byTrigger,"pub "));
- assert.equal(JSON.parse(values.get(key)).schemaVersion,2);
+ assert.equal(rebuilt.schemaVersion,3);assert.ok(Object.hasOwn(rebuilt.byTrigger," fog"));assert.ok(Object.hasOwn(rebuilt.byTrigger,"pub "));
+ assert.equal(JSON.parse(values.get(key)).schemaVersion,3);
 });
 
 
