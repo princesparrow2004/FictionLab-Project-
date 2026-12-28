@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/princesparrow2004/FunctionLab-Project-/blob/main/schema/canonical-package.schema.json",
+  "title": "FunctionLab Canonical Scenario Package Manifest",
+  "description": "Schema for the root manifest.json. The package archive layout and cross-file integrity require additional package-level validation.",
+  "type": "object",
+  "required": [
+    "packageSchemaVersion",
+    "packageId",
+    "createdAt",
+    "source",
+    "files"
+  ],
+  "properties": {
+    "packageSchemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "packageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "exporter": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "source": {
+      "type": "object",
+      "required": ["platform"],
+      "properties": {
+        "platform": { "type": "string", "const": "fictionlab" },
+        "sourceFormat": { "type": ["string", "null"] },
+        "sourceFormatVersion": { "type": ["string", "null"] },
+        "scenarioId": { "type": ["string", "number", "null"] },
+        "scenarioTitle": { "type": ["string", "null"] },
+        "exportedAt": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "additionalProperties": true
+    },
+    "files": {
+      "type": "object",
+      "required": ["rawSource", "normalizedIndex", "assets"],
+      "properties": {
+        "rawSource": {
+          "$ref": "#/$defs/fileRecord",
+          "properties": {
+            "path": { "const": "raw/source.json" }
+          }
+        },
+        "normalizedIndex": {
+          "$ref": "#/$defs/fileRecord",
+          "properties": {
+            "path": { "const": "normalized/index.json" }
+          }
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              { "$ref": "#/$defs/fileRecord" },
+              {
+                "type": "object",
+                "required": ["role"],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": ["portrait", "character-image", "scene-image", "background", "audio", "other"]
+                  },
+                  "characterId": { "type": ["string", "number", "null"] },
+                  "sourceRecordId": { "type": ["string", "number", "null"] },
+                  "alias": { "type": ["string", "null"] }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "fileRecord": {
+      "type": "object",
+      "required": ["path", "sizeBytes", "sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._/-]+$"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "mediaType": {
+          "type": ["string", "null"]
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}
