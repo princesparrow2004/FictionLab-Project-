@@ -23,15 +23,15 @@ test("chat state uses camelCase chatMetadata and persists through saveMetadata",
     assert.equal(getChatKey(context), "chat-a");
 });
 
-test("scenario blueprint binding is isolated by active chat", () => {
+test("scenario blueprint binding is isolated by active chat", async () => {
     const values = new Map();
-    const storage = { setItem: (key, value) => values.set(key, value), getItem: key => values.get(key) ?? null };
+    const storage = { setItem: async (key, value) => values.set(key, value), getItem: async key => values.get(key) ?? null };
     const a = { chatId: "a", chatMetadata: {}, saveMetadata() {} };
     const b = { chatId: "b", chatMetadata: {}, saveMetadata() {} };
     const source = { id: "scenario-a", lorePieces: [] };
-    bindScenarioBlueprint(a, source, storage);
-    assert.equal(resolveScenarioBlueprint(a, storage).id, "scenario-a");
-    assert.equal(resolveScenarioBlueprint(b, storage), null);
+    await bindScenarioBlueprint(a, source, storage);
+    assert.equal((await resolveScenarioBlueprint(a, storage)).source.id, "scenario-a");
+    assert.equal((await resolveScenarioBlueprint(b, storage)).source, null);
 });
 
 test("date-like triggers gate every lore type and never inspect content dates", () => {
