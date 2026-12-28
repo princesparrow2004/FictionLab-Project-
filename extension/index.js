@@ -123,7 +123,7 @@ function inspectText() {
 function renderStatus() {
     const budgetStatus = document.getElementById("fl-budget-status");
     if (budgetStatus) budgetStatus.textContent = lastEvaluation?.prompt?.budget
-        ? `Prompt budget: ${formatBudgetUsage(lastEvaluation.prompt.budget)}`
+        ? `Prompt budget: ${formatBudgetUsage(lastEvaluation.prompt.budget)}${lastEvaluation.prompt.budget.pinnedExceedsCap ? " · WARNING: pinned lore exceeds cap; all pinned entries retained" : ""}`
         : "Prompt budget: not evaluated yet.";
     const status = document.getElementById("fl-runtime-status");
     if (status) status.textContent = blueprint
