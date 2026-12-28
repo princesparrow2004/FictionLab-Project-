@@ -115,10 +115,29 @@ function blueprintKey(id, hash) {
     return BLUEPRINT_PREFIX + encodeURIComponent(String(id)) + ":" + hash;
 }
 
+export function findDuplicateLoreIds(source) {
+    if (!source || !Array.isArray(source.lorePieces)) return [];
+    const seen = new Set(), duplicates = new Set();
+    for (const piece of source.lorePieces) {
+        const id = String(piece?.id ?? "").trim();
+        if (!id) continue;
+        if (seen.has(id)) duplicates.add(id);
+        seen.add(id);
+    }
+    return [...duplicates];
+}
+
+export function assertUniqueLoreIds(source) {
+    const duplicates = findDuplicateLoreIds(source);
+    if (duplicates.length) throw new Error("Duplicate lore ID(s): " + duplicates.join(", "));
+    return source;
+}
+
 export async function bindScenarioBlueprint(context, source, storage = createBlueprintStorage(), options = {}) {
     if (!context || !source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected an active chat context and a FictionLab scenario source.");
     }
+    assertUniqueLoreIds(source);
     const scenarioId = String(source.id ?? source.displayName ?? "");
     if (!scenarioId) throw new Error("Scenario blueprint must have a stable scenario ID.");
     const serialized = JSON.stringify(source);
@@ -128,7 +147,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
         if (typeof options.rawSourceText === "string") {
-            await storage.setItem(key + ":raw-source", options.rawSourceText);
+            await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
         }
     } catch (error) {
         throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
@@ -266,7 +285,7 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         if (Number(record.sizeBytes) !== bytes.byteLength) errors.push("Package file size mismatch: " + path);
         if (record.sha256 && String(record.sha256).toLowerCase() !== await sha256Hex(bytes)) errors.push("Package file SHA-256 mismatch: " + path);
     }
-    for (const path of files.keys()) if (path !== "manifest.json" && !seenPaths.has(path)) errors.push("Unlisted package file: " + path);
+    const isOsJunkFile = path => /(?:^|\\/)(?:\\.DS_Store|Thumbs\\.db)$/i.test(String(path));\n    for (const path of files.keys()) if (path !== "manifest.json" && !isOsJunkFile(path) && !seenPaths.has(path)) errors.push("Unlisted package file: " + path);
     let source = null, normalized = null;
     const rawRecord = manifest?.files?.rawSource;
     if (rawRecord && files.has(rawRecord.path)) {
@@ -278,7 +297,7 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         try { normalized = JSON.parse(typeof files.get(indexRecord.path) === "string" ? files.get(indexRecord.path) : new TextDecoder().decode(files.get(indexRecord.path))); }
         catch { errors.push("normalized/index.json is not valid JSON."); }
     }
-    if (source && !Array.isArray(source.lorePieces)) errors.push("Canonical raw source must contain lorePieces.");
+    if (source && !Array.isArray(source.lorePieces)) errors.push("Canonical raw source must contain lorePieces.");\n    if (source?.lorePieces) {\n        const duplicateIds = findDuplicateLoreIds(source);\n        if (duplicateIds.length) errors.push("Duplicate lore ID(s): " + duplicateIds.join(", "));\n    }
     if (source?.lorePieces) {
         const ids = new Set();
         for (const piece of source.lorePieces) {
