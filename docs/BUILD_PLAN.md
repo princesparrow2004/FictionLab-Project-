@@ -16,7 +16,16 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 - Flattening every lore card into ordinary World Info and treating that as a lossless representation.
 - Imposing a fixed 32k-character or token budget.
 
----
+## Shared architecture contract
+
+- [ ] Adopt the canonical package layout defined in [CANONICAL_PACKAGE_FORMAT.md](CANONICAL_PACKAGE_FORMAT.md).
+- [ ] Validate `manifest.json` against [canonical-package.schema.json](../schema/canonical-package.schema.json).
+- [ ] Add package-level validation for file existence, safe relative paths, checksums, and cross-file references; JSON Schema alone cannot inspect archive contents.
+- [ ] Keep `raw/source.json` immutable and lossless; normalized index is derived and rebuildable.
+- [ ] Version the package schema independently from the source platform schema.
+- [ ] Preserve portrait/ICA asset files and explicit character-to-asset references without assuming filename conventions.
+- [ ] Treat standalone ICA as an optional integration, not a hard runtime dependency.
+- [ ] Reuse/adapt the standalone ICA project's proven storage, mapping, rendering, and management features only after auditing its current interfaces and data model; do not duplicate storage or assume compatibility without tests.
 
 ## Phase 0 — Repository, source samples, and platform validation
 
@@ -30,21 +39,22 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 - [ ] Inspect the target SillyTavern version's actual extension APIs and prompt lifecycle hooks.
 - [ ] Verify the correct interception points for prompt inspection/modification; do not assume an event name such as `generate_interceptor` exists.
 - [ ] Verify whether client-side extension storage is sufficient or a small server plugin is required for durable files/indexing.
-- [ ] Write an architecture decision record for storage, prompt hooks, and compatibility.
+- [ ] Audit standalone ICA interfaces, storage model, portrait mapping, lifecycle hooks, and supported SillyTavern versions before choosing an adapter strategy.
+- [ ] Write architecture decision records for storage, prompt hooks, package schema, and ICA integration.
 
 ### Acceptance criteria
 - We can describe the real export schema from a fixture, with unknown fields explicitly documented.
 - A minimal extension can load in the target SillyTavern version without modifying core files.
 - Prompt hook tests prove exactly where extension content enters the final prompt.
 - No private FictionLab endpoint or credential is required.
-
----
+- The canonical package wrapper validates independently of the still-undiscovered FictionLab source schema.
 
 ## Phase 1 — Lossless importer and immutable scenario blueprint
 
 ### Checklist
 - [ ] Build an import wizard for authorized scenario export files.
 - [ ] Validate archive paths, file sizes, JSON syntax, and manifest consistency before import.
+- [ ] Validate the canonical manifest and every declared package file.
 - [ ] Preserve the complete original JSON payload and original asset files.
 - [ ] Store a source checksum, import timestamp, source/version metadata when present, and import warnings.
 - [ ] Keep unknown fields and unknown nested structures intact.
@@ -69,8 +79,7 @@ Turn SillyTavern into a capable host for richly structured, FictionLab-style sce
 - [ ] Malformed JSON/archive and path traversal attempts.
 - [ ] Re-import same package and changed package.
 - [ ] Checksum and byte/content round-trip verification.
-
----
+- [ ] Missing, duplicate, and mismatched portrait asset references.
 
 ## Phase 2 — Lore data model and retrieval engine
 
@@ -120,8 +129,6 @@ Candidate retrieval signals (enable only where the export/runtime supports them)
 - [ ] Cache invalidation.
 - [ ] Stable deterministic ordering for equal scores.
 
----
-
 ## Phase 3 — Prompt assembler and lore-loading modes
 
 ### Lore budget policy
@@ -166,8 +173,6 @@ Provide these modes:
 - [ ] Reroll/swipe/continuation consistency.
 - [ ] Provider tokenizer unavailable fallback.
 
----
-
 ## Phase 4 — Per-chat playthrough state
 
 ### State separation
@@ -199,11 +204,9 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 - [ ] Reset and restore.
 - [ ] Invalid model-proposed state changes.
 
----
+## Phase 5 — Scenario UI, portraits, assets, and standalone ICA integration
 
-## Phase 5 — Scenario UI, characters, portraits, and assets
-
-### Checklist
+### Scenario and asset UI
 - [ ] Add a compact mobile-friendly scenario dashboard.
 - [ ] Show imported blueprint as read-only by default.
 - [ ] Show characters, NPCs, locations, factions, items, lore records, and links based on actual imported schema.
@@ -216,13 +219,26 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 - [ ] Add settings for retrieval providers, lore mode, budget, and prompt placement.
 - [ ] Keep AMOLED/dark theme compatibility and compact Android controls.
 
-### Acceptance criteria
-- No portrait is assigned to the wrong character based only on filename guessing.
-- Missing assets do not break scenario import or chat.
-- The source blueprint remains read-only in normal operation.
-- Controls remain usable on narrow mobile screens.
+### Standalone ICA integration
+- [ ] Audit the standalone ICA project before integration: public interfaces, storage format, character identity model, portrait resolver, rendering hooks, import/export behaviour, and supported SillyTavern versions.
+- [ ] Define a narrow adapter contract between FunctionLab's character/portrait references and ICA; do not make the lore engine depend on ICA internals.
+- [ ] Reuse compatible ICA capabilities rather than creating a second portrait store or duplicating rendering logic.
+- [ ] Render the resolved character portrait inline in the chat message stream when ICA is enabled and the message has an explicit character identity.
+- [ ] Resolve portraits from stable character IDs and explicit blueprint asset references; aliases may resolve to an identity only through an explicit alias map.
+- [ ] Support multiple portraits per character and preserve the source mapping; define deterministic selection/fallback behaviour.
+- [ ] Support group chats and multiple character identities without assigning a portrait based solely on display-name or filename coincidence.
+- [ ] Handle missing portraits, invalid references, deleted assets, and ambiguous identity mappings without breaking chat; show a neutral fallback/diagnostic.
+- [ ] Import supplied portrait collections and retain character-to-portrait associations in the canonical package.
+- [ ] Keep ICA optional: scenario import, lore retrieval, and chat generation must continue when ICA is disabled or unavailable.
+- [ ] Keep ICA configuration and lifecycle independently manageable; avoid duplicate settings or storage ownership.
+- [ ] Define explicit backup, restore, and deletion semantics for ICA-managed assets and mappings. Never delete shared/original package assets as an incidental side effect.
+- [ ] Decide whether portrait storage is scenario-scoped or delegated to ICA after the storage audit; do not claim per-chat isolation until implemented and tested.
 
----
+### Acceptance criteria
+- Assets are mapped correctly or reported unresolved; controls remain usable on mobile.
+- With ICA enabled, inline portraits resolve to the intended character identity and explicit asset mapping.
+- Disabling or removing ICA does not break FunctionLab scenario data or runtime.
+- No duplicate portrait stores or silent deletion of source assets.
 
 ## Phase 6 — Export, interoperability, regression, and performance
 
@@ -272,6 +288,8 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 | 2026-12-28 | Unlimited / Full-Match is the default lore mode; zero configurable cap means unlimited. | Do not reproduce arbitrary platform lore-budget ceilings. |
 | 2026-12-28 | Preserve original source payload and unknown fields; normalized index is derived data only. | Support lossless round-trip and future schema evolution. |
 | 2026-12-28 | Retrieval engine is an independent implementation with pluggable keyword, link, and optional semantic strategies. | Do not claim access to or exact reproduction of FictionLab's proprietary engine. |
+| 2026-12-28 | Exporter and runtime share a versioned canonical package wrapper and manifest schema. | Keep the source payload opaque and lossless while giving both workstreams one stable handoff contract. |
+| 2026-12-28 | Standalone ICA is an optional adapter/integration, not a hard dependency. | Reuse proven avatar capabilities without coupling lore retrieval or core chat runtime to ICA. |
 
 ## Open questions
 
@@ -281,3 +299,5 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 - [ ] Which assets are included in the export versus referenced remotely?
 - [ ] Is a server-side plugin necessary for durable indexing, or is client-side storage sufficient?
 - [ ] Which embedding provider(s), if any, should be supported first?
+- [ ] Which standalone ICA interfaces can be reused directly, and what adapter/version boundary is required?
+- [ ] Should ICA-managed portrait collections be scenario-scoped, globally reusable, or support both with explicit ownership?
