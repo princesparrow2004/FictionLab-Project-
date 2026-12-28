@@ -30,7 +30,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [ ] Audit standalone ICA interfaces, storage, character identity mapping, rendering hooks, import/export, and version compatibility.
 - [x] Incorporate the verified FictionLab scenario/lore source fields and define the runtime semantics for customInstructions, smartActivation, hidden lore, and character-to-ICA mapping.
 
-**Schema contract subtask:** <badge>Complete</badge> Verified FictionLab source fields and the required runtime semantics are documented in the canonical format and represented in the source schema definition. This does not complete the full R0 phase: the SillyTavern hook, storage, prompt insertion, chat lifecycle, and standalone ICA audits still require implementation-time verification.
+**Schema contract subtask: Complete.** Verified FictionLab source fields and the required runtime semantics are documented in the canonical format and represented in the source schema definition. This does not complete the full R0 phase: the SillyTavern hook, storage, prompt insertion, chat lifecycle, and standalone ICA audits still require implementation-time verification.
 
 **Exit criteria:** a minimal extension loads without core modifications and tests prove where prompt content is inserted; ICA integration feasibility is documented before adapter implementation.
 
