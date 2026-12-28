@@ -162,24 +162,37 @@ test("explicit scenario binding clears a prior detached flag", async () => {
     assert.equal(context.chatMetadata.functionlabScenarioDetached, undefined);
 });
 
-test("Host Character Card updates use the SillyTavern 1.20.1 merge-attributes JSON API", async () => {
+test("Host Character Card updates use V2 data and verify the refreshed unshallowed read-back", async () => {
     const { updateHostCharacterCardFromScenario } = await import("../scenario-helpers.js");
-    let request;
-    const context = { getRequestHeaders: () => ({ "Content-Type": "application/json" }), getCharacters: async () => {} };
-    const body = await updateHostCharacterCardFromScenario(context, { avatar: "host.png" }, {
+    let request, persisted;
+    const context = {
+        characters: [{ avatar: "host.png", shallow: true }],
+        getRequestHeaders: () => ({ "Content-Type": "application/json" }),
+        getCharacters: async () => { context.characters = [{ avatar: "host.png", shallow: true }]; },
+        unshallowCharacter: async index => { context.characters[index] = { avatar: "host.png", shallow: false, data: structuredClone(persisted.data) }; }
+    };
+    const original = { avatar: "host.png", first_mes: "Old greeting", data: {
+        first_mes: "Old greeting", description: "Old description", personality: "Old personality",
+        scenario: "Old scenario", mes_example: "Old example"
+    } };
+    const body = await updateHostCharacterCardFromScenario(context, original, {
         customGreeting: "New greeting", description: "New description", personality: "New personality",
         scenario: "New scenario", mes_example: "New example"
     }, { fetchImpl: async (url, options) => {
         request = { url, options };
+        const sent = JSON.parse(options.body);
+        const expected = { first_mes: "New greeting", description: "New description", personality: "New personality", scenario: "New scenario", mes_example: "New example" };
+        assert.deepEqual(sent.data, expected);
+        for (const [key, value] of Object.entries(expected)) assert.equal(sent[key], value);
+        // merge-attributes persists both levels; readFromV2 then overlays data.* over top-level.
+        const merged = { ...original, ...sent, data: { ...original.data, ...sent.data } };
+        persisted = { ...merged, ...merged.data };
         return { ok: true, status: 200 };
     } });
     assert.equal(request.url, "/api/characters/merge-attributes");
     assert.equal(request.options.method, "POST");
-    assert.deepEqual(JSON.parse(request.options.body), {
-        avatar: "host.png", first_mes: "New greeting", description: "New description",
-        personality: "New personality", scenario: "New scenario", mes_example: "New example"
-    });
-    assert.deepEqual(body, JSON.parse(request.options.body));
+    assert.deepEqual(body.data, { first_mes: "New greeting", description: "New description", personality: "New personality", scenario: "New scenario", mes_example: "New example" });
+    assert.equal(context.characters[0].data.first_mes, "New greeting", "re-read greeting must be the new greeting");
 });
 
 test("one-hop links can place an undiscovered undated hidden secret in concealed context only", () => {
