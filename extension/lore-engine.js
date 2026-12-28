@@ -104,7 +104,7 @@ function eventDateGate(piece, state, dateGatingActive, options = {}) {
     const values = triggerValues(piece.triggers);
     const dateCandidates = values.filter(value => isDateLikeTrigger(value) || Object.hasOwn(triggerMap, value));
     const nonDateTriggers = values.filter(value => !isDateLikeTrigger(value) && !Object.hasOwn(triggerMap, value));
-    const title = asText(piece.title).trim().replace(/^(?:news|event)\\s*:\\s*/i, "").trim();
+    const title = asText(piece.title).trim().replace(/^(?:news|event)\s*:\s*/i, "").trim();
     const story = validIsoDate(state.currentStoryDate);
     if (!story) return { ok: false, hasDateTriggers: true, nonDateTriggers, reason: "blocked: News/Event date validation requires a valid story date" };
     let parsed = [];
@@ -318,7 +318,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
     if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok: false, reason: "blocked: intimacy variant not selected in explicit stateOverlay" };
 
-    const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\\s*:/i.test(String(piece.title || "").trim());
+    const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\s*:/i.test(String(piece.title || "").trim());
     const date = isEvent ? eventDateGate(piece, state, dateGatingActive, options) : dateGate(piece, state, dateGatingActive, options);
     const future = date.future === true;
     const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
