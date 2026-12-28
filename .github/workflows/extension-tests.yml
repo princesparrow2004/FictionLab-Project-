@@ -23,5 +23,5 @@ jobs:
           node-version: 22
       - run: npm test
         working-directory: extension
-      - run: node --check index.js && node --check lore-engine.js && node --check prompt-assembler.js
+      - run: node --check index.js && node --check lore-engine.js && node --check prompt-assembler.js && node --check generation-guard.js
         working-directory: extension
