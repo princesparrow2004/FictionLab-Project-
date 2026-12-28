@@ -166,14 +166,58 @@ export function extractStoryDate(message, config) {
     }
 }
 
-export function extractLatestStoryDate(messages, config, scanDepth = 12) {
+export function extractLatestStoryDate(messages, config) {
     if (!config) return null;
-    const depth = Math.max(1, Math.floor(Number(scanDepth) || 12));
-    for (const message of [...(messages || [])].slice(-depth).reverse()) {
+    for (const message of [...(messages || [])].reverse()) {
         const value = extractStoryDate(message?.mes ?? message?.content ?? "", config);
         if (value) return value;
     }
     return null;
+}
+
+function parseFullHeaderDate(value) {
+    const text = String(value || "").trim();
+    const candidates = [
+        /\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\\s+\\d{1,2}\\s+[A-Za-z]+\\s+\\d{4}\\b/i,
+        /\\b\\d{1,2}\\s+[A-Za-z]+\\s+\\d{4}\\b/i,
+        /\\b[A-Za-z]+\\s+\\d{1,2},\\s*\\d{4}\\b/i,
+        /\\b\\d{4}-\\d{2}-\\d{2}\\b/
+    ];
+    for (const pattern of candidates) {
+        const match = text.match(pattern);
+        if (!match) continue;
+        const normalized = match[0].replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day)?,?\\s+/i, "");
+        const parsed = parseDateTrigger(normalized);
+        if (parsed?.kind === "day") return parsed.start.iso;
+    }
+    return null;
+}
+
+export function extractAutoHeaderStoryDate(messages) {
+    for (const message of [...(messages || [])].reverse()) {
+        if (!message || message.is_user === true || message.is_system === true) continue;
+        const text = String(message.mes ?? message.content ?? "");
+        const lines = text.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean).slice(0, 3);
+        for (const line of lines) {
+            if (!(line.includes("📅") || /\\bdate\\s*:/i.test(line) || line.includes("|"))) continue;
+            const date = parseFullHeaderDate(line);
+            if (date) return date;
+        }
+    }
+    return null;
+}
+
+export function resolveStoryDateForEvaluation(messages, state = {}, dateExtractor = null) {
+    const stored = String(state.currentStoryDate || "");
+    let source = state.currentStoryDateSource || "";
+    if (stored && !source) source = dateExtractor ? "regex" : "manual";
+    if (source === "manual" && stored) return { date: stored, source: "manual" };
+    if (dateExtractor) {
+        const date = extractLatestStoryDate(messages, dateExtractor);
+        return { date: date || "", source: date ? "regex" : "" };
+    }
+    const date = extractAutoHeaderStoryDate(messages);
+    return { date: date || "", source: date ? "auto-header" : "" };
 }
 
 function scanMessages(message, options) {
@@ -241,14 +285,16 @@ export function evaluateScenario(source, message, state, options = {}) {
     const pieces = Array.isArray(source?.lorePieces) ? source.lorePieces : [];
     const mode = options.mode === "full-scenario" ? "full-scenario" : "full-match";
     const messages = scanMessages(message, options);
-    const dateGatingActive = !!(state?.currentStoryDate || options.dateExtractorConfigured);
+    const resolvedDate = options.resolveStoryDate === false ? { date: state?.currentStoryDate || "", source: state?.currentStoryDateSource || "" } : resolveStoryDateForEvaluation(Array.isArray(message) ? message : [], state || {}, options.dateExtractor || null);
+    const evaluationState = { ...(state || createInitialState()), currentStoryDate: resolvedDate.date, currentStoryDateSource: resolvedDate.source };
+    const dateGatingActive = !!evaluationState.currentStoryDate;
     const byId = new Map(pieces.map(piece => [asId(piece.id), piece]));
     const activated = new Map();
     const trace = [];
     const traceById = new Map();
     const evaluationOrder = [...pieces].sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true));
     for (const piece of evaluationOrder) {
-        const result = evaluatePiece(piece, messages, state || createInitialState(), mode, options, dateGatingActive);
+        const result = evaluatePiece(piece, messages, evaluationState, mode, options, dateGatingActive);
         const row = { id: asId(piece.id), title: asText(piece.title), activated: result.ok, reason: result.reason, via: "direct", activationSource: result.activationSource || null };
         trace.push(row);
         traceById.set(row.id, row);
@@ -267,7 +313,7 @@ export function evaluateScenario(source, message, state, options = {}) {
                 trace.push({ id, title: "", activated: false, reason: "linkedPieces target not found", via: asId(parent.id), activationSource: { type: "linked", parentId: asId(parent.id), parentTitle: asText(parent.title) } });
                 continue;
             }
-            const gate = evaluatePiece(linked, [], state || createInitialState(), "linked", options, dateGatingActive);
+            const gate = evaluatePiece(linked, [], evaluationState, "linked", options, dateGatingActive);
             const row = traceById.get(id);
             if (gate.ok) {
                 activated.set(id, linked); queue.push(linked);
@@ -285,7 +331,7 @@ export function evaluateScenario(source, message, state, options = {}) {
     }
     return { activated: [...activated.values()], trace,
         counts: { total: pieces.length, activated: activated.size, blocked: trace.filter(item => !item.activated && byId.has(item.id)).length },
-        mode, dateGatingActive };
+        mode, dateGatingActive, currentStoryDate: resolvedDate.date, currentStoryDateSource: resolvedDate.source };
 }
 
 export function matchCharacterIdentity(message, bridge) {
