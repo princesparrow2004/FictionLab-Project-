@@ -512,7 +512,7 @@ function bindChatGuards(context) {
         const state = readChatState(current);
         const adapter = getScenarioAdapterConfig(blueprint);
         const result = resolveStoryDateForEvaluation(current.chat || [], state, adapter.dateExtractor || null);
-        if (state.currentStoryDate === result.currentStoryDate && state.currentStoryDateSource === result.currentStoryDateSource) return;
+        if (state.currentStoryDate === result.date && state.currentStoryDateSource === result.source) return;
         state.currentStoryDate = result.date;
         state.currentStoryDateSource = result.source;
         await persistChatState(current);
