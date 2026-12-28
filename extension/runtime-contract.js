@@ -173,6 +173,60 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     return metadata.functionlabScenarioBinding;
 }
 
+
+export async function createScenarioBackup(rawSourceText, binding, playthroughState) {
+    if (typeof rawSourceText !== "string") throw new Error("The original raw scenario source is unavailable; refusing to create an incomplete backup.");
+    if (!binding?.blueprintId || !binding?.contentHash) throw new Error("This chat has no complete FictionLab scenario binding.");
+    const rawSourceHash = await sha256Hex(rawSourceText);
+    if (binding.rawSourceHash && binding.rawSourceHash !== rawSourceHash) throw new Error("Stored raw source hash does not match the active scenario binding.");
+    const source = unwrapScenarioExport(rawSourceText);
+    if (!source) throw new Error("Raw source does not contain a valid FictionLab scenario.");
+    const sourceContentHash = await sha256Hex(JSON.stringify(source));
+    if (sourceContentHash !== binding.contentHash) throw new Error("Raw source scenario does not match the active blueprint version.");
+    const state = structuredClone(playthroughState || createInitialState(binding.chatId));
+    return { format: "fictionlab-chat-backup", schemaVersion: 1, createdAt: new Date().toISOString(),
+        rawSourceText, rawSourceHash, sourceContentHash, binding: structuredClone(binding), playthroughState: state,
+        warnings: ["Raw source is preserved unchanged and may contain unrelated homepage packets captured in the original export."] };
+}
+
+export async function restoreScenarioBackup(context, backup, storage, options = {}) {
+    if (!context || !backup || backup.format !== "fictionlab-chat-backup" || backup.schemaVersion !== 1) throw new Error("Unsupported FictionLab chat backup.");
+    if (options.confirmed !== true) throw new Error("Restore requires explicit confirmation before overwriting the current chat state.");
+    if (typeof backup.rawSourceText !== "string" || await sha256Hex(backup.rawSourceText) !== backup.rawSourceHash) throw new Error("Backup raw source hash verification failed.");
+    const source = unwrapScenarioExport(backup.rawSourceText);
+    if (!source || await sha256Hex(JSON.stringify(source)) !== backup.sourceContentHash) throw new Error("Backup scenario content hash verification failed.");
+    if (String(source.id ?? source.displayName ?? "") !== String(backup.binding?.blueprintId) ||
+        String(backup.binding?.contentHash) !== backup.sourceContentHash) throw new Error("Backup binding does not match its scenario payload.");
+    const currentChatId = getChatKey(context);
+    const nextState = structuredClone(backup.playthroughState);
+    if (!nextState || nextState.schemaVersion !== 1 || !Array.isArray(nextState.discoveredIds) || !nextState.stateOverlay) throw new Error("Backup playthrough state is invalid.");
+    nextState.chatId = currentChatId;
+    const nextBinding = { ...structuredClone(backup.binding), chatId: currentChatId,
+        characterId: context.characterId ?? null, characterAvatar: context.characters?.[context.characterId]?.avatar ?? null,
+        rawSourceHash: backup.rawSourceHash };
+    const key = blueprintKey(nextBinding.blueprintId, nextBinding.contentHash);
+    const metadata = context.chatMetadata || (context.chatMetadata = {});
+    const previousBinding = metadata.functionlabScenarioBinding;
+    const previousState = metadata.functionlabPlaythroughState;
+    let wroteBlueprint = false, wroteRaw = false;
+    try {
+        const existing = await storage.getItem(key);
+        if (existing && await sha256Hex(typeof existing === "string" ? existing : JSON.stringify(existing)) !== nextBinding.contentHash) throw new Error("An existing blueprint version conflicts with the backup.");
+        if (!existing) { await storage.setItem(key, JSON.stringify(source)); wroteBlueprint = true; }
+        await storage.setItem(key + ":raw-source:" + backup.rawSourceHash, backup.rawSourceText); wroteRaw = true;
+        metadata.functionlabScenarioBinding = nextBinding;
+        metadata.functionlabPlaythroughState = nextState;
+        if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
+    } catch (error) {
+        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+        if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
+        try { if (wroteRaw) await storage.removeItem?.(key + ":raw-source:" + backup.rawSourceHash); } catch {}
+        try { if (wroteBlueprint) await storage.removeItem?.(key); } catch {}
+        throw new Error("Restore failed atomically; the current chat binding and playthrough state were preserved: " + (error?.message || error));
+    }
+}
+
 export async function resolveScenarioBlueprint(context, storage = createBlueprintStorage()) {
     const metadata = context?.chatMetadata || (context.chatMetadata = {});
     let binding = metadata.functionlabScenarioBinding;
