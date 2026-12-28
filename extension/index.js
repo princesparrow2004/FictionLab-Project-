@@ -3,6 +3,7 @@ import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
 
 const EXTENSION_NAME = "FunctionLab";
 const BLUEPRINT_KEY = "functionlab.blueprint.v1";
+const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
 let blueprint = null;
 let lastEvaluation = null;
 let interceptorEpoch = 0;
@@ -56,6 +57,22 @@ function deepFreeze(value) {
 async function sha256Hex(file) {
     const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
     return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function getScenarioAdapterConfig(source = blueprint) {
+    if (!source) return {};
+    try {
+        return JSON.parse(localStorage.getItem(ADAPTER_CONFIG_PREFIX + String(source.id ?? source.displayName ?? "default")) || "{}");
+    } catch {
+        return {};
+    }
+}
+
+export function setScenarioAdapterConfig(scenarioId, config = {}) {
+    if (scenarioId === null || scenarioId === undefined || !config || typeof config !== "object" || Array.isArray(config)) {
+        throw new Error("Provide a scenario ID and an adapter configuration object.");
+    }
+    localStorage.setItem(ADAPTER_CONFIG_PREFIX + String(scenarioId), JSON.stringify(config));
 }
 
 function setBlueprint(source) {
@@ -208,14 +225,15 @@ globalThis.functionLabGenerateInterceptor = async function(chat, contextSize, ab
     const state = readChatState(context);
     const latestUser = [...(chat || [])].reverse().find(message => message?.is_user || message?.role === "user");
     const messageText = String(latestUser?.mes ?? latestUser?.content ?? "");
-    const extractedDate = extractStoryDate(messageText, blueprint.functionLabConfig?.dateExtractor);
+    const adapterConfig = getScenarioAdapterConfig(blueprint);
+    const extractedDate = extractStoryDate(messageText, adapterConfig.dateExtractor);
     if (extractedDate) state.currentStoryDate = extractedDate;
     const result = evaluateScenario(blueprint, messageText, state, { mode: settings.mode });
     const sections = assemblePrompt(blueprint, result, { cap: settings.cap });
     if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
     const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
     injectPromptSections(setPrompt, sections, EXTENSION_NAME);
-    lastEvaluation = { ...result, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint) };
+    lastEvaluation = { ...result, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint, adapterConfig) };
 };
 
 function bindChatGuards(context) {
@@ -248,4 +266,4 @@ jQuery(async () => {
     bindChatGuards(context);
 });
 
-export { evaluateScenario, createInitialState, characterBridge };
+export { evaluateScenario, createInitialState, characterBridge, getScenarioAdapterConfig };
