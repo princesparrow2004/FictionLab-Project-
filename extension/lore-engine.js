@@ -60,6 +60,7 @@ function evaluatePiece(piece, message, state, mode) {
         return { ok: false, reason: "blocked: intimacy variant not selected in stateOverlay.activeVariantIds" };
     }
 
+    if (mode === "linked") return { ok: true, reason: "linked record; passed spoiler/state gates" };
     if (piece.pinned === true) return { ok: true, reason: "pinned; passed spoiler/state gates" };
     if (mode === "full-scenario") return { ok: true, reason: "Full-Scenario; passed spoiler/state gates" };
 
@@ -130,6 +131,24 @@ export function evaluateScenario(source, message, state, options = {}) {
         counts: { total: pieces.length, activated: activated.size, blocked: trace.filter(item => !item.activated).length },
         mode
     };
+}
+
+export function matchCharacterIdentity(message, bridge) {
+    const text = String(message || "");
+    const matches = [];
+    for (const character of bridge || []) {
+        const candidates = [character.fullTitle, ...(character.aliases || [])].filter(Boolean);
+        const matchedBy = candidates.find(candidate => {
+            const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\export function characterBridge(source) {");
+            return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, "iu").test(text);
+        });
+        if (matchedBy) matches.push({ sourceId: character.sourceId, fullTitle: character.fullTitle, matchedBy });
+    }
+    return matches.length === 1
+        ? { status: "matched", character: matches[0] }
+        : matches.length > 1
+            ? { status: "ambiguous", matches }
+            : { status: "unmatched", matches: [] };
 }
 
 export function characterBridge(source) {
