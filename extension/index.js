@@ -260,7 +260,8 @@ function mountDrawer() {
     drawer.querySelector("#fl-import-folder-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-folder").click());
     drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
     drawer.querySelector("#fl-runtime-source").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
-    drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });\n    drawer.querySelector("#fl-set-cover-button").addEventListener("click", () => { void setScenarioCoverForCharacter(blueprint, {
+    drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });
+    drawer.querySelector("#fl-set-cover-button").addEventListener("click", () => { void setScenarioCoverForCharacter(blueprint, {
         getContext,
         unshallowCharacter: async (context,index) => context.unshallowCharacter(index),
         findCharacterByScenarioId: (context,id) => findScenarioCharacterAfterUnshallow(context,id),
