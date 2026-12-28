@@ -190,7 +190,7 @@ test("recall-first matching remains bounded across the untouched real export fix
             if (/^[\p{L}\p{N} ]+$/u.test(trigger.trim()) && !/^\d/u.test(trigger.trim())) {
                 const finalWord = trigger.trim().split(/\s+/u).at(-1);
                 const extendedMessage = (trigger.startsWith(" ") ? " " : "") + trigger.trim() + "xyz";
-                assert.equal(exactTriggerMatch(extendedMessage, trigger), [...finalWord].length >= 5, "only a 5+ letter final word enables arbitrary prefix continuation");
+                assert.equal(exactTriggerMatch(extendedMessage, trigger), [...finalWord].length >= 5 && !trigger.endsWith(" "), "only a 5+ letter final word enables arbitrary prefix continuation when no trailing-space boundary is required");
                 longerWordAssertions++;
             }
             checked++;
