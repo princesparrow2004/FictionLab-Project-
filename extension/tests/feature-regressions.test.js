@@ -1023,7 +1023,8 @@ test("past date-only events can be recalled by cleaned titles, including article
 
     const absent = evaluateScenario({lorePieces:[piece]},[{is_user:true,mes:"The weather is pleasant."}],state);
 
-    assert.deepEqual(mentioned.concealed.map(x=>x.id),["past-event"]);
+    assert.deepEqual(mentioned.activated.map(x=>x.id),["past-event"]);
+    assert.deepEqual(mentioned.concealed,[]);
 
     assert.deepEqual(absent.activated,[]);
 
