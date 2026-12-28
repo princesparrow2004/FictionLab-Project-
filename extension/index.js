@@ -281,8 +281,11 @@ function bindChatGuards(context) {
         interceptorEpoch++;
         const nextContext = getContext();
         activeChatKey = getChatKey(nextContext);
+        const eventChatKey = activeChatKey;
+        const eventEpoch = chatEpoch;
         clearFunctionLabPrompts(nextContext);
         const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
+        if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
         blueprint = resolution.source ? deepFreeze(resolution.source) : null;
         blueprintLoadError = resolution.error || "";
         blueprintChatKey = activeChatKey;
