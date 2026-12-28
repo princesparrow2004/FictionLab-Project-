@@ -1,9 +1,9 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation, getResolvedEvaluationIndex } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
-import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario } from "./scenario-helpers.js";
+import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -364,7 +364,7 @@ function mountDrawer() {
             const chatName = String(importContext.chatId || importContext.chatMetadata?.chatName || "current chat");
             const alreadyBoundDifferent = activeBinding && (activeBinding.blueprintId !== String(unwrapped.id ?? unwrapped.displayName ?? "") || activeBinding.contentHash !== await sha256Hex(JSON.stringify(unwrapped)));
             if (alreadyBoundDifferent || (!activeBinding && (activeCharacter || (Array.isArray(importContext.chat) && importContext.chat.length > 0)))) {
-                const accepted = globalThis.confirm(`Import this scenario into ${characterName} / ${chatName}? The active chat context may be replaced; existing scenario blueprints and playthrough data will be retained.`);
+                const accepted = globalThis.confirm(buildScenarioImportConfirmation(importContext));
                 if (!accepted) return;
             }
             await setBlueprint(unwrapped, rawSourceText, suppliedIndex);
@@ -393,11 +393,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-detach-scenario-button").addEventListener("click", async () => {
         const context = getContext();
         if (!globalThis.confirm("Detach the FictionLab scenario from this chat? Stored blueprints will not be deleted.")) return;
-        context.chatMetadata ||= {};
-        delete context.chatMetadata.functionlabScenarioBinding;
-        context.chatMetadata.functionlabScenarioDetached = true;
-        clearFictionLabPrompts(context);
-        if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        await detachScenarioFromChat(context, clearFictionLabPrompts);
         blueprint = null;
         blueprintLoadError = "";
         activeRawSourceHash = null;

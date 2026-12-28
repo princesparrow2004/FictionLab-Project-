@@ -19,6 +19,13 @@ export function getUniqueScenarioAvatarFilename(characters = [], scenarioId = ""
  while(used.has((base+"-"+suffix).toLowerCase()))suffix++;
  return base+"-"+suffix;
 }
+export function buildScenarioImportConfirmation(context) {
+ const character=context?.characters?.[context?.characterId];
+ const characterName=String(character?.name||character?.avatar||"current character");
+ const chatName=String(context?.chatId||context?.chatMetadata?.chatName||"current chat");
+ return `Import this scenario into ${characterName} / ${chatName}? The active chat context may be replaced; existing scenario blueprints and playthrough data will be retained.`;
+}
+
 export async function updateHostCharacterCardFromScenario(context, character, source, { fetchImpl = globalThis.fetch } = {}) {
  if (!character?.avatar) throw new Error("Host Character Card avatar is required for updating.");
  const headerFactory=context?.getRequestHeaders||globalThis.getRequestHeaders;

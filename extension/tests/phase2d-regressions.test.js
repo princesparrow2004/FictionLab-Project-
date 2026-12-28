@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateScenario, evaluateScenarioAsync, createInitialState } from "../lore-engine.js";
 import { assemblePrompt } from "../prompt-assembler.js";
-import { getVisibleBlueprintRecords, resolveScenarioBlueprint, createBlueprintStorage, bindScenarioBlueprint } from "../runtime-contract.js";
+import { getVisibleBlueprintRecords, resolveScenarioBlueprint, createBlueprintStorage, bindScenarioBlueprint, detachScenarioFromChat, createScenarioBackup, restoreScenarioBackup, sha256Hex } from "../runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "../generation-guard.js";
 import { showInspectPopup } from "../inspect-ui.js";
-import { startScenarioChatWithSource } from "../scenario-helpers.js";
+import { startScenarioChatWithSource, buildScenarioImportConfirmation } from "../scenario-helpers.js";
 
 const stateAt = (date, discoveredIds = []) => ({ ...createInitialState("phase2d"), currentStoryDate: date, discoveredIds });
 const evalOne = (piece, date, message = "", options = {}) => evaluateScenario({ lorePieces: [piece] }, message, stateAt(date), options);
@@ -130,7 +130,7 @@ test("detached chat ignores chat binding and Host Character Card auto-binding", 
 
 test("Start New Scenario Chat asks before updating an old card and preserves old hash on decline", async () => {
     const make = accepted => {
-        const context = { chatId: "old-chat", characterId: 0, chat: [{ mes: "old greeting" }], chatMetadata: {},
+        const context = { chatId: "old-chat", characterId: 0, chat: [{ mes: "old greeting" }], chatMetadata: { functionlabScenarioDetached: true },
             characters: [{ name: "Host", avatar: "host.png", data: { extensions: { fictionlab: { contentHash: "old-hash" } } } }] };
         const calls = [];
         return { context, calls, deps: {
@@ -149,6 +149,7 @@ test("Start New Scenario Chat asks before updating an old card and preserves old
     await startScenarioChatWithSource({ id: "scenario", customGreeting: "new greeting" }, declined.deps);
     assert.deepEqual(declined.calls, ["confirm", "select", "new-chat", "bind-chat", "persist"]);
     assert.equal(declined.context.characters[0].data.extensions.fictionlab.contentHash, "old-hash");
+    assert.equal(declined.context.chatMetadata.functionlabScenarioDetached, undefined);
     const accepted = make(true);
     await startScenarioChatWithSource({ id: "scenario", customGreeting: "new greeting" }, accepted.deps);
     assert.deepEqual(accepted.calls, ["confirm", "update-card", "write-card-binding", "select", "new-chat", "bind-chat", "persist"]);
@@ -199,4 +200,35 @@ test("hidden News/event multi-date gaps are concealed rather than treated as pas
     const result = evaluateScenario({ lorePieces: [piece] }, "gap phrase", stateAt("1912-10-15"), { futureLoreMode: "concealed" });
     assert.deepEqual(result.activated, []);
     assert.deepEqual(result.concealed.map(x => x.id), ["news-gap"]);
+});
+
+
+test("detach clears only the chat binding, clears injected prompts, and persists detached state", async () => {
+    let cleared = 0, saved = 0;
+    const context = { chatMetadata: { functionlabScenarioBinding: { blueprintId: "keep" }, functionlabPlaythroughState: { discoveredIds: ["x"] } },
+        saveMetadata: async () => { saved++; } };
+    await detachScenarioFromChat(context, () => { cleared++; });
+    assert.equal(context.chatMetadata.functionlabScenarioBinding, undefined);
+    assert.equal(context.chatMetadata.functionlabScenarioDetached, true);
+    assert.deepEqual(context.chatMetadata.functionlabPlaythroughState.discoveredIds, ["x"]);
+    assert.equal(cleared, 1);
+    assert.equal(saved, 1);
+});
+
+test("backup restore clears detached state only after successful restore", async () => {
+    const source = { id: "restore-detached", lorePieces: [] };
+    const raw = JSON.stringify(source);
+    const contentHash = await sha256Hex(raw);
+    const binding = { blueprintId: source.id, contentHash, chatId: "restore-chat" };
+    const backup = await createScenarioBackup(raw, binding, createInitialState("restore-chat"));
+    const context = { chatId: "restore-chat", characterId: null, characters: [], chatMetadata: { functionlabScenarioDetached: true } };
+    await restoreScenarioBackup(context, backup, createBlueprintStorage({ memoryOnly: true }), { confirmed: true });
+    assert.equal(context.chatMetadata.functionlabScenarioDetached, undefined);
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.contentHash, contentHash);
+});
+
+test("import confirmation names the active chat and Host Character Card", () => {
+    const message = buildScenarioImportConfirmation({ chatId: "Lunmere - Chapter 4", characterId: 0, characters: [{ name: "Lunmere" }] });
+    assert.match(message, /Lunmere/);
+    assert.match(message, /Lunmere - Chapter 4/);
 });

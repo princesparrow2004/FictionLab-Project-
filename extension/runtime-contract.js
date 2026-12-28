@@ -183,10 +183,21 @@ export function getVisibleBlueprintRecords(source, playthroughState) {
     return (Array.isArray(source?.lorePieces) ? source.lorePieces : []).filter(piece => piece?.hidden !== true || discovered.has(String(piece?.id)));
 }
 
+export async function detachScenarioFromChat(context, clearPrompts) {
+    if (!context) throw new Error("An active chat context is required to detach a scenario.");
+    const metadata = context.chatMetadata || (context.chatMetadata = {});
+    delete metadata.functionlabScenarioBinding;
+    metadata.functionlabScenarioDetached = true;
+    if (typeof clearPrompts === "function") clearPrompts(context);
+    if (typeof context.saveMetadata === "function") await context.saveMetadata();
+    return metadata;
+}
+
 export async function bindScenarioBlueprintAtomically(context, source, storage, options = {}) {
     const metadata = context.chatMetadata || (context.chatMetadata = {});
     const previousBinding = metadata.functionlabScenarioBinding;
     const previousState = metadata.functionlabPlaythroughState;
+    const previousDetached = metadata.functionlabScenarioDetached;
     try {
         const binding = await bindScenarioBlueprint(context, source, storage, options);
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
@@ -194,6 +205,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
+        if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
         throw new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved: " + (error?.message || error));
     }
@@ -234,6 +246,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     const metadata = context.chatMetadata || (context.chatMetadata = {});
     const previousBinding = metadata.functionlabScenarioBinding;
     const previousState = metadata.functionlabPlaythroughState;
+    const previousDetached = metadata.functionlabScenarioDetached;
     let wroteBlueprint = false, wroteRaw = false, previousRaw = null;
     try {
         const existing = await storage.getItem(key);
@@ -249,6 +262,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
+        if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         try { if (wroteRaw) { if (previousRaw !== null && previousRaw !== undefined) await storage.setItem(key + ":raw-source:" + backup.rawSourceHash, previousRaw); else await storage.removeItem?.(key + ":raw-source:" + backup.rawSourceHash); } } catch {}
         try { if (wroteBlueprint) await storage.removeItem?.(key); } catch {}
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
