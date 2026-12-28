@@ -142,7 +142,23 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
 }
 
 export async function resolveScenarioBlueprint(context, storage = createBlueprintStorage()) {
-    const binding = context?.chatMetadata?.functionlabScenarioBinding;
+    const metadata = context?.chatMetadata || (context.chatMetadata = {});
+    let binding = metadata.functionlabScenarioBinding;
+    if (!binding) {
+        const characterId = context.characterId;
+        if (context.characters?.[characterId]?.shallow && typeof context.unshallowCharacter === "function") {
+            try { await context.unshallowCharacter(characterId); } catch { /* card metadata may remain unavailable */ }
+        }
+        const card = context.characters?.[characterId]?.data?.extensions?.fictionlab;
+        if (card?.blueprintId && card?.contentHash) {
+            binding = metadata.functionlabScenarioBinding = {
+                chatId: metadata.functionlabPlaythroughState?.chatId || getChatKey(context),
+                characterId: characterId ?? null,
+                characterAvatar: context.characters?.[characterId]?.avatar ?? null,
+                blueprintId: String(card.blueprintId), contentHash: String(card.contentHash)
+            };
+        }
+    }
     if (!binding) return { source: null, error: null };
     migrateChatState(context);
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
