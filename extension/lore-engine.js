@@ -55,7 +55,32 @@ function phraseMatch(text, phrase) {
 function exactTriggerMatch(message, trigger) {
     if (!trigger.length) return false;
     // Do not trim: leading/trailing whitespace is part of boundary-trigger semantics.
-    return message.toLocaleLowerCase().includes(trigger.toLocaleLowerCase());
+    const haystack = String(message || "").toLocaleLowerCase();
+    const needle = String(trigger).toLocaleLowerCase();
+    if (/^\\d/u.test(needle)) {
+        // Numeric-leading triggers must not match inside a larger number (2 Sep != 12 Sep).
+        let index = haystack.indexOf(needle);
+        while (index !== -1) {
+            const before = index > 0 ? haystack[index - 1] : "";
+            if (!before || !/\\d/u.test(before)) return true;
+            index = haystack.indexOf(needle, index + 1);
+        }
+        return false;
+    }
+    return haystack.includes(needle);
+}
+
+export function extractStoryDate(message, config) {
+    if (!config || typeof config.pattern !== "string" || !config.pattern) return null;
+    try {
+        const match = String(message || "").match(new RegExp(config.pattern, config.flags || ""));
+        if (!match) return null;
+        const group = Number.isInteger(config.group) && config.group >= 0 ? config.group : 1;
+        const value = match[group] ?? (group === 1 ? match[0] : null);
+        return typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(value) ? value : null;
+    } catch {
+        return null;
+    }
 }
 
 function evaluatePiece(piece, message, state, mode) {
@@ -163,8 +188,10 @@ export function matchCharacterIdentity(message, bridge) {
             : { status: "unmatched", matches: [] };
 }
 
-export function characterBridge(source) {
+export function characterBridge(source, adapterConfig = source?.functionLabConfig) {
     const chars = (source?.lorePieces || []).filter(piece => piece.type === "character");
+    const overrides = adapterConfig?.dialogueTagOverrides && typeof adapterConfig.dialogueTagOverrides === "object"
+        ? adapterConfig.dialogueTagOverrides : {};
     const firstNames = new Map();
     for (const piece of chars) {
         const first = asText(piece.title).trim().split(/\s+/)[0]?.toLocaleLowerCase();
@@ -176,7 +203,9 @@ export function characterBridge(source) {
         return {
             sourceId: asId(piece.id),
             fullTitle: title,
-            dialogueTag: firstName ? `[${firstName}]` : "",
+            dialogueTag: typeof overrides[asId(piece.id)] === "string"
+                ? overrides[asId(piece.id)]
+                : (firstName ? `[${firstName}]` : ""),
             triggers: piece.triggers ?? [],
             avatarURL: piece.avatarURL ?? null,
             aliases: Array.isArray(piece.aliases) ? piece.aliases.filter(v => typeof v === "string") : [],
