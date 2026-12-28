@@ -1,0 +1,473 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/princesparrow2004/FictionLab-Project-/blob/main/schema/canonical-package.schema.json",
+  "title": "FictionLab Canonical Scenario Package Manifest and FictionLab Source Definitions",
+  "description": "The root document validates manifest.json. The $defs/fictionLabScenarioSource definition validates raw/source.json from the verified FictionLab API export. Package layout and cross-file integrity require package-level validation.",
+  "type": "object",
+  "required": [
+    "packageSchemaVersion",
+    "packageId",
+    "createdAt",
+    "source",
+    "files"
+  ],
+  "properties": {
+    "packageSchemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "packageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "exporter": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "platform"
+      ],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "const": "fictionlab"
+        },
+        "sourceFormat": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceFormatVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scenarioId": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "scenarioTitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exportedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": true
+    },
+    "files": {
+      "type": "object",
+      "required": [
+        "rawSource",
+        "normalizedIndex",
+        "assets"
+      ],
+      "properties": {
+        "rawSource": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/fileRecord"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "const": "raw/source.json"
+                }
+              }
+            }
+          ]
+        },
+        "normalizedIndex": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/fileRecord"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "const": "normalized/index.json"
+                }
+              }
+            }
+          ]
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/fileRecord"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "portrait",
+                      "character-image",
+                      "scene-image",
+                      "background",
+                      "audio",
+                      "other"
+                    ]
+                  },
+                  "characterId": {
+                    "type": [
+                      "string",
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "sourceRecordId": {
+                    "type": [
+                      "string",
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "alias": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "fictionLabExportEnvelope": {
+      "title": "Real FictionLab browser export envelope",
+      "type": "object",
+      "properties": {
+        "exportMeta": { "type": "object", "additionalProperties": true },
+        "fullLoreAndCharacters": { "type": "array", "items": { "$ref": "#/$defs/lorePiece" } },
+        "openedModalLore": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+        "resolvedImages": { "type": "array", "items": { "type": "object", "required": ["label", "url"], "properties": { "label": { "type": "string" }, "url": { "type": "string", "format": "uri" } }, "additionalProperties": true } },
+        "streamedMessages": { "type": "array" }, "domMessages": { "type": "array" }, "domChatTurns": { "type": "array" },
+        "domSnapshot": { "type": "object", "additionalProperties": true }, "tabsData": { "type": "object", "additionalProperties": true },
+        "scenarioRoot": { "type": "object", "properties": { "description": { "type": "string" }, "customGreeting": { "type": "string" }, "title": { "type": "string" }, "scenario": { "type": "string" } }, "additionalProperties": true },
+        "apiPackets": { "type": "array", "items": { "type": "object", "properties": { "url": { "type": "string" }, "time": {}, "data": {} }, "required": ["url", "data"], "additionalProperties": true } },
+        "clickLog": { "type": "array" }, "warnings": { "type": "array" }
+      },
+      "required": ["fullLoreAndCharacters", "resolvedImages", "scenarioRoot", "apiPackets"],
+      "additionalProperties": true
+    },
+    "fileRecord": {
+      "type": "object",
+      "required": [
+        "path",
+        "sizeBytes",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))(?!.*\\\\).+$"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "mediaType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "fictionLabScenarioSource": {
+      "title": "Verified FictionLab API scenario export payload",
+      "description": "Schema for raw/source.json. Known fields are typed conservatively; additionalProperties preserves forward-compatible fields. Do not trim trigger strings because leading/trailing whitespace can be meaningful boundary triggers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sourceIdentifier"
+        },
+        "displayName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backStory": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "customGreeting": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "customInstructions": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "genres": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "mainImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "avatarURL": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hidePrompts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hiddenFields": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "sensitiveContent": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "sensitiveFlags": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "revision": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "lorePieces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lorePiece"
+          }
+        },
+        "apiPackets": {
+          "type": "array",
+          "description": "If retained in an export, every packet URL must be sanitized before serialization; remove query strings and fragments, including token-bearing parameters.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Sanitized URL only; no query string, fragment, credentials, or session token."
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "sourceIdentifier": {
+      "type": [
+        "string",
+        "number",
+        "null"
+      ]
+    },
+    "flexibleValue": {
+      "description": "Conservatively typed to preserve source representations until a narrower verified contract is available.",
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "array",
+        "object",
+        "null"
+      ]
+    },
+    "lorePiece": {
+      "title": "FictionLab lore piece",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sourceIdentifier"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "rule",
+                "character",
+                "intimacy",
+                "location",
+                "faction",
+                "item",
+                "lore",
+                "secret",
+                "monster",
+                "starts",
+                "event"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Known values are listed; unknown future string values are accepted and preserved."
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "triggers": {
+          "type": [
+            "array",
+            "string",
+            "null"
+          ],
+          "description": "Preserve trigger strings byte-for-byte, including intentional leading/trailing whitespace boundary triggers and date triggers.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              }
+            ]
+          }
+        },
+        "linkedPieces": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/sourceIdentifier"
+          }
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Preserve source weights; runtime ranking may clamp or normalize without rewriting raw data."
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "smartActivation": {
+          "type": "boolean"
+        },
+        "avatarURL": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri-reference",
+          "description": "FictionLab avatar/CDN URL; source base is https://fictionlab.ai. Null is valid."
+        },
+        "isSceneBackground": {
+          "type": ["boolean", "null"],
+          "description": "Nullable source flag; null is preserved when the source database leaves it unset."
+        },
+        "areaNotification": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "isStartLocation": {
+          "type": ["boolean", "null"],
+          "description": "Nullable source flag; null is preserved when the source database leaves it unset."
+        },
+        "isPlayable": {
+          "type": "boolean"
+        },
+        "traits": {
+          "$ref": "#/$defs/flexibleValue"
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

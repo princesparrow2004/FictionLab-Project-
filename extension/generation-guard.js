@@ -1,0 +1,44 @@
+export function createFictionLabGenerateInterceptor({
+    getContext,
+    getStorage,
+    resolveBlueprint,
+    toastr = globalThis.toastr,
+    onReady
+}) {
+    return async function functionLabGenerateInterceptor(chat, contextSize, abort, type) {
+        const context = getContext();
+        if (context?.chatMetadata?.functionlabScenarioDetached === true) return;
+        const binding = context?.chatMetadata?.functionlabScenarioBinding;
+        let hostCard = context?.characters?.[context?.characterId];
+        if (!binding && hostCard?.shallow && typeof context?.unshallowCharacter === "function") {
+            try { await context.unshallowCharacter(context.characterId); hostCard = context?.characters?.[context?.characterId]; }
+            catch { /* unresolved card binding is treated as an ordinary chat */ }
+        }
+        const cardBinding = hostCard?.data?.extensions?.fictionlab;
+        // Ordinary SillyTavern chats are outside FictionLab's scope. A Host Card binding
+        // also marks a branched/renamed chat as FictionLab-owned when metadata was reset.
+        const cardBlueprintId = cardBinding?.blueprintId ?? cardBinding?.scenarioId;
+        // Older Host Cards may contain only a scenario identifier. Without a
+        // content hash they are not a resolvable binding and must behave as plain chats.
+        if (!binding && !(cardBlueprintId && cardBinding?.contentHash)) return;
+        let resolution;
+        try {
+            resolution = await resolveBlueprint(context, getStorage());
+        } catch (error) {
+            resolution = {
+                source: null,
+                error: `Could not load the bound FictionLab scenario: ${error?.message || error}. Please re-import this scenario.`
+            };
+        }
+        if (!resolution?.source) {
+            const message = resolution?.error
+                || "The FictionLab scenario bound to this chat could not be loaded. Please re-import this scenario.";
+            console.error("[FictionLab] " + message);
+            try { toastr?.error?.(message, "FictionLab scenario unavailable"); }
+            catch (toastError) { console.error("[FictionLab] Could not display scenario error toast:", toastError); }
+            if (typeof abort === "function") abort(true);
+            return;
+        }
+        return onReady(resolution.source, context, chat, contextSize, abort, type);
+    };
+}
