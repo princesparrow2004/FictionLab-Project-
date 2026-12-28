@@ -19,14 +19,23 @@ This is an independent SillyTavern extension. It does not modify SillyTavern cor
 - Date gating applies to parseable date triggers on any lore type. ISO and English month-name formats are supported, with surrounding punctuation ignored during parsing while raw triggers remain unchanged. Date-extractor captures use the same parser, including `D MMM YYYY` and `MMM YYYY`. Day triggers fire only on that day; month triggers fire only within that month. Content text and titles are never used as date sources.
 - Story-date precedence is manual date, then per-scenario regex, then automatic assistant-header detection. Manual dates persist until cleared; regex and auto-header dates are recalculated from the newest matching message in the full chat. Auto-header detection reads only marked, labeled, or pipe-structured header lines in the first three non-empty lines of assistant messages. Date gating is off when no valid date is available.
 - Optional per-scenario date-extractor regex, flags, capture group, and normalization map are configured from the drawer. The newest matching date anywhere in the chat wins; a configured regex disables auto-header fallback.
-- Hidden entries stay marked hidden and are not intended for player-facing lists before discovery, but can activate for the model after deterministic trigger/date gates pass.
+- ### Hidden lore and discovery
+
+- Hidden entries remain excluded from the viewer, search, previews, and ordinary discovery lists until their stable ID is in this chat's `discoveredIds`.
+- Undiscovered hidden entries never become normal active lore through pinning, Full-Scenario, links, descriptive matching, or semantic candidates.
+- The only normal-activation exceptions are: (a) a valid parsed date window currently matches `currentStoryDate` (for any title prefix or record type, including when futureLoreMode is `blocked`); or (b) the valid date window has fully passed and a direct non-date trigger or cleaned-title match recalls the past public event.
+- Future-dated, inter-window-gap, and undated undiscovered hidden entries may enter only the separate concealed consistency section after a direct trigger/cleaned-title match or a one-hop link from an active primary parent, and only when `futureLoreMode` is `concealed`. In `blocked` mode they remain excluded.
+- A future window is before the earliest parsed date; a past window is after the latest parsed date; a gap between parsed windows is neither. Undated `News:` titles and `type: "event"` records retain the fail-closed date guard.
+- Hidden entries never add themselves to `discoveredIds`. Once explicitly discovered, they follow ordinary activation rules. Concealed lore never cascades as a link parent.
+
+
 - Linked expansion is cycle-safe. Intimacy entries are not suppressed unless explicit variant selection or type filters request it.
 - Unlimited / Full-Match is the default. Budget cap `0` means unlimited; optional caps measure rendered characters or approximate tokens (four characters per token). `/fl-inspect` reports omitted lore IDs.
 - `/fl-inspect` prints the latest activation trace, date-gating status, budget usage, and omitted IDs.
 
 ## Deliberate MVP boundaries
 
-- Semantic retrieval, a player-facing lore browser/search, and ICA message-stream rendering are not implemented. ZIP extraction and complete canonical manifest/file inventory validation are implemented; the blueprint viewer is a read-only developer-facing view, not a player-facing lore browser.
+- Runtime-wired semantic retrieval, a player-facing lore browser/search, and ICA message-stream rendering are not implemented. Only the optional pluggable `evaluateScenarioAsync()` hook exists for explicit external callers; the extension runtime does not invoke it. ZIP extraction and complete canonical manifest/file inventory validation are implemented; the blueprint viewer is a read-only developer-facing view, not a player-facing lore browser.
 - Canonical folder and ZIP imports validate required core paths, safe paths, file inventory, declared sizes and SHA-256 checksums, lore IDs, normalized-index references, and asset bindings. Standalone JSON imports do not have a canonical manifest to validate.
 - Scenario-specific date formats must be normalized to ISO by an explicit adapter. Unsupported/custom calendars without a matching adapter use plain trigger matching rather than guessed calendar semantics.
 - State overlay is explicit runtime-owned state. No undocumented conditional fields are read from FictionLab source records.
@@ -47,3 +56,7 @@ npm test
 Automatic `Date:` labels are line-anchored in the first three non-empty assistant-header lines; a mid-line label such as `Letter | Date: 4 May 1920` is not a date header. A leading `📅` marker remains accepted, as do bare-date first pipe segments. Past-dated entries can be recalled when a non-date trigger or cleaned title is mentioned; generic category prefixes (such as `Event:`) and a leading English article (`The`, `A`, or `An`) are ignored for title matching.
 
 `futureLoreMode` is a persisted extension setting: `concealed` is the default and `blocked` restores strict blocking. Concealed future or undiscovered-hidden lore is included only after a deterministic direct trigger/title match, in a separate consistency-only prompt section that explicitly says characters do not know it. The section is injected at IN_CHAT position 1, Depth 1, System role 0 with `scan = false`, so it cannot activate SillyTavern World Info. Concealed entries never update discovery state, obey disabled IDs/type/variant filters, and linked expansion may reach them by one hop only; concealed parents do not cascade.
+
+### Semantic retrieval boundary
+
+Semantic retrieval is not wired into the SillyTavern extension runtime. The only implemented semantic surface is the optional, pluggable `evaluateScenarioAsync()` provider hook for callers that explicitly invoke it; the extension generation interceptor continues to use deterministic `evaluateScenario()` and does not call a semantic provider.

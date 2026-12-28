@@ -23,7 +23,7 @@ export function assemblePrompt(source, result, options = {}) {
     const concealed = [...(result.concealed || [])].map(wrap);
     const render = records => records.map(item => renderEntry(item.piece)).join("\n\n");
     const concealedText = records => records.length
-        ? "NOT YET HAPPENED / SECRET. For consistency only. Characters do not know this. Never state or confirm it.\n\n" + render(records)
+        ? "CONCEALED SECRET / FUTURE EVENT. For consistency only. Characters do not know this; do not reveal it unless the story uncovers it.\n\n" + render(records)
         : "";
     const lengthOf = (activeRecords, concealedRecords) =>
         [customInstructions, backStory, render(activeRecords), concealedText(concealedRecords)].filter(Boolean).join("\n\n").length;

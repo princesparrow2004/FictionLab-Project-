@@ -303,3 +303,8 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 - [ ] Which embedding provider(s), if any, should be supported first?
 - [ ] Which standalone ICA interfaces can be reused directly, and what adapter/version boundary is required?
 - [ ] Should ICA-managed portrait collections be scenario-scoped, globally reusable, or support both with explicit ownership?
+
+
+### Semantic retrieval boundary
+
+Semantic retrieval is not wired into the SillyTavern extension runtime. The only implemented semantic surface is the optional, pluggable `evaluateScenarioAsync()` provider hook for callers that explicitly invoke it; the extension generation interceptor continues to use deterministic `evaluateScenario()` and does not call a semantic provider.

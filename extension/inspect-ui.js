@@ -20,6 +20,7 @@ export function showInspectPopup(context, report) {
     if (typeof popup !== "function" || popupType === undefined) {
         throw new Error("SillyTavern 1.20.1 text popup API is unavailable.");
     }
-    popup.call(context, escapeInspectHtml(report), popupType);
+    const content = '<pre style="white-space: pre-wrap; text-align: left; max-height: 70vh; overflow-y: auto; overflow-wrap: anywhere; margin: 0;">' + escapeInspectHtml(report) + '</pre>';
+    popup.call(context, content, popupType, "", { wide: true, large: true, allowVerticalScrolling: true });
     return String(report ?? "");
 }

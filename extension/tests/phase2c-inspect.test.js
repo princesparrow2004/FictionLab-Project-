@@ -56,6 +56,9 @@ test("preserves established inspect report lines", () => {
     assert.match(text, /DATE GATING: active/);
     assert.match(text, /BUDGET:/);
     assert.match(text, /OMITTED BY CAP \(1\): c/);
+    assert.ok(text.indexOf("FIRED |") < text.indexOf("FIRED (concealed)"));
+    assert.ok(text.indexOf("SKIPPED (") > text.indexOf("FIRED (concealed)"));
+    assert.equal((text.match(/SCORE TRACE/g) || []).length, 0);
 });
 test("handles missing prompt assembly and empty evaluations", () => {
     assert.match(formatInspectTrace({ trace: [] }), /FictionLab activation trace/);

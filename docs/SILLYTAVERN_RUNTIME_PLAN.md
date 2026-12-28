@@ -50,7 +50,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R2 — Lore model and retrieval
 
-**Runtime status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, activation traces, normalized search indexing, and a read-only developer blueprint viewer are implemented. Optional semantic retrieval, deterministic score bands/ranking and provenance deduplication, and source-fingerprint-based derived-index caching/invalidation are implemented and regression-tested. The player-facing lore browser/search UI remains open.
+**Runtime status:** deterministic triggers, pinned activation, spoiler-safe linked expansion, per-chat discovery/date/state gates, intimacy variant selection, activation traces, normalized search indexing, and a read-only developer blueprint viewer are implemented. The pluggable evaluateScenarioAsync() semantic-provider hook is implemented and regression-tested, but is not wired into the extension runtime; deterministic score bands/ranking, provenance deduplication, and source-fingerprint-based index caching/invalidation are implemented. The player-facing lore browser/search UI remains open.
 
 - [x] Define a versioned normalized lore-record interface with source pointers.
 - [x] Implement deterministic keyword/phrase matching (exact source trigger strings; no semantic retrieval in the MVP).
@@ -179,3 +179,8 @@ The first runnable slice is a standalone extension under `extension/`. It loads 
 - [ ] Which state fields can be reliably inferred from actual exported scenarios?
 - [ ] Which standalone ICA APIs/storage features can be reused without coupling or duplicate ownership?
 - [ ] Should portrait collections support scenario-scoped and globally reusable ownership, with explicit user choice?
+
+
+### Semantic retrieval boundary
+
+Semantic retrieval is not wired into the SillyTavern extension runtime. The only implemented semantic surface is the optional, pluggable `evaluateScenarioAsync()` provider hook for callers that explicitly invoke it; the extension generation interceptor continues to use deterministic `evaluateScenario()` and does not call a semantic provider.

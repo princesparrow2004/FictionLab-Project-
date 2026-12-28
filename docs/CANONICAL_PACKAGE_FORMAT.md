@@ -58,12 +58,18 @@ Trigger data must be preserved exactly. Leading/trailing whitespace can be meani
 - When `smartActivation: false`, an entry is eligible only through strict deterministic keyword/phrase/date matching supported by its triggers and runtime rules.
 - Such entries must never be sent to semantic/vector retrieval, embedding similarity, or an LLM-based fuzzy retrieval path.
 - This is especially important for dated event entries and `News:` pieces: future information must not activate early merely because it is semantically related to the current scene. Future-dated `event` records and entries whose title begins `News:` are spoiler-gated regardless of pinned status, links, or Full-Scenario mode. They are eligible only when their parsed in-world date is on or before `currentStoryDate`; unparseable dates are not auto-activated and are reported for review.
-- When `smartActivation: true`, semantic retrieval may be considered only if enabled by runtime settings and after deterministic eligibility/condition checks.
+- The extension runtime does not invoke semantic retrieval. External callers may explicitly use the optional evaluateScenarioAsync() provider hook; it remains separate from runtime activation.
 - Preserve the original trigger values, including whitespace-boundary and date triggers, for the strict matcher.
 
 ### Hidden lore and discovery
 
-Entries with `hidden: true` are excluded from player-facing UI, search results, previews, and ordinary discovery lists until explicitly discovered/unlocked in the current playthrough. Hidden does not mean deleted or unavailable to the model: retain the record and permit model activation after deterministic trigger/date gates pass. The hidden flag alone must not suppress otherwise eligible model activation. Discovery state belongs to mutable per-chat playthrough state, not the immutable blueprint. The versioned per-chat state includes `currentStoryDate` (the in-world date used to gate dated content) and `discoveredIds` (stable lore-piece IDs explicitly discovered/unlocked in that chat). A hidden entry remains locked until its ID is in `discoveredIds`; linked expansion and Full-Scenario mode must apply the same gate. Developer/debug inspection may expose hidden entries only through an explicitly privileged diagnostic view.
+- Hidden entries remain excluded from the viewer, search, previews, and ordinary discovery lists until their stable ID is in this chat's `discoveredIds`.
+- Undiscovered hidden entries never become normal active lore through pinning, Full-Scenario, links, descriptive matching, or semantic candidates.
+- The only normal-activation exceptions are: (a) a valid parsed date window currently matches `currentStoryDate` (for any title prefix or record type, including when futureLoreMode is `blocked`); or (b) the valid date window has fully passed and a direct non-date trigger or cleaned-title match recalls the past public event.
+- Future-dated, inter-window-gap, and undated undiscovered hidden entries may enter only the separate concealed consistency section after a direct trigger/cleaned-title match or a one-hop link from an active primary parent, and only when `futureLoreMode` is `concealed`. In `blocked` mode they remain excluded.
+- A future window is before the earliest parsed date; a past window is after the latest parsed date; a gap between parsed windows is neither. Undated `News:` titles and `type: "event"` records retain the fail-closed date guard.
+- Hidden entries never add themselves to `discoveredIds`. Once explicitly discovered, they follow ordinary activation rules. Concealed lore never cascades as a link parent.
+
 
 ### Character-to-ICA bridge
 
@@ -168,3 +174,7 @@ The canonical package owns original supplied asset bytes. ICA may maintain manag
 Automatic assistant-header `Date:` labels are anchored to the beginning of a header line (after optional `📅`, whitespace, and Markdown emphasis markers). Mid-line labels after text or a pipe are ignored; bare-date first pipe segments remain supported. Past-dated lore can be recalled through deterministic non-date triggers or cleaned title candidates: generic category prefixes such as `Event:` are removed, and a leading English article (`The`, `A`, `An`) is also ignored for matching.
 
 The extension setting `futureLoreMode` defaults to `concealed`; `blocked` preserves strict blocking. In concealed mode, future-dated and undiscovered-hidden entries are never included merely because they are pinned or Full-Scenario is selected. A deterministic direct trigger/title match, or a one-hop link from an active entry, may retain them in a separate consistency-only section. Concealed parents never cascade, and concealed lore does not mutate `discoveredIds`. The section is injected at IN_CHAT position 1, Depth 1, System role 0 with `scan = false` to prevent concealed text from activating SillyTavern World Info.
+
+### Semantic retrieval boundary
+
+Semantic retrieval is not wired into the SillyTavern extension runtime. The only implemented semantic surface is the optional, pluggable `evaluateScenarioAsync()` provider hook for callers that explicitly invoke it; the extension generation interceptor continues to use deterministic `evaluateScenario()` and does not call a semantic provider.

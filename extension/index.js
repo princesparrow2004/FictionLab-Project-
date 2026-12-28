@@ -114,28 +114,25 @@ export function formatInspectTrace(evaluation, promptAssembly = null) {
         const summary = evaluation.indexSummary;
         rows.push(`INDEX: schemaVersion: ${summary.schemaVersion ?? "unknown"} | sourceFingerprint: ${summary.sourceFingerprint ?? "unknown"} | recordCount: ${summary.recordCount ?? "unknown"}`);
     }
-    const retained = new Set([...(prompt?.retainedActivatedIds || []), ...(prompt?.retainedConcealedIds || [])].map(String));
-    const trimmed = new Set((prompt?.trimmedIds || prompt?.omittedIds || []).map(String));
     const priority = ["pinned", "date", "trigger", "cleaned-title", "linked", "descriptive", "full-scenario", "semantic"];
-    const budgetExceeded = prompt?.budgetExceeded === true || prompt?.budget?.budgetExceeded === true;
-    for (const row of evaluation.trace || []) {
+    const describe = row => {
         const matchedBy = Array.isArray(row.matchedBy) ? row.matchedBy : [];
-        const primaryBand = priority.find(tag => matchedBy.includes(tag)) || (priority.includes(row.activationSource?.type) ? row.activationSource.type : "none");
-        const activation = row.concealed ? "concealed" : row.activated ? "activated" : "skipped";
-        const id = String(row.id ?? "");
-        const retention = activation === "skipped" ? "not-applicable" : trimmed.has(id) ? "trimmed" : retained.has(id) ? "retained" : "not-applicable";
-        rows.push(`SCORE TRACE | ${id} | score: ${Number(row.score) || 0} | band: ${primaryBand} | matchedBy: ${matchedBy.join(", ") || "none"} | activation: ${activation} | retention: ${retention}${budgetExceeded ? " | budgetExceeded" : ""}`);
-    }
-    rows.push(...(evaluation.trace || []).map(row => {
+        const band = priority.find(tag => matchedBy.includes(tag)) || (priority.includes(row.activationSource?.type) ? row.activationSource.type : "none");
         const source = row.activationSource;
-        let provenance = "";
-        if (row.activated && source?.type === "pinned") provenance = " | source: pinned";
-        else if (row.activated && source?.type === "trigger") provenance = ` | source: matched trigger "${source.trigger}" at message ${source.messageIndex}`;
-        else if (row.activated && source?.type === "linked") provenance = ` | source: linked from "${source.parentTitle || source.parentId}"`;
-        else if (row.activated && source?.type === "date") provenance = ` | source: ${source.trigger}`;
-        else if (row.activated && source?.type === "full-scenario") provenance = " | source: Full-Scenario";
-        return `${row.concealed ? "FIRED (concealed)" : row.activated ? "FIRED" : "SKIP"} | ${row.id} | ${row.title} | ${row.reason}${provenance}`;
-    }));
+        let legacySource = "";
+        if (source?.type === "pinned") legacySource = " | source: pinned";
+        else if (source?.type === "trigger") legacySource = ` | source: matched trigger "${source.trigger}" at message ${source.messageIndex}`;
+        else if (source?.type === "linked") legacySource = ` | source: linked from "${source.parentTitle || source.parentId}"`;
+        else if (source?.type === "date") legacySource = ` | source: ${source.trigger}`;
+        else if (source?.type === "full-scenario") legacySource = " | source: Full-Scenario";
+        return `${row.id} | ${row.title} | ${row.reason || "no reason recorded"}${legacySource} | score: ${Number(row.score) || 0} | band: ${band} | provenance: ${matchedBy.join(", ") || "none"}`;
+    };
+    const fired = (evaluation.trace || []).filter(row => row.activated && !row.concealed);
+    const concealed = (evaluation.trace || []).filter(row => row.concealed);
+    const skipped = (evaluation.trace || []).filter(row => !row.activated && !row.concealed);
+    rows.push(...fired.map(row => "FIRED | " + describe(row)));
+    rows.push(...concealed.map(row => "FIRED (concealed) | " + describe(row)));
+    rows.push(`SKIPPED (${skipped.length}): ${skipped.map(row => row.id + " — " + (row.reason || "not activated")).join("; ") || "none"}`);
     const omitted = prompt?.omittedIds || [];
     rows.push(`STORY DATE: ${evaluation.currentStoryDate || "none"} | source: ${evaluation.currentStoryDateSource || "none"}`);
     rows.push(`DATE GATING: ${evaluation.dateGatingActive ? "active" : "off"}`);
@@ -205,7 +202,27 @@ function renderScenarioCard() {
 
 async function createHostScenarioCharacter(context,source){const id=String(source.id??source.displayName);const filename=getUniqueScenarioAvatarFilename(context.characters||[],id);const form=new FormData();form.append("ch_name",String(source.displayName||source.title||id));form.append("file_name",filename);form.append("first_mes",String(source.customGreeting||""));form.append("description",String(source.description||""));form.append("personality",String(source.personality||""));form.append("scenario",String(source.scenario||""));form.append("mes_example",String(source.mes_example||""));form.append("creator_notes","Created by FictionLab. Scenario ID: "+id);form.append("fav","false");const url=resolveScenarioCoverUrl(source);if(url)try{const blob=await fetchScenarioImageBlob(url,{context,fetchImpl:fetch});const ext=blob.type==="image/jpeg"?"jpg":blob.type==="image/webp"?"webp":blob.type==="image/gif"?"gif":"png";form.append("avatar",new File([blob],filename+"."+ext,{type:blob.type}));}catch(error){const message="Scenario cover could not be downloaded (the image host may block browser CORS). Save it and set it manually in SillyTavern: "+url;const node=document.getElementById("fl-cover-status");if(node)node.textContent=message;const status=document.getElementById("fl-runtime-status");if(status)status.textContent=message;if(typeof toastr!=="undefined")toastr.warning(message,"FictionLab");console.warn("[FictionLab] Cover download failed; SillyTavern will use its default avatar.",error);}const headers=typeof context.getRequestHeaders==="function"?context.getRequestHeaders({omitContentType:true}):(typeof globalThis.getRequestHeaders==="function"?globalThis.getRequestHeaders({omitContentType:true}):{});const response=await fetch("/api/characters/create",{method:"POST",headers,body:form,cache:"no-cache"});if(!response.ok)throw new Error("SillyTavern could not create the Host Character Card ("+response.status+").");const avatar=(await response.text()).trim();const refresh=context.getCharacters||globalThis.getCharacters;if(typeof refresh==="function")await refresh.call(context);const latest=getContext();const index=(latest.characters||[]).findIndex(ch=>ch.avatar===avatar);if(index<0)throw new Error("Created Host Character Card was not returned in the character list.");return index;}
 async function writeScenarioCharacterBinding(context,characterId,source,{rawSourceHash:sourceHash=activeRawSourceHash}={}){const value={scenarioId:String(source.id??source.displayName),blueprintId:String(source.id??source.displayName),contentHash:await sha256Hex(JSON.stringify(source)),...(sourceHash?{rawSourceHash:sourceHash}:{}),updatedAt:Date.now()};const write=context.writeExtensionField||globalThis.writeExtensionField;if(typeof write!=="function")throw new Error("SillyTavern character extension-field API is unavailable.");await write.call(context,characterId,"fictionlab",value);}
-async function startScenarioChat(){const source=blueprint;if(!source)throw new Error("Import a scenario before starting a scenario chat.");const scenarioId=String(source.id??source.displayName??"");if(!scenarioId)throw new Error("Scenario has no stable ID.");const result=await startScenarioChatWithSource(source,{getContext,findCharacter:async(context,value)=>findScenarioCharacterAfterUnshallow(context,String(value.id??value.displayName)),createCharacter:createHostScenarioCharacter,writeCharacterBinding:writeScenarioCharacterBinding,selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprint,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
+async function startScenarioChat(){const source=blueprint;if(!source)throw new Error("Import a scenario before starting a scenario chat.");const scenarioId=String(source.id??source.displayName??"");if(!scenarioId)throw new Error("Scenario has no stable ID.");const result=await startScenarioChatWithSource(source,{getContext,findCharacter:async(context,value)=>findScenarioCharacterAfterUnshallow(context,String(value.id??value.displayName)),createCharacter:createHostScenarioCharacter,writeCharacterBinding:writeScenarioCharacterBinding,
+        contentHash: await sha256Hex(JSON.stringify(source)),
+        confirmCharacterUpdate: character => Promise.resolve(globalThis.confirm("This Host Character Card was created from an older version of this scenario. Update its greeting, description, and scenario fields to the imported version?")),
+        updateCharacterCard: async (context, characterId, value) => {
+            const character = context.characters?.[characterId];
+            if (!character) throw new Error("Host Character Card is unavailable for updating.");
+            const form = new FormData();
+            form.append("avatar_url", String(character.avatar || ""));
+            form.append("first_mes", String(value.customGreeting ?? value.first_mes ?? ""));
+            form.append("description", String(value.description || ""));
+            form.append("personality", String(value.personality || ""));
+            form.append("scenario", String(value.scenario || ""));
+            form.append("mes_example", String(value.mes_example || ""));
+            const headerFactory = context.getRequestHeaders || globalThis.getRequestHeaders;
+            const headers = typeof headerFactory === "function" ? headerFactory.call(context, { omitContentType: true }) : {};
+            const response = await fetch("/api/characters/edit", { method: "POST", headers, body: form, cache: "no-cache" });
+            if (!response.ok) throw new Error("SillyTavern could not update the Host Character Card (" + response.status + ").");
+            const refresh = context.getCharacters || globalThis.getCharacters;
+            if (typeof refresh === "function") await refresh.call(context);
+        },
+        selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprint,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
 
 function renderAdapterControls() {
     const pattern = document.getElementById("fl-date-pattern");
@@ -246,6 +263,7 @@ function mountDrawer() {
           <input id="fl-runtime-folder" class="fl-hidden-file-input" type="file" multiple webkitdirectory />
           <button id="fl-backup-export" class="menu_button" type="button">Export Chat Backup</button>
           <button id="fl-backup-import-button" class="menu_button" type="button">Restore Chat Backup</button>
+          <button id="fl-detach-scenario-button" class="menu_button" type="button">Detach scenario from this chat</button>
           <input id="fl-backup-import" class="fl-hidden-file-input" type="file" accept="application/json,.json" />
           <details class="fl-blueprint-viewer"><summary>Read-only Blueprint Viewer</summary>
             <label>Record type <select id="fl-viewer-type"><option value="all">All types</option></select></label>
@@ -351,9 +369,14 @@ function mountDrawer() {
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
             if (epoch !== chatEpoch) return;
-            const activeBinding = getContext().chatMetadata?.functionlabScenarioBinding;
-            if (activeBinding && (activeBinding.blueprintId !== String(unwrapped.id ?? unwrapped.displayName ?? "") || activeBinding.contentHash !== await sha256Hex(JSON.stringify(unwrapped)))) {
-                const accepted = globalThis.confirm("This chat already has a FictionLab scenario. Import this as a new immutable version and switch this chat to it? The previous blueprint version and playthrough state will be retained.");
+            const importContext = getContext();
+            const activeBinding = importContext.chatMetadata?.functionlabScenarioBinding;
+            const activeCharacter = importContext.characters?.[importContext.characterId];
+            const characterName = String(activeCharacter?.name || activeCharacter?.avatar || "current character");
+            const chatName = String(importContext.chatId || importContext.chatMetadata?.chatName || "current chat");
+            const alreadyBoundDifferent = activeBinding && (activeBinding.blueprintId !== String(unwrapped.id ?? unwrapped.displayName ?? "") || activeBinding.contentHash !== await sha256Hex(JSON.stringify(unwrapped)));
+            if (alreadyBoundDifferent || (!activeBinding && (activeCharacter || (Array.isArray(importContext.chat) && importContext.chat.length > 0)))) {
+                const accepted = globalThis.confirm(`Import this scenario into ${characterName} / ${chatName}? The active chat context may be replaced; existing scenario blueprints and playthrough data will be retained.`);
                 if (!accepted) return;
             }
             await setBlueprint(unwrapped, rawSourceText, suppliedIndex);
@@ -379,6 +402,23 @@ function mountDrawer() {
         } catch(error){showImportError(error);}
     });
     drawer.querySelector("#fl-backup-import-button").addEventListener("click",()=>drawer.querySelector("#fl-backup-import").click());
+    drawer.querySelector("#fl-detach-scenario-button").addEventListener("click", async () => {
+        const context = getContext();
+        if (!globalThis.confirm("Detach the FictionLab scenario from this chat? Stored blueprints will not be deleted.")) return;
+        context.chatMetadata ||= {};
+        delete context.chatMetadata.functionlabScenarioBinding;
+        context.chatMetadata.functionlabScenarioDetached = true;
+        clearFictionLabPrompts(context);
+        if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        blueprint = null;
+        blueprintLoadError = "";
+        activeRawSourceHash = null;
+        lastEvaluation = null;
+        renderStatus();
+        renderScenarioCard();
+        renderBlueprintViewer(drawer);
+        drawer.querySelector("#fl-runtime-trace").textContent = "Scenario detached from this chat. Stored blueprints were preserved.";
+    });
     drawer.querySelector("#fl-backup-import").addEventListener("change",async event=>{
         try{
             const file=event.target.files?.[0];if(!file)return;

@@ -142,6 +142,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     assertUniqueLoreIds(source);
     const scenarioId = String(source.id ?? source.displayName ?? "");
     if (!scenarioId) throw new Error("Scenario blueprint must have a stable scenario ID.");
+    delete context.chatMetadata?.functionlabScenarioDetached;
     const serialized = JSON.stringify(source);
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
@@ -241,6 +242,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         previousRaw = await storage.getItem(key + ":raw-source:" + backup.rawSourceHash);
         await storage.setItem(key + ":raw-source:" + backup.rawSourceHash, backup.rawSourceText); wroteRaw = true;
         metadata.functionlabScenarioBinding = nextBinding;
+        delete metadata.functionlabScenarioDetached;
         metadata.functionlabPlaythroughState = nextState;
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
         return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
@@ -256,6 +258,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
 
 export async function resolveScenarioBlueprint(context, storage = createBlueprintStorage()) {
     const metadata = context?.chatMetadata || (context.chatMetadata = {});
+    if (metadata.functionlabScenarioDetached === true) return { source: null, error: null, detached: true };
     let binding = metadata.functionlabScenarioBinding;
     if (!binding) {
         const characterId = context.characterId;

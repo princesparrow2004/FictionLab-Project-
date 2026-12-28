@@ -95,7 +95,9 @@ function dateGate(piece, state, dateGatingActive, options = {}) {
     if (story.iso < earliest) return { ok: false, future: true, earliest, hasDateTriggers: true, reason: `blocked: story date is before earliest trigger date (${earliest})` };
     const current = ordered.find(item => story.iso >= item.start.iso && story.iso <= item.end.iso);
     if (current) return { ok: true, hasDateTriggers: true, reason: `date trigger active: ${current.label} on ${story.iso}`, dateMatched: true };
-    return { ok: true, hasDateTriggers: true, reason: "date trigger window has passed or is not current; deterministic non-date triggers may still match", dateMatched: false };
+    const latest = ordered.reduce((max, item) => item.end.iso > max ? item.end.iso : max, ordered[0].end.iso);
+    if (story.iso > latest) return { ok: true, hasDateTriggers: true, pastDated: true, earliest, latest, dateMatched: false, reason: "date trigger windows have passed; deterministic non-date triggers may still match" };
+    return { ok: true, hasDateTriggers: true, gap: true, earliest, latest, dateMatched: false, reason: "story date falls between date trigger windows" };
 }
 
 
@@ -287,10 +289,10 @@ function scanMessages(message, options) {
                 if (index === 0 && item && typeof item === "object" && item.is_user !== true && options.scanGreetingForTriggers !== true) return false;
                 return true;
             })
-            .map(({ item, index }) => ({ text: String(item?.mes ?? item?.content ?? ""), index }))
+            .map(({ item, index }) => ({ text: String(item?.mes ?? item?.content ?? ""), index, isUser: item?.is_user === true }))
             .filter(item => item.text.length > 0);
     }
-    return [{ text: String(message || ""), index: 0 }];
+    return [{ text: String(message || ""), index: 0, isUser: true }];
 }
 
 function cleanedTitleCandidates(piece) {
@@ -382,19 +384,19 @@ function evaluateEligibilityGates(piece, state, options, dateGatingActive) {
     const activeVariants = state.stateOverlay?.activeVariantIds;
     const variantSelectionEnabled = state.stateOverlay?.variantSelectionEnabled === true || (Array.isArray(activeVariants) && activeVariants.length > 0);
     if (piece.type === "intimacy" && variantSelectionEnabled && !activeVariants?.map(asId).includes(id)) return { ok:false, reason:"blocked: intimacy variant not selected in explicit stateOverlay" };
-    const hiddenLocked = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
-    if (hiddenLocked) return { ok:false, reason:"blocked: hidden until discovered" };
+    const hiddenUndiscovered = piece.hidden === true && !(state.discoveredIds || []).map(asId).includes(id);
     const isEvent = String(piece.type || "").toLowerCase() === "event" || /^news\s*:/i.test(String(piece.title || "").trim());
     const date = isEvent ? eventDateGate(piece,state,dateGatingActive,options) : dateGate(piece,state,dateGatingActive,options);
     const future = date.future === true;
-    const pastDated = isEvent ? date.pastDated === true : dateGatingActive && date.ok && date.hasDateTriggers && !date.dateMatched && !future;
-    return { ok:date.ok || (future && options.futureLoreMode !== "blocked"), isEvent, date, future, pastDated, reason:date.reason || "" };
+    const pastDated = date.pastDated === true;
+    const gap = date.gap === true;
+    return { ok:date.ok || (future && options.futureLoreMode !== "blocked"), isEvent, date, future, pastDated, gap, hiddenUndiscovered, reason:date.reason || "" };
 }
 
 function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) {
     const gate = evaluateEligibilityGates(piece,state,options,dateGatingActive);
     if (!gate.ok) return {...(gate.date || {}),ok:false,reason:gate.reason || gate.date?.reason || "blocked by eligibility gates",paths:[]};
-    const {isEvent,date,future,pastDated} = gate;
+    const {isEvent,date,future,pastDated,gap,hiddenUndiscovered} = gate;
     const futureLoreMode = options.futureLoreMode === "blocked" ? "blocked" : "concealed";
     const triggers=triggerValues(piece.triggers);
     const nonDateTriggers=dateGatingActive
@@ -412,6 +414,26 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     }
     const paths=[];
     if (date.dateMatched) paths.push({tag:"date",reason:date.reason || "story date matched",activationSource:{type:"date",trigger:date.reason}});
+    const hasDirectMatch = triggerHits.length > 0 || titleHits.length > 0;
+    if (hiddenUndiscovered) {
+        if (date.dateMatched) {
+            for (const hit of triggerHits) paths.push({tag:"trigger",trigger:hit.trigger,reason:"exact trigger match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
+            for (const hit of titleHits) paths.push({tag:"cleaned-title",trigger:hit.trigger,reason:"cleaned title match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
+            return {ok:true,reason:canonicalizePaths(paths).reasons.join("; "),activationSource:bestPath(paths)?.activationSource || null,paths};
+        }
+        if (pastDated) {
+            if (!hasDirectMatch || mode === "linked") return {ok:false,reason:date.reason || "past hidden lore requires a direct non-date trigger or title match",paths:[]};
+            for (const hit of triggerHits) paths.push({tag:"trigger",trigger:hit.trigger,reason:"exact trigger match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
+            for (const hit of titleHits) paths.push({tag:"cleaned-title",trigger:hit.trigger,reason:"cleaned title match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
+            return {ok:true,reason:canonicalizePaths(paths).reasons.join("; "),activationSource:bestPath(paths)?.activationSource || null,paths};
+        }
+        const canConceal = hasDirectMatch || mode === "linked";
+        if (!canConceal || futureLoreMode === "blocked") return {ok:false,reason:date.reason || "blocked: hidden until discovered; no permitted reveal path",paths:[]};
+        for (const hit of triggerHits) paths.push({tag:"trigger",trigger:hit.trigger,reason:"exact trigger match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
+        for (const hit of titleHits) paths.push({tag:"cleaned-title",trigger:hit.trigger,reason:"cleaned title match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
+        if (mode === "linked") paths.push({tag:"linked",reason:"linked from active primary entry"});
+        return {ok:true,concealed:true,reason:"undiscovered hidden lore retained as concealed consistency context; do not reveal it unless the story uncovers it",paths};
+    }
     for (const hit of triggerHits) paths.push({tag:"trigger",trigger:hit.trigger,reason:(dateGatingActive ? "" : "date gating off; ")+"exact trigger match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
     for (const hit of titleHits) paths.push({tag:"cleaned-title",trigger:hit.trigger,reason:"cleaned title match: "+JSON.stringify(hit.trigger),activationSource:{type:"trigger",trigger:hit.trigger,messageIndex:hit.messageIndex}});
     if (isEvent && future) {
@@ -585,7 +607,9 @@ function runDescriptiveCharacterMatching(pieces,messages,state,options,dateGatin
         for (const phrase of candidate.pairs) phraseCardFreq.set(phrase,(phraseCardFreq.get(phrase)||0)+1);
         for (const token of candidate.tokens) tokenCardFreq.set(token,(tokenCardFreq.get(token)||0)+1);
     }
-    const userClauses=messages.flatMap(message=>descriptivePairOccurrences(message.text,excludedTokens));
+    const latestUserMessage = [...messages].filter(message => message.isUser === true).at(-1);
+    if (!latestUserMessage) return;
+    const userClauses=descriptivePairOccurrences(latestUserMessage.text,excludedTokens);
     const strengths=[];
     for (const candidate of eligible) {
         const qualifying=new Set();
@@ -605,7 +629,9 @@ function runDescriptiveCharacterMatching(pieces,messages,state,options,dateGatin
     }
     const maxStrength=strengths.reduce((max,item)=>Math.max(max,item.strength),0);
     if (!maxStrength) return;
-    for (const {candidate,strength} of strengths) {
+    const highest = strengths.filter(item => item.strength === maxStrength);
+    if (highest.length > 2) return;
+    for (const {candidate,strength} of highest) {
         if (strength!==maxStrength) continue;
         const piece=candidate.piece,id=asId(piece.id);
         const path={tag:"descriptive",strength,reason:"descriptive character match: "+strength+" distinct qualifying physical phrase(s)",activationSource:{type:"descriptive",strength}};
@@ -660,9 +686,8 @@ export function evaluateScenario(source,message,state,options={}) {
         }
     }
     const linkedChildIds=new Set(relationships.keys());
-    const validParents=primaryParents.filter(parent=>!linkedChildIds.has(parent.id));
     const eligibleParentsByChild=new Map();
-    for(const parent of validParents) for(const rawId of Array.isArray(parent.piece.linkedPieces)?parent.piece.linkedPieces:[]) {
+    for(const parent of primaryParents) for(const rawId of Array.isArray(parent.piece.linkedPieces)?parent.piece.linkedPieces:[]) {
         const childId=asId(rawId&&typeof rawId==="object"?rawId.id:rawId);
         if(!childId||!byId.has(childId)) continue;
         const parents=eligibleParentsByChild.get(childId)||[];
@@ -762,8 +787,10 @@ export async function evaluateScenarioAsync(source, message, state, options = {}
         const piece = piecesById.get(id);
         if (!piece || piece.smartActivation === false || piece.pinned === true) continue;
         const gate = evaluateEligibilityGates(piece,gateState,options,baseline.dateGatingActive);
-        if (!gate.ok || gate.pastDated || (gate.future && !concealedById.has(id))) continue;
         const existing = activatedById.get(id) || concealedById.get(id);
+        const hiddenUndiscovered = piece.hidden === true && !(gateState.discoveredIds || []).map(asId).includes(id);
+        if (!gate.ok || gate.pastDated || (gate.future && !concealedById.has(id))
+            || (hiddenUndiscovered && !existing)) continue;
         const existingPaths = existing && Array.isArray(existing.matchedBy)
             ? existing.matchedBy.map((tag,index)=>({tag,reason:existing.reasons?.[index] || tag})) : [];
         const paths = [...existingPaths,semanticPath];

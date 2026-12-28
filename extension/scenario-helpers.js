@@ -20,17 +20,32 @@ export function getUniqueScenarioAvatarFilename(characters = [], scenarioId = ""
  return base+"-"+suffix;
 }
 export async function startScenarioChatWithSource(source,deps) {
- const {getContext,findCharacter,createCharacter,writeCharacterBinding,selectCharacter,startNewChat,bindBlueprint,persistState,getStorage,getStableAvatar,getChatKey,rawSourceHash}=deps;
+ const {getContext,findCharacter,createCharacter,writeCharacterBinding,selectCharacter,startNewChat,bindBlueprint,persistState,getStorage,getStableAvatar,getChatKey,rawSourceHash,contentHash,confirmCharacterUpdate,updateCharacterCard}=deps;
  let context=getContext();
  let characterId=await findCharacter(context,source);
  if(characterId<0)characterId=await createCharacter(context,source);
  context=getContext();
  if(!context.characters?.[characterId])throw new Error("Host Character Card could not be loaded.");
- await writeCharacterBinding(context,characterId,source,{rawSourceHash});
+ const hostCard=context.characters[characterId];
+ const oldContentHash=hostCard?.data?.extensions?.fictionlab?.contentHash ?? null;
+ const newContentHash=contentHash || null;
+ const cardVersionChanged=!!(oldContentHash && newContentHash && oldContentHash!==newContentHash);
+ if(cardVersionChanged) {
+  const accepted=typeof confirmCharacterUpdate==="function" ? await confirmCharacterUpdate(hostCard,source,{oldContentHash,newContentHash}) : false;
+  if(accepted) {
+   if(typeof updateCharacterCard!=="function")throw new Error("Host Character Card update handler is unavailable.");
+   await updateCharacterCard(context,characterId,source);
+   context=getContext();
+   await writeCharacterBinding(context,characterId,source,{rawSourceHash});
+  }
+ } else {
+  await writeCharacterBinding(context,characterId,source,{rawSourceHash});
+ }
  await selectCharacter(context,characterId);
  const selected=getContext();
- if(Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user)))await startNewChat(selected);
+ if(cardVersionChanged || (Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user))))await startNewChat(selected);
  const finalContext=getContext();
+ finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
  await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash});
  await persistState(finalContext);
  return {context:finalContext,chatKey:getChatKey(finalContext),characterId};

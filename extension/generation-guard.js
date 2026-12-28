@@ -7,6 +7,7 @@ export function createFictionLabGenerateInterceptor({
 }) {
     return async function functionLabGenerateInterceptor(chat, contextSize, abort, type) {
         const context = getContext();
+        if (context?.chatMetadata?.functionlabScenarioDetached === true) return;
         const binding = context?.chatMetadata?.functionlabScenarioBinding;
         let hostCard = context?.characters?.[context?.characterId];
         if (!binding && hostCard?.shallow && typeof context?.unshallowCharacter === "function") {
