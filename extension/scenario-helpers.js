@@ -30,20 +30,36 @@ export async function updateHostCharacterCardFromScenario(context, character, so
  if (!character?.avatar) throw new Error("Host Character Card avatar is required for updating.");
  const headerFactory=context?.getRequestHeaders||globalThis.getRequestHeaders;
  if(typeof headerFactory!=="function")throw new Error("SillyTavern request headers are unavailable.");
- const body={
-  avatar:String(character.avatar),
+ const fields={
   first_mes:String(source?.customGreeting??source?.first_mes??""),
   description:String(source?.description||""),
   personality:String(source?.personality||""),
   scenario:String(source?.scenario||""),
   mes_example:String(source?.mes_example||"")
  };
+ // SillyTavern 1.20.1 readFromV2 gives data.* precedence over top-level attributes.
+ // Send both representations so the persisted V2 card and legacy view stay in sync.
+ const body={avatar:String(character.avatar),...fields,data:{...fields}};
  const response=await fetchImpl("/api/characters/merge-attributes",{
   method:"POST",headers:headerFactory.call(context),body:JSON.stringify(body),cache:"no-cache"
  });
  if(!response?.ok)throw new Error("SillyTavern could not update the Host Character Card ("+(response?.status??"request failed")+").");
  const refresh=context.getCharacters||globalThis.getCharacters;
- if(typeof refresh==="function")await refresh.call(context);
+ if(typeof refresh!=="function")throw new Error("SillyTavern could not refresh the Host Character Card after updating it.");
+ const refreshedList=await refresh.call(context);
+ let characters=Array.isArray(refreshedList)?refreshedList:(context.characters||[]);
+ let index=characters.findIndex(item=>item?.avatar===character.avatar);
+ if(index<0)throw new Error("Updated Host Character Card was not found after refreshing.");
+ if(characters[index]?.shallow) {
+  if(typeof context.unshallowCharacter!=="function")throw new Error("Updated Host Character Card could not be unshallowed for verification.");
+  await context.unshallowCharacter(index);
+  characters=context.characters||characters;
+  index=characters.findIndex(item=>item?.avatar===character.avatar);
+ }
+ const refreshed=characters[index];
+ if(!refreshed||refreshed.shallow)throw new Error("Updated Host Character Card could not be fully loaded for verification.");
+ const mismatches=Object.entries(fields).filter(([key,value])=>refreshed.data?.[key]!==value);
+ if(mismatches.length)throw new Error("SillyTavern did not persist the updated Host Character Card fields: "+mismatches.map(([key])=>key).join(", ")+". The previous FictionLab content hash was retained.");
  return body;
 }
 

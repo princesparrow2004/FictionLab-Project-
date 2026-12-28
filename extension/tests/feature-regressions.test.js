@@ -1113,3 +1113,47 @@ test("concealed lore is separately injected with scan disabled and removed befor
     assert.ok(concealed);assert.equal(concealed[4],false);assert.equal(concealed[2],1);assert.equal(concealed[3],1);
 
 });
+
+test("Host Character Card update writes V2 data fields and verifies the unshallowed read-back before binding", async () => {
+    const fields = { first_mes: "New greeting", description: "New description", personality: "New personality", scenario: "New scenario", mes_example: "New example" };
+    const character = { avatar: "host-v2.png", data: Object.fromEntries(Object.keys(fields).map(key => [key, "old "+key])) };
+    const context = {
+        characters: [{ avatar: character.avatar, shallow: true }],
+        getRequestHeaders() { return { "X-CSRF-Token": "test" }; },
+        async getCharacters() { this.characters = [{ avatar: character.avatar, shallow: true }]; },
+        async unshallowCharacter(index) {
+            assert.equal(index, 0);
+            this.characters[index] = { avatar: character.avatar, shallow: false, data: structuredClone(character.data) };
+        }
+    };
+    let requestBody;
+    await updateHostCharacterCardFromScenario(context, character, {
+        customGreeting: fields.first_mes, description: fields.description, personality: fields.personality,
+        scenario: fields.scenario, mes_example: fields.mes_example
+    }, { fetchImpl: async (_url, options) => {
+        requestBody = JSON.parse(options.body);
+        assert.deepEqual(requestBody.data, fields);
+        for (const [key, value] of Object.entries(fields)) assert.equal(requestBody[key], value);
+        // Emulate merge-attributes followed by readFromV2, where data.* overrides top-level values.
+        const merged = { ...character, ...requestBody, data: { ...character.data, ...requestBody.data } };
+        const reread = { ...merged, ...merged.data };
+        character.data = merged.data;
+        context.characters[0] = { avatar: character.avatar, shallow: false, data: structuredClone(reread) };
+        return { ok: true, status: 200 };
+    } });
+    assert.equal(context.characters[0].data.first_mes, "New greeting", "re-read greeting must be the new greeting");
+    for (const [key, value] of Object.entries(fields)) assert.equal(context.characters[0].data[key], value);
+});
+test("Host Character Card read-back mismatch rejects update before FictionLab binding is written", async () => {
+    const context = { chatId: "verify-fail", characters: [{ avatar: "host.png", data: { extensions: { fictionlab: { contentHash: "old-hash" } } } }], chat: [], chatMetadata: {} };
+    let bindingWrites = 0;
+    await assert.rejects(startScenarioChatWithSource({ id: "new-version", lorePieces: [] }, {
+        getContext: () => context, findCharacter: async () => 0, createCharacter: async () => 0,
+        writeCharacterBinding: async () => { bindingWrites++; }, selectCharacter: async () => {},
+        startNewChat: async () => {}, bindBlueprint: async () => {}, persistState: async () => {},
+        getStorage: () => ({}), getStableAvatar: getStableCharacterAvatar, getChatKey: () => "verify-fail",
+        contentHash: "new-hash", confirmCharacterUpdate: async () => true,
+        updateCharacterCard: async () => { throw new Error("read-back verification failed"); }
+    }), /read-back verification failed/);
+    assert.equal(bindingWrites, 0, "old content hash remains because no binding write occurs");
+});
