@@ -147,9 +147,11 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     try {
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
-        if (typeof options.rawSourceText === "string") {
-            await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
-        }
+        if (typeof options.rawSourceText === "string") await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
+    } catch (error) {
+        throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
+    }
+    try {
         let suppliedIndex = options.normalizedIndex || null;
         if (!suppliedIndex && typeof options.rawSourceText !== "string") {
             try { const previous = await storage.getItem(key + ":normalized-index:v1"); suppliedIndex = previous ? (typeof previous === "string" ? JSON.parse(previous) : previous) : null; } catch {}
@@ -158,9 +160,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         const normalizedIndex = buildNormalizedSearchIndex(source, options.rawSourceText, suppliedIndex);
         await storage.setItem(key + ":normalized-index:v1", JSON.stringify(normalizedIndex));
         if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
-    } catch (error) {
-        throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
-    }
+    } catch (error) { console.warn("[FictionLab] Scenario loaded, but normalized search index could not be built or saved:", error); }
     const metadata = context.chatMetadata || (context.chatMetadata = {});
     metadata.functionlabScenarioBinding = {
         chatId: getChatKey(context),
@@ -304,8 +304,11 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
     let source = null, normalized = null;
     const rawRecord = manifest?.files?.rawSource;
     if (rawRecord && files.has(rawRecord.path)) {
-        try { source = JSON.parse(typeof files.get(rawRecord.path) === "string" ? files.get(rawRecord.path) : new TextDecoder().decode(files.get(rawRecord.path))); }
-        catch { errors.push("raw/source.json is not valid JSON."); }
+        try {
+            const rawText = typeof files.get(rawRecord.path) === "string" ? files.get(rawRecord.path) : new TextDecoder().decode(files.get(rawRecord.path));
+            source = unwrapScenarioExport(JSON.parse(rawText));
+            if (!source) errors.push("Canonical raw source must contain a FictionLab scenario or export envelope with lorePieces.");
+        } catch { errors.push("raw/source.json is not valid JSON."); }
     }
     const indexRecord = manifest?.files?.normalizedIndex;
     if (indexRecord && files.has(indexRecord.path)) {
@@ -358,9 +361,8 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
 
 
 function valuesAsStrings(value) {
- if(Array.isArray(value))return value.map(item=>String(item??"").trim()).filter(Boolean);
- if(typeof value==="string")return value.split(/[\n,;]+/).map(item=>item.trim()).filter(Boolean);
- return [];
+ const values=Array.isArray(value)?value.map(item=>String(item??"")):typeof value==="string"?value.split(/[\\n,;]+/):[];
+ return values.filter(item=>item.trim().length>0);
 }
 export function buildNormalizedSearchIndex(source, rawSourceText = null, suppliedIndex = null) {
  const records=Array.isArray(source?.lorePieces)?source.lorePieces:[];
@@ -385,17 +387,19 @@ export function buildNormalizedSearchIndex(source, rawSourceText = null, supplie
  if(!resolvedImages.length&&Array.isArray(suppliedIndex?.resolvedImages))resolvedImages=suppliedIndex.resolvedImages;
  const imageByLabel={};
  for(const image of resolvedImages){const label=String(image?.label??image?.name??"");if(label)(imageByLabel[label.toLocaleLowerCase()]||=[]).push(String(image?.url??""));}
- return {schemaVersion:1,sourceId:String(source?.id??source?.displayName??""),recordCount:normalizedRecords.length,lorePieces:normalizedRecords,byId,byType,byTrigger,relationships,resolvedImages,imageByLabel};
+ return {schemaVersion:2,sourceId:String(source?.id??source?.displayName??""),recordCount:normalizedRecords.length,lorePieces:normalizedRecords,byId,byType,byTrigger,relationships,resolvedImages,imageByLabel};
 }
 export async function loadOrRebuildNormalizedSearchIndex(source,binding,storage=createBlueprintStorage(),rawSourceText=null,suppliedIndex=null) {
  const key=blueprintKey(binding.blueprintId,binding.contentHash)+":normalized-index:v1";
  try {
   const existing=await storage.getItem(key);
-  if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===1&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
+  if(existing){const parsed=typeof existing==="string"?JSON.parse(existing):existing;if(parsed?.schemaVersion===2&&parsed?.sourceId===String(binding.blueprintId)&&parsed?.recordCount===source.lorePieces.length)return parsed;}
  } catch {}
  if(rawSourceText===null){try{const base=blueprintKey(binding.blueprintId,binding.contentHash);rawSourceText=binding.rawSourceHash?await storage.getItem(base+":raw-source:"+binding.rawSourceHash):await storage.getItem(base+":raw-source");}catch{}}
  if(!suppliedIndex){try{suppliedIndex={resolvedImages:JSON.parse(await storage.getItem(blueprintKey(binding.blueprintId,binding.contentHash)+":resolved-images:v1")||"[]")};}catch{}}
- const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
- await storage.setItem(key,JSON.stringify(index));
- return index;
+ try {
+  const index=buildNormalizedSearchIndex(source,rawSourceText,suppliedIndex);
+  await storage.setItem(key,JSON.stringify(index));
+  return index;
+ } catch(error) {console.warn("[FictionLab] Scenario loaded, but normalized search index could not be rebuilt or saved:",error);return null;}
 }
