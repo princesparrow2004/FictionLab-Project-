@@ -1,6 +1,6 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 
 const EXTENSION_NAME = "FictionLab";
@@ -118,6 +118,68 @@ function renderStatus() {
          : (blueprintLoadError || "No scenario bound to this chat.");
 }
 
+function renderScenarioCard() {
+    const card = document.getElementById("fl-scenario-card");
+    if (!card) return;
+    if (!blueprint) { card.hidden = true; return; }
+    card.hidden = false;
+    const title = blueprint.displayName || blueprint.title || blueprint.id || "Untitled scenario";
+    const characters = blueprint.lorePieces.filter(piece => String(piece.type || "").toLowerCase() === "character").length;
+    document.getElementById("fl-scenario-title").textContent = title;
+    document.getElementById("fl-scenario-summary").textContent = `${blueprint.lorePieces.length} lore / character records · ${characters} characters`;
+    const cover = blueprint.mainImage || blueprint.avatarURL || "";
+    const wrap = document.getElementById("fl-scenario-cover-wrap");
+    const image = document.getElementById("fl-scenario-cover");
+    if (cover) {
+        image.src = cover;
+        wrap.hidden = false;
+        image.onerror = () => { wrap.hidden = true; image.removeAttribute("src"); };
+    } else {
+        wrap.hidden = true;
+        image.removeAttribute("src");
+    }
+}
+
+async function startScenarioChat() {
+    if (!blueprint) throw new Error("Import a scenario before starting a scenario chat.");
+    const greeting = String(blueprint.customGreeting || "").trim();
+    if (!greeting) throw new Error("This scenario has no customGreeting to use as its opening message.");
+    const contextBefore = getContext();
+    const createChat = contextBefore.createNewChat || contextBefore.newChat || globalThis.newChat;
+    if (typeof createChat === "function") {
+        await createChat.call(contextBefore);
+    } else {
+        const nativeButton = document.querySelector("#option_start_new_chat");
+        if (!nativeButton) throw new Error("Could not find SillyTavern's native New Chat action.");
+        nativeButton.click();
+        await new Promise(resolve => setTimeout(resolve, 350));
+    }
+    const context = getContext();
+    const chat = context.chat;
+    if (!Array.isArray(chat)) throw new Error("SillyTavern did not expose the newly created chat. Open a chat, then try again.");
+    await bindScenarioBlueprint(context, blueprint, getBlueprintStorage());
+    const message = {
+        name: context.name || context.characterName || "Assistant",
+        is_user: false,
+        is_system: false,
+        mes: greeting,
+        send_date: Date.now()
+    };
+    if (typeof globalThis.addOneMessage === "function") {
+        await globalThis.addOneMessage(message, { force_add: true });
+    } else {
+        chat.push(message);
+        if (typeof context.saveChat === "function") await context.saveChat();
+        else throw new Error("SillyTavern's message insertion API is unavailable; the scenario was bound but the greeting could not be added.");
+    }
+    activeChatKey = getChatKey(context);
+    blueprintChatKey = activeChatKey;
+    renderStatus();
+    renderScenarioCard();
+    const trace = document.getElementById("fl-runtime-trace");
+    if (trace) trace.textContent = "New scenario chat started with the scenario greeting.";
+}
+
 function renderAdapterControls() {
     const pattern = document.getElementById("fl-date-pattern");
     const depth = document.getElementById("fl-scan-depth");
@@ -150,30 +212,49 @@ function mountDrawer() {
         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
       </div>
       <div id="fl-runtime-panel" class="inline-drawer-content">
-        <strong>FictionLab Scenario Runtime</strong>
-        <p id="fl-runtime-status">No scenario bound to this chat.</p>
-        <label>Load canonical package folder
-          <input id="fl-runtime-folder" type="file" multiple webkitdirectory />
+        <div class="fl-import-actions">
+          <button id="fl-import-json-button" class="menu_button" type="button">Import Scenario JSON / Package</button>
+          <input id="fl-runtime-source" class="fl-hidden-file-input" type="file" accept="application/json,.json" />
+          <button id="fl-import-folder-button" class="menu_button" type="button">Import Package Folder</button>
+          <input id="fl-runtime-folder" class="fl-hidden-file-input" type="file" multiple webkitdirectory />
+        </div>
+        <div class="fl-scenario-card" id="fl-scenario-card" hidden>
+          <div class="fl-scenario-cover-wrap" id="fl-scenario-cover-wrap" hidden>
+            <img id="fl-scenario-cover" class="fl-scenario-cover" alt="Scenario cover preview" />
+          </div>
+          <div class="fl-scenario-card-body">
+            <h3 id="fl-scenario-title">Scenario</h3>
+            <p id="fl-scenario-summary"></p>
+            <button id="fl-start-scenario-button" class="menu_button" type="button">Start New Scenario Chat</button>
+          </div>
+        </div>
+        <div class="fl-status-block">
+          <span class="fl-section-label">Active Scenario Status</span>
+          <p id="fl-runtime-status" role="status" aria-live="polite">No scenario bound to this chat.</p>
+        </div>
+        <label class="fl-primary-field">Mode
+          <select id="fl-mode"><option value="full-match">Unlimited / Full-Match</option><option value="full-scenario">Full-Scenario</option></select>
         </label>
-        <label>Or load a raw/source.json fixture
-          <input id="fl-runtime-source" type="file" accept="application/json,.json" />
-        </label>
-        <label>Current story date <input id="fl-story-date" type="date" /></label>
-        <label>Date extractor regex (optional, latest messages)
-          <input id="fl-date-pattern" type="text" placeholder="Date: (\\d{4}-\\d{2}-\\d{2})" />
-        </label>
-        <label>Recent-message scan depth
-          <input id="fl-scan-depth" type="number" min="1" max="200" value="12" />
-        </label>
-        <label>Discover / unlock lore ID <input id="fl-discover-id" type="text" placeholder="Lore piece ID" /></label>
-        <button id="fl-discover-button" class="menu_button">Unlock ID in this chat</button>
-        <label>Active variant IDs (comma-separated) <input id="fl-variants" type="text" placeholder="variant-id-1, variant-id-2" /></label>
-        <button id="fl-variants-button" class="menu_button">Apply explicit variant selection</button>
-        <label>Mode <select id="fl-mode"><option value="full-match">Unlimited / Full-Match</option><option value="full-scenario">Full-Scenario</option></select></label>
-        <label>Prompt budget cap (0 = unlimited) <input id="fl-cap" type="number" min="0" value="0" /></label>
-        <label>Budget unit <select id="fl-cap-unit"><option value="characters">Characters</option><option value="tokens">Approximate tokens</option></select></label>
-        <button id="fl-inspect-button" class="menu_button">Show activation trace</button>
+        <button id="fl-inspect-button" class="menu_button" type="button">Inspect Activation Trace</button>
         <pre id="fl-runtime-trace"></pre>
+        <details class="fl-advanced">
+          <summary>Advanced &amp; Debug Overrides</summary>
+          <div class="fl-advanced-content">
+            <label>Current story date <input id="fl-story-date" type="date" /></label>
+            <label>Date extractor regex (optional, latest messages)
+              <input id="fl-date-pattern" type="text" placeholder="Date: (\\d{4}-\\d{2}-\\d{2})" />
+            </label>
+            <label>Recent-message scan depth
+              <input id="fl-scan-depth" type="number" min="1" max="200" value="12" />
+            </label>
+            <label>Prompt budget cap (0 = unlimited) <input id="fl-cap" type="number" min="0" value="0" /></label>
+            <label>Budget unit <select id="fl-cap-unit"><option value="characters">Characters</option><option value="tokens">Approximate tokens</option></select></label>
+            <label>Discover / unlock lore ID <input id="fl-discover-id" type="text" placeholder="Lore piece ID" /></label>
+            <button id="fl-discover-button" class="menu_button" type="button">Unlock Lore ID in This Chat</button>
+            <label>Active variant IDs (comma-separated) <input id="fl-variants" type="text" placeholder="variant-id-1, variant-id-2" /></label>
+            <button id="fl-variants-button" class="menu_button" type="button">Apply Explicit Variant Selection</button>
+          </div>
+        </details>
       </div>`;
     const mountPoint = document.querySelector("#extensions_settings2") || document.querySelector("#extensions_settings");
     if (!mountPoint) {
@@ -181,13 +262,22 @@ function mountDrawer() {
         return;
     }
     mountPoint.appendChild(drawer);
+    const showImportError = error => {
+        blueprintLoadError = error?.message || String(error);
+        renderStatus();
+        const trace = drawer.querySelector("#fl-runtime-trace");
+        trace.textContent = `Scenario import failed: ${blueprintLoadError}`;
+        trace.classList.add("fl-runtime-error");
+        trace.setAttribute("role", "alert");
+        trace.setAttribute("aria-live", "assertive");
+    };
     const loadFiles = async files => {
         const epoch = ++chatEpoch;
         try {
             const sourceFile = files.find(file => (file.webkitRelativePath || "").endsWith("raw/source.json"))
                 || files.find(file => file.name === "source.json")
-                || (files.length === 1 && files[0].name.endsWith(".json") ? files[0] : null);
-            if (!sourceFile) throw new Error("Select a package folder containing raw/source.json, or select a source.json fixture.");
+                || (files.length === 1 && /\\.json$/i.test(files[0].name) ? files[0] : null);
+            if (!sourceFile) throw new Error("Choose a scenario JSON file, or a package folder containing raw/source.json.");
             const parsed = JSON.parse(await sourceFile.text());
             const isPackageFolder = files.some(file => (file.webkitRelativePath || "").endsWith("manifest.json"));
             if (isPackageFolder) {
@@ -196,23 +286,24 @@ function mountDrawer() {
                 const record = manifest.files?.rawSource;
                 if (manifest.packageSchemaVersion !== "1.0.0" || record?.path !== "raw/source.json") throw new Error("Unsupported or malformed canonical package manifest.");
                 if (record.sizeBytes !== sourceFile.size || String(record.sha256).toLowerCase() !== await sha256Hex(sourceFile)) throw new Error("raw/source.json size/checksum does not match manifest.json.");
-            } else if (files.length > 1 || !sourceFile) throw new Error("Select one raw/source.json fixture or a complete canonical package folder.");
+            } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
+            const unwrapped = unwrapScenarioExport(parsed);
+            if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
             if (epoch !== chatEpoch) return;
-            await setBlueprint(parsed);
-            drawer.querySelector("#fl-runtime-trace").textContent = "Scenario bound to this chat. Start a generation to evaluate lore.";
+            await setBlueprint(unwrapped);
+            drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
+            drawer.querySelector("#fl-runtime-trace").classList.remove("fl-runtime-error");
+            renderScenarioCard();
         } catch (error) {
             console.error("[FictionLab] Scenario import/storage failed:", error);
-            blueprintLoadError = error?.message || String(error);
-            renderStatus();
-            const trace = drawer.querySelector("#fl-runtime-trace");
-            trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
-            trace.classList.add("fl-runtime-error");
-            trace.setAttribute("role", "alert");
-            trace.setAttribute("aria-live", "polite");
+            showImportError(error);
         }
     };
+    drawer.querySelector("#fl-import-json-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-source").click());
+    drawer.querySelector("#fl-import-folder-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-folder").click());
     drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
     drawer.querySelector("#fl-runtime-source").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
+    drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });
     drawer.querySelector("#fl-story-date").addEventListener("change", event => { void setStoryDate(event.target.value); });
     drawer.querySelector("#fl-date-pattern").addEventListener("change", saveDrawerAdapterConfig);
     drawer.querySelector("#fl-scan-depth").addEventListener("change", saveDrawerAdapterConfig);
@@ -228,6 +319,7 @@ function mountDrawer() {
         drawer.querySelector("#fl-runtime-trace").textContent = inspectText();
     });
     renderStatus();
+    renderScenarioCard();
 }
 
 function registerInspectCommand(context) {
@@ -303,6 +395,7 @@ function bindChatGuards(context) {
         if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
         renderStatus();
         renderAdapterControls();
+        renderScenarioCard();
     };
     for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_ID_CHANGED"]) {
         const eventName = types[name] || name;
@@ -334,10 +427,12 @@ jQuery(async () => {
         }
         renderStatus();
         renderAdapterControls();
+        renderScenarioCard();
     } catch (error) {
         blueprintLoadError = error?.message || String(error);
         console.error("[FictionLab] Scenario storage/load failed:", error);
         renderStatus();
+        renderScenarioCard();
         const trace = document.getElementById("fl-runtime-trace");
         if (trace) {
             trace.textContent = `Scenario load failed: ${blueprintLoadError}`;
