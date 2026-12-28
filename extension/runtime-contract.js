@@ -285,7 +285,7 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         if (Number(record.sizeBytes) !== bytes.byteLength) errors.push("Package file size mismatch: " + path);
         if (record.sha256 && String(record.sha256).toLowerCase() !== await sha256Hex(bytes)) errors.push("Package file SHA-256 mismatch: " + path);
     }
-    const isOsJunkFile = path => /(?:^|\\/)(?:\\.DS_Store|Thumbs\\.db)$/i.test(String(path));
+    const isOsJunkFile = path => [".ds_store", "thumbs.db"].includes(String(path).split("/").pop().toLowerCase());
     for (const path of files.keys()) if (path !== "manifest.json" && !isOsJunkFile(path) && !seenPaths.has(path)) errors.push("Unlisted package file: " + path);
     let source = null, normalized = null;
     const rawRecord = manifest?.files?.rawSource;
