@@ -61,8 +61,13 @@ export function parseDateTrigger(value, storyYear = null) {
 
 function isDateLikeTrigger(value) {
     const text = String(value || "").trim();
-    return /^\d{4}-\d{1,2}-\d{1,2}$/.test(text)
-        || /^(?:\d{1,2}\s+[A-Za-z]+(?:\s+\d{4})?|[A-Za-z]+\s+\d{1,2},?(?:\s+\d{4})?|[A-Za-z]+\s+\d{4})$/i.test(text);
+    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return true;
+    const dayFirst = text.match(/^\d{1,2}\s+([A-Za-z]+)(?:\s+\d{4})?$/);
+    if (dayFirst) return MONTHS.has(dayFirst[1].toLowerCase());
+    const monthDay = text.match(/^([A-Za-z]+)\s+\d{1,2},?(?:\s+\d{4})?$/);
+    if (monthDay) return MONTHS.has(monthDay[1].toLowerCase());
+    const monthYear = text.match(/^([A-Za-z]+)\s+\d{4}$/);
+    return !!monthYear && MONTHS.has(monthYear[1].toLowerCase());
 }
 
 function dateGate(piece, state, dateGatingActive) {
