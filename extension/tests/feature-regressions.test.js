@@ -701,3 +701,36 @@ test("viewer exposes all 11 known types and unknown types but hides undiscovered
  assert.equal(visible.length,12);assert.ok(visible.some(piece=>piece.type==="future-kind"));assert.ok(!visible.some(piece=>piece.id==="locked"));
  assert.ok(getVisibleBlueprintRecords(source,{discoveredIds:["locked"]}).some(piece=>piece.id==="locked"));
 });
+
+
+test("blueprint viewer refreshes after startup, chat changes, unlock, restore, and scenario start", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const discover = source.slice(source.indexOf("async function discoverId"), source.indexOf("function inspectText"));
+    const viewer = source.slice(source.indexOf("function renderBlueprintViewer"), source.indexOf("function renderScenarioCard"));
+    const start = source.slice(source.indexOf("async function startScenarioChat"), source.indexOf("function renderAdapterControls"));
+    const chat = source.slice(source.indexOf("function bindChatGuards"), source.indexOf("jQuery(async () =>"));
+    const startup = source.slice(source.indexOf("jQuery(async () =>"));
+    assert.match(discover, /await persistChatState\(context\);\s*renderBlueprintViewer\(\);/);
+    assert.match(start, /renderBlueprintViewer\(\)/);
+    assert.match(chat, /blueprint = null;[\s\S]*renderBlueprintViewer\(\);[\s\S]*await resolveScenarioBlueprint/);
+    assert.match(chat, /renderScenarioCard\(\);\s*renderBlueprintViewer\(\);/);
+    assert.match(startup, /renderScenarioCard\(\);\s*renderBlueprintViewer\(\);/);
+    assert.match(viewer, /if\(!blueprint\)[\s\S]*No scenario is bound to this chat/);
+    assert.match(source, /renderBlueprintViewer\(drawer\);[\s\S]*FictionLab backup restored/);
+});
+
+test("blueprint viewer never leaks unlocked hidden records across chat changes", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const { getVisibleBlueprintRecords } = await import("../runtime-contract.js");
+    const scenario = { id: "shared-scenario", lorePieces: [
+        { id: "public", type: "lore", content: "visible everywhere" },
+        { id: "secret-a", type: "secret", hidden: true, content: "chat A only" }
+    ] };
+    const chatA = { discoveredIds: [] };
+    const chatB = { discoveredIds: [] };
+    chatA.discoveredIds.push("secret-a");
+    assert.deepEqual(getVisibleBlueprintRecords(scenario, chatA).map(piece => piece.id), ["public", "secret-a"]);
+    assert.deepEqual(getVisibleBlueprintRecords(scenario, chatB).map(piece => piece.id), ["public"]);
+    const change = source.slice(source.indexOf("function bindChatGuards"), source.indexOf("jQuery(async () =>"));
+    assert.match(change, /blueprint = null;[\s\S]*renderBlueprintViewer\(\);[\s\S]*await resolveScenarioBlueprint/);
+});
