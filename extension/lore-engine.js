@@ -70,14 +70,15 @@ function isDateLikeTrigger(value) {
     return !!monthYear && MONTHS.has(monthYear[1].toLowerCase());
 }
 
-function dateGate(piece, state, dateGatingActive) {
-    const candidates = triggerValues(piece.triggers).filter(isDateLikeTrigger);
+function dateGate(piece, state, dateGatingActive, options = {}) {
+    const triggerMap = options.dateTriggerMap && typeof options.dateTriggerMap === "object" ? options.dateTriggerMap : {};
+    const candidates = triggerValues(piece.triggers).filter(value => isDateLikeTrigger(value) || Object.hasOwn(triggerMap, value));
     if (!dateGatingActive || candidates.length === 0) {
         return { ok: true, hasDateTriggers: false, reason: dateGatingActive ? null : "date gating off: no currentStoryDate or date extractor configured; plain trigger matching applies" };
     }
     const story = validIsoDate(state.currentStoryDate);
     if (!story) return { ok: false, hasDateTriggers: true, reason: "blocked: story date could not be parsed while date gating is active" };
-    const parsed = candidates.map(value => parseDateTrigger(value, story.year));
+    const parsed = candidates.map(value => parseDateTrigger(triggerMap[value] ?? value, story.year));
     if (parsed.some(value => !value)) return { ok: false, hasDateTriggers: true, reason: "blocked: a date-like trigger could not be parsed by the configured calendar adapter" };
     const ordered = parsed.sort((a,b) => a.start.iso.localeCompare(b.start.iso));
     const earliest = ordered[0].start.iso;
@@ -147,7 +148,7 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
     if (!id) return { ok: false, reason: "blocked: lore piece has no stable id" };
     if ((state.stateOverlay?.disabledIds || []).map(asId).includes(id)) return { ok: false, reason: "blocked by per-chat stateOverlay.disabledIds" };
 
-    const date = dateGate(piece, state, dateGatingActive);
+    const date = dateGate(piece, state, dateGatingActive, options);
     if (!date.ok) return date;
 
     const typeFilters = Array.isArray(options.typeFilters) ? options.typeFilters : null;
@@ -162,10 +163,10 @@ function evaluatePiece(piece, messages, state, mode, options, dateGatingActive) 
 
     const triggers = triggerValues(piece.triggers);
     if (date.dateMatched) return { ok: true, reason: date.reason };
-    if (dateGatingActive && date.hasDateTriggers && triggers.every(isDateLikeTrigger)) {
+    if (dateGatingActive && date.hasDateTriggers && triggers.every(trigger => isDateLikeTrigger(trigger) || Object.hasOwn(options.dateTriggerMap || {}, trigger))) {
         return { ok: false, reason: date.reason || "blocked: date trigger is outside its exact day/month window" };
     }
-    const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger)) : triggers;
+    const nonDateTriggers = dateGatingActive ? triggers.filter(trigger => !isDateLikeTrigger(trigger) && !Object.hasOwn(options.dateTriggerMap || {}, trigger)) : triggers;
     const hit = nonDateTriggers.find(trigger => messages.some(text => exactTriggerMatch(text, trigger)));
     if (hiddenLocked && hit === undefined) return { ok: false, reason: "blocked: hidden until discovered; no deterministic trigger matched" };
     if (mode === "linked") return { ok: true, reason: "linked record; passed date/state/type gates" };
