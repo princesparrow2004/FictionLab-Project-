@@ -81,7 +81,7 @@ function blueprintKey(id, hash) {
     return BLUEPRINT_PREFIX + encodeURIComponent(String(id)) + ":" + hash;
 }
 
-export async function bindScenarioBlueprint(context, source, storage = createBlueprintStorage()) {
+export async function bindScenarioBlueprint(context, source, storage = createBlueprintStorage(), options = {}) {
     if (!context || !source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected an active chat context and a FictionLab scenario source.");
     }
@@ -109,7 +109,10 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
 export async function resolveScenarioBlueprint(context, storage = createBlueprintStorage()) {
     const binding = context?.chatMetadata?.functionlabScenarioBinding;
     if (!binding || binding.chatId !== getChatKey(context)) return { source: null, error: null };
-    if (binding.characterId !== null && binding.characterId !== undefined
+    if (binding.characterAvatar) {
+        const activeAvatar = context.characters?.[context.characterId]?.avatar;
+        if (activeAvatar && String(binding.characterAvatar) !== String(activeAvatar)) return { source: null, error: null };
+    } else if (binding.characterId !== null && binding.characterId !== undefined
         && context.characterId !== undefined && String(binding.characterId) !== String(context.characterId)) {
         return { source: null, error: null };
     }
