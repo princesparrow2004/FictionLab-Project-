@@ -1,6 +1,6 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate } from "./lore-engine.js";
 import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "./scenario-helpers.js";
@@ -64,9 +64,20 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     }
     const context = getContext();
     assertUniqueLoreIds(source);
-    await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText, normalizedIndex: suppliedIndex });
-    activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
-    await persistChatState(context);
+    const metadata = context.chatMetadata || (context.chatMetadata = {});
+    const previousBinding = metadata.functionlabScenarioBinding;
+    const previousState = metadata.functionlabPlaythroughState;
+    try {
+        await bindScenarioBlueprint(context, source, getBlueprintStorage(), { rawSourceText, normalizedIndex: suppliedIndex });
+        activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
+        await persistChatState(context);
+    } catch (error) {
+        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+        if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
+        activeRawSourceHash = previousBinding?.rawSourceHash || null;
+        try { await persistChatState(context); } catch {}
+        throw error;
+    }
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
     blueprintChatKey = getChatKey(context);
@@ -134,6 +145,29 @@ function renderStatus() {
          : (blueprintLoadError || "No scenario bound to this chat.");
 }
 
+function escapeViewerText(value) {
+    return String(value ?? "").replace(/[&<>"']/g, character => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[character]));
+}
+function renderBlueprintViewer(drawer=document) {
+    const root=drawer.querySelector("#fl-viewer-records"),typeSelect=drawer.querySelector("#fl-viewer-type");
+    if(!root||!typeSelect||!blueprint)return;
+    const state=readChatState(getContext()),discovered=new Set(state.discoveredIds||[]);
+    const records=(blueprint.lorePieces||[]).filter(piece=>piece.hidden!==true||discovered.has(String(piece.id)));
+    const types=[...new Set(records.map(piece=>String(piece.type||"unknown")))].sort();
+    const selected=typeSelect.value||"all";
+    typeSelect.replaceChildren(new Option("All visible types","all"),...types.map(type=>new Option(type,type)));
+    typeSelect.value=types.includes(selected)?selected:"all";
+    const query=(drawer.querySelector("#fl-viewer-search")?.value||"").toLocaleLowerCase();
+    root.replaceChildren();
+    const visible=records.filter(piece=>(typeSelect.value==="all"||String(piece.type||"unknown")===typeSelect.value)&&(!query||[piece.title,piece.id,piece.type,piece.description,piece.content].some(value=>String(value??"").toLocaleLowerCase().includes(query))));
+    for(const piece of visible){
+        const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("pre");
+        summary.textContent=String(piece.title||piece.name||piece.id||"Untitled record")+" · "+String(piece.type||"unknown");
+        body.textContent=JSON.stringify(piece,null,2);
+        details.append(summary,body);root.append(details);
+    }
+    if(!visible.length){const empty=document.createElement("p");empty.textContent="No visible records match this filter.";root.append(empty);}
+}
 function renderScenarioCard() {
     const card = document.getElementById("fl-scenario-card");
     if (!card) return;
@@ -197,6 +231,14 @@ function mountDrawer() {
           <input id="fl-runtime-source" class="fl-hidden-file-input" type="file" accept="application/json,.json,.zip,application/zip" />
           <button id="fl-import-folder-button" class="menu_button" type="button">Import Package Folder</button>
           <input id="fl-runtime-folder" class="fl-hidden-file-input" type="file" multiple webkitdirectory />
+          <button id="fl-backup-export" class="menu_button" type="button">Export Chat Backup</button>
+          <button id="fl-backup-import-button" class="menu_button" type="button">Restore Chat Backup</button>
+          <input id="fl-backup-import" class="fl-hidden-file-input" type="file" accept="application/json,.json" />
+          <details class="fl-blueprint-viewer"><summary>Read-only Blueprint Viewer</summary>
+            <label>Record type <select id="fl-viewer-type"><option value="all">All types</option></select></label>
+            <label>Search <input id="fl-viewer-search" type="search" placeholder="Search visible records" /></label>
+            <div id="fl-viewer-records" aria-live="polite"></div>
+          </details>
         </div>
         <div class="fl-scenario-card" id="fl-scenario-card" hidden>
           <div class="fl-scenario-cover-wrap" id="fl-scenario-cover-wrap" hidden>
@@ -295,6 +337,11 @@ function mountDrawer() {
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
             if (epoch !== chatEpoch) return;
+            const activeBinding = getContext().chatMetadata?.functionlabScenarioBinding;
+            if (activeBinding && (activeBinding.blueprintId !== String(unwrapped.id ?? unwrapped.displayName ?? "") || activeBinding.contentHash !== await sha256Hex(JSON.stringify(unwrapped)))) {
+                const accepted = globalThis.confirm("This chat already has a FictionLab scenario. Import this as a new immutable version and switch this chat to it? The previous blueprint version and playthrough state will be retained.");
+                if (!accepted) return;
+            }
             await setBlueprint(unwrapped, rawSourceText, suppliedIndex);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
             drawer.querySelector("#fl-runtime-trace").classList.remove("fl-runtime-error");
@@ -304,6 +351,33 @@ function mountDrawer() {
             showImportError(error);
         }
     };
+    drawer.querySelector("#fl-backup-export").addEventListener("click", async () => {
+        try {
+            const context=getContext(),binding=context.chatMetadata?.functionlabScenarioBinding;
+            if(!binding)throw new Error("No scenario is bound to this chat.");
+            const key="functionlab.blueprints.v2:"+encodeURIComponent(binding.blueprintId)+":"+binding.contentHash;
+            const raw=await getBlueprintStorage().getItem(key+":raw-source:"+binding.rawSourceHash);
+            const backup=await createScenarioBackup(raw,binding,readChatState(context));
+            const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json"});
+            const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="fictionlab-chat-backup.json";a.click();URL.revokeObjectURL(url);
+            toastr?.info?.("Backup exported. Note: raw source may include an unrelated homepage packet from the original export.","FictionLab");
+        } catch(error){showImportError(error);}
+    });
+    drawer.querySelector("#fl-backup-import-button").addEventListener("click",()=>drawer.querySelector("#fl-backup-import").click());
+    drawer.querySelector("#fl-backup-import").addEventListener("change",async event=>{
+        try{
+            const file=event.target.files?.[0];if(!file)return;
+            const backup=JSON.parse(await file.text());
+            const accepted=globalThis.confirm("Restore this backup into the current chat? Existing scenario binding and playthrough state will be overwritten. Raw source may contain an unrelated homepage packet.");
+            if(!accepted)return;
+            const restored=await restoreScenarioBackup(getContext(),backup,getBlueprintStorage(),{confirmed:true});
+            blueprint=deepFreeze(restored.source);activeRawSourceHash=restored.binding.rawSourceHash;blueprintChatKey=restored.chatId;
+            renderStatus();renderScenarioCard();renderBlueprintViewer(drawer);
+            toastr?.success?.("FictionLab backup restored into this chat.","FictionLab");
+        }catch(error){showImportError(error);}finally{event.target.value="";}
+    });
+    drawer.querySelector("#fl-viewer-type").addEventListener("change",()=>renderBlueprintViewer(drawer));
+    drawer.querySelector("#fl-viewer-search").addEventListener("input",()=>renderBlueprintViewer(drawer));
     drawer.querySelector("#fl-import-json-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-source").click());
     drawer.querySelector("#fl-import-folder-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-folder").click());
     drawer.querySelector("#fl-runtime-folder").addEventListener("change", event => loadFiles([...(event.target.files || [])]));
@@ -343,6 +417,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-scan-greeting").checked = settings.scanGreetingForTriggers;
     renderStatus();
     renderScenarioCard();
+    renderBlueprintViewer(drawer);
 }
 
 function registerInspectCommand(context) {
