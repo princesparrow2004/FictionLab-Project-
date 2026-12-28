@@ -126,10 +126,10 @@
 #fl-runtime-trace.fl-runtime-error {
   color: var(--SmartThemeQuoteColor, #ff8b8b);
 }
-@media (max-width: 480px) {
-  .fl-scenario-card {
-    grid-template-columns: minmax(3.8rem, 5rem) minmax(0, 1fr);
-    gap: 0.55rem;
-  }
+@media (max-width: 600px) {
+  .fl-scenario-card { grid-template-columns: minmax(0, 1fr); gap: 0.65rem; align-items: stretch; }
+  .fl-scenario-cover-wrap { width: min(100%, 9rem); aspect-ratio: 3 / 4; justify-self: center; }
+  .fl-scenario-card-body { width: 100%; }
+  #fl-start-scenario-button { width: 100%; min-height: 3rem; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; }
   #fl-runtime-panel { padding-inline: 0; }
 }
