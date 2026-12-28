@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, evaluateScenario, createInitialState } from "../lore-engine.js";
 import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint } from "../runtime-contract.js";
-import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
+import { selectScenarioImportFiles, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, readFictionLabSettings, writeFictionLabSettings } from "../scenario-helpers.js";
 
 test("date triggers tolerate surrounding punctuation without changing raw trigger", () => {
     for (const trigger of [" Jul 1913,", "(Jul 1913)", "[Jul 1913].", " : 3 Sep 1912, "]) {
@@ -308,4 +308,57 @@ test('real avatar refresh reloads SillyTavern thumbnail and full image URLs whil
   assert.ok(images[1].src.includes('/characters/fictionlab-demo.png')); assert.match(images[1].src,/flcb=123/);
  assert.equal(images[2].src,'/thumbnail?type=avatar&file=other.png');
   assert.ok(result.thumbnailUrl.includes('type=avatar')); assert.ok(result.thumbnailUrl.includes('file=fictionlab-demo.png'));
+});
+
+
+function fakeImageBytes(ext="png") {
+ if(ext==="png")return new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
+ if(ext==="webp")return new Uint8Array([0x52,0x49,0x46,0x46,0,0,0,0,0x57,0x45,0x42,0x50]);
+ if(ext==="jpg")return new Uint8Array([0xff,0xd8,0xff,1]);
+ return new Uint8Array([0x47,0x49,0x46,0x38,0x39,0x61]);
+}
+test("scenario image signature detection accepts real PNG, WebP, JPEG and GIF bytes only",()=>{
+ for(const ext of ["png","webp","jpg","gif"])assert.equal(detectScenarioImageExtension(fakeImageBytes(ext)),ext);
+ for(const bytes of [new Uint8Array(),new TextEncoder().encode("<html>not an image</html>"),new TextEncoder().encode("image/png")])assert.equal(detectScenarioImageExtension(bytes),"");
+});
+test("shared scenario image downloader tries direct, enabled ST proxy, then wsrv in order",async()=>{
+ const calls=[];
+ const blob=await fetchScenarioImageBlob("https://cdn.example/path/cover.png?x=1",{context:{power_user:{proxy_enabled:true}},timeoutMs:10000,fetchImpl:async(url,options)=>{
+  calls.push({url,signal:!!options.signal});
+  if(calls.length<3)return {ok:false,status:403};
+  return {ok:true,arrayBuffer:async()=>fakeImageBytes("webp").buffer};
+ }});
+ assert.deepEqual(calls.map(x=>x.url),[
+  "https://cdn.example/path/cover.png?x=1",
+  "/proxy/"+encodeURIComponent("https://cdn.example/path/cover.png?x=1"),
+  "https://wsrv.nl/?url="+encodeURIComponent("cdn.example/path/cover.png?x=1")+"&output=webp&q=85"
+ ]);
+ assert.ok(calls.every(x=>x.signal));
+ assert.equal(blob.type,"image/webp");
+});
+test("shared scenario image downloader silently skips disabled SillyTavern proxy",async()=>{
+ const calls=[];
+ const blob=await fetchScenarioImageBlob("https://cdn.example/cover.png",{context:{power_user:{proxy_enabled:false}},fetchImpl:async url=>{
+  calls.push(url);
+  return calls.length===1?{ok:false,status:403}:{ok:true,arrayBuffer:async()=>fakeImageBytes("png").buffer};
+ }});
+ assert.deepEqual(calls,["https://cdn.example/cover.png","https://wsrv.nl/?url=cdn.example%2Fcover.png&output=webp&q=85"]);
+ assert.equal(blob.type,"image/png");
+});
+test("shared scenario image downloader rejects HTML even when response status is successful",async()=>{
+ const calls=[];
+ await assert.rejects(fetchScenarioImageBlob("https://cdn.example/cover.png",{fetchImpl:async url=>{
+  calls.push(url);
+  return {ok:true,arrayBuffer:async()=>new TextEncoder().encode("<html>blocked</html>").buffer};
+ }}),/All scenario image download methods failed/);
+ assert.equal(calls.length,2);
+});
+test("each scenario image download attempt receives its own 10-second abort timeout",async()=>{
+ const signals=[];
+ await fetchScenarioImageBlob("https://cdn.example/cover.png",{fetchImpl:async(_url,options)=>{
+  signals.push(options.signal);
+  return {ok:true,arrayBuffer:async()=>fakeImageBytes("png").buffer};
+ }});
+ assert.equal(signals.length,1);
+ assert.ok(signals[0] instanceof AbortSignal);
 });
