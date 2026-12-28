@@ -58,9 +58,9 @@ Important consequences for the importer:
 
 ## 3. Scenario root and source cache
 
-`scenarioRoot` contains `description`, `customGreeting`, `title`, and `scenario`. In this capture, `scenario` is a numeric-keyed object (186 string entries), not a single string or a conventional object with named fields. Preserve its original shape; inspect the numbered values before defining a canonical mapping.
+`scenarioRoot` contains `description`, `customGreeting`, `title`, and `scenario`. In this capture, `scenario` is an ordinary string (186 characters), not a numeric-keyed object. Preserve its original value and type; do not reinterpret it as an object.
 
-The second captured IndexedDB/localForage packet is at:
+The second captured IndexedDB/localForage packet is the active scenario packet and is selected by its `lorePieces` array. The first packet is unrelated homepage/discovery data and must remain raw-capture-only; it must never be merged into the active scenario or normalized index. The original outer export text is retained byte-for-byte in a separate raw-source storage sidecar while the selected packet alone becomes the active scenario blueprint.\n\nThe second captured IndexedDB/localForage packet is at:
 
 `idb://localforage/keyvaluepairs/3`
 
