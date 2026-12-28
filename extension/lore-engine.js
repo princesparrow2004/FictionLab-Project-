@@ -511,7 +511,7 @@ function resolveEvaluationIndex(source, options) {
 
 const DESCRIPTIVE_STOP_WORDS = new Set([
     "a","an","the","with","and","or","of","in","on","at","to","for","is","are","was","were","has","have","had",
-    "worn","wearing","very","quite","rather","somewhat","girl","boy","woman","man","person","student","character"
+    "worn","wearing","very","quite","rather","somewhat","person","student","character"
 ]);
 
 function normalizeDescriptiveTokens(value) {

@@ -1,8 +1,0 @@
-{
-  "name": "fictionlab-sillytavern-runtime",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "test": "node --test"
-  }
-}

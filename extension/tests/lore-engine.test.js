@@ -692,3 +692,16 @@ test("shuffling source records preserves per-ID score and provenance while sourc
     assert.equal(first.trace.find(row=>row.id==="child").via,"parent-pinned");
     assert.equal(second.trace.find(row=>row.id==="child").via,"parent-pinned");
 });
+
+test("Japanese girl adjacent descriptors activate one character without weakening tie or corpus limits", () => {
+    const make = (id, content = "A small Japanese girl.") => ({
+        id, type: "character", title: "Character " + id, content: "# APPEARANCE\\n" + content
+    });
+    const single = [make("japanese")];
+    assert.deepEqual(descriptiveScenario(single, "Japanese girl").activated.map(piece => piece.id), ["japanese"]);
+    assert.deepEqual(descriptiveScenario(single, "small Japanese girl").activated.map(piece => piece.id), ["japanese"]);
+    const tied = [make("a"), make("b"), make("c")];
+    assert.deepEqual(descriptiveScenario(tied, "Japanese girl").activated, [], "more than two equally strong character candidates must remain suppressed");
+    const generic = ["x", "y", "z"].map(id => make(id, "Black hair."));
+    assert.deepEqual(descriptiveScenario(generic, "black hair").activated, [], "shared generic traits must not flood the prompt");
+});

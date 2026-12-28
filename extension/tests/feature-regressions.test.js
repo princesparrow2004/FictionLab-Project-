@@ -1156,3 +1156,24 @@ test("Host Character Card read-back mismatch rejects update before FictionLab bi
     }), /read-back verification failed/);
     assert.equal(bindingWrites, 0, "old content hash remains because no binding write occurs");
 });
+
+test("date-window warnings are prompt-only, exclude News and past-dated entries, and concealed header is restored", () => {
+    const entries = [
+        { id: "scheduled", title: "Autumn Festival", content: "The festival begins.", matchedBy: ["date"], pastDated: false },
+        { id: "scheduled-source", title: "A Meeting", content: "The meeting begins.", activationSource: { type: "date" } },
+        { id: "news", title: "News: The Dispatch", content: "The dispatch arrives.", matchedBy: ["date"] },
+        { id: "past", title: "Old Event", content: "It happened.", matchedBy: ["date"], pastDated: true },
+        { id: "trigger", title: "Ordinary", content: "Triggered.", matchedBy: ["trigger"] }
+    ];
+    const original = JSON.stringify(entries);
+    const assembled = assemblePrompt({}, { activated: entries, concealed: [{ id: "secret", title: "Secret", content: "Hidden." }] });
+    const warning = "SCHEDULED: until the story reaches its DATE/time, nothing in it has happened. Do not narrate or reveal its outcomes.";
+    assert.equal((assembled.lore.match(/SCHEDULED:/g) || []).length, 2);
+    assert.ok(assembled.lore.includes(warning + "\\n[Autumn Festival]"));
+    assert.ok(assembled.lore.includes(warning + "\\n[A Meeting]"));
+    assert.ok(!assembled.lore.includes(warning + "\\n[News: The Dispatch]"));
+    assert.ok(!assembled.lore.includes(warning + "\\n[Old Event]"));
+    assert.ok(!assembled.lore.includes(warning + "\\n[Ordinary]"));
+    assert.ok(assembled.concealedLore.startsWith("NOT YET HAPPENED / SECRET. For consistency only. Characters do not know this. Never state or confirm it."));
+    assert.equal(JSON.stringify(entries), original, "prompt assembly must not mutate stored lore or evaluation records");
+});

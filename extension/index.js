@@ -132,7 +132,9 @@ export function formatInspectTrace(evaluation, promptAssembly = null) {
     const skipped = (evaluation.trace || []).filter(row => !row.activated && !row.concealed);
     rows.push(...fired.map(row => "FIRED | " + describe(row)));
     rows.push(...concealed.map(row => "FIRED (concealed) | " + describe(row)));
-    rows.push(`SKIPPED (${skipped.length}): ${skipped.map(row => row.id + " — " + (row.reason || "not activated")).join("; ") || "none"}`);
+    rows.push(`SKIPPED (${skipped.length}):`);
+    if (skipped.length) rows.push(...skipped.map(row => `- SKIP [${row.id}] ${row.title || "Untitled lore"} — ${row.reason || "not activated"}`));
+    else rows.push("- none");
     const omitted = prompt?.omittedIds || [];
     rows.push(`STORY DATE: ${evaluation.currentStoryDate || "none"} | source: ${evaluation.currentStoryDateSource || "none"}`);
     rows.push(`DATE GATING: ${evaluation.dateGatingActive ? "active" : "off"}`);
