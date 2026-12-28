@@ -72,3 +72,11 @@ test("ICA bridge requires full title or explicit alias and flags first-name coll
     assert.equal(matchCharacterIdentity("Captain Morgan arrived", bridge).character.sourceId, "1");
     assert.equal(matchCharacterIdentity("Alex arrived", bridge).status, "unmatched");
 });
+
+test("ICA matcher does not accept first-name-only or partial-title collisions", () => {
+    const bridge = characterBridge({ lorePieces: [
+        { id: "1", type: "character", title: "Alex Morgan" }
+    ] });
+    assert.equal(matchCharacterIdentity("Alex Morgan-Smith", bridge).status, "unmatched");
+    assert.equal(matchCharacterIdentity("Alex Morgan", bridge).status, "matched");
+});
