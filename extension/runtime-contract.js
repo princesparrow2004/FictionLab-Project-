@@ -228,8 +228,11 @@ export function unwrapScenarioExport(payload, depth = 0, seen = new Set()) {
 
 
 function safePackagePath(value) {
-    if (typeof value !== "string" || !value || value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.includes("\\\\")) return false;
-    return value.split("/").every(segment => segment && segment !== "." && segment !== "..");
+    if (typeof value !== "string" || !value || value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.includes("\\")) return false;
+    return value.split("/").every(segment => {
+        let decoded = segment; try { decoded = decodeURIComponent(segment); } catch { return false; }
+        return decoded && decoded !== "." && decoded !== ".." && !decoded.includes("/") && !decoded.includes("\\\\");
+    });
 }
 
 export async function validateCanonicalPackage(manifest, suppliedFiles, options = {}) {
@@ -244,8 +247,11 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
     for (const record of declared) {
         const path = record?.path;
         if (!safePackagePath(path)) { errors.push("Unsafe package path: " + String(path)); continue; }
-        if (seenPaths.has(path)) errors.push("Duplicate declared package path: " + path);
-        seenPaths.add(path);
+        const normalizedPath = path.normalize ? path : path;
+        if (seenPaths.has(normalizedPath)) errors.push("Duplicate declared package path: " + path);
+        seenPaths.add(normalizedPath);
+        if (!Number.isInteger(record.sizeBytes) || record.sizeBytes < 0) errors.push("Invalid declared file size: " + path);
+        if (typeof record.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(record.sha256)) errors.push("Missing or invalid SHA-256 checksum: " + path);
         const file = files.get(path);
         if (file === undefined) { errors.push("Declared package file is missing: " + path); continue; }
         let bytes;
@@ -275,6 +281,12 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
         for (const piece of source.lorePieces) {
             const id = String(piece?.id ?? "");
             if (!id) errors.push("Lore record has no stable ID.");
+            if (piece && typeof piece.type !== "string") errors.push("Lore record has an invalid type: " + id);
+            if (piece?.weight !== undefined && (!Number.isInteger(piece.weight) || piece.weight < 0)) errors.push("Lore record has an invalid weight: " + id);
+            for (const flag of ["pinned", "hidden", "smartActivation", "isPlayable"]) if (piece?.[flag] !== undefined && typeof piece[flag] !== "boolean") errors.push("Lore record has an invalid " + flag + ": " + id);
+            for (const flag of ["isSceneBackground", "isStartLocation"]) if (piece?.[flag] !== undefined && piece[flag] !== null && typeof piece[flag] !== "boolean") errors.push("Lore record has an invalid " + flag + ": " + id);
+            if (piece?.linkedPieces !== undefined && piece.linkedPieces !== null && !Array.isArray(piece.linkedPieces)) errors.push("Lore record has invalid linkedPieces: " + id);
+            if (piece?.triggers !== undefined && piece.triggers !== null && !Array.isArray(piece.triggers) && typeof piece.triggers !== "string") errors.push("Lore record has invalid triggers: " + id);
             else if (ids.has(id)) errors.push("Duplicate lore ID: " + id);
             ids.add(id);
         }
@@ -285,6 +297,7 @@ export async function validateCanonicalPackage(manifest, suppliedFiles, options 
     }
     for (const asset of manifest?.files?.assets || []) {
         if (!safePackagePath(asset.path) || !String(asset.path).startsWith("assets/")) errors.push("Asset path binding is invalid: " + String(asset.path));
+        if (asset.sourceRecordId !== undefined && asset.sourceRecordId !== null && !new Set((source?.lorePieces || []).map(piece => String(piece.id))).has(String(asset.sourceRecordId))) warnings.push("Asset references unknown source record: " + String(asset.sourceRecordId));
     }
     if (normalized && Array.isArray(normalized.lorePieces)) {
         const ids = new Set((source?.lorePieces || []).map(piece => String(piece.id)));
