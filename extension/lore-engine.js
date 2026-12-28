@@ -45,7 +45,7 @@ function phraseMatch(text, phrase) {
     while (index !== -1) {
         const before = index > 0 ? haystack[index - 1] : "";
         const after = haystack[index + needle.length] || "";
-        const word = char => !!char && /[\\p{L}\\p{N}\\-’']/u.test(char);
+        const word = char => !!char && /[\p{L}\p{N}\-’']/u.test(char);
         if (!word(before) && !word(after)) return true;
         index = haystack.indexOf(needle, index + 1);
     }
