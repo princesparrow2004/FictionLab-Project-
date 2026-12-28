@@ -111,28 +111,28 @@ function exactTriggerMatch(message, trigger) {
     if (typeof trigger !== "string" || !trigger.length) return false;
     const haystack = String(message || "").toLocaleLowerCase();
     const raw = trigger.toLocaleLowerCase();
-    if (/^\\d/u.test(raw)) {
+    if (/^\d/u.test(raw)) {
         let index = haystack.indexOf(raw);
         while (index !== -1) {
             const before = index > 0 ? haystack[index - 1] : "";
-            if (!before || !/\\d/u.test(before)) return true;
+            if (!before || !/\d/u.test(before)) return true;
             index = haystack.indexOf(raw, index + 1);
         }
         return false;
     }
-    const leadingSpace = /^\\s/u.test(raw);
+    const leadingSpace = /^\s/u.test(raw);
     const needle = raw.trim();
     if (!needle) return false;
-    const escaped = needle.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&");
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const variants = [escaped];
     if (/e$/u.test(needle)) variants.push(escaped.slice(0, -1));
-    if (/[^aeiou\\W_]([a-z])$/u.test(needle)) {
+    if (/[^aeiou\W_]([a-z])$/u.test(needle)) {
         const last = needle.at(-1);
         variants.push(escaped.slice(0, -1) + last + last);
     }
     const endings = "(?:s|es|d|ed|ing|er|ers|'s|’s)?";
-    const prefix = leadingSpace ? "(?<=\\\\s)" : "(?<![\\\\p{L}\\\\p{N}_])";
-    return new RegExp(prefix + "(?:" + [...new Set(variants)].join("|") + ")" + endings + "(?![\\\\p{L}\\\\p{N}_])", "iu").test(haystack);
+    const prefix = leadingSpace ? "(?<=\\s)" : "(?<![\\p{L}\\p{N}_])";
+    return new RegExp(prefix + "(?:" + [...new Set(variants)].join("|") + ")" + endings + "(?![\\p{L}\\p{N}_])", "iu").test(haystack);
 }
 
 export function extractStoryDate(message, config) {
