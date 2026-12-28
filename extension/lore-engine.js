@@ -66,7 +66,7 @@ export function parseDateTrigger(value, storyYear = null) {
     return null;
 }
 
-export function isDateLikeTrigger(value) {
+function isDateLikeTrigger(value) {
     const text = stripDatePunctuation(value);
     if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return true;
     const hasOrdinalWithoutYear = /\b\d{1,2}(?:st|nd|rd|th)\b/i.test(text) && !/\b\d{4}\b/.test(text);
