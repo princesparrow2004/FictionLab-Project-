@@ -107,6 +107,13 @@ export async function fetchScenarioImageBlob(url,{fetchImpl=globalThis.fetch,tim
  throw new Error("All scenario image download methods failed: "+failures.join("; "));
 }
 
+export function mergeDateExtractorConfig(existing = {}, pattern = "") {
+ const trimmed = String(pattern || "").trim();
+ if (!trimmed) return null;
+ const prior = existing?.dateExtractor && typeof existing.dateExtractor === "object" ? structuredClone(existing.dateExtractor) : {};
+ return { ...prior, pattern: trimmed, group: prior.group ?? 1 };
+}
+
 export async function refreshScenarioAvatarImages({ context, character, document: doc = globalThis.document, fetchImpl = globalThis.fetch, cacheBust = Date.now() }) {
  const file=String(character?.avatar||'').split('/').pop();
  if(!file) throw new Error('Character avatar filename is missing.');
@@ -114,7 +121,8 @@ export async function refreshScenarioAvatarImages({ context, character, document
  const full='/characters/'+encodeURIComponent(file);
  const bust=value=>{if(!value)return '';const url=new URL(value,globalThis.location?.href||'http://localhost/');url.searchParams.set('flcb',String(cacheBust));return url.href;};
  const thumbnailUrl=bust(thumbnail), fullUrl=bust(full);
- await Promise.all([thumbnail,full].filter(Boolean).map(url=>fetchImpl(url,{cache:'reload'})));
+ const preloadResults = await Promise.allSettled([thumbnail,full].filter(Boolean).map(url=>fetchImpl(url,{cache:'reload'})));
+ for (const result of preloadResults) if (result.status === 'rejected') console.warn('[FictionLab] Avatar cache preload failed; refreshing visible images anyway.', result.reason);
  for(const image of doc?.querySelectorAll?.('img[src]')||[]) {
   const current=image.getAttribute('src')||image.src||'';
   let url; try{url=new URL(current,globalThis.location?.href||'http://localhost/');}catch{continue;}
