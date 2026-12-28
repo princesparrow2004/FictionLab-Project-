@@ -76,8 +76,9 @@ export function extractStoryDate(message, config) {
         const match = String(message || "").match(new RegExp(config.pattern, config.flags || ""));
         if (!match) return null;
         const group = Number.isInteger(config.group) && config.group >= 0 ? config.group : 1;
-        const value = match[group] ?? (group === 1 ? match[0] : null);
-        return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+        const selected = match[group] ?? match[0];
+        const date = String(selected).match(/\d{4}-\d{2}-\d{2}/)?.[0];
+        return date || null;
     } catch {
         return null;
     }
