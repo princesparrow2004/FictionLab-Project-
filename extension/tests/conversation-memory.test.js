@@ -559,3 +559,82 @@ test("manual UI displays corrupt persisted records instead of replacing them wit
     assert.equal(controller.getState().status, "corrupt");
     assert.match(renderConversationMemoryMarkup(controller.getState()), /corrupt|unavailable/i);
 });
+
+test("a delayed memory load cannot publish Chat A after switching to Chat B", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const a = { ...context("load-a"), chat: [] }, b = { ...context("load-b"), chat: [] };
+    const idA = resolveConversationMemoryIdentity(a), idB = resolveConversationMemoryIdentity(b);
+    const memA = createEmptyConversationMemory(idA), memB = createEmptyConversationMemory(idB);
+    memA.claims.push({ id: "a", kind: "fact", text: "Only A.", supportGroups: [[sourceRef("a1", "ha", idA)]] });
+    memB.claims.push({ id: "b", kind: "fact", text: "Only B.", supportGroups: [[sourceRef("b1", "hb", idB)]] });
+    await base.write(idA, memA, 0); await base.write(idB, memB, 0);
+    let release, delayed = true;
+    const gate = new Promise(resolve => { release = resolve; });
+    const store = { ...base, read: async identity => {
+        if (identity.storageKey === idA.storageKey && delayed) { delayed = false; await gate; }
+        return base.read(identity);
+    }};
+    let current = a;
+    const controller = createConversationMemoryController({ getContext: () => current, store });
+    const staleLoad = controller.load();
+    current = b; controller.onChatChange();
+    await new Promise(resolve => setImmediate(resolve));
+    release(); await staleLoad;
+    assert.equal(controller.getState().identity.storageKey, idB.storageKey);
+    assert.deepEqual(controller.getState().memory.claims.map(claim => claim.text), ["Only B."]);
+});
+
+test("revision conflicts and failed writes preserve newer durable state and never report success", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("ui-conflict"), chat: [] }, identity = resolveConversationMemoryIdentity(ctx);
+    const initial = createEmptyConversationMemory(identity);
+    initial.claims.push({ id: "keep", kind: "fact", text: "Committed value.", supportGroups: [[sourceRef("m", "h", identity)]] });
+    await base.write(identity, initial, 0);
+    let conflict = true;
+    const conflictStore = {
+        ...base,
+        read: identityArg => base.read(identityArg),
+        write: async (identityArg, proposed, expected) => {
+            if (conflict) {
+                conflict = false;
+                const latest = await base.read(identityArg);
+                const concurrent = structuredClone(latest.record.memory);
+                concurrent.claims[0].text = "Newer external commit.";
+                await base.write(identityArg, concurrent, latest.record.revision);
+            }
+            return base.write(identityArg, proposed, expected);
+        }
+    };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: conflictStore });
+    await controller.load();
+    await assert.rejects(controller.editClaim("keep", "Stale UI edit.", "fact"), error => error.code === "revision-conflict");
+    assert.equal((await base.read(identity)).record.memory.claims[0].text, "Newer external commit.");
+    assert.match(controller.getState().error, /revision conflict/i);
+    const failingStore = { ...base, read: identityArg => base.read(identityArg), write: async () => { throw new Error("quota exceeded"); } };
+    const failing = createConversationMemoryController({ getContext: () => ctx, store: failingStore });
+    await failing.load();
+    await assert.rejects(failing.editClaim("keep", "Not committed.", "fact"), /quota exceeded/);
+    assert.equal((await base.read(identity)).record.memory.claims[0].text, "Newer external commit.");
+    assert.match(failing.getState().error, /quota exceeded/);
+});
+
+test("duplicate pending UI mutations are serialized and cannot overwrite one another", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("ui-busy"), chat: [] }, identity = resolveConversationMemoryIdentity(ctx);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim", kind: "fact", text: "Initial.", supportGroups: [[sourceRef("m", "h", identity)]] });
+    await base.write(identity, memory, 0);
+    let release, entered;
+    const enteredPromise = new Promise(resolve => { entered = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const store = { ...base, read: identityArg => base.read(identityArg), write: async (...args) => {
+        entered(); await gate; return base.write(...args);
+    }};
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load();
+    const first = controller.editClaim("claim", "First edit.", "fact");
+    await enteredPromise;
+    await assert.rejects(controller.deleteClaim("claim"), /already in progress/);
+    release(); await first;
+    assert.equal((await base.read(identity)).record.memory.claims[0].text, "First edit.");
+});
