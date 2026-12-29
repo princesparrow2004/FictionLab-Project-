@@ -214,6 +214,56 @@ test("chat switch prevents a queued reconciliation from writing into the next ch
     assert.equal(store.records.has(b.storageKey), true);
 });
 
+test("same-chat truncation is reconciled on CHAT_CHANGED without relying on message indexes", async () => {
+    const hub = new EventHub();
+    const chat = [
+        { mes: "Surviving.", is_user: true, extra: { fictionlabMemorySourceId: "survive" } },
+        { mes: "Truncated.", is_user: true, extra: { fictionlabMemorySourceId: "truncate" } }
+    ];
+    const context = makeContext("runtime-truncate", chat, { eventSource: hub });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createMemoryStore();
+    const before = await collectConversationSources(chat, identity);
+    const second = before.sources.find(source => source.messageId === "truncate");
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "truncated-claim", kind: "event", text: "This event is removed by truncation.", supportGroups: [[ref("truncate", second.sourceHash, identity)]] });
+    memory.sourceFingerprint = before.sourceFingerprint;
+    store.seed(identity, memory);
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    chat.splice(1, 1);
+    hub.emit("CHAT_CHANGED");
+    await runtime.flush();
+    assert.deepEqual(store.records.get(identity.storageKey).memory.claims, []);
+});
+
+test("swiping to a changed variant invalidates claims attached to the previous message revision", async () => {
+    const hub = new EventHub();
+    const chat = [{
+        mes: "Original swipe.", is_user: false, name: "Hero", swipe_id: 0,
+        swipes: ["Original swipe.", "Changed swipe."],
+        swipe_info: [{ extra: { fictionlabMemorySourceId: "swipe-source" } }, { extra: { fictionlabMemorySourceId: "swipe-source" } }],
+        extra: { fictionlabMemorySourceId: "swipe-source" }
+    }];
+    const context = makeContext("runtime-swipe", chat, { eventSource: hub });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createMemoryStore();
+    const before = await collectConversationSources(chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "old-swipe", kind: "fact", text: "The old swipe is no longer active.", supportGroups: [[ref("swipe-source", before.sources[0].sourceHash, identity)]] });
+    memory.sourceFingerprint = before.sourceFingerprint;
+    store.seed(identity, memory);
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    chat[0].swipe_id = 1;
+    chat[0].mes = "Changed swipe.";
+    hub.emit("MESSAGE_SWIPED", 0);
+    await runtime.flush();
+    assert.deepEqual(store.records.get(identity.storageKey).memory.claims, []);
+});
+
 test("failed host chat save prevents memory provenance from being committed", async () => {
     const context = makeContext("runtime-save-fail", [{ mes: "No durable source ID." }], { failSave: true });
     const store = createMemoryStore();

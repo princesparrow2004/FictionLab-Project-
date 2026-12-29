@@ -94,7 +94,10 @@ export function createConversationMemoryRuntime(options = {}) {
 
     function enqueue(storageKey, reason) {
         const previous = queues.get(storageKey) || Promise.resolve();
-        const task = previous.catch(() => {}).then(() => processCurrentChat(storageKey, reason));
+        const task = previous.catch(() => {}).then(() => processCurrentChat(storageKey, reason)).catch(error => {
+            try { onError(error, { reason, storageKey }); } catch { /* diagnostics cannot affect chat */ }
+            return { status: "error", error: error?.message || String(error) };
+        });
         queues.set(storageKey, task);
         task.finally(() => { if (queues.get(storageKey) === task) queues.delete(storageKey); }).catch(() => {});
         return task;
@@ -104,10 +107,7 @@ export function createConversationMemoryRuntime(options = {}) {
         const context = getContext();
         const identity = currentIdentity(context);
         if (!identity.valid) return Promise.resolve({ status: "identity-unavailable", error: identity.error });
-        return enqueue(identity.storageKey, reason).catch(error => {
-            try { onError(error, { reason, storageKey: identity.storageKey }); } catch { /* diagnostics cannot affect chat */ }
-            return { status: "error", error: error?.message || String(error) };
-        });
+        return enqueue(identity.storageKey, reason);
     }
 
     function start() {
