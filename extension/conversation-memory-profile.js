@@ -137,13 +137,24 @@ function profileAvailabilityStatus(error) {
 function errorStatus(error, timedOut, externalSignal) {
     if (timedOut || error?.code === "memory-timeout") return "timeout";
     if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") return "cancelled";
-    if (error?.code === "missing-profile") return "missing-profile";
-    if (error?.code === "unsupported-profile") return "unsupported-profile";
-    if (error?.code === "manager-disabled" || /Connection Manager is not available/i.test(error?.message || "")) return "manager-disabled";
-    if (error?.code === "unsupported-host-api") return "unsupported-host-api";
-    if (error?.code === "invalid-response") return "invalid-response";
-    if (error?.code === "profile-unavailable") return "profile-unavailable";
-    return "provider-error";
+    const code = String(error?.code || error?.error?.code || "").toLowerCase();
+    const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status);
+    if (code === "missing-profile") return "missing-profile";
+    if (code === "unsupported-profile") return "unsupported-profile";
+    if (code === "manager-disabled" || /Connection Manager is not available/i.test(error?.message || "")) return "manager-disabled";
+    if (code === "unsupported-host-api") return "unsupported-host-api";
+    if (code === "invalid-response") return "invalid-response";
+    if (code === "profile-unavailable") return "profile-unavailable";
+    if (status === 401 || /invalid[_ -]?api[_ -]?key|unauthorized|authentication/i.test(code)) return "authentication-failed";
+    if (status === 403 || /forbidden|permission[_ -]?denied|not[_ -]?authorized/i.test(code)) return "authorization-failed";
+    if ([400, 404, 405, 413, 422].includes(status) || /invalid[_ -]?request|bad[_ -]?request|model[_ -]?not[_ -]?found|unsupported[_ -]?model|context[_ -]?length/i.test(code)) {
+        return /model[_ -]?not[_ -]?found|unsupported[_ -]?model/i.test(code) ? "unsupported-model" : "invalid-request";
+    }
+    if (status === 429 || /rate[_ -]?limit|too[_ -]?many[_ -]?requests/i.test(code)) return "rate-limited";
+    if (Number.isFinite(status) && status >= 500 && status <= 599) return "provider-server-error";
+    if (/econnreset|econnrefused|etimedout|enotfound|eai_again|networkerror|fetch[_ -]?failed|socket[_ -]?hang[_ -]?up/i.test(code)) return "network-error";
+    if (error?.name === "TypeError" && /fetch|network|socket/i.test(error?.message || "")) return "network-error";
+    return "unknown-provider-error";
 }
 
 /**

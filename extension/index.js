@@ -766,7 +766,7 @@ if (typeof globalThis.jQuery === "function") {
             getContext,
             onSelectionChanged: () => {
                 const identity = resolveConversationMemoryIdentity(getContext());
-                if (identity.valid) void memoryWorker.wake(identity);
+                if (identity.valid) void memoryWorker.profileChanged(identity);
             }
         });
         const memoryWorker = createConversationMemoryWorker({

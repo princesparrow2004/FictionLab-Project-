@@ -67,17 +67,13 @@ function mergeExtractedClaims(memory, extracted, job, now) {
 }
 
 function retryPolicy(status) {
-    if (["timeout", "provider-error", "network-error", "rate-limited", "profile-unavailable",
-        "manager-disabled", "storage-error"].includes(status)) return { code: status, retryable: true };
+    if (["timeout", "network-error", "rate-limited", "provider-server-error", "storage-error"].includes(status)) return { code: status, retryable: true };
     if (status === "cancelled") return { code: "cancelled", retryable: false };
-    if (["source-changed", "revision-conflict", "erasure-ledger-conflict"].includes(status)) {
-        return { code: "source-changed", retryable: true };
-    }
-    if (status === "missing-profile") return { code: "missing-profile", retryable: false };
-    if (status === "unsupported-profile") return { code: "unsupported-profile", retryable: false };
-    if (status === "unsupported-host-api") return { code: "unsupported-host-api", retryable: false };
-    if (["invalid-response", "source-too-large"].includes(status)) return { code: "invalid-response", retryable: false };
-    return { code: "provider-error", retryable: true };
+    if (["source-changed", "revision-conflict", "erasure-ledger-conflict"].includes(status)) return { code: "source-changed", retryable: true };
+    if (["missing-profile", "unsupported-profile", "unsupported-host-api", "manager-disabled", "profile-unavailable",
+        "authentication-failed", "authorization-failed", "invalid-request", "unsupported-model", "unknown-provider-error",
+        "invalid-response", "source-too-large"].includes(status)) return { code: status === "source-too-large" ? "invalid-response" : status, retryable: false };
+    return { code: "unknown-provider-error", retryable: false };
 }
 
 export function createConversationMemoryWorker(options = {}) {
@@ -92,7 +88,7 @@ export function createConversationMemoryWorker(options = {}) {
     const owner = options.owner || "fictionlab-r4b-worker";
     const onError = options.onError || (() => {});
     const active = new Map(), pumps = new Map(), recovery = new Map(), retryTimers = new Map();
-    const recovered = new Set();
+    const recoveredAt = new Map();
     let stopped = false;
 
     if (typeof getContext !== "function" || !memoryStore?.read || !memoryStore?.readLedger ||
@@ -108,11 +104,12 @@ export function createConversationMemoryWorker(options = {}) {
         }); } catch { /* diagnostics cannot affect chat */ }
     }
 
-    async function ensureRecovery(identity) {
-        if (recovered.has(identity.storageKey)) return;
+    async function ensureRecovery(identity, force = false) {
+        const last = recoveredAt.get(identity.storageKey) || 0;
+        if (!force && Date.parse(now()) - last < 30000) return;
         if (recovery.has(identity.storageKey)) return recovery.get(identity.storageKey);
         const task = jobs.recoverExpired(identity).then(result => {
-            recovered.add(identity.storageKey);
+            if (result?.status === "recovered") recoveredAt.set(identity.storageKey, Date.parse(now()));
             return result;
         }).catch(error => {
             report(error?.code || "storage-error", identity);
@@ -302,17 +299,15 @@ export function createConversationMemoryWorker(options = {}) {
         return task;
     }
 
-    async function wake(identity) {
+    async function wake(identity, { profileChanged = false, forceRecovery = false } = {}) {
         if (!identity?.valid || stopped) return { status: "unavailable" };
-        await ensureRecovery(identity);
-        if (typeof profileAdapter.getSelection !== "function" || profileAdapter.getSelection()) {
+        await ensureRecovery(identity, forceRecovery);
+        if (profileChanged && typeof profileAdapter.getSelection === "function" && profileAdapter.getSelection()) {
             const listed = await jobs.list?.(identity);
             if (listed?.status === "valid") {
                 for (const job of listed.jobs) {
                     if (job.status === "failed" && ["missing-profile", "unsupported-profile", "manager-disabled",
-                        "profile-unavailable", "unsupported-host-api"].includes(job.lastErrorCode)) {
-                        await jobs.requeue?.(identity, job.jobId);
-                    }
+                        "profile-unavailable", "unsupported-host-api"].includes(job.lastErrorCode)) await jobs.requeue?.(identity, job.jobId);
                 }
             }
         }
@@ -321,12 +316,16 @@ export function createConversationMemoryWorker(options = {}) {
         return pump(identity);
     }
 
+    function profileChanged(identity) {
+        return wake(identity, { profileChanged: true, forceRecovery: true });
+    }
+
     function activate(identity) {
         for (const entry of active.values()) {
             if (entry.identity.storageKey === identity?.storageKey) continue;
             entry.controller.abort("chat-changed");
         }
-        return wake(identity);
+        return wake(identity, { forceRecovery: true });
     }
 
     async function cancel(identity, jobId) {
@@ -360,5 +359,5 @@ export function createConversationMemoryWorker(options = {}) {
         retryTimers.clear();
     }
 
-    return Object.freeze({ wake, activate, cancel, cancelObsolete, flush, stop });
+    return Object.freeze({ wake, activate, profileChanged, cancel, cancelObsolete, flush, stop });
 }

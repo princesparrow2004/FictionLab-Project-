@@ -5,7 +5,9 @@ const TERMINAL = new Set(["completed", "failed", "cancelled", "stale"]);
 const ERROR_CODES = new Set([
     "provider-error", "timeout", "rate-limited", "network-error", "invalid-response",
     "unsupported-profile", "missing-profile", "manager-disabled", "profile-unavailable",
-    "unsupported-host-api", "source-changed", "storage-error", "cancelled", "unknown"
+    "unsupported-host-api", "source-changed", "storage-error", "cancelled", "unknown",
+    "provider-server-error", "authentication-failed", "authorization-failed", "invalid-request",
+    "unsupported-model", "unknown-provider-error"
 ]);
 
 function requestResult(request) {
