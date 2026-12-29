@@ -38,13 +38,12 @@ export function resolveConversationMemoryIdentity(context = {}) {
     const normalizedChatId = String(chatId);
     const normalizedScopeId = String(scopeId);
     const integrity = context.chatMetadata?.integrity;
-    const branchId = typeof integrity === "string" && integrity.trim()
-        ? integrity.trim()
-        : "chat:" + normalizedChatId;
+    const hasIntegrity = typeof integrity === "string" && integrity.trim();
+    const branchId = hasIntegrity ? integrity.trim() : "chat:" + normalizedChatId;
     const scopeKey = scopeKind + ":" + encodeKeyPart(normalizedScopeId);
     return {
         valid: true, scopeKind, scopeId: normalizedScopeId, chatId: normalizedChatId,
-        branchId, branchIdentitySource: branchId.startsWith("chat:") ? "chat-id-fallback" : "host-integrity",
+        branchId, branchIdentitySource: hasIntegrity ? "host-integrity" : "chat-id-fallback",
         scopeKey,
         storageKey: "memory:v1:" + scopeKind + ":" + encodeKeyPart(normalizedScopeId) + ":" +
             encodeKeyPart(normalizedChatId) + ":" + encodeKeyPart(branchId)
@@ -66,17 +65,19 @@ export function ensureMessageProvenance(chat, options = {}) {
     const makeId = options.createId || createId;
     let changed = false;
     const messageIds = [];
+    const usedIds = new Set();
     for (const message of chat) {
         if (!message || typeof message !== "object" || Array.isArray(message)) continue;
         const extra = ensureExtra(message);
         let id = typeof extra[MEMORY_SOURCE_ID_FIELD] === "string" && extra[MEMORY_SOURCE_ID_FIELD].trim()
             ? extra[MEMORY_SOURCE_ID_FIELD]
             : null;
-        if (!id) {
-            id = makeId();
+        if (!id || usedIds.has(id)) {
+            do { id = makeId(); } while (!id || usedIds.has(id));
             extra[MEMORY_SOURCE_ID_FIELD] = id;
             changed = true;
         }
+        usedIds.add(id);
         if (Array.isArray(message.swipes)) {
             if (!Array.isArray(message.swipe_info)) {
                 message.swipe_info = message.swipes.map(() => ({ extra: { [MEMORY_SOURCE_ID_FIELD]: id } }));
@@ -240,14 +241,15 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         if (claimIds.length !== summary.claimIds.length) summariesToRegenerate.push(summary.id);
         summaries.push({ ...summary, claimIds });
     }
+    const sourceChanged = options.sourceFingerprint !== undefined && options.sourceFingerprint !== memory.sourceFingerprint;
     return {
         memory: {
             ...memory, claims: nextClaims, summaries,
             sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint,
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
-        removedClaimIds, changedClaimIds, summariesToRegenerate,
-        needsRegeneration: removedClaimIds.length > 0 || changedClaimIds.length > 0 || summariesToRegenerate.length > 0
+        removedClaimIds, changedClaimIds, summariesToRegenerate, sourceChanged,
+        needsRegeneration: sourceChanged || removedClaimIds.length > 0 || changedClaimIds.length > 0 || summariesToRegenerate.length > 0
     };
 }
 

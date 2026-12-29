@@ -112,6 +112,19 @@ test("message provenance IDs survive array reordering and are copied to swipe me
     assert.deepEqual(chat.map(message => message.extra.fictionlabMemorySourceId), ids.reverse());
 });
 
+test("duplicate copied message IDs are repaired instead of aliasing two source messages", () => {
+    const chat = [
+        { mes: "first", extra: { fictionlabMemorySourceId: "copied-id" } },
+        { mes: "duplicate", extra: { fictionlabMemorySourceId: "copied-id" } }
+    ];
+    let next = 0;
+    const result = ensureMessageProvenance(chat, { createId: () => "new-id-" + (++next) });
+    assert.equal(result.changed, true);
+    assert.notEqual(chat[0].extra.fictionlabMemorySourceId, chat[1].extra.fictionlabMemorySourceId);
+    assert.equal(chat[0].extra.fictionlabMemorySourceId, "copied-id");
+    assert.equal(chat[1].extra.fictionlabMemorySourceId, "new-id-1");
+});
+
 test("source revisions change on edit while stable message provenance remains", async () => {
     const identity = resolveConversationMemoryIdentity(context("source-edit"));
     const chat = [{ mes: "A promise was made.", is_user: true }];
@@ -178,6 +191,14 @@ test("erasure removes claim from summary projections and restore filters tombsto
     const restored = await applyMemoryErasureLedger(memory, { tombstones: erased.tombstones });
     assert.deepEqual(restored.claims.map(claim => claim.id), ["keep-me"]);
     assert.equal(buildMemorySummaryText(restored, "chapter-a"), "Public event.");
+});
+
+test("a changed source fingerprint schedules extraction even when no old claim is invalidated", () => {
+    const identity = resolveConversationMemoryIdentity(context("new-messages"));
+    const memory = createEmptyConversationMemory(identity);
+    const result = reconcileConversationMemory(memory, [], { identity, sourceFingerprint: "new-source-set" });
+    assert.equal(result.sourceChanged, true);
+    assert.equal(result.needsRegeneration, true);
 });
 
 test("memory schema rejects foreign chat provenance and dangling summary references", () => {
