@@ -119,7 +119,7 @@ test("Gemini compatibility is model-gated and no unverified safety options are s
 });
 
 test("Google profile with a non-Gemini model is rejected", async () => {
-    const profile = makeProfile("google-other", { api: "google", model: "text-bison", apiMap: { selected: "openai", source: "google" } });
+    const profile = makeProfile("google-other", { api: "google", model: "text-bison", apiMap: { selected: "openai", source: "makersuite" } });
     const h = harness({ profiles: [profile] });
     await assert.rejects(h.adapter.selectProfile("google-other"), error => error.code === "unsupported-profile");
 });
@@ -235,4 +235,13 @@ test("a profile deleted after selection is reported as missing and unavailable m
     const request = await unavailable.adapter.requestMemory({ prompt: "x", identity: unavailable.identity,
         sources: [], sourceFingerprint: "source" });
     assert.equal(request.status, "profile-unavailable");
+});
+
+
+test("missing or incompatible host request service fails closed", async () => {
+    const h = harness();
+    const adapter = createMemoryProfileAdapter({ getContext: () => h.context, loadService: async () => ({}) });
+    const result = await adapter.listProfiles().catch(error => error);
+    assert.equal(result.code, "unsupported-host-api");
+    assert.equal(h.context.extensionSettings.connectionManager.selectedProfile, "active-chat-profile");
 });
