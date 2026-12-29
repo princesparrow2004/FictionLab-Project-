@@ -20,38 +20,38 @@ class FakeStore {
         this.values = new Map(); this.indexNames = new Names();
     }
     createIndex(name, keyPath) { this.indexNames.add(name); this.indexKeyPaths ||= new Map(); this.indexKeyPaths.set(name, keyPath); }
-    index(name) { return new FakeIndex(this, this.indexKeyPaths?.get(name)); }
-    delete(key) {
+    index(name, transaction) { return new FakeIndex(this, this.indexKeyPaths?.get(name), transaction); }
+    delete(key, transaction) {
         const request = new FakeRequest();
         this.values.delete(key);
-        queueMicrotask(() => this.db.activeTransaction?.complete());
+        queueMicrotask(() => transaction?.complete());
         return request;
     }
-    get(key) {
+    get(key, transaction) {
         const request = new FakeRequest();
         queueMicrotask(() => {
             request.result = this.values.get(key);
             request.onsuccess?.();
-            queueMicrotask(() => this.db.activeTransaction?.complete());
+            queueMicrotask(() => transaction?.complete());
         });
         return request;
     }
-    put(value, key) {
+    put(value, key, transaction) {
         const request = new FakeRequest();
         const actualKey = this.keyPath ? value[this.keyPath] : key;
         this.values.set(actualKey, structuredClone(value));
-        queueMicrotask(() => this.db.activeTransaction?.complete());
+        queueMicrotask(() => transaction?.complete());
         return request;
     }
 }
 class FakeIndex {
-    constructor(store, keyPath) { this.store = store; this.keyPath = keyPath; }
+    constructor(store, keyPath, transaction) { this.store = store; this.keyPath = keyPath; this.transaction = transaction; }
     getAll(value) {
         const request = new FakeRequest();
         queueMicrotask(() => {
             request.result = [...this.store.values.values()].filter(item => item[this.keyPath] === value);
             request.onsuccess?.();
-            queueMicrotask(() => this.store.db.activeTransaction?.complete());
+            queueMicrotask(() => this.transaction?.complete());
         });
         return request;
     }
@@ -60,7 +60,16 @@ class FakeTransaction {
     constructor(db, names) { this.db = db; this.names = names; this.aborted = false; db.activeTransaction = this; }
     objectStore(name) {
         if (!this.names.includes(name)) throw new Error("Store not in transaction: " + name);
-        return this.db.stores.get(name);
+        const store = this.db.stores.get(name);
+        const transaction = this;
+        return {
+            indexNames: store.indexNames,
+            createIndex: store.createIndex.bind(store),
+            get: key => store.get(key, transaction),
+            put: (value, key) => store.put(value, key, transaction),
+            delete: key => store.delete(key, transaction),
+            index: indexName => store.index(indexName, transaction)
+        };
     }
     complete() { if (this.aborted || this.completed) return; this.completed = true; this.oncomplete?.(); }
     abort(error = new Error("Transaction aborted")) { if (this.aborted || this.completed) return; this.aborted = true; this.error = error; this.onabort?.(); }
