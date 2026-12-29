@@ -42,14 +42,7 @@ function requestResult(request) {
 function transactionDone(tx) {
     return new Promise((resolve, reject) => {
         tx.oncomplete = () => resolve();
-        tx.onabort = () => {
-            console.error("[FictionLab chunk-store] transaction abort", tx.error?.name, tx.error?.message);
-            reject(tx.error || new Error("Chunk-store transaction failed."));
-        };
-        tx.onerror = () => {
-            console.error("[FictionLab chunk-store] transaction error", tx.error?.name, tx.error?.message);
-            reject(tx.error || new Error("Chunk-store transaction failed."));
-        };
+        tx.onabort = tx.onerror = () => reject(tx.error || new Error("Chunk-store transaction failed."));
     });
 }
 function randomToken(prefix) {
@@ -397,10 +390,10 @@ export function createConversationMemoryChunkStore(options = {}) {
         const chunks = tx.objectStore("conversationMemoryChunks");
         const chunkRequest = chunks.index("byGeneration").getAll(generationId);
         let parent, generation, records, received = 0, result = { status: "empty", chunk: null }, failure = null;
-        const abort = error => { console.error("[FictionLab chunk-store] claimChunk requested abort", error?.name, error?.code, error?.message); failure = error; try { tx.abort(); } catch {} };
+        const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const check = () => {
             if (++received !== 3 || failure) return;
-            const currentTime = timestampMs(now());
+            const currentTime = timestampMs(now);
             if (!validParentLease(parent, identity, parentLease, currentTime)) {
                 abort(Object.assign(new Error("Parent lease was lost before chunk claim."), { code: "parent-lease-lost" })); return;
             }
@@ -435,7 +428,7 @@ export function createConversationMemoryChunkStore(options = {}) {
             });
             result = { status: "claimed", chunk: structuredClone(claimed) };
         };
-        const runCheck = () => { try { check(); } catch (error) { console.error("[FictionLab chunk-store] claim validation exception", error); abort(error); } };
+        const runCheck = () => { try { check(); } catch (error) { abort(error); } };
         parentRequest.onsuccess = () => { parent = parentRequest.result; runCheck(); };
         generationRequest.onsuccess = () => { generation = generationRequest.result; runCheck(); };
         chunkRequest.onsuccess = () => { records = chunkRequest.result || []; runCheck(); };
@@ -457,10 +450,10 @@ export function createConversationMemoryChunkStore(options = {}) {
         const generationRequest = tx.objectStore("conversationMemoryGenerations").get(generationId);
         const chunkRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generationId);
         let parent, generation, records, received = 0, result = { status: "missing-or-stale", chunk: null }, failure = null;
-        const abort = error => { console.error("[FictionLab chunk-store] updateOwnedChunk requested abort", error?.name, error?.code, error?.message); failure = error; try { tx.abort(); } catch {} };
+        const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const check = () => {
             if (++received !== 3 || failure) return;
-            const currentTime = timestampMs(now());
+            const currentTime = timestampMs(now);
             if (!validParentLease(parent, identity, parentLease, currentTime)) {
                 result = { status: "parent-lease-lost", chunk: null }; return;
             }
@@ -481,7 +474,7 @@ export function createConversationMemoryChunkStore(options = {}) {
             tx.objectStore("conversationMemoryChunks").put(next);
             result = { status: "updated", chunk: structuredClone(next) };
         };
-        const runCheck = () => { try { check(); } catch (error) { console.error("[FictionLab chunk-store] update validation exception", error); abort(error); } };
+        const runCheck = () => { try { check(); } catch (error) { abort(error); } };
         parentRequest.onsuccess = () => { parent = parentRequest.result; runCheck(); };
         generationRequest.onsuccess = () => { generation = generationRequest.result; runCheck(); };
         chunkRequest.onsuccess = () => { records = chunkRequest.result || []; runCheck(); };
@@ -504,7 +497,7 @@ export function createConversationMemoryChunkStore(options = {}) {
     async function renewChunkLease(identity, parentLease, generationId, chunkId, chunkLeaseToken, leaseMs = 90000) {
         if (!Number.isFinite(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) fail("invalid-lease", "Chunk lease duration is invalid.");
         return updateOwnedChunk(identity, parentLease, generationId, chunkId, chunkLeaseToken, chunk => ({
-            ...chunk, leaseUntil: new Date(timestampMs(now()) + leaseMs).toISOString(), updatedAt: now()
+            ...chunk, leaseUntil: new Date(timestampMs(now) + leaseMs).toISOString(), updatedAt: now()
         }));
     }
 
@@ -576,7 +569,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const process = () => {
             if (++received !== 2 || failure) return;
-            const currentTime = timestampMs(now());
+            const currentTime = timestampMs(now);
             const byId = new Map(jobs.map(job => [job.jobId, job]));
             for (const generation of generations) {
                 if (!validGeneration(generation, identity)) { abort(Object.assign(new Error("Generation record is corrupt during recovery."), { code: "corrupt-generation" })); return; }
