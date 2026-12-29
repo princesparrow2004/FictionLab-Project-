@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport } from "../inspect-ui.js";
+import { formatInspectTrace } from "../index.js";
 
 test("structured sections map in stable order with SillyTavern enums and preserved metadata", () => {
     const calls = [];
@@ -205,4 +206,24 @@ test("successful retry after a one-shot host failure updates the injected snapsh
     assert.equal(injectStructuredPromptSectionsAtomic(setter, [{ key: "new", content: "new-body" }], "FictionLab", state), true);
     assert.equal(state.sections[0].key, "new");
     assert.equal(values.get("FictionLab:new"), "new-body");
+});
+
+
+test("inspect diagnostics redact undiscovered hidden lore IDs, titles, and omitted metadata", () => {
+    const hidden = { id: "hidden-diagnostic-id", title: "Secret Diagnostic Title", hidden: true };
+    const visible = { id: "visible-diagnostic-id", title: "Visible Diagnostic Title", hidden: false };
+    const evaluation = { trace: [
+        { id: hidden.id, title: hidden.title, reason: "secret trigger", activated: true, concealed: true, score: 99 },
+        { id: visible.id, title: visible.title, reason: "matched", activated: true, concealed: false, score: 10 }
+    ] };
+    const prompt = { omittedIds: [hidden.id, visible.id], budget: {} };
+    const report = formatInspectTrace(evaluation, prompt, { lorePieces: [hidden, visible] }, []);
+    assert.equal(report.includes(hidden.id), false);
+    assert.equal(report.includes(hidden.title), false);
+    assert.match(report, /visible-diagnostic-id/);
+    assert.match(report, /Visible Diagnostic Title/);
+    assert.match(report, /OMITTED BY CAP \(1\): visible-diagnostic-id/);
+    const discoveredReport = formatInspectTrace(evaluation, prompt, { lorePieces: [hidden, visible] }, [hidden.id]);
+    assert.match(discoveredReport, /hidden-diagnostic-id/);
+    assert.match(discoveredReport, /Secret Diagnostic Title/);
 });

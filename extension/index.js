@@ -106,7 +106,7 @@ async function discoverId(id, discovered) {
     renderBlueprintViewer();
 }
 
-export function formatInspectTrace(evaluation, promptAssembly = null) {
+export function formatInspectTrace(evaluation, promptAssembly = null, source = null, discoveredIds = []) {
     if (!evaluation) return "FictionLab: no generation has been evaluated yet.";
     const prompt = promptAssembly ?? evaluation.prompt ?? null;
     const rows = [];
@@ -114,6 +114,9 @@ export function formatInspectTrace(evaluation, promptAssembly = null) {
         const summary = evaluation.indexSummary;
         rows.push(`INDEX: schemaVersion: ${summary.schemaVersion ?? "unknown"} | sourceFingerprint: ${summary.sourceFingerprint ?? "unknown"} | recordCount: ${summary.recordCount ?? "unknown"}`);
     }
+    const discovered = new Set((Array.isArray(discoveredIds) ? discoveredIds : []).map(String));
+    const hiddenUndiscovered = new Set((source?.lorePieces || []).filter(piece => piece?.hidden === true && !discovered.has(String(piece.id))).map(piece => String(piece.id)));
+    const trace = (evaluation.trace || []).filter(row => !hiddenUndiscovered.has(String(row.id)));
     const priority = ["pinned", "date", "trigger", "cleaned-title", "linked", "descriptive", "full-scenario", "semantic"];
     const describe = row => {
         const matchedBy = Array.isArray(row.matchedBy) ? row.matchedBy : [];
@@ -127,14 +130,14 @@ export function formatInspectTrace(evaluation, promptAssembly = null) {
         else if (source?.type === "full-scenario") legacySource = " | source: Full-Scenario";
         return `${row.id} | ${row.title} | ${row.reason || "no reason recorded"}${legacySource} | score: ${Number(row.score) || 0} | band: ${band} | provenance: ${matchedBy.join(", ") || "none"}`;
     };
-    const fired = (evaluation.trace || []).filter(row => row.activated && !row.concealed);
-    const concealed = (evaluation.trace || []).filter(row => row.concealed);
-    const skipped = (evaluation.trace || []).filter(row => !row.activated && !row.concealed);
+    const fired = trace.filter(row => row.activated && !row.concealed);
+    const concealed = trace.filter(row => row.concealed);
+    const skipped = trace.filter(row => !row.activated && !row.concealed);
     rows.push(...fired.map(row => "FIRED | " + describe(row)));
     rows.push(...concealed.map(row => "FIRED (concealed) | " + describe(row)));
     rows.push(`SKIPPED (${skipped.length}):`);
     rows.push(...skipped.map(row => `- SKIP [${row.id}] ${row.title || "Untitled"} — ${row.reason || "not activated"}`));
-    const omitted = prompt?.omittedIds || [];
+    const omitted = (prompt?.omittedIds || []).filter(id => !hiddenUndiscovered.has(String(id)));
     rows.push(`STORY DATE: ${evaluation.currentStoryDate || "none"} | source: ${evaluation.currentStoryDateSource || "none"}`);
     rows.push(`DATE GATING: ${evaluation.dateGatingActive ? "active" : "off"}`);
     rows.push(`BUDGET: ${formatBudgetUsage(prompt?.budget || {})}`);
@@ -143,7 +146,8 @@ export function formatInspectTrace(evaluation, promptAssembly = null) {
     return ["FictionLab activation trace", ...rows].join("\n");
 }
 function inspectText() {
-    return formatInspectTrace(lastEvaluation, lastEvaluation?.prompt);
+    const state = blueprint ? readChatState(getContext()) : {};
+    return formatInspectTrace(lastEvaluation, lastEvaluation?.prompt, blueprint, state.discoveredIds || []);
 }
 function previewText() {
     if (!lastEvaluation?.prompt || !blueprint || getChatKey(getContext()) !== activeChatKey) return "FictionLab prompt preview: no current-chat prompt is available.";
