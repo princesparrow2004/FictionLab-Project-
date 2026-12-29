@@ -67,6 +67,31 @@ function validParentLease(job, identity, lease, currentTime) {
         job.leaseToken === lease.leaseToken && Number.isFinite(Date.parse(job.leaseUntil)) &&
         Date.parse(job.leaseUntil) > currentTime);
 }
+function canonical(value) {
+    if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+    if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+    return JSON.stringify(value);
+}
+function sha256Sync(value) {
+    const bytes = new TextEncoder().encode(value);
+    const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const bits = bytes.length * 8, size = Math.ceil((bytes.length + 9) / 64) * 64;
+    const data = new Uint8Array(size); data.set(bytes); data[bytes.length] = 128;
+    const view = new DataView(data.buffer);
+    view.setUint32(size - 8, Math.floor(bits / 0x100000000), false); view.setUint32(size - 4, bits >>> 0, false);
+    const rotr = (x,n) => (x >>> n) | (x << (32-n));
+    for (let offset=0; offset<size; offset+=64) {
+        const w = new Uint32Array(64);
+        for(let i=0;i<16;i++) w[i]=view.getUint32(offset+i*4,false);
+        for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2],p=rotr(x,7)^rotr(x,18)^(x>>>3),q=rotr(y,17)^rotr(y,19)^(y>>>10);w[i]=(w[i-16]+p+w[i-7]+q)>>>0;}
+        let [a,b,c,d,e,f,g,h]=H;
+        for(let i=0;i<64;i++){const s1=rotr(e,6)^rotr(e,11)^rotr(e,25),ch=(e&f)^(~e&g),t1=(h+s1+ch+K[i]+w[i])>>>0,s0=rotr(a,2)^rotr(a,13)^rotr(a,22),maj=(a&b)^(a&c)^(b&c),t2=(s0+maj)>>>0;h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+        H[0]=(H[0]+a)>>>0;H[1]=(H[1]+b)>>>0;H[2]=(H[2]+c)>>>0;H[3]=(H[3]+d)>>>0;H[4]=(H[4]+e)>>>0;H[5]=(H[5]+f)>>>0;H[6]=(H[6]+g)>>>0;H[7]=(H[7]+h)>>>0;
+    }
+    return H.map(x=>x.toString(16).padStart(8,"0")).join("");
+}
+
 function validGeneration(record, identity) {
     return Boolean(sameIdentity(record, identity) &&
         typeof record.generationId === "string" && record.generationId &&
@@ -75,7 +100,11 @@ function validGeneration(record, identity) {
         typeof record.pipelineVersion === "string" && record.pipelineVersion &&
         typeof record.manifestHash === "string" && /^[a-f0-9]{64}$/.test(record.manifestHash) &&
         record.manifest && record.manifest.manifestHash === record.manifestHash &&
+        (() => { const { manifestHash, ...body } = record.manifest;
+            return typeof manifestHash === "string" && manifestHash === record.manifestHash &&
+                sha256Sync(canonical(body)) === manifestHash; })() &&
         Number.isSafeInteger(record.expectedChunkCount) && record.expectedChunkCount >= 0 &&
+        record.expectedChunkCount === record.manifest.expectedChunkCount &&
         record.expectedChunkCount === record.manifest.chunks?.length &&
         (ACTIVE_GENERATIONS.has(record.status) || TERMINAL_GENERATIONS.has(record.status)));
 }
@@ -99,6 +128,16 @@ function validChunk(record, generation) {
             Number.isFinite(Date.parse(record.leaseUntil)))) &&
         (record.status !== "retry_wait" || Number.isFinite(Date.parse(record.nextRunAt))));
 }
+function validChunkSet(records, generation) {
+    if (!Array.isArray(records) || records.length !== generation.expectedChunkCount) return false;
+    const ordinals = new Set();
+    for (const record of records) {
+        if (!validChunk(record, generation) || ordinals.has(record.ordinal)) return false;
+        ordinals.add(record.ordinal);
+    }
+    return ordinals.size === generation.expectedChunkCount;
+}
+
 function validateClaims(claims, generation, chunk, sourceTexts) {
     if (!Array.isArray(claims) || claims.length > 2000) fail("invalid-chunk-result", "Chunk result claims are invalid.");
     if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
@@ -134,12 +173,17 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                 }
                 const ranges = ownedByMessage.get(ref.messageId) || [];
                 const source = sourceMetadata.get(ref.messageId);
-                const sourceText = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) :
+                const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) :
                     (Object.hasOwn(sourceTexts, ref.messageId) ? sourceTexts[ref.messageId] : undefined);
+                const sourceText = typeof supplied === "string" ? supplied : supplied?.text;
+                const role = typeof supplied === "object" && supplied !== null ? (supplied.role ?? "") : "";
+                const speaker = typeof supplied === "object" && supplied !== null ? (supplied.speaker ?? "") : "";
                 if (!source || !ranges.some(range => range.sourceHash === ref.sourceHash &&
                     range.chatId === ref.chatId && range.branchId === ref.branchId) ||
-                    typeof sourceText !== "string" || sourceText.length !== source.length) {
-                    fail("evidence-outside-owned-range", "Chunk evidence source identity is not owned by this chunk.");
+                    typeof sourceText !== "string" || sourceText.length !== source.length ||
+                    typeof role !== "string" || typeof speaker !== "string" ||
+                    sha256Sync(JSON.stringify({ role, speaker, text: sourceText })) !== source.sourceHash) {
+                    fail("evidence-source-integrity", "Transient evidence source does not match the manifest source hash.");
                 }
                 const contained = ranges.some(range => {
                     if (range.sourceHash !== ref.sourceHash) return false;
@@ -314,7 +358,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         const chunkRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generationId);
         const [generation, records] = await Promise.all([requestResult(generationRequest), requestResult(chunkRequest), done]);
         if (!generation) return { status: "missing", chunks: [] };
-        if (!validGeneration(generation, identity) || records.some(item => !validChunk(item, generation))) {
+        if (!validGeneration(generation, identity) || !validChunkSet(records, generation)) {
             return { status: "corrupt", chunks: [] };
         }
         return { status: "valid", chunks: records.sort((a, b) => a.ordinal - b.ordinal).map(item => structuredClone(item)) };
@@ -466,8 +510,8 @@ export function createConversationMemoryChunkStore(options = {}) {
             const generations = tx.objectStore("conversationMemoryGenerations");
             const chunks = tx.objectStore("conversationMemoryChunks");
             for (const generation of request.result || []) {
-                if (!validGeneration(generation, identity) || !ACTIVE_GENERATIONS.has(generation.status) ||
-                    generation.sourceFingerprint === currentFingerprint) continue;
+                if (!validGeneration(generation, identity)) { failure = Object.assign(new Error("Generation record is corrupt during invalidation."), { code: "corrupt-generation" }); try { tx.abort(); } catch {} return; }
+                if (!ACTIVE_GENERATIONS.has(generation.status) || generation.sourceFingerprint === currentFingerprint) continue;
                 const timestamp = now();
                 generations.put({ ...generation, status: "stale", terminalReasonCode: "source-changed",
                     completedAt: timestamp, updatedAt: timestamp });
@@ -502,7 +546,8 @@ export function createConversationMemoryChunkStore(options = {}) {
             const currentTime = timestampMs(now());
             const byId = new Map(jobs.map(job => [job.jobId, job]));
             for (const generation of generations) {
-                if (!validGeneration(generation, identity) || !ACTIVE_GENERATIONS.has(generation.status)) continue;
+                if (!validGeneration(generation, identity)) { abort(Object.assign(new Error("Generation record is corrupt during recovery."), { code: "corrupt-generation" })); return; }
+                if (!ACTIVE_GENERATIONS.has(generation.status)) continue;
                 const parent = byId.get(generation.parentJobId);
                 const parentLive = parent && sameIdentity(parent, identity) && parent.status === "running" &&
                     parent.leaseToken && Number.isFinite(Date.parse(parent.leaseUntil)) && Date.parse(parent.leaseUntil) > currentTime &&
@@ -510,7 +555,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const childRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generation.generationId);
                 childRequest.onsuccess = () => {
                     const children = childRequest.result || [];
-                    if (children.length !== generation.expectedChunkCount || children.some(child => !validChunk(child, generation))) {
+                    if (!validChunkSet(children, generation)) {
                         abort(Object.assign(new Error("Generation chunk set is corrupt during recovery."), { code: "corrupt-chunk-set" })); return;
                     }
                     const timestamp = now();
