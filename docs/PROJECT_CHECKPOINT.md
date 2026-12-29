@@ -8,9 +8,10 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Latest verified runtime code SHA:** `e9b3310d984c91f0ed268cae6daae3015ec05637` (runtime concurrency repair plus destructive-operation failure regression coverage; checkpoint refresh is documentation-only).
+- **Latest verified runtime code SHA:** `e9b3310d984c91f0ed268cae6daae3015ec05637` (runtime concurrency repair plus destructive-operation failure regression coverage).
+- **Current live `main` HEAD:** `0ffc4529e31afe743b16c7ded7a7929071db6550` (checkpoint-only commit after the verified runtime code).
 - **Latest code commit:** `e9b3310d984c91f0ed268cae6daae3015ec05637` (`test(runtime): verify failed reset preserves committed state`).
-- **Latest exact-SHA CI:** GitHub Actions run [#455](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577287356), exact runtime code SHA `e9b3310d984c91f0ed268cae6daae3015ec05637`, successful; focused R3 16/16, focused R4 79/79, full suite 322/322, syntax checks passed.
+- **Latest exact-SHA CI:** GitHub Actions run [#456](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577488046), exact `main` SHA `0ffc4529e31afe743b16c7ded7a7929071db6550`, successful; focused R3 16/16, focused R4 79/79, full suite 322/322, syntax checks passed.
 - **Current automated result:** 322 full-suite tests passed, 0 failed, 0 skipped; focused R3/R4 suites and configured syntax checks passed on the concurrency-fix SHA.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
 - **Checkpoint status:** R4 Stage 1.1 and R4 Stage 2 remain complete. The independent runtime-concurrency audit identified and repaired stale revision capture in `persistChatState()`, replacement reads outside the runtime queue, and unsafe shared-state rollback. The repair is committed directly to `main` at `e9b3310d984c91f0ed268cae6daae3015ec05637`; run #455 passed all focused and full-suite tests (including destructive reset failure recovery). The backup branch `backup/pre-r3-prompt-assembler` was observed at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` and was not modified. Local test execution remains unavailable because this environment cannot resolve github.com; exact-SHA CI is the verification evidence.
@@ -38,7 +39,7 @@
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
-| R4B | Not started | Conversation memory, dedicated API configuration, and message-deletion integrity remain planned. |
+| R4B | Preflight complete; implementation not started | Baseline `0ffc4529e31afe743b16c7ded7a7929071db6550`. Memory/profile/message-lifecycle architecture inspected. Dedicated saved-profile invocation with independent sampler overrides is blocked by the current documented SillyTavern extension API; do not use private Connection Manager internals or switch the active profile. See the R4B preflight section below. |
 | R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
@@ -123,7 +124,21 @@ Do not perform or mark these as verified before R6 is complete:
 - Character avatar changes or chat renames may change the available key; previous records remain preserved under their old keys.
 - Model-assisted state proposals remain validation-only and are not automatically applied. R4B, R5, and unrelated redesign work remain out of scope.
 
-**Next task:** perform live SillyTavern browser/device verification of chat switching, IndexedDB upgrade/persistence, prompt injection, reset, and restore before starting R4B.
+**Next task:** begin R4B automated implementation from the verified baseline, starting with the independent memory schema/store and provenance/reconciliation design. Keep saved-profile generation marked blocked until SillyTavern exposes a supported profile-targeted generation API with explicit sampler overrides. Do not perform live-host or device testing during R4B; the consolidated live-host and Android milestone remains after R6.
+
+## R4B preflight audit — 2026-12-29
+
+- **Verified starting `main` SHA:** `0ffc4529e31afe743b16c7ded7a7929071db6550`.
+- **Verified backup branch:** `backup/pre-r3-prompt-assembler` remained at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`; no branch mutation was performed.
+- **Exact-SHA baseline CI:** run [#456](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577488046) targeted the exact main SHA above. All steps passed: focused R3 16/16, focused R4 79/79, full extension suite 322/322 (0 failed, 0 skipped), configured JavaScript syntax checks passed. CI only; no local execution or live-host/device testing is claimed. No lint or TypeScript script is configured.
+- **Inspected repository files:** `docs/PROJECT_CHECKPOINT.md`, `docs/BUILD_PLAN.md`, `docs/SILLYTAVERN_RUNTIME_PLAN.md`, `.github/workflows/extension-tests.yml`, `extension/index.js`, `extension/runtime-contract.js`, `extension/playthrough-runtime.js`, `extension/playthrough-store.js`, `extension/prompt-assembler.js`, and existing R4 tests.
+- **Runtime baseline:** IndexedDB database `FictionLabBlueprints` is schema version 2 with distinct `blueprints` and `playthroughStates` stores. R4B must add isolated versioned memory stores and a non-destructive database upgrade; it must not reuse playthrough-state records.
+- **Message provenance finding:** inspected SillyTavern staging's `ChatMessage` type has no immutable host message ID; documented message formatter IDs are array indexes. The R4B design must assign namespaced stable IDs in supported message metadata and use indexes only as transient event locators. Chat identity, scope, and chat integrity must be included in provenance/storage keys; branch-copy behaviour must fail closed when ancestry cannot be proven.
+- **Message lifecycle finding:** current extension listeners only refresh story date. Deletion/edit/swipe/truncation reconciliation and memory-aware policies are not implemented. Existing tests contain no R4B message lifecycle or erasure coverage.
+- **Saved-profile API blocker:** documented `generateRaw()` uses the currently selected API. Documented profile slash commands enumerate/get profiles, while `/profile` changes the active connection. Current staging's `profile-genstream` calls private `ConnectionManagerRequestService`, includes the selected profile preset, and does not expose explicit memory-only sampler overrides. SillyTavern keyed provider requests are host-key based (documented for 1.20.0+) and are not saved-profile invocation. No unsafe workaround is accepted. A public profile-targeted generation API with explicit sampler/generation options and no active-connection mutation is required to close this item.
+- **Documentation policy:** R4B is not gated on live SillyTavern or Android tests. All host/device testing is consolidated after R6. The stale pre-R4B live-testing instruction has been corrected.
+- **Status:** preflight complete; no R4B implementation changes are represented as complete. Remaining work includes the memory schema/store, provenance, event reconciliation, preserve/erase semantics, manual controls, async generation reliability, API adapter, tests, and exact-SHA CI.
+
 ## Mandatory handoff protocol
 
 Every future audit or implementation prompt must require the following:
