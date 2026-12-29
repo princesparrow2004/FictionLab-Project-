@@ -79,8 +79,8 @@ test("undated News titles and event records remain fail-closed", () => {
 
 test("descriptive matching retains user evidence within scanDepth, expires it outside, and ignores assistant messages", () => {
     const source = { lorePieces: [
-        { id: "auburn", type: "character", title: "Auburn Character", content: "# Appearance\\nAuburn hair and green eyes." },
-        { id: "black", type: "character", title: "Black Character", content: "# Appearance\\nBlack hair and blue eyes." }
+        { id: "auburn", type: "character", title: "Auburn Character", content: "# Appearance\nAuburn hair and green eyes." },
+        { id: "black", type: "character", title: "Black Character", content: "# Appearance\nBlack hair and blue eyes." }
     ] };
     const description = { is_user: true, mes: "Auburn hair and green eyes" };
     const neutral = { is_user: true, mes: "The tavern is quiet" };
@@ -96,7 +96,7 @@ test("descriptive matching retains user evidence within scanDepth, expires it ou
         { is_user: false, mes: "Auburn hair and green eyes" }
     ], createInitialState("assistant-never-contributes"), { scanDepth: 2 });
     assert.deepEqual(assistantOnly.activated, [], "assistant messages never contribute descriptive evidence");
-});;
+});
 
 test("descriptive matching rejects highest-strength ties among more than two characters", () => {
     const pieces = ["a", "b", "c"].map(id => ({ id, type: "character", title: "Person " + id, content: "# Appearance\nAuburn hair and green eyes." }));
