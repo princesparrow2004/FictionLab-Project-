@@ -177,7 +177,30 @@ test("timeout, cancellation, and provider failures are classified", async () => 
     const failedSources = await failed.ready;
     const provider = await failed.adapter.requestMemory({ prompt: "x", identity: failed.identity,
         sources: failedSources.sources, sourceFingerprint: failedSources.sourceFingerprint });
-    assert.equal(provider.status, "provider-error");
+    assert.equal(provider.status, "unknown-provider-error");
+});
+
+
+test("provider errors are classified conservatively by structured status and code", async () => {
+    const cases = [
+        [{ status: 429 }, "rate-limited"],
+        [{ status: 503 }, "provider-server-error"],
+        [{ code: "ECONNRESET" }, "network-error"],
+        [{ status: 401 }, "authentication-failed"],
+        [{ status: 403 }, "authorization-failed"],
+        [{ status: 400 }, "invalid-request"],
+        [{ code: "model_not_found", status: 404 }, "unsupported-model"],
+        [{ code: "opaque-provider-failure" }, "unknown-provider-error"]
+    ];
+    for (const [failure, expected] of cases) {
+        const h = harness({ sendRequest: () => Promise.reject(Object.assign(new Error("redacted provider failure"), failure)) });
+        await h.adapter.selectProfile("memory-profile");
+        const collected = await h.ready;
+        const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+            sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+        assert.equal(result.status, expected, JSON.stringify(failure));
+        assert.equal(JSON.stringify(result).includes("redacted provider failure"), false);
+    }
 });
 
 test("caller cancellation settles even when the host provider ignores its abort signal", async () => {

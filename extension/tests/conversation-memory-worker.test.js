@@ -23,9 +23,11 @@ function makeHarness(options = {}) {
     }));
     const job = jobRecords[0];
     let nextClaim = 0, owns = true;
-    const failed = [];
+    const failed = [], requeueCalls = [];
+    const clock = { value: Date.now() };
+    let recoveryCalls = 0;
     const jobs = {
-        async recoverExpired() { return { status: "recovered", recovered: 1 }; },
+        async recoverExpired() { recoveryCalls++; return { status: "recovered", recovered: 1 }; },
         async claimNext() {
             if (nextClaim >= jobRecords.length) return { status: "empty", job: null };
             const claimedJob = jobRecords[nextClaim++];
@@ -47,7 +49,8 @@ function makeHarness(options = {}) {
         },
         async cancel() { owns = false; return { status: "cancelled" }; },
         async fail(_identity, _jobId, _token, code, policy) { failed.push({ code, retryable: policy.retryable }); return { status: "updated" }; },
-        async list() { return { status: "valid", jobs: [] }; }
+        async requeue(_identity, jobId) { requeueCalls.push(jobId); return { status: "requeued" }; },
+        async list() { return { status: "valid", jobs: options.listedJobs || [] }; }
     };
     const store = {
         async read() { return { status: "valid", record: { revision, memory: structuredClone(record.memory) } }; },
@@ -74,6 +77,7 @@ function makeHarness(options = {}) {
         }]
     }));
     const profileAdapter = {
+        getSelection: () => options.selection === undefined ? "memory-profile" : options.selection,
         async requestMemory(args) {
             providerActive++;
             maximumActive = Math.max(maximumActive, providerActive);
@@ -85,9 +89,10 @@ function makeHarness(options = {}) {
     const worker = createConversationMemoryWorker({
         getContext: () => context, store, jobs, profileAdapter,
         concurrency: options.concurrency || 2, leaseMs: 90000, timeoutMs: 60000,
-        now: () => new Date().toISOString()
+        now: () => new Date(clock.value).toISOString()
     });
-    return { context, identity, worker, jobs, store, record, job, failed, sourcePromise,
+    return { context, identity, worker, jobs, store, record, job, failed, requeueCalls, clock,
+        get recoveryCalls() { return recoveryCalls; }, sourcePromise,
         get writes() { return writes; }, get maximumActive() { return maximumActive; },
         get revision() { return revision; }, get ledgerRevision() { return ledgerRevision; },
         setOwns(value) { owns = value; } };
@@ -248,7 +253,7 @@ test("worker bounds concurrent provider requests and a failed job does not block
     await h.worker.wake(h.identity);
     await h.worker.flush();
     assert.equal(h.maximumActive, 2);
-    assert.equal(h.failed.filter(item => item.code === "provider-error").length, 4);
+    assert.equal(h.failed.filter(item => item.code === "unknown-provider-error").length, 4);
     assert.equal(h.writes, 0);
 });
 
@@ -310,6 +315,37 @@ test("provider failure leaves the previous valid generation untouched", async ()
     assert.equal(h.writes, 0);
     assert.deepEqual(h.record.memory.claims, [previous]);
     assert.equal(h.record.memory.pendingGeneration.status, "pending");
+});
+
+
+test("ordinary wakes do not requeue terminal missing or unsupported profile failures", async () => {
+    for (const code of ["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api"]) {
+        const h = makeHarness({ listedJobs: [{ jobId: "blocked-" + code, status: "failed", lastErrorCode: code }] });
+        await h.worker.wake(h.identity);
+        await h.worker.wake(h.identity);
+        await h.worker.flush();
+        assert.deepEqual(h.requeueCalls, [], code);
+    }
+});
+
+test("a valid profile selection explicitly requeues previously blocked work", async () => {
+    const h = makeHarness({ listedJobs: [{ jobId: "blocked-profile", status: "failed", lastErrorCode: "missing-profile" }] });
+    await h.worker.profileChanged(h.identity);
+    await h.worker.flush();
+    assert.deepEqual(h.requeueCalls, ["blocked-profile"]);
+});
+
+test("worker recovery runs again after a later lease-expiry window", async () => {
+    const h = makeHarness();
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.recoveryCalls, 1);
+    await h.worker.wake(h.identity);
+    assert.equal(h.recoveryCalls, 1);
+    h.clock.value += 31000;
+    await h.worker.activate(h.identity);
+    await h.worker.flush();
+    assert.equal(h.recoveryCalls, 2);
 });
 
 test("source ordering contributes to the captured fingerprint", async () => {
