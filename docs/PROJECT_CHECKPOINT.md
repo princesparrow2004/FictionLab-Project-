@@ -8,12 +8,12 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Verified HEAD before this checkpoint update:** `9ba92aad199be41cd8c5ae7829f71165ec08de5f`
+- **Verified live HEAD:** `14eb6392d9e16cf1c7f0329099a36af5f4528a6a` (checkpoint/test-rule update).
 - **Latest code commit:** `fix(state): handle empty legacy dates and metadata reconciliation` (`678104d808480b0bdfa10250eaa0d74fe7ff81be`)
 - **Latest existing CI:** GitHub Actions run [#432](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52550901638), exact code commit above, successful.
 - **Previously reported automated result:** 296 tests passed, 0 failed, 0 skipped; configured syntax checks passed.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
-- **Checkpoint status:** R4 Stage 1.1 source-audited and existing-CI-verified; independent local execution not yet completed. A new exact-commit CI run is required after this checkpoint/workflow update.
+- **Checkpoint status:** R4 Stage 1.1 source-audited; code commit `678104d...` passed existing CI. The testing-rule/checkpoint commit `14eb639...` has no matching CI run visible yet; fresh exact-SHA CI remains pending. Independent local execution is unavailable in this environment.
 
 ## Mandatory test execution rule
 
@@ -56,7 +56,8 @@
 - Existing CI run #432 tested that exact code commit and reported: **296 passed, 0 failed, 0 skipped**.
 - Configured syntax checks in that CI run passed.
 - The assistant did **not** independently execute `npm test` or the syntax checks locally; the local environment could not resolve GitHub to obtain the repository.
-- Do not overstate the above as a fresh local test run. Await fresh exact-SHA CI after this update.
+- Commit `14eb639...` updates the checkpoint and ensures checkpoint changes are included in the CI workflow path filter. No fresh run for that SHA is visible in Actions yet; exact-SHA CI is still pending.
+- Do not overstate the above as a fresh local test run.
 - Automated Node/CI evidence does not establish live SillyTavern host, real provider, or Android behaviour.
 
 ## Deferred final integration checklist
