@@ -13,7 +13,7 @@
 - **Latest baseline CI:** GitHub Actions run [#437](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52553278892), exact baseline SHA `236473a48e044c6b499a63bbc8fb60c2394cedf5`, successful; 296 tests passed and configured syntax checks passed.
 - **Previously reported automated result:** 296 tests passed, 0 failed, 0 skipped; configured syntax checks passed.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
-- **Checkpoint status:** R4 Stage 1.1 remains complete. R4 Stage 2 implementation is in progress on `r4-stage2-playthrough-runtime`; changes are prepared but not yet committed. No Stage 2 tests have been executed yet. The local environment still cannot resolve github.com, so exact-SHA CI is required after the implementation commit.
+- **Checkpoint status:** R4 Stage 1.1 remains complete. R4 Stage 2 implementation is in progress on `r4-stage2-playthrough-runtime`; implementation commit `2404c552ed87e3fc56e2b117173a7b174720f81f` is on the branch. Exact-SHA CI run #438 failed before job creation; no Stage 2 test jobs ran. The local environment still cannot resolve github.com, so exact-SHA CI is required after the implementation commit.
 
 ## Mandatory test execution rule
 
@@ -37,7 +37,7 @@
 | R3 | Automated development complete | Build plan records focused suites and full 269/269 on runtime/test commit `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`; later full suite was reported 296/296 at code commit `678104d...`. |
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
-| R4 Stage 2 | Implementation in progress; verification pending | IndexedDB v2 state store, per-chat identity/revision adapter, metadata reconciliation, prompt-state projection, reset/snapshot/restore wiring, and regression tests are prepared on `r4-stage2-playthrough-runtime`; not yet committed or CI-verified. |
+| R4 Stage 2 | Implementation in progress; verification pending | IndexedDB v2 state store, per-chat identity/revision adapter, metadata reconciliation, prompt-state projection, reset/snapshot/restore wiring, and regression tests are committed on `r4-stage2-playthrough-runtime` at `2404c552ed87e3fc56e2b117173a7b174720f81f`; CI verification is pending. |
 | R4B | Not started | Conversation memory, dedicated API configuration, and message-deletion integrity remain planned. |
 | R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
@@ -76,9 +76,9 @@ Do not perform or mark these as verified before R6 is complete:
 
 ## R4 Stage 2 implementation checkpoint — 2026-12-29
 
-**Verified starting point:** live `main` was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation branch `r4-stage2-playthrough-runtime` was created from that exact SHA. No implementation commit has been pushed yet; the branch ref remains at its baseline until the atomic commit is created.
+**Verified starting point:** live `main` was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation branch `r4-stage2-playthrough-runtime` was created from that exact SHA. Implementation commit `2404c552ed87e3fc56e2b117173a7b174720f81f` is pushed to the feature branch.
 
-### Implemented in prepared Git objects (not yet committed or verified)
+### Implemented in commit `2404c552ed87e3fc56e2b117173a7b174720f81f` (verification pending)
 
 - Added a dedicated `playthroughStates` object store to `FictionLabBlueprints` schema v2 while preserving the existing `blueprints` store. Both adapters open the same schema version and create missing stores/indexes idempotently.
 - Added full per-chat identity keys using character-avatar or group scope plus the host chat ID; missing identity fails closed.
@@ -92,7 +92,7 @@ Do not perform or mark these as verified before R6 is complete:
 
 ### Remaining verification and known limitations
 
-- No Stage 2 test has yet been executed locally or by GitHub Actions. The environment's `git ls-remote` attempt failed because `github.com` could not be resolved. A fresh CI run on the final exact SHA is mandatory.
+- No Stage 2 test has executed yet. GitHub Actions run [#438](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52568970905) targets the exact implementation SHA but failed before creating any jobs; inspection found a duplicate `working-directory` key in the updated workflow. The workflow correction is prepared for the next commit. The environment's `git ls-remote` attempt also failed because `github.com` could not be resolved.
 - The new fake IndexedDB tests and existing runtime-blocker tests must be run first; then run the complete `npm test` suite and every configured syntax check. Inspect every CI job and log and verify `head_sha`.
 - The host's `saveMetadata()` can save whichever chat is active after waiting on a global save lock. State persistence therefore uses IndexedDB as authoritative and does not invoke delayed metadata saves.
 - No verified stable source-chat ID exists for SillyTavern branch/duplicate chats. Automatic state copying is intentionally disabled. Foreign-chat metadata is retained as recovery data and the destination starts clean.
@@ -100,7 +100,7 @@ Do not perform or mark these as verified before R6 is complete:
 - Live SillyTavern chat-switch, browser quota, Android storage, and provider prompt-hook checks remain deferred; Node/CI tests cannot prove those behaviours.
 - R4B, R5, R6, and all unrelated redesign work remain out of scope.
 
-**Next action:** assemble and commit the prepared Stage 2 files atomically on the feature branch, then inspect the exact diff and obtain fresh exact-SHA CI. Do not merge or mark R4 Stage 2 complete until the focused suites, full suite, syntax checks, and all CI jobs pass.
+**Next action:** commit the workflow correction, trigger a fresh exact-SHA CI run, inspect focused R4 logs, full-suite counts, syntax checks, and every job, then fix and rerun any code failures. Do not merge or mark R4 Stage 2 complete until all checks pass.
 
 ## Mandatory handoff protocol
 
