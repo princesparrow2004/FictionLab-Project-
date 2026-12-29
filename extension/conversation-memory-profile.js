@@ -68,13 +68,7 @@ function profileFamily(profile, apiMap) {
             throw Object.assign(new Error("The saved profile has no supported Chat Completion source."), { code: "unsupported-profile" });
         }
         if (source === "custom") {
-            const snapshot = profile["custom-connection"];
-            const credentialMode = snapshot?.credential?.mode;
-            if (snapshot?.version !== 1 || snapshot.excluded === true ||
-                !["none", "reference"].includes(credentialMode)) {
-                throw Object.assign(new Error("Legacy or unsafe Custom profiles are not supported. Save a versioned Custom connection snapshot with a SillyTavern-managed credential reference."), { code: "unsupported-profile" });
-            }
-            return { family: "chat-completion", source, allowed: ["temperature", "top_p"] };
+            throw Object.assign(new Error("Custom profiles are not supported for Memory generation: SillyTavern rebuilds Custom request settings from the active chat settings, so independent sampler isolation cannot be guaranteed. This also rejects legacy Custom profiles that may fall back to active credentials."), { code: "unsupported-profile" });
         }
         const allowed = CHAT_COMPLETION_SAMPLERS[source];
         if (!allowed) throw Object.assign(new Error("This Chat Completion provider has no verified Memory sampler compatibility map."), { code: "unsupported-profile" });
@@ -93,6 +87,9 @@ function profileFamily(profile, apiMap) {
         const type = apiMap.type;
         const allowed = TEXT_COMPLETION_SAMPLERS[type];
         if (!allowed) throw Object.assign(new Error("This Text Completion backend has no verified Memory sampler compatibility map."), { code: "unsupported-profile" });
+        if (typeof profile["api-url"] !== "string" || !profile["api-url"].trim()) {
+            throw Object.assign(new Error("This Text Completion profile has no saved endpoint; using it could fall back to the active chat backend URL."), { code: "unsupported-profile" });
+        }
         return { family: "text-completion", source: type, allowed };
     }
     throw Object.assign(new Error("This saved profile family is not supported for Memory generation."), { code: "unsupported-profile" });
