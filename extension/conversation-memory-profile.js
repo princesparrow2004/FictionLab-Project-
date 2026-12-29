@@ -1,0 +1,332 @@
+import { validateGroundedMemoryClaims } from "./conversation-memory.js";
+
+export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
+
+export const DEFAULT_MEMORY_GENERATION_SETTINGS = Object.freeze({
+    temperature: 0.2,
+    topP: 0.9,
+    topK: 40,
+    minP: 0,
+    repetitionPenalty: 1,
+    frequencyPenalty: 0,
+    presencePenalty: 0,
+    maxTokens: 1200
+});
+
+const CHAT_COMPLETION_SAMPLERS = Object.freeze({
+    openai: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
+    openrouter: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
+    deepseek: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
+    mistralai: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
+    groq: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
+    xai: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
+    claude: ["temperature", "top_p", "top_k"],
+    google: ["temperature", "top_p"]
+});
+
+const TEXT_COMPLETION_SAMPLERS = Object.freeze({
+    koboldcpp: ["temperature", "top_p", "top_k", "min_p", "rep_pen"],
+    ooba: ["temperature", "top_p", "top_k", "min_p", "repetition_penalty"],
+    tabby: ["temperature", "top_p", "top_k", "min_p", "repetition_penalty"],
+    aphrodite: ["temperature", "top_p", "top_k", "min_p", "repetition_penalty"],
+    vllm: ["temperature", "top_p", "top_k", "min_p", "repetition_penalty"]
+});
+
+const own = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
+
+function normalizeGenerationSettings(input = {}) {
+    const source = { ...DEFAULT_MEMORY_GENERATION_SETTINGS, ...(input && typeof input === "object" ? input : {}) };
+    const number = (key, fallback, min, max, integer = false) => {
+        const value = Number(source[key]);
+        if (!Number.isFinite(value)) return fallback;
+        const bounded = Math.min(max, Math.max(min, value));
+        return integer ? Math.round(bounded) : bounded;
+    };
+    return {
+        temperature: number("temperature", 0.2, 0, 2),
+        topP: number("topP", 0.9, 0, 1),
+        topK: number("topK", 40, 0, 1000, true),
+        minP: number("minP", 0, 0, 1),
+        repetitionPenalty: number("repetitionPenalty", 1, 0, 3),
+        frequencyPenalty: number("frequencyPenalty", 0, -2, 2),
+        presencePenalty: number("presencePenalty", 0, -2, 2),
+        maxTokens: number("maxTokens", 1200, 16, 8192, true)
+    };
+}
+
+function disabled(context) {
+    return Array.isArray(context?.extensionSettings?.disabledExtensions) &&
+        context.extensionSettings.disabledExtensions.includes("connection-manager");
+}
+
+function profileFamily(profile, apiMap) {
+    if (apiMap?.selected === "openai") {
+        const source = apiMap.source;
+        if (typeof source !== "string" || !source) {
+            throw Object.assign(new Error("The saved profile has no supported Chat Completion source."), { code: "unsupported-profile" });
+        }
+        if (source === "custom") {
+            const snapshot = profile["custom-connection"];
+            const credentialMode = snapshot?.credential?.mode;
+            if (snapshot?.version !== 1 || snapshot.excluded === true ||
+                !["none", "reference"].includes(credentialMode)) {
+                throw Object.assign(new Error("Legacy or unsafe Custom profiles are not supported. Save a versioned Custom connection snapshot with a SillyTavern-managed credential reference."), { code: "unsupported-profile" });
+            }
+            return { family: "chat-completion", source, allowed: ["temperature", "top_p"] };
+        }
+        const allowed = CHAT_COMPLETION_SAMPLERS[source];
+        if (!allowed) throw Object.assign(new Error("This Chat Completion provider has no verified Memory sampler compatibility map."), { code: "unsupported-profile" });
+        if (source === "google" && !/^gemini-/i.test(String(profile.model || ""))) {
+            throw Object.assign(new Error("Google Memory requests are restricted to Gemini model IDs; other Google model/endpoint combinations are not verified."), { code: "unsupported-profile" });
+        }
+        if (source === "claude" && !/^claude-/i.test(String(profile.model || ""))) {
+            throw Object.assign(new Error("Anthropic Memory requests require a Claude model ID."), { code: "unsupported-profile" });
+        }
+        if (source === "openrouter" && String(profile["openrouter-providers"] || "").trim()) {
+            throw Object.assign(new Error("OpenRouter profiles with provider-routing overrides are not supported by the Memory adapter."), { code: "unsupported-profile" });
+        }
+        return { family: "chat-completion", source, allowed };
+    }
+    if (apiMap?.selected === "textgenerationwebui") {
+        const type = apiMap.type;
+        const allowed = TEXT_COMPLETION_SAMPLERS[type];
+        if (!allowed) throw Object.assign(new Error("This Text Completion backend has no verified Memory sampler compatibility map."), { code: "unsupported-profile" });
+        return { family: "text-completion", source: type, allowed };
+    }
+    throw Object.assign(new Error("This saved profile family is not supported for Memory generation."), { code: "unsupported-profile" });
+}
+
+function buildSamplerPayload(family, settings) {
+    const payload = {};
+    const keys = family.allowed;
+    const values = {
+        temperature: settings.temperature,
+        top_p: settings.topP,
+        top_k: settings.topK,
+        min_p: settings.minP,
+        repetition_penalty: settings.repetitionPenalty,
+        rep_pen: settings.repetitionPenalty,
+        frequency_penalty: settings.frequencyPenalty,
+        presence_penalty: settings.presencePenalty
+    };
+    for (const key of keys) payload[key] = values[key];
+    // Profile-saved additional parameters and prompt post-processing are merged
+    // by the host after profile lookup. Explicit empty overrides clear both.
+    if (family.family === "chat-completion") {
+        payload.additional_parameters = {};
+        payload.custom_prompt_post_processing = "";
+    }
+    return payload;
+}
+
+function parseStructuredResponse(result) {
+    const raw = typeof result === "string" ? result : result?.content;
+    if (typeof raw !== "string" || !raw.trim()) {
+        throw Object.assign(new Error("Memory provider returned an empty or non-text response."), { code: "invalid-response" });
+    }
+    const cleaned = raw.trim().replace(/^\u0060{3}(?:json)?\s*/i, "").replace(/\s*\u0060{3}$/i, "");
+    let parsed;
+    try { parsed = JSON.parse(cleaned); }
+    catch { throw Object.assign(new Error("Memory provider response was not valid JSON."), { code: "invalid-response" }); }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.claims)) {
+        throw Object.assign(new Error("Memory provider response must be an object containing a claims array."), { code: "invalid-response" });
+    }
+    return parsed;
+}
+
+function errorStatus(error, timedOut, externalSignal) {
+    if (timedOut || error?.code === "memory-timeout") return "timeout";
+    if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") return "cancelled";
+    if (error?.code === "missing-profile") return "missing-profile";
+    if (error?.code === "unsupported-profile") return "unsupported-profile";
+    if (error?.code === "manager-disabled") return "manager-disabled";
+    if (error?.code === "unsupported-host-api") return "unsupported-host-api";
+    if (error?.code === "invalid-response") return "invalid-response";
+    if (error?.code === "profile-unavailable") return "profile-unavailable";
+    return "provider-error";
+}
+
+/**
+ * Isolated saved-profile request adapter. It persists only a profile ID and
+ * FictionLab-owned sampler settings. It never writes memory records; callers
+ * must validate and commit accepted claims through the memory store separately.
+ */
+export function createMemoryProfileAdapter({
+    getContext = () => globalThis.SillyTavern?.getContext?.() || {},
+    loadService = () => import("../../../shared.js"),
+    timeoutMs = 60000,
+    setTimer = setTimeout,
+    clearTimer = clearTimeout
+} = {}) {
+    let servicePromise = null;
+    const inFlight = new Map();
+
+    function settingsRoot() {
+        const context = getContext() || {};
+        context.extensionSettings ||= {};
+        context.extensionSettings.fictionlab ||= {};
+        return context.extensionSettings.fictionlab;
+    }
+
+    function saveSettings() {
+        const context = getContext() || {};
+        const save = context.saveSettingsDebounced || globalThis.saveSettingsDebounced;
+        if (typeof save === "function") save.call(context);
+    }
+
+    async function getService() {
+        if (!servicePromise) servicePromise = Promise.resolve().then(loadService).then(module => {
+            const api = module?.ConnectionManagerRequestService;
+            if (!api || typeof api.getSupportedProfiles !== "function" ||
+                typeof api.getProfile !== "function" || typeof api.validateProfile !== "function" ||
+                typeof api.sendRequest !== "function") {
+                throw Object.assign(new Error("SillyTavern ConnectionManagerRequestService is unavailable or has an incompatible contract."), { code: "unsupported-host-api" });
+            }
+            return api;
+        }).catch(error => {
+            servicePromise = null;
+            if (error?.code) throw error;
+            throw Object.assign(new Error("SillyTavern's shared Connection Manager request module could not be loaded."), { code: "unsupported-host-api", cause: error });
+        });
+        return servicePromise;
+    }
+
+    function assertManagerEnabled(context) {
+        if (disabled(context)) throw Object.assign(new Error("SillyTavern Connection Manager is disabled."), { code: "manager-disabled" });
+        if (!context?.extensionSettings?.connectionManager ||
+            !Array.isArray(context.extensionSettings.connectionManager.profiles)) {
+            throw Object.assign(new Error("SillyTavern Connection Manager profiles are unavailable."), { code: "profile-unavailable" });
+        }
+    }
+
+    function inspectProfile(profile, service) {
+        let apiMap;
+        try { apiMap = service.validateProfile(profile); }
+        catch (error) { throw Object.assign(new Error(error?.message || "Saved profile is unsupported."), { code: "unsupported-profile", cause: error }); }
+        const family = profileFamily(profile, apiMap);
+        return {
+            id: String(profile.id),
+            name: String(profile.name || profile.label || profile.id),
+            model: String(profile.model || ""),
+            family: family.family,
+            provider: family.source,
+            allowedSamplers: [...family.allowed]
+        };
+    }
+
+    async function listProfiles() {
+        const context = getContext() || {};
+        assertManagerEnabled(context);
+        const service = await getService();
+        let profiles;
+        try { profiles = service.getSupportedProfiles(); }
+        catch (error) {
+            if (disabled(getContext())) throw Object.assign(new Error("SillyTavern Connection Manager is disabled."), { code: "manager-disabled" });
+            throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: "profile-unavailable", cause: error });
+        }
+        return profiles.map(profile => {
+            try { return { ...inspectProfile(profile, service), supported: true }; }
+            catch (error) { return { id: String(profile?.id || ""), name: String(profile?.name || profile?.id || "Unsupported profile"), supported: false, reason: error.message }; }
+        }).filter(profile => profile.id);
+    }
+
+    async function selectProfile(profileId) {
+        if (typeof profileId !== "string" || !profileId.trim()) {
+            settingsRoot().memoryProfileId = "";
+            saveSettings();
+            return { status: "cleared" };
+        }
+        const context = getContext() || {};
+        assertManagerEnabled(context);
+        const service = await getService();
+        let profile;
+        try { profile = service.getProfile(profileId); }
+        catch (error) { throw Object.assign(new Error("Selected Memory profile no longer exists."), { code: "missing-profile", cause: error }); }
+        const summary = inspectProfile(profile, service);
+        settingsRoot().memoryProfileId = summary.id;
+        saveSettings();
+        return { status: "selected", profile: summary };
+    }
+
+    function getSelection() {
+        const id = settingsRoot().memoryProfileId;
+        return typeof id === "string" && id ? id : "";
+    }
+
+    function getGenerationSettings() {
+        return normalizeGenerationSettings(settingsRoot().memoryGeneration || {});
+    }
+
+    function updateGenerationSettings(values) {
+        settingsRoot().memoryGeneration = normalizeGenerationSettings({ ...getGenerationSettings(), ...values });
+        saveSettings();
+        return getGenerationSettings();
+    }
+
+    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal } = {}) {
+        if (!identity?.valid || typeof identity.chatId !== "string" || typeof sourceFingerprint !== "string" || !Array.isArray(sources)) {
+            return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
+        }
+        const profileId = getSelection();
+        if (!profileId) return { status: "missing-profile", error: "Select a saved Memory profile first." };
+        if (signal?.aborted) return { status: "cancelled", error: "Memory request was cancelled." };
+        const key = identity.storageKey + ":" + sourceFingerprint;
+        if (inFlight.has(key)) return inFlight.get(key);
+
+        const task = (async () => {
+            let timer = null, timedOut = false;
+            const controller = new AbortController();
+            const abortFromCaller = () => controller.abort(signal?.reason || "cancelled");
+            signal?.addEventListener?.("abort", abortFromCaller, { once: true });
+            const timeout = new Promise((_, reject) => {
+                timer = setTimer(() => {
+                    timedOut = true;
+                    controller.abort("memory-timeout");
+                    reject(Object.assign(new Error("Memory provider request timed out."), { code: "memory-timeout" }));
+                }, timeoutMs);
+            });
+            try {
+                const context = getContext() || {};
+                assertManagerEnabled(context);
+                const service = await getService();
+                let profile;
+                try { profile = service.getProfile(profileId); }
+                catch (error) { throw Object.assign(new Error("Selected Memory profile was deleted or is unavailable."), { code: "missing-profile", cause: error }); }
+                const family = inspectProfile(profile, service);
+                const generation = getGenerationSettings();
+                const payload = buildSamplerPayload(family, generation);
+                const response = await Promise.race([
+                    service.sendRequest(profileId, prompt, generation.maxTokens, {
+                        stream: false,
+                        signal: controller.signal,
+                        extractData: true,
+                        includePreset: false,
+                        includeInstruct: false,
+                        instructSettings: {}
+                    }, payload),
+                    timeout
+                ]);
+                const parsed = parseStructuredResponse(response);
+                const grounded = await validateGroundedMemoryClaims(parsed.claims, sources, identity);
+                if (grounded.rejected.length || grounded.accepted.length !== parsed.claims.length) {
+                    throw Object.assign(new Error("Memory response failed source/evidence validation; no claims were accepted."), { code: "invalid-response", rejected: grounded.rejected });
+                }
+                return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted };
+            } catch (error) {
+                const status = errorStatus(error, timedOut, signal);
+                return { status, error: error?.message || String(error), code: error?.code || null };
+            } finally {
+                if (timer !== null) clearTimer(timer);
+                signal?.removeEventListener?.("abort", abortFromCaller);
+            }
+        })();
+        inFlight.set(key, task);
+        try { return await task; }
+        finally { if (inFlight.get(key) === task) inFlight.delete(key); }
+    }
+
+    return Object.freeze({
+        listProfiles, selectProfile, getSelection, getGenerationSettings,
+        updateGenerationSettings, requestMemory
+    });
+}
