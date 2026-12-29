@@ -558,3 +558,55 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 - [ ] Large-chat performance, provider cost, batching limits and recovery behaviour are measured with deterministic fixtures.
 
 **Implementation sequencing:** complete durable job/retry/recovery primitives first; then structured extraction and incremental chapter summaries; then hierarchical consolidation; then relevance retrieval and prompt injection; finally quality, user-control, cost/performance and end-to-end acceptance. Do not mark R4B complete until all required R4B acceptance criteria pass. Live SillyTavern and Android verification remains deferred until after R6.
+
+
+### R4C AI-only context compaction and memory-backed prompt reconstruction — required design contract
+
+**The user's visible conversation history remains complete.** This feature reduces only what is sent to the model. It must never hide, collapse, delete, rewrite or visually remove messages from the SillyTavern chat, and must not mutate canonical chat storage or message arrays.
+
+#### Behaviour and separation of concerns
+- Keep all original messages stored and visible in the normal chat UI, including turns excluded from the active model prompt.
+- Build a separate derived prompt-context view for each generation: fixed system/scenario instructions, a configurable recent raw-message window, relevant structured memory, hierarchical summaries, pinned context and optional retrieved raw evidence.
+- Exclude older raw messages only after their exact contiguous source range is durably captured and represented by a validated, current summary/memory generation.
+- Summaries are compression/navigation layers, not replacements for source truth. Retrieve original turns or lower-level evidence for direct references, ambiguity, contradictions and provenance-sensitive details.
+- Distinguish prompt omission from transcript visibility, storage retention and deletion/erasure. Prompt compaction is not data deletion.
+
+#### Eligibility and fail-safe rules
+- Track per-chat/per-branch source coverage, exact source IDs/ranges, transcript revision/fingerprint, processing status and memory generation.
+- Never compact missing, partially captured, pending, running, failed, cancelled, stale, unvalidated or uncovered ranges. Require complete contiguous coverage; never infer it from message counts or approximate timestamps.
+- Revalidate source fingerprint, branch and memory generation immediately before prompt assembly.
+- Edits, deletes, truncation, swipes, regeneration, reorder and branch changes invalidate affected coverage and dependent summaries/caches.
+- If state is uncertain or processing fails, include affected raw messages in the prompt and report fallback/omission diagnostics. Never silently drop them.
+- A last-known-valid summary may be retrieved only while its exact source range remains current; it cannot authorize compaction after source mutation.
+- Keep branch context isolated. Preserve attribution, uncertainty, user corrections, pinned context, unresolved threads and competing claims.
+
+#### Prompt assembly, budgeting and concurrency
+- Use deterministic ordering and separate budgets for fixed instructions, recent raw turns, structured memory, hierarchical summaries and retrieved raw evidence.
+- Reserve a configurable recent raw-message window, bounded by tokens and safe message boundaries rather than only turn count.
+- Rank older memory using current scene, entities, active characters, unresolved threads and explicit references. Retrieve supporting source evidence when required.
+- Resolve contradictions by preserving attributed competing evidence or retrieving source turns; never silently choose a claim for compactness.
+- Report included, summarized, omitted and rejected ranges, token usage and reasons. Never truncate fixed instructions or silently omit pinned context.
+- Fingerprint prompt context using transcript revision, branch, memory generation, settings, retrieval inputs and pipeline version; cache keys must include all dependencies.
+- Snapshot source/branch/memory/settings before assembly and re-check before returning the prompt. Fence stale jobs and writes with compare-and-swap or equivalent generation checks.
+- Concurrent generations, edits, swipes, branch switches and memory jobs must not mix snapshots or reuse another branch's cache.
+- Cancellation, timeout, restart and provider failure preserve raw context and the last valid memory generation; background extraction must not block normal generation.
+
+#### Controls and required tests
+- Provide per-profile/per-chat enablement and configurable recent-context and memory-token budgets with conservative defaults.
+- Provide prompt inspection for raw turns, retrieved memory, summary coverage, source ranges, token usage, omissions and fallback reasons. This is an AI-context diagnostic, not a chat-visibility control.
+- [ ] Transcript records and user-visible message lists remain unchanged after repeated compaction.
+- [ ] Fully covered validated ranges can be represented by memory while recent raw turns remain.
+- [ ] Pending, partial, failed, stale, cancelled, unvalidated and uncovered ranges remain raw.
+- [ ] Coverage gaps, missing/duplicate IDs, reorder and partial ranges fail closed.
+- [ ] Edits/deletes/truncation/swipes/regeneration/branch changes invalidate affected ranges and descendants.
+- [ ] Stale jobs cannot publish or advance compactable coverage after a newer revision wins.
+- [ ] Concurrent prompt builds/jobs cannot mix branches, revisions, settings or memory generations.
+- [ ] Restart, retry, cancellation and provider failures preserve raw context and last valid memory.
+- [ ] Direct references, ambiguity and contradictory claims retrieve source evidence when needed.
+- [ ] Truncation is deterministic, reports omissions and preserves fixed instructions and pinned context.
+- [ ] Cache keys/invalidation cover chat, branch, source revision, memory generation, settings and pipeline version.
+- [ ] Diagnostics accurately report every included, summarized, omitted and fallback range.
+- [ ] No compaction path mutates chat storage or makes messages disappear from the UI.
+- [ ] Live SillyTavern/provider/Android verification remains deferred until the consolidated post-R6 milestone.
+
+**Sequencing:** implement after R4B durable source capture, validated summaries, hierarchy and retrieval foundations. Then add source-coverage tracking and compactable watermarks, deterministic prompt reconstruction, concurrency fencing/cache invalidation, diagnostics and automated regressions. R4C cannot pass while any failure path silently omits unrepresented raw messages. Live host/device checks remain deferred until after R6.
