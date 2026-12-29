@@ -277,7 +277,7 @@ Every future audit or implementation prompt must require the following:
 
 ## R4B Stage 2 — Gate 2 independent-audit corrections (2026-12-30)
 
-- **Corrected main SHA:** `22531303a01ff1a7bc4c6f222b4e1ea77d454eb8`.
+- **Corrected main SHA:** `59bf4b44cc270251ddda16879f2e684745dbe06f`.
 - **Backup preservation:** `backup/pre-r3-prompt-assembler` remains at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
 - **Manifest integrity:** persisted generation validation now recomputes SHA-256 over the canonical manifest body (excluding its embedded `manifestHash`) and requires the recomputed digest to match both the embedded and generation-level hashes. The implementation uses a synchronous SHA-256 routine inside IndexedDB callbacks so no asynchronous SubtleCrypto gap is introduced into readwrite transaction fencing. This check is reached by generation reads, chunk listing, claims, owned writes/renewals/failures, supersession, invalidation, recovery, fencing and cleanup.
 - **Evidence source integrity:** evidence writes now require a transient source snapshot object containing the exact `text`, `role` and `speaker` values used by the existing source-hash contract. The store recomputes SHA-256 over `JSON.stringify({ role, speaker, text })` and compares it to the manifest's source hash before checking the quote against the chunk's owned range. A same-length substitute source is rejected. Raw source text remains transient and is not persisted.
