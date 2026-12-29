@@ -92,6 +92,21 @@ function sha256Sync(value) {
     return H.map(x=>x.toString(16).padStart(8,"0")).join("");
 }
 
+function validManifestIntegrity(record) {
+    try {
+        const manifest = record?.manifest;
+        if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) ||
+            !Array.isArray(manifest.sources) || !Array.isArray(manifest.chunks) ||
+            !Number.isSafeInteger(manifest.expectedChunkCount) ||
+            manifest.expectedChunkCount !== manifest.chunks.length ||
+            typeof manifest.manifestHash !== "string" || !/^[a-f0-9]{64}$/.test(manifest.manifestHash) ||
+            manifest.manifestHash !== record.manifestHash) return false;
+        const { manifestHash, ...body } = manifest;
+        return sha256Sync(canonical(body)) === manifestHash;
+    } catch {
+        return false;
+    }
+}
 function validGeneration(record, identity) {
     return Boolean(sameIdentity(record, identity) &&
         typeof record.generationId === "string" && record.generationId &&
@@ -99,13 +114,9 @@ function validGeneration(record, identity) {
         typeof record.sourceFingerprint === "string" && record.sourceFingerprint &&
         typeof record.pipelineVersion === "string" && record.pipelineVersion &&
         typeof record.manifestHash === "string" && /^[a-f0-9]{64}$/.test(record.manifestHash) &&
-        record.manifest && record.manifest.manifestHash === record.manifestHash &&
-        (() => { const { manifestHash, ...body } = record.manifest;
-            return typeof manifestHash === "string" && manifestHash === record.manifestHash &&
-                sha256Sync(canonical(body)) === manifestHash; })() &&
+        validManifestIntegrity(record) &&
         Number.isSafeInteger(record.expectedChunkCount) && record.expectedChunkCount >= 0 &&
         record.expectedChunkCount === record.manifest.expectedChunkCount &&
-        record.expectedChunkCount === record.manifest.chunks?.length &&
         (ACTIVE_GENERATIONS.has(record.status) || TERMINAL_GENERATIONS.has(record.status)));
 }
 function validChunk(record, generation) {
