@@ -71,6 +71,10 @@ function profileFamily(profile, apiMap) {
         if (source === "claude" && !/^claude-/i.test(String(profile.model || ""))) {
             throw Object.assign(new Error("Anthropic Memory requests require a Claude model ID."), { code: "unsupported-profile" });
         }
+        if (["vertexai", "azure_openai"].includes(source) &&
+            (typeof profile["api-url"] !== "string" || !profile["api-url"].trim())) {
+            throw Object.assign(new Error("This provider profile has no saved region/endpoint; using it could fall back to active chat connection settings."), { code: "unsupported-profile" });
+        }
         if (source === "openrouter" && String(profile["openrouter-providers"] || "").trim()) {
             throw Object.assign(new Error("OpenRouter profiles with provider-routing overrides are not supported by the Memory adapter."), { code: "unsupported-profile" });
         }
