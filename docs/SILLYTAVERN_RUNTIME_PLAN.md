@@ -100,7 +100,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ### Stage 2.1 regression evidence
 
-The dedicated `phase3-runtime-preview.test.js` suite contains 28 cases covering structured section mapping, metadata, hidden-lore redaction, caps, provider token counting/fallback, repeated whole-entry pruning, pinned/fixed overflow, injection rollback, failed rollback reporting, retry, stale requests, chat switching, warning deduplication/reactivation, command compatibility, and successful-injection preview snapshots. The full repository suite passed 253/253 tests on the audited commit. CI syntax checks passed for `index.js`, `lore-engine.js`, `prompt-assembler.js`, and `generation-guard.js`. Individual test files were not separately invoked in that CI run.
+The dedicated `phase3-runtime-preview.test.js` suite contains 29 cases covering structured section mapping, metadata, hidden-lore redaction, caps, provider token counting/fallback, repeated whole-entry pruning, pinned/fixed overflow, injection rollback, failed rollback reporting, retry, stale requests, chat switching, warning deduplication/reactivation, command compatibility, and successful-injection preview snapshots. The full repository suite passed 254/254 tests on the audited commit. CI syntax checks passed for `index.js`, `lore-engine.js`, `prompt-assembler.js`, and `generation-guard.js`. Individual test files were not separately invoked in that CI run.
 
 ### Remaining R3 exit work
 
