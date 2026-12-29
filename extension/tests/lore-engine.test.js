@@ -746,21 +746,21 @@ test("real fixture descriptive evidence stacks independently and rechecks eligib
     const raw = JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url), "utf8"));
     const characters = raw.fullLoreAndCharacters.filter(piece => piece.type === "character");
     const celeste = characters.find(piece => piece.title === "Celeste Rothwell");
-    const hana = characters.find(piece => piece.title === "Hana Kumagai");
-    assert.ok(celeste && hana, "fixture must contain both character records");
+    const seraphine = characters.find(piece => piece.title === "Seraphine Rothwell");
+    assert.ok(celeste && seraphine, "fixture must contain both character records");
     const source = { lorePieces: raw.fullLoreAndCharacters };
     const messages = [
         { mes: "the auburn haired girl", is_user: true },
         { mes: "I ask her name", is_user: true },
-        { mes: "the small Japanese girl", is_user: true },
+        { mes: "the white gold haired woman", is_user: true },
         { mes: "I turn toward the newcomer", is_user: true }
     ];
     const result = evaluateScenario(source, messages, createInitialState("fixture-descriptive-stack"), { scanDepth: 4 });
     const activeIds = result.activated.map(piece => piece.id);
     assert.ok(activeIds.includes(celeste.id), "older Celeste evidence must survive a newer description");
-    assert.ok(activeIds.includes(hana.id), "newer Hana description must independently activate Hana");
+    assert.ok(activeIds.includes(seraphine.id), "newer Seraphine description must independently activate Seraphine");
     const disabledState = { ...createInitialState("fixture-descriptive-disabled"), stateOverlay: { disabledIds: [celeste.id] } };
     const disabled = evaluateScenario(source, messages, disabledState, { scanDepth: 4 });
     assert.equal(disabled.activated.some(piece => piece.id === celeste.id), false, "disabled IDs are rechecked on every evaluation");
-    assert.ok(disabled.activated.some(piece => piece.id === hana.id), "other eligible character evidence remains active");
+    assert.ok(disabled.activated.some(piece => piece.id === seraphine.id), "other eligible character evidence remains active");
 });
