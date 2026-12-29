@@ -5,7 +5,7 @@ import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 import { createConversationMemoryWorker } from "../conversation-memory-worker.js";
 import {
-    collectConversationSources, createEmptyConversationMemory,
+    collectConversationSources, createEmptyConversationMemory, eraseMemoryClaims,
     resolveConversationMemoryIdentity, validateGroundedMemoryClaims
 } from "../conversation-memory.js";
 
@@ -212,6 +212,8 @@ test("erasure-ledger revision change during extraction rejects publication", asy
     const h = makeHarness();
     const { captured, job } = await queueAndClaim(h, "ledger-revision");
     const before = await h.memory.read(h.identity);
+    const erased = await eraseMemoryClaims(before.record.memory, ["prior-valid-claim"], { now: h.now });
+    assert.equal(erased.tombstones.length, 1);
     const db = await h.memory.openDatabase();
     const tx = db.transaction("memoryErasureLedger", "readwrite");
     const store = tx.objectStore("memoryErasureLedger");
@@ -227,7 +229,8 @@ test("erasure-ledger revision change during extraction rejects publication", asy
             chatId: h.identity.chatId, branchId: h.identity.branchId,
             schemaVersion: 1, tombstones: [], updatedAt: h.now()
         }),
-        revision: (current?.revision || 0) + 1, updatedAt: h.now()
+        revision: (current?.revision || 0) + 1,
+        tombstones: [...(current?.tombstones || []), ...erased.tombstones], updatedAt: h.now()
     });
     await new Promise((resolve, reject) => {
         tx.oncomplete = resolve;
@@ -245,8 +248,9 @@ test("erasure-ledger revision change during extraction rejects publication", asy
     const saved = await h.memory.read(h.identity);
     const ledger = await h.memory.readLedger(h.identity);
     assert.equal(saved.record.revision, before.record.revision);
-    assert.deepEqual(saved.record.memory.claims.map(item => item.id), ["prior-valid-claim"]);
+    assert.deepEqual(saved.record.memory.claims.map(item => item.id), []);
     assert.equal(ledger.record.revision, 1);
+    assert.equal(ledger.record.tombstones.length, 1);
     assert.equal((await h.jobs.list(h.identity)).jobs[0].status, "running");
 });
 
