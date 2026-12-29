@@ -694,42 +694,62 @@ export function createConversationMemoryChunkStore(options = {}) {
             if (!TERMINAL_GENERATIONS.has(generation.status)) {
                 result = { status: "not-terminal", deletedResults: 0 }; return;
             }
-            const request = chunkStore.index("byGeneration").getAll(generationId);
+
+            // Cleanup is deliberately more tolerant than execution validation:
+            // an incomplete/corrupt chunk set must not strand sensitive results.
+            // The byGeneration cursor is the isolation boundary; never scan or
+            // mutate records from another generation.
+            const request = chunkStore.index("byGeneration").openCursor(IDBKeyRange.only(generationId));
             request.onsuccess = () => {
-                if (!validChunkSet(request.result || [], generation)) {
-                    failure = Object.assign(new Error("Generation chunk set is corrupt during cleanup."), { code: "corrupt-chunk-set" });
-                    try { tx.abort(); } catch {} return;
+                const cursor = request.result;
+                if (!cursor) {
+                    const timestamp = now();
+                    tx.objectStore("conversationMemoryGenerations").put({
+                        storageKey: generation.storageKey, scopeKey: generation.scopeKey,
+                        scopeKind: generation.scopeKind, scopeId: generation.scopeId,
+                        chatId: generation.chatId, branchId: generation.branchId,
+                        generationId: generation.generationId, parentJobId: generation.parentJobId,
+                        sourceFingerprint: generation.sourceFingerprint, pipelineVersion: generation.pipelineVersion,
+                        baseMemoryRevision: generation.baseMemoryRevision,
+                        baseErasureLedgerRevision: generation.baseErasureLedgerRevision,
+                        manifest: structuredClone(generation.manifest), manifestHash: generation.manifestHash,
+                        expectedChunkCount: generation.expectedChunkCount, status: generation.status,
+                        createdAt: generation.createdAt, updatedAt: timestamp,
+                        completedAt: generation.completedAt, terminalReasonCode: generation.terminalReasonCode,
+                        cleanedAt: generation.cleanedAt || timestamp
+                    });
+                    result = { status: "cleaned", deletedResults };
+                    return;
                 }
-                for (const chunk of request.result || []) {
-                    if (chunk.resultClaims !== null && chunk.resultClaims !== undefined) deletedResults++;
-                    // Rebuild from an explicit allowlist so unexpected persisted
-                    // provider payloads or other sensitive fields are discarded.
-                    chunkStore.put({
-                        generationId: chunk.generationId, chunkId: chunk.chunkId, ordinal: chunk.ordinal,
-                        planHash: chunk.planHash, ownedRanges: structuredClone(chunk.ownedRanges),
-                        contextRanges: structuredClone(chunk.contextRanges), status: chunk.status,
-                        attempts: chunk.attempts, maxAttempts: chunk.maxAttempts,
+
+                const chunk = cursor.value;
+                if (chunk?.resultClaims !== null && chunk?.resultClaims !== undefined) deletedResults++;
+                // If a damaged record no longer has a usable primary key, delete
+                // it through the scoped cursor. Otherwise update it from an
+                // explicit allowlist, dropping every unexpected/sensitive field.
+                if (!chunk || typeof chunk.chunkId !== "string" || cursor.primaryKey !== chunk.chunkId ||
+                    chunk.generationId !== generationId) {
+                    cursor.delete();
+                } else {
+                    cursor.update({
+                        generationId,
+                        chunkId: chunk.chunkId,
+                        ordinal: Number.isSafeInteger(chunk.ordinal) && chunk.ordinal >= 0 ? chunk.ordinal : null,
+                        planHash: typeof chunk.planHash === "string" ? chunk.planHash : "",
+                        ownedRanges: Array.isArray(chunk.ownedRanges) ? structuredClone(chunk.ownedRanges) : [],
+                        contextRanges: Array.isArray(chunk.contextRanges) ? structuredClone(chunk.contextRanges) : [],
+                        status: ["pending", "running", "retry_wait", "completed", "failed", "cancelled", "stale"].includes(chunk.status)
+                            ? chunk.status : "failed",
+                        attempts: Number.isSafeInteger(chunk.attempts) && chunk.attempts >= 0 ? chunk.attempts : 0,
+                        maxAttempts: Number.isSafeInteger(chunk.maxAttempts) && chunk.maxAttempts >= 1 ? chunk.maxAttempts : 1,
                         leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
-                        resultClaims: null, lastErrorCode: chunk.lastErrorCode,
-                        createdAt: chunk.createdAt, updatedAt: now()
+                        resultClaims: null,
+                        lastErrorCode: safeFailureCode(chunk.lastErrorCode),
+                        createdAt: typeof chunk.createdAt === "string" ? chunk.createdAt : now(),
+                        updatedAt: now()
                     });
                 }
-                const timestamp = now();
-                tx.objectStore("conversationMemoryGenerations").put({
-                    storageKey: generation.storageKey, scopeKey: generation.scopeKey,
-                    scopeKind: generation.scopeKind, scopeId: generation.scopeId,
-                    chatId: generation.chatId, branchId: generation.branchId,
-                    generationId: generation.generationId, parentJobId: generation.parentJobId,
-                    sourceFingerprint: generation.sourceFingerprint, pipelineVersion: generation.pipelineVersion,
-                    baseMemoryRevision: generation.baseMemoryRevision,
-                    baseErasureLedgerRevision: generation.baseErasureLedgerRevision,
-                    manifest: structuredClone(generation.manifest), manifestHash: generation.manifestHash,
-                    expectedChunkCount: generation.expectedChunkCount, status: generation.status,
-                    createdAt: generation.createdAt, updatedAt: timestamp,
-                    completedAt: generation.completedAt, terminalReasonCode: generation.terminalReasonCode,
-                    cleanedAt: generation.cleanedAt || timestamp
-                });
-                result = { status: "cleaned", deletedResults };
+                cursor.continue();
             };
             request.onerror = () => {
                 failure = Object.assign(new Error("Generation cleanup failed."), { code: "storage-error" });
