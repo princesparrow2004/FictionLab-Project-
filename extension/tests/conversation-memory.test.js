@@ -883,6 +883,7 @@ test("lifecycle reconciliation racing with UI summary rebuild wins by revision C
     const persisted = await base.read(identity);
     assert.deepEqual(persisted.record.memory.claims, []);
     assert.deepEqual(persisted.record.memory.summaries, []);
+    assert.deepEqual(controller.getState().memory.claims, [], "UI state must reload the lifecycle writer's committed record");
 });
 
 test("concurrent memory revision during a delayed summary rebuild is never overwritten", async () => {
@@ -930,6 +931,7 @@ test("failed delayed summary write cannot replace a newer committed record", asy
     await assert.rejects(pending, /controlled delayed failure/);
     const persisted = await base.read(identity);
     assert.ok(persisted.record.memory.claims.some(claim => claim.id === "newer-claim"));
+    assert.ok(controller.getState().memory.claims.some(claim => claim.id === "newer-claim"), "UI state must reload the latest committed record after write failure");
     assert.equal(persisted.record.revision, latest.record.revision + 1);
 });
 
