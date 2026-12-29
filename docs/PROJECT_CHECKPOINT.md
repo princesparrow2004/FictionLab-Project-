@@ -244,7 +244,6 @@ Every future audit or implementation prompt must require the following:
 - **Historical pre-worker limitations — superseded by the later worker increment:** the current code has a bounded one-request provider worker, lifecycle wake/recovery integration, AbortController cancellation, claim merge and job-fenced publication. It does not yet process multiple durable chunks or resume partial chunk results.
 - **Still open:** scene/chapter summary generation, hierarchical consolidation, semantic entailment beyond exact evidence-span validation, relevance retrieval/prompt injection, preservation-policy settings UI and off-device backup revocation.
 - The current worker revalidates the live source snapshot and uses the job-fenced atomic publication path. Stage 2 must extend this with per-chunk leases and a multi-store completion barrier.
-- Semantic entailment beyond exact evidence presence, preservation-policy settings UI, off-device backup revocation and remaining R4B acceptance criteria remain open.
 - R4B remains in progress. R5 has not started.
 - Live SillyTavern and Android verification remains deferred until the full R1–R6 implementation is complete.
 
