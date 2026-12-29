@@ -257,7 +257,7 @@ export function validateStateProposal(proposal, blueprint, currentState, policy 
         const allowed = new Set(["currentStoryDate", "discoveredIds", "stateOverlay", "currentScene", "currentLocation", "activeCharacterIds", "progressionFlags"]);
         for (const key of Object.keys(patch)) if (!allowed.has(key)) throw new Error("Unsupported proposed state field: " + key);
         const result = applyPlaythroughStatePatch(currentState, patch, blueprint);
-        if (policy.requireApproval === true || (requireApproval && policy.requireApproval !== false)) return { ok: true, approved: false, requiresApproval: true, patch: clone(patch), proposedState: result.state, state: clone(currentState), errors: [] };
+        if (requireApproval) return { ok: true, approved: false, requiresApproval: true, patch: clone(patch), proposedState: result.state, state: clone(currentState), errors: [] };
         return { ok: true, approved: true, requiresApproval: false, patch: clone(patch), proposedState: result.state, state: result.state, errors: [] };
     } catch (error) { return { ok: false, approved: false, requiresApproval: requireApproval, patch: null, proposedState: null, state: clone(currentState), errors: [error.message] }; }
 }
