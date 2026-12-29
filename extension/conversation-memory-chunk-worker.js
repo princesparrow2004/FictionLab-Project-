@@ -142,6 +142,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 if (renewed?.status !== "updated") {
                     session.lost = true;
                     abortSession(session, "lease-lost");
+                    closeSession(session);
                 }
             } catch {
                 session.lost = true;
@@ -250,6 +251,12 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (controller.signal.aborted || session.lost) return;
             const written = await chunkStore.writeChunkResult(identity, parentLease, session.generationId,
                 chunk.chunkId, chunk.leaseToken, response.claims, session.sourceTexts);
+            if (written?.status === "parent-lease-lost" || written?.status === "generation-invalid") {
+                session.lost = true;
+                abortSession(session, "lease-lost");
+                closeSession(session);
+                return;
+            }
             if (written?.status !== "updated") return;
         } catch (error) {
             if (controller.signal.aborted || session.lost) return;
@@ -322,7 +329,17 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     claimed = await chunkStore.claimChunk(identity, session.job, session.generationId, { owner, leaseMs });
                 } catch (error) {
                     report(error?.code || "storage-error", identity);
-                    await failSession(session, "storage-error", true);
+                    if (["parent-lease-lost", "generation-invalid"].includes(error?.code)) {
+                        session.lost = true;
+                        abortSession(session, "lease-lost");
+                        closeSession(session);
+                    } else if (["storage-error", "unavailable", "blocked"].includes(error?.code)) {
+                        try { await jobs.fail(identity, session.job.jobId, session.job.leaseToken, "storage-error", { retryable: true }); }
+                        catch (failure) { report(failure?.code || "storage-error", identity); }
+                        closeSession(session);
+                    } else {
+                        await failSession(session, "unknown-provider-error", false);
+                    }
                     continue;
                 }
                 if (claimed.status === "claimed" && claimed.chunk) {
