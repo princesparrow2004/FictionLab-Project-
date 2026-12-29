@@ -215,8 +215,11 @@ export function createConversationMemoryStore(options = {}) {
         return { status: "valid", record };
     }
 
-    async function write(identity, memory, expectedRevision) {
+    async function write(identity, memory, expectedRevision, jobLease = null) {
         if (!identity?.valid) throw Object.assign(new Error(identity?.error || "Chat identity unavailable."), { code: "identity-unavailable" });
+        if (jobLease !== null && (!jobLease || typeof jobLease.jobId !== "string" || typeof jobLease.leaseToken !== "string" || !jobLease.leaseToken)) {
+            throw Object.assign(new Error("A valid generation-job lease is required."), { code: "invalid-job-lease" });
+        }
         const validation = validateConversationMemory(memory, identity);
         if (!validation.valid) throw Object.assign(new Error("Refusing invalid conversation memory: " + validation.errors.join("; ")), { code: "invalid-memory" });
         if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
@@ -228,15 +231,20 @@ export function createConversationMemoryStore(options = {}) {
                 throw Object.assign(new Error(ledgerRead.error || "Memory erasure ledger unavailable."), { code: ledgerRead.status });
             }
             const filteredMemory = await applyMemoryErasureLedger(memory, ledgerRead.record);
+            if (jobLease && typeof memory.sourceFingerprint === "string" && memory.sourceFingerprint !== jobLease.sourceFingerprint) {
+                throw Object.assign(new Error("Memory source fingerprint does not match the generation job."), { code: "stale-job-lease" });
+            }
             const db = await openDatabase();
             return new Promise((resolve, reject) => {
-                const tx = db.transaction(["conversationMemories", "memoryErasureLedger"], "readwrite");
+                const stores = ["conversationMemories", "memoryErasureLedger", ...(jobLease ? ["conversationMemoryJobs"] : [])];
+                const tx = db.transaction(stores, "readwrite");
                 const memoryStore = tx.objectStore("conversationMemories");
                 const ledgerStore = tx.objectStore("memoryErasureLedger");
-                let memoryRecord, ledgerRecord, received = 0, committed = null, failure = null;
+                const jobStore = jobLease ? tx.objectStore("conversationMemoryJobs") : null;
+                let memoryRecord, ledgerRecord, jobRecord, received = 0, committed = null, failure = null;
                 const abort = error => { failure = error; try { tx.abort(); } catch { reject(error); } };
                 const check = () => {
-                    if (++received !== 2) return;
+                    if (++received !== (jobLease ? 3 : 2)) return;
                     if (memoryRecord && !validEnvelope(memoryRecord, identity)) {
                         abort(Object.assign(new Error("Existing memory record is corrupt and will not be overwritten."), { code: "corrupt-record" }));
                         return;
@@ -255,17 +263,37 @@ export function createConversationMemoryStore(options = {}) {
                         abort(Object.assign(new Error("Erasure ledger changed during memory write."), { code: "erasure-ledger-conflict" }));
                         return;
                     }
+                    if (jobLease) {
+                        const currentTime = Date.parse(now());
+                        if (!jobRecord || jobRecord.storageKey !== identity.storageKey || jobRecord.chatId !== identity.chatId ||
+                            jobRecord.branchId !== identity.branchId || jobRecord.status !== "running" ||
+                            jobRecord.jobId !== jobLease.jobId || jobRecord.leaseToken !== jobLease.leaseToken ||
+                            !Number.isFinite(Date.parse(jobRecord.leaseUntil)) || Date.parse(jobRecord.leaseUntil) <= currentTime ||
+                            jobRecord.sourceFingerprint !== jobLease.sourceFingerprint ||
+                            memory.sourceFingerprint !== jobRecord.sourceFingerprint) {
+                            abort(Object.assign(new Error("Generation job lease is stale, cancelled, expired, or mismatched."), { code: "stale-job-lease" }));
+                            return;
+                        }
+                    }
                     committed = {
                         ...identityFields(identity), schemaVersion: 1, revision: revision + 1,
                         memory: structuredClone(filteredMemory), updatedAt: now()
                     };
                     memoryStore.put(committed);
+                    if (jobLease) {
+                        jobRecord = { ...jobRecord, status: "completed", leaseToken: null, leaseUntil: null,
+                            leaseOwner: null, lastErrorCode: null, completedAt: now(), updatedAt: now() };
+                        jobStore.put(jobRecord);
+                    }
                 };
                 const memoryRequest = memoryStore.get(identity.storageKey);
                 const ledgerRequest = ledgerStore.get(identity.storageKey);
+                const jobRequest = jobLease ? jobStore.get(jobLease.jobId) : null;
                 memoryRequest.onsuccess = () => { memoryRecord = memoryRequest.result || null; check(); };
                 ledgerRequest.onsuccess = () => { ledgerRecord = ledgerRequest.result || null; check(); };
+                if (jobRequest) jobRequest.onsuccess = () => { jobRecord = jobRequest.result || null; check(); };
                 memoryRequest.onerror = ledgerRequest.onerror = event => abort(event.target?.error || new Error("Memory write read failed."));
+                if (jobRequest) jobRequest.onerror = event => abort(event.target?.error || new Error("Generation job lease read failed."));
                 tx.oncomplete = () => resolve(structuredClone(committed));
                 tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Conversation memory write aborted."));
             });
