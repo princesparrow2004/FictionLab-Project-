@@ -8,11 +8,11 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Latest verified runtime code SHA:** `511afee09db6b94de972bb7be2ac43a15cb78a9b` (R4B message-lifecycle reconciliation integration).
-- **Latest R4B code commit:** `511afee09db6b94de972bb7be2ac43a15cb78a9b`.
-- **Latest code commit:** `511afee09db6b94de972bb7be2ac43a15cb78a9b` (`test(memory): retain committed claims when source save fails`).
-- **Latest exact-SHA CI:** GitHub Actions run [#462](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52581416547), exact code SHA `511afee09db6b94de972bb7be2ac43a15cb78a9b`, successful; focused R3 16/16, focused R4 103/103, full suite 346/346, 0 failed, 0 skipped, configured syntax checks passed.
-- **Current automated result:** 346 full-suite tests passed, 0 failed, 0 skipped; focused R3 16/16, focused R4 103/103, and configured syntax checks passed on the R4B lifecycle-integration SHA.
+- **Latest verified runtime code SHA:** `65815cb438a21788774ffca36ac441b04fde24fa` (R4B persistent erasure ledger and backup/restore safeguards).
+- **Latest R4B code commit:** `65815cb438a21788774ffca36ac441b04fde24fa`.
+- **Latest code commit:** `65815cb438a21788774ffca36ac441b04fde24fa` (`test(memory): isolate fake IndexedDB transaction completion`).
+- **Latest exact-SHA CI:** GitHub Actions run [#464](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52582766465), exact code SHA `65815cb438a21788774ffca36ac441b04fde24fa`, successful; focused R3 16/16, focused R4 108/108, full suite 351/351, 0 failed, 0 cancelled, 0 skipped, configured syntax checks passed.
+- **Current automated result:** 351 full-suite tests passed, 0 failed, 0 cancelled, 0 skipped; focused R3 16/16, focused R4 108/108, and configured syntax checks passed on the R4B erasure/backup SHA.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
 - **Checkpoint status:** R4 Stage 1.1 and R4 Stage 2 remain complete. The independent runtime-concurrency audit identified and repaired stale revision capture in `persistChatState()`, replacement reads outside the runtime queue, and unsafe shared-state rollback. The repair is committed directly to `main` at `e9b3310d984c91f0ed268cae6daae3015ec05637`; run #455 passed all focused and full-suite tests (including destructive reset failure recovery). The backup branch `backup/pre-r3-prompt-assembler` was observed at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` and was not modified. Local test execution remains unavailable because this environment cannot resolve github.com; exact-SHA CI is the verification evidence.
 
@@ -39,7 +39,7 @@
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
-| R4B | In progress — memory schema/store and message-lifecycle reconciliation integrated | Code SHA `511afee09db6b94de972bb7be2ac43a15cb78a9b`; run #462 passed focused R3 16/16, focused R4 103/103, full suite 346/346 and syntax checks. Persistent erasure/backup, extraction/UI, reliability controls, and saved-profile generation remain open. Profile API blocker remains. |
+| R4B | In progress — schema, lifecycle reconciliation, persistent erasure and backup safeguards | Code SHA `65815cb438a21788774ffca36ac441b04fde24fa`; run #464 passed focused R3 16/16, focused R4 108/108, full suite 351/351 and syntax checks. Extraction, grounded evidence, review UI, reliability controls, external-backup limitations, and saved-profile generation remain open. |
 | R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
@@ -124,7 +124,7 @@ Do not perform or mark these as verified before R6 is complete:
 - Character avatar changes or chat renames may change the available key; previous records remain preserved under their old keys.
 - Model-assisted state proposals remain validation-only and are not automatically applied. R4B, R5, and unrelated redesign work remain out of scope.
 
-**Next task:** add atomic persistent erasure-ledger writes, scrub all extension-managed backups when claims are erased, and reject restore paths that would resurrect tombstoned claims. Keep saved-profile generation blocked pending a supported host API. Do not perform live-host or device testing during R4B; the consolidated live-host and Android milestone remains after R6.
+**Next task:** implement manual memory review/edit/delete/erase controls and attach evidence spans to each claim so later extraction can be validated and erasure can target derived copies reliably. Keep automatic generation blocked pending a supported profile-targeted host API with explicit sampler options. Do not perform live-host or device testing during R4B; the consolidated live-host and Android milestone remains after R6.
 
 ## R4B preflight audit — 2026-12-29
 
@@ -132,6 +132,7 @@ Do not perform or mark these as verified before R6 is complete:
 - **Build-plan preflight documentation commit:** `df3e81859d7b1da1869e506934bce22dc2c1e97a` (no runtime code changes).
 - **First memory foundation commit:** `e030bd9108e40c81f5f8555bf835cfaa58ef4ec2`; exact-SHA CI run [#460](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52580443434) passed.
 - **Message-lifecycle integration commit:** `511afee09db6b94de972bb7be2ac43a15cb78a9b`; exact-SHA CI run [#462](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52581416547) passed.
+- **Persistent erasure/backup commit:** `65815cb438a21788774ffca36ac441b04fde24fa`; exact-SHA CI run [#464](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52582766465) passed.
 - **Verified backup branch:** `backup/pre-r3-prompt-assembler` remained at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`; no branch mutation was performed.
 - **Exact-SHA baseline CI:** run [#456](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577488046) targeted the exact main SHA above. All steps passed: focused R3 16/16, focused R4 79/79, full extension suite 322/322 (0 failed, 0 skipped), configured JavaScript syntax checks passed. CI only; no local execution or live-host/device testing is claimed. No lint or TypeScript script is configured.
 - **Inspected repository files:** `docs/PROJECT_CHECKPOINT.md`, `docs/BUILD_PLAN.md`, `docs/SILLYTAVERN_RUNTIME_PLAN.md`, `.github/workflows/extension-tests.yml`, `extension/index.js`, `extension/runtime-contract.js`, `extension/playthrough-runtime.js`, `extension/playthrough-store.js`, `extension/prompt-assembler.js`, and existing R4 tests.
@@ -142,7 +143,9 @@ Do not perform or mark these as verified before R6 is complete:
 - **Documentation policy:** R4B is not gated on live SillyTavern or Android tests. All host/device testing is consolidated after R6. The stale pre-R4B live-testing instruction has been corrected.
 - **First increment status:** schema-v1 memory documents, per-chat IndexedDB persistence with revision compare-and-swap, namespaced extension-owned message IDs (including swipe metadata), source revision fingerprints, source-support-group reconciliation, preserve-deleted-source primitives, and hash tombstone filtering are implemented and covered by focused tests. These are primitives only: IDs are not yet persisted through live message lifecycle integration; the erasure ledger is not yet transactionally persisted; backup/restore, generation, UI, and async job controls are not implemented.
 - **Changed files:** `extension/storage-schema.js`, `extension/conversation-memory.js`, `extension/conversation-memory-store.js`, `extension/playthrough-store.js`, `extension/runtime-contract.js`, `extension/tests/conversation-memory.test.js`, `extension/tests/playthrough-store.test.js`, and `.github/workflows/extension-tests.yml`.
-- **Status:** R4B remains incomplete. Next increment: implement persistent atomic erasure-ledger operations and backup/restore filtering so erased claims cannot be reintroduced by extension-managed backups. Then proceed to generation/review UI and reliability. The saved-profile API blocker remains open; do not claim dedicated profile generation works. `docs/BUILD_PLAN.md` and this checkpoint record the no-live-testing-before-R6 policy.
+- **Persistent erasure/backup status:** memory writes and reads are filtered through a per-chat hash ledger; erase commits the memory record, ledger, and every extension-managed backup in one IndexedDB transaction; restore merges current and backup tombstones; backup retention defaults to 10. Automated tests assert persisted memory, ledger, backup scrubbing, restore filtering, write filtering, and chat isolation.
+- **Known erasure limits:** normalized text hashes prevent exact/case/whitespace variants but do not prove semantic equivalence for paraphrased model output. There is no off-device backup export/import; an old external copy outside this extension's IndexedDB cannot be revoked. Do not claim global erasure beyond extension-managed records.
+- **Status:** R4B remains incomplete. Next increment: add manual memory review/edit/delete/erase controls and an evidence-span claim model. Automatic generation and semantic erasure remain blocked pending a supported saved-profile generation API and evidence-grounding pipeline. `docs/BUILD_PLAN.md` and this checkpoint record the no-live-testing-before-R6 policy.
 
 ## Mandatory handoff protocol
 
