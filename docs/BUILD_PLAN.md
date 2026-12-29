@@ -257,7 +257,7 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 
 ## Phase 4B — Conversation memory and message-deletion integrity
 
-Conversation memory is a separate layer from the immutable scenario blueprint, lore retrieval, and mechanical playthrough state. It records what actually happened in a particular chat and may include scene/chapter summaries, notable events, decisions/promises, relationship changes, and persistent conversational facts. This is a planned capability, not an existing runtime feature.
+Conversation memory is a separate layer from the immutable scenario blueprint, lore retrieval, and mechanical playthrough state. It records what actually happened in a particular chat and may include scene/chapter summaries, notable events, decisions/promises, relationship changes, and persistent conversational facts. The versioned storage, lifecycle reconciliation, erasure safeguards, evidence validation, and manual management UI are implemented in increments; automatic model extraction and summarisation remain unavailable.
 
 **R4B preflight and implementation status — 2026-12-29:**
 
@@ -275,8 +275,12 @@ Conversation memory is a separate layer from the immutable scenario blueprint, l
 - **Exact-SHA CI:** run [#464](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52582766465) passed on `65815cb438a21788774ffca36ac441b04fde24fa`: focused R3 16/16, focused R4 108/108, full extension suite 351/351 (0 failed, 0 cancelled, 0 skipped), configured syntax checks passed. Run #463 initially exposed a fake-IndexedDB transaction-completion defect in the test harness; transaction ownership was fixed and #464 reran cleanly. CI only; no local execution.
 - **Evidence-grounding increment merged to `main`:** `4c83d36165b19b8356cb387b5b4bfdfeed06894c`. Added a validator requiring every accepted extracted claim to reference a current source message revision and an exact quote contained in that message. Verified claims require evidence hashes; summaries exclude legacy-unverified claims unless manually reviewed. Erasure tombstones now include evidence-span hashes, so a paraphrased claim reusing an erased evidence span is suppressed.
 - **SillyTavern event-enum compatibility fix:** `31b2a6435b113c889e24f976ca09d67265e077b5`. Lifecycle subscriptions now use the actual `context.event_types` mapping, with `eventTypes` as fallback; a regression test verifies mapped event names trigger reconciliation.
+- **Manual Conversation Memory management UI increment:** implemented directly on `main` through code commit `7810295d7893839c8dc4e84c09107c00c8bc666b`; exact-SHA GitHub Actions run [#482](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52590054352) passed. The existing FictionLab drawer now hosts a mobile-friendly per-chat panel for claim grouping, grounding/provenance inspection, safe text/category edits, explicit manual review, ordinary deletion, confirmed permanent erasure, and deterministic summary projection rebuilding. The UI shares the existing runtime store and does not introduce a new persistence layer.
+- The UI reads cloned chat messages when computing current source status so it cannot assign transient provenance IDs ahead of the runtime's durable message-save path. It rechecks active chat/branch identity around asynchronous operations, uses store revision compare-and-swap for ordinary writes, and delegates permanent erasure to the store's atomic ledger/backup transaction.
+- A changed claim loses verified status; stale/deleted source references are visibly downgraded in the UI and excluded from the displayed summary projection. Exact quote presence is not semantic entailment. Manual approval remains a distinct explicit status.
+- **Manual UI exact-SHA CI results:** focused R3 suites 16/16, 1/1, 32/32, and 8/8; focused R4/R4B suite 121/121; full extension suite 364/364; 0 failed, 0 cancelled, 0 skipped; configured JavaScript syntax checks passed. CI only; no independent local test execution is claimed.
 - **Exact-SHA CI:** run [#469](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52584601886) passed on `31b2a6435b113c889e24f976ca09d67265e077b5`: focused R3 16/16, focused R4 113/113, full extension suite 356/356 (0 failed, 0 cancelled, 0 skipped), configured syntax checks passed. CI only; no local execution.
-- **Still not implemented:** model extraction/summarisation and integration of the grounding validator into a provider pipeline; semantic entailment validation beyond exact evidence-span presence; exportable/off-device backup revocation (only extension-managed IndexedDB backups can be scrubbed); settings and manual review/erase UI; retries/backoff/cancellation/timeouts/provider failure recovery; and the blocked dedicated saved-profile generation API. Do not mark these complete.
+- **Still not implemented:** model extraction/summarisation and integration of the grounding validator into a provider pipeline; semantic entailment validation beyond exact evidence-span presence; exportable/off-device backup revocation (only extension-managed IndexedDB backups can be scrubbed); additional policy/settings UI (the safe deletion-aware default remains in force and no preservation toggle is exposed); retries/backoff/cancellation/timeouts/provider failure recovery; and the blocked dedicated saved-profile generation API. Do not mark these complete.
 - Live SillyTavern and Android testing is not an R4B prerequisite. All host/device verification remains consolidated after R6.
 
 ### Dedicated Memory API configuration
@@ -318,7 +322,7 @@ Conversation-memory generation must use its own API configuration, independent o
 - [ ] Offer an explicit, clearly labelled alternative policy to preserve derived memory when a user intentionally wants to remove a message from visible chat history without erasing what the system remembers.
 - [ ] Provide an explicit erase-memory operation that removes the selected source-derived facts from all dependent summaries, event records, relationship records, indexes, and caches; do not retain erased information through secondary copies.
 - [ ] Rebuild affected summaries from the remaining valid source messages and provenance; handle memories with multiple source messages without deleting valid information supported by surviving sources.
-- [ ] Support manual review, editing, deletion, and regeneration of memory records, with visible provenance where practical.
+- [x] Support manual review, editing, deletion, and deterministic summary-projection rebuilding through the Conversation Memory drawer; source provenance and grounding status are visible, with expandable evidence details. This does not implement model-driven generation.
 - [ ] Keep memory isolated across chats, branches, duplicated chats, and playthroughs, with explicit and tested copy semantics.
 - [ ] Define retention, backup/restore, migration, and failure-recovery behaviour without silently resurrecting erased memories.
 
@@ -338,6 +342,7 @@ Conversation-memory generation must use its own API configuration, independent o
 - [ ] Edit/truncate a source message and reconcile its dependent memories.
 - [ ] Branch/duplicate chats and verify provenance and memory isolation.
 - [ ] Backup/restore and migration do not resurrect deleted or explicitly erased content.
+- [x] Manual UI persisted-record regression coverage: empty/populated rendering, grounding labels, safe HTML escaping, edits/category metadata, evidence revalidation, explicit manual review, ordinary deletion without a tombstone, confirmed erasure, ledger/backup scrubbing, chat-switch isolation, delayed load/erase handling, revision conflicts, failed writes, corrupt records, and duplicate-operation guards. Existing store tests also cover restore protection and ordinary-write tombstone filtering.
 
 ## Phase 5 — Scenario UI, portraits, assets, and standalone ICA integration
 
