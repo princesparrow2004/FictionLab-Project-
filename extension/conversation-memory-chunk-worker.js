@@ -122,10 +122,31 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         const baseMemoryRevision = memoryRead.status === "valid" ? memoryRead.record.revision : 0;
         const baseErasureLedgerRevision = ledgerRead.record?.revision || 0;
-        const planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint);
-        const created = await chunkStore.createGeneration(identity, job, planned.manifest, {
-            baseMemoryRevision, baseErasureLedgerRevision
-        });
+        let planned;
+        try {
+            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint);
+        } catch (error) {
+            const code = error?.code === "crypto-unavailable" ? "storage-error" : "invalid-response";
+            await jobs.fail(identity, job.jobId, job.leaseToken, code, { retryable: code === "storage-error" });
+            report(code, identity);
+            return null;
+        }
+        const beforeInitialize = await collectConversationSources(context.chat, identity);
+        if (beforeInitialize.sourceFingerprint !== job.sourceFingerprint) {
+            await jobs.invalidate(identity, beforeInitialize.sourceFingerprint);
+            return null;
+        }
+        let created;
+        try {
+            created = await chunkStore.createGeneration(identity, job, planned.manifest, {
+                baseMemoryRevision, baseErasureLedgerRevision
+            });
+        } catch (error) {
+            const retryable = ["storage-error", "unavailable", "blocked"].includes(error?.code);
+            await jobs.fail(identity, job.jobId, job.leaseToken, retryable ? "storage-error" : "unknown-provider-error", { retryable });
+            report(error?.code || "storage-error", identity);
+            return null;
+        }
         if (!created.generation) throw Object.assign(new Error("Generation initialization did not return a generation."), { code: "generation-initialization-failed" });
         if (["completed", "cancelled", "stale", "failed"].includes(created.generation.status)) {
             await jobs.fail(identity, job.jobId, job.leaseToken, "unknown-provider-error", { retryable: false });
@@ -317,6 +338,21 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
     }
 
+    async function scheduleParentRetry(identity) {
+        const listed = await jobs.list(identity);
+        if (listed?.status !== "valid") return;
+        const due = listed.jobs.filter(job => job.status === "retry_wait")
+            .map(job => Date.parse(job.nextRunAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+        if (!Number.isFinite(due)) return;
+        const previous = retryTimers.get(identity.storageKey);
+        if (previous) clearTimeout(previous);
+        const timer = setTimeout(() => {
+            retryTimers.delete(identity.storageKey);
+            enqueue(identity);
+        }, Math.max(250, Math.min(300000, due - Date.parse(now()))));
+        retryTimers.set(identity.storageKey, timer);
+    }
+
     async function pump() {
         if (pumpTask) return pumpTask;
         pumpTask = (async () => {
@@ -328,8 +364,11 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     await ensureRecovery(identity);
                     if (typeof profileAdapter.getSelection === "function" && !profileAdapter.getSelection()) continue;
                     try { session = await prepareSession(identity); }
-                    catch (error) { report(error?.code || "storage-error", identity); continue; }
-                    if (!session) continue;
+                    catch (error) { report(error?.code || "storage-error", identity); }
+                    if (!session) {
+                        await scheduleParentRetry(identity);
+                        continue;
+                    }
                 }
                 if (session.lost) { closeSession(session); continue; }
                 let claimed;
