@@ -9,9 +9,9 @@
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
 - **Latest verified runtime code SHA:** `e9b3310d984c91f0ed268cae6daae3015ec05637` (runtime concurrency repair plus destructive-operation failure regression coverage).
-- **Current live `main` HEAD:** `0ffc4529e31afe743b16c7ded7a7929071db6550` (checkpoint-only commit after the verified runtime code).
+- **R4B implementation base (code unchanged by preflight documentation):** `df3e81859d7b1da1869e506934bce22dc2c1e97a`.
 - **Latest code commit:** `e9b3310d984c91f0ed268cae6daae3015ec05637` (`test(runtime): verify failed reset preserves committed state`).
-- **Latest exact-SHA CI:** GitHub Actions run [#456](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577488046), exact `main` SHA `0ffc4529e31afe743b16c7ded7a7929071db6550`, successful; focused R3 16/16, focused R4 79/79, full suite 322/322, syntax checks passed.
+- **Latest exact-SHA CI:** GitHub Actions run [#457](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52579558627), exact checkpoint SHA `63310716c387b0aa096b0f5ba70cf4ffb9ace9cd`, successful; focused R3 16/16, focused R4 79/79, full suite 322/322, syntax checks passed. The subsequent build-plan-only commit does not alter code or the workflow.
 - **Current automated result:** 322 full-suite tests passed, 0 failed, 0 skipped; focused R3/R4 suites and configured syntax checks passed on the concurrency-fix SHA.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
 - **Checkpoint status:** R4 Stage 1.1 and R4 Stage 2 remain complete. The independent runtime-concurrency audit identified and repaired stale revision capture in `persistChatState()`, replacement reads outside the runtime queue, and unsafe shared-state rollback. The repair is committed directly to `main` at `e9b3310d984c91f0ed268cae6daae3015ec05637`; run #455 passed all focused and full-suite tests (including destructive reset failure recovery). The backup branch `backup/pre-r3-prompt-assembler` was observed at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` and was not modified. Local test execution remains unavailable because this environment cannot resolve github.com; exact-SHA CI is the verification evidence.
@@ -128,7 +128,8 @@ Do not perform or mark these as verified before R6 is complete:
 
 ## R4B preflight audit — 2026-12-29
 
-- **Verified starting `main` SHA:** `0ffc4529e31afe743b16c7ded7a7929071db6550`.
+- **Verified preflight source baseline `main` SHA:** `0ffc4529e31afe743b16c7ded7a7929071db6550`.
+- **Build-plan preflight documentation commit:** `df3e81859d7b1da1869e506934bce22dc2c1e97a` (no runtime code changes).
 - **Verified backup branch:** `backup/pre-r3-prompt-assembler` remained at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`; no branch mutation was performed.
 - **Exact-SHA baseline CI:** run [#456](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577488046) targeted the exact main SHA above. All steps passed: focused R3 16/16, focused R4 79/79, full extension suite 322/322 (0 failed, 0 skipped), configured JavaScript syntax checks passed. CI only; no local execution or live-host/device testing is claimed. No lint or TypeScript script is configured.
 - **Inspected repository files:** `docs/PROJECT_CHECKPOINT.md`, `docs/BUILD_PLAN.md`, `docs/SILLYTAVERN_RUNTIME_PLAN.md`, `.github/workflows/extension-tests.yml`, `extension/index.js`, `extension/runtime-contract.js`, `extension/playthrough-runtime.js`, `extension/playthrough-store.js`, `extension/prompt-assembler.js`, and existing R4 tests.
@@ -137,7 +138,7 @@ Do not perform or mark these as verified before R6 is complete:
 - **Message lifecycle finding:** current extension listeners only refresh story date. Deletion/edit/swipe/truncation reconciliation and memory-aware policies are not implemented. Existing tests contain no R4B message lifecycle or erasure coverage.
 - **Saved-profile API blocker:** documented `generateRaw()` uses the currently selected API. Documented profile slash commands enumerate/get profiles, while `/profile` changes the active connection. Current staging's `profile-genstream` calls private `ConnectionManagerRequestService`, includes the selected profile preset, and does not expose explicit memory-only sampler overrides. SillyTavern keyed provider requests are host-key based (documented for 1.20.0+) and are not saved-profile invocation. No unsafe workaround is accepted. A public profile-targeted generation API with explicit sampler/generation options and no active-connection mutation is required to close this item.
 - **Documentation policy:** R4B is not gated on live SillyTavern or Android tests. All host/device testing is consolidated after R6. The stale pre-R4B live-testing instruction has been corrected.
-- **Status:** preflight complete; no R4B implementation changes are represented as complete. Remaining work includes the memory schema/store, provenance, event reconciliation, preserve/erase semantics, manual controls, async generation reliability, API adapter, tests, and exact-SHA CI.
+- **Status:** preflight complete; no R4B implementation changes are represented as complete. `docs/BUILD_PLAN.md` and this checkpoint now record the saved-profile API blocker and the no-live-testing-before-R6 policy. Remaining work includes the memory schema/store, provenance, event reconciliation, preserve/erase semantics, manual controls, async generation reliability, API adapter, tests, and exact-SHA CI.
 
 ## Mandatory handoff protocol
 
