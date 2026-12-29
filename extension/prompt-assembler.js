@@ -10,14 +10,14 @@ const SECTION_DEFINITIONS = [
 ];
 
 function renderEntry(piece) {
-    const heading = piece.title ? \`[\${piece.title}]\` : "[Untitled lore]";
-    return \`\${heading}\n\${piece.content || piece.description || ""}\`;
+    const heading = piece.title ? `[${piece.title}]` : "[Untitled lore]";
+    return `${heading}\n${piece.content || piece.description || ""}`;
 }
 function asArray(value) { return Array.isArray(value) ? value : []; }
 function asText(value) { return typeof value === "string" ? value.trim() : ""; }
 function metadata(piece, index, section) {
     return {
-        id: piece?.id == null ? \` \${section}-\${index}\`.trim() : String(piece.id),
+        id: piece?.id == null ? ` ${section}-${index}`.trim() : String(piece.id),
         title: piece?.title || "Untitled",
         section,
         sourceIndex: Number.isFinite(piece?.sourceIndex) ? piece.sourceIndex : index,
@@ -205,9 +205,9 @@ export function assemblePrompt(source = {}, result = {}, options = {}) {
 export function injectPromptSections(setExtensionPrompt, sections, extensionName = "FictionLab", options = {}) {
     if (typeof setExtensionPrompt !== "function") return false;
     const position = 1, role = 0, scan = options.scan !== false;
-    setExtensionPrompt(\`\${extensionName}:custom-instructions\`, sections.customInstructions || "", position, 1, scan, role);
-    setExtensionPrompt(\`\${extensionName}:lore\`, sections.lore || "", position, 2, scan, role);
-    setExtensionPrompt(\`\${extensionName}:backstory\`, sections.backStory || "", position, 3, scan, role);
-    setExtensionPrompt(\`\${extensionName}:concealed-lore\`, sections.concealedLore || "", position, 1, false, role);
+    setExtensionPrompt(`${extensionName}:custom-instructions`, sections.customInstructions || "", position, 1, scan, role);
+    setExtensionPrompt(`${extensionName}:lore`, sections.lore || "", position, 2, scan, role);
+    setExtensionPrompt(`${extensionName}:backstory`, sections.backStory || "", position, 3, scan, role);
+    setExtensionPrompt(`${extensionName}:concealed-lore`, sections.concealedLore || "", position, 1, false, role);
     return true;
 }
