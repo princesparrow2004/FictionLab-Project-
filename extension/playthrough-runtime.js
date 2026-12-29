@@ -6,6 +6,7 @@ import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "./playt
 
 const store = createPlaythroughStateStore();
 const sessions = new Map();
+const runtimeMutationQueues = new Map();
 const STATE_KEYS = ["functionlabPlaythroughState", "playthroughState"];
 const ROOT_STATE_KEYS = new Set([
     "schemaVersion", "blueprintId", "sourceFingerprint", "chatId", "currentStoryDate",
@@ -79,8 +80,34 @@ function sameState(left, right) {
     return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function enqueueRuntimeMutation(storageKey, operation) {
+    const previous = runtimeMutationQueues.get(storageKey) || Promise.resolve();
+    const current = previous.catch(() => {}).then(operation);
+    runtimeMutationQueues.set(storageKey, current);
+    current.finally(() => {
+        if (runtimeMutationQueues.get(storageKey) === current) runtimeMutationQueues.delete(storageKey);
+    }).catch(() => {});
+    return current;
+}
+
+function supersedePendingMutations(session) {
+    if (!session) return 0;
+    session.mutationEpoch = (session.mutationEpoch || 0) + 1;
+    session.mutationVersion = (session.mutationVersion || 0) + 1;
+    return session.mutationVersion;
+}
+
+function replaceStateObject(target, source) {
+    for (const key of Object.keys(target)) delete target[key];
+    Object.assign(target, structuredClone(source));
+}
+
 function cacheSession(identity, blueprint, record, state, readOnly = false) {
-    const session = { identity, blueprint, record, state: structuredClone(state), committedState: structuredClone(state), readOnly };
+    const session = {
+        identity, blueprint, record, state: structuredClone(state),
+        committedState: structuredClone(state), readOnly,
+        mutationEpoch: 0, mutationVersion: 0
+    };
     sessions.set(identity.storageKey, session);
     return session;
 }
@@ -176,96 +203,186 @@ export async function persistChatState(context = {}, options = {}) {
     if (!identity.valid) throw new Error(identity.error);
     const session = sessions.get(identity.storageKey);
     if (!session) throw new Error("Playthrough state has not been loaded for this chat.");
-    if (session.readOnly || !session.record) {
-        for (const key of Object.keys(session.state)) delete session.state[key];
-        Object.assign(session.state, structuredClone(session.committedState));
-        throw new Error("Playthrough state is read-only because durable IndexedDB storage is unavailable.");
-    }
-    const state = validatePlaythroughState(session.state, session.blueprint, identity.chatId);
-    if (!state.valid) throw new Error("Refusing to persist invalid playthrough state: " + state.errors.join("; "));
-    const previousState = structuredClone(session.record.state);
-    let record;
-    try {
-        record = await activeStore.write(identity, {
-            blueprintId: state.state.blueprintId, state: state.state,
-            expectedRevision: session.record.revision, expectedGeneration: session.record.generation,
-            incrementGeneration: options.incrementGeneration === true,
-            rawRecovery: session.record.rawRecovery
-        });
-    } catch (error) {
-        for (const key of Object.keys(session.state)) delete session.state[key];
-        Object.assign(session.state, previousState);
-        throw error;
-    }
-    session.record = record;
-    for (const key of Object.keys(session.state)) delete session.state[key];
-    Object.assign(session.state, structuredClone(state.state));
-    session.committedState = structuredClone(state.state);
-    const mappedSession = sessions.get(identity.storageKey);
-    if (!mappedSession || (mappedSession.record?.revision || 0) < record.revision) sessions.set(identity.storageKey, session);
-    if (context.chatMetadata && resolvePlaythroughIdentity(context).storageKey === identity.storageKey) {
-        context.chatMetadata.functionlabPlaythroughState = {
-            ...structuredClone(session.state), revision: record.revision, generation: record.generation
-        };
-    }
-    return { revision: record.revision, generation: record.generation, state: session.state };
+
+    // Capture each caller's mutation synchronously, but select the revision only
+    // after this operation reaches the per-chat runtime queue.
+    const capturedState = structuredClone(session.state);
+    const capturedEpoch = session.mutationEpoch || 0;
+    const capturedVersion = (session.mutationVersion || 0) + 1;
+    session.mutationVersion = capturedVersion;
+
+    return enqueueRuntimeMutation(identity.storageKey, async () => {
+        if (sessions.get(identity.storageKey) !== session || capturedEpoch !== (session.mutationEpoch || 0)) {
+            return { superseded: true, revision: session.record?.revision || 0, generation: session.record?.generation || 0, state: session.state };
+        }
+        if (session.readOnly || !session.record) {
+            throw new Error("Playthrough state is read-only because durable IndexedDB storage is unavailable.");
+        }
+        const checked = validatePlaythroughState(capturedState, session.blueprint, identity.chatId);
+        if (!checked.valid) throw new Error("Refusing to persist invalid playthrough state: " + checked.errors.join("; "));
+
+        let record;
+        try {
+            record = await activeStore.write(identity, {
+                blueprintId: checked.state.blueprintId, state: checked.state,
+                expectedRevision: session.record.revision, expectedGeneration: session.record.generation,
+                incrementGeneration: options.incrementGeneration === true,
+                rawRecovery: session.record.rawRecovery
+            });
+        } catch (error) {
+            // Roll back only if no newer mutation has been captured or applied.
+            if (capturedEpoch === (session.mutationEpoch || 0) &&
+                capturedVersion === (session.mutationVersion || 0) &&
+                sameState(session.state, capturedState)) {
+                replaceStateObject(session.state, session.committedState);
+            }
+            throw error;
+        }
+
+        // The database commit is real even if reset/restore invalidated this
+        // operation while IndexedDB was pending. Keep its revision for the
+        // replacement queued behind it, but never project its state over newer
+        // in-memory mutations.
+        session.record = record;
+        session.committedState = structuredClone(checked.state);
+        if (capturedEpoch === (session.mutationEpoch || 0) &&
+            capturedVersion === (session.mutationVersion || 0) &&
+            sameState(session.state, capturedState) && context.chatMetadata) {
+            context.chatMetadata.functionlabPlaythroughState = {
+                ...structuredClone(checked.state), revision: record.revision, generation: record.generation
+            };
+        }
+        return { revision: record.revision, generation: record.generation, state: session.state };
+    });
 }
 
-
-export async function replaceChatState(context = {}, blueprint, nextState, options = {}) {
-    const activeStore = options.store || store;
-    const identity = resolvePlaythroughIdentity(context);
-    if (!identity.valid) throw new Error(identity.error);
+async function replaceChatStateInQueue(identity, context, blueprint, nextState, options, activeStore) {
     const checked = validatePlaythroughState(nextState, blueprint, identity.chatId);
     if (!checked.valid) throw new Error("Replacement playthrough state is invalid: " + checked.errors.join("; "));
+
+    // Read the authoritative revision only after all earlier runtime mutations
+    // for this chat have completed. The store still enforces its own CAS check.
     const existing = await activeStore.read(identity);
-    if (existing.status !== "valid" && existing.status !== "missing") throw new Error(existing.error || "Cannot safely replace an unreadable playthrough record.");
+    if (existing.status !== "valid" && existing.status !== "missing") {
+        throw new Error(existing.error || "Cannot safely replace an unreadable playthrough record.");
+    }
+    const previousRecord = existing.record || null;
     const record = await activeStore.write(identity, {
         blueprintId: checked.state.blueprintId, state: checked.state,
-        expectedRevision: existing.record?.revision || 0,
-        expectedGeneration: existing.record?.generation || 0,
+        expectedRevision: previousRecord?.revision || 0,
+        expectedGeneration: previousRecord?.generation || 0,
         incrementGeneration: options.incrementGeneration !== false,
-        rawRecovery: [...(existing.record?.rawRecovery || []), ...(options.rawRecovery || []), { key: "pre-restore-state", raw: existing.record?.state ?? null }]
+        rawRecovery: [
+            ...(previousRecord?.rawRecovery || []),
+            ...(options.rawRecovery || []),
+            { key: options.recoveryKey || "pre-replacement-state", raw: previousRecord?.state ?? null }
+        ]
     });
-    const session = cacheSession(identity, blueprint, record, checked.state);
+
+    let session = sessions.get(identity.storageKey);
+    if (!session) {
+        session = cacheSession(identity, blueprint, record, checked.state);
+    } else {
+        session.blueprint = blueprint;
+        session.record = record;
+        session.readOnly = false;
+        session.committedState = structuredClone(checked.state);
+        replaceStateObject(session.state, checked.state);
+        // Invalidate queued saves that captured the pre-replacement state,
+        // including saves requested while this replacement was pending.
+        session.mutationEpoch = (session.mutationEpoch || 0) + 1;
+        session.mutationVersion = (session.mutationVersion || 0) + 1;
+    }
     if (context.chatMetadata) context.chatMetadata.functionlabPlaythroughState = {
         ...structuredClone(session.state), revision: record.revision, generation: record.generation
     };
     return { state: session.state, revision: record.revision, generation: record.generation };
 }
 
-
+export async function replaceChatState(context = {}, blueprint, nextState, options = {}) {
+    const activeStore = options.store || store;
+    const identity = resolvePlaythroughIdentity(context);
+    if (!identity.valid) throw new Error(identity.error);
+    const session = sessions.get(identity.storageKey);
+    if (options.supersedePending) supersedePendingMutations(session);
+    const replacementState = structuredClone(nextState);
+    return enqueueRuntimeMutation(identity.storageKey, () =>
+        replaceChatStateInQueue(identity, context, blueprint, replacementState, options, activeStore));
+}
 
 export async function createChatSnapshot(context = {}, label = "Manual snapshot", now = new Date().toISOString(), options = {}) {
+    const activeStore = options.store || store;
     const identity = resolvePlaythroughIdentity(context);
     const session = identity.valid ? sessions.get(identity.storageKey) : null;
     if (!session) throw new Error(identity.error || "Playthrough state has not been loaded.");
-    const created = createPlaythroughSnapshot(session.state, label, now);
-    await replaceChatState(context, session.blueprint, created.state, {
-        ...options, incrementGeneration: false, rawRecovery: [{ key: "pre-snapshot-state", raw: session.record?.state ?? session.state }]
+    return enqueueRuntimeMutation(identity.storageKey, async () => {
+        const current = sessions.get(identity.storageKey);
+        if (!current) throw new Error("Playthrough state has not been loaded.");
+        const created = createPlaythroughSnapshot(current.state, label, now);
+        await replaceChatStateInQueue(identity, context, current.blueprint, created.state, {
+            ...options, incrementGeneration: false, recoveryKey: "pre-snapshot-state",
+            rawRecovery: [{ key: "pre-snapshot-state", raw: current.record?.state ?? current.state }]
+        }, activeStore);
+        return created.snapshot;
     });
-    return created.snapshot;
 }
 
 export async function restoreChatSnapshot(context = {}, snapshotId, options = {}) {
+    const activeStore = options.store || store;
     const identity = resolvePlaythroughIdentity(context);
     const session = identity.valid ? sessions.get(identity.storageKey) : null;
     if (!session) throw new Error(identity.error || "Playthrough state has not been loaded.");
-    const restored = restorePlaythroughSnapshot(session.state, snapshotId, session.blueprint);
-    return replaceChatState(context, session.blueprint, restored, {
-        ...options, rawRecovery: [{ key: "pre-snapshot-restore-state", raw: session.record?.state ?? session.state }]
+    supersedePendingMutations(session);
+    const supersedeVersion = session.mutationVersion;
+    return enqueueRuntimeMutation(identity.storageKey, async () => {
+        const current = sessions.get(identity.storageKey);
+        if (!current) throw new Error("Playthrough state has not been loaded.");
+        try {
+            const restored = restorePlaythroughSnapshot(current.state, snapshotId, current.blueprint);
+            return await replaceChatStateInQueue(identity, context, current.blueprint, restored, {
+                ...options, recoveryKey: "pre-snapshot-restore-state",
+                rawRecovery: [{ key: "pre-snapshot-restore-state", raw: current.record?.state ?? current.state }]
+            }, activeStore);
+        } catch (error) {
+            if (current.mutationVersion === supersedeVersion &&
+                !sameState(current.state, current.committedState)) {
+                replaceStateObject(current.state, current.committedState);
+                current.mutationEpoch = (current.mutationEpoch || 0) + 1;
+                current.mutationVersion = (current.mutationVersion || 0) + 1;
+            }
+            throw error;
+        }
     });
 }
 
 export async function resetChatState(context = {}, options = {}) {
+    const activeStore = options.store || store;
     const identity = resolvePlaythroughIdentity(context);
     const session = identity.valid ? sessions.get(identity.storageKey) : null;
     if (!session) throw new Error(identity.error || "Playthrough state has not been loaded.");
-    const reset = resetPlaythroughState(session.state, session.blueprint, options);
-    const committed = await replaceChatState(context, session.blueprint, reset.state, {
-        ...options, rawRecovery: [{ key: "pre-reset-state", raw: session.record?.state ?? session.state }]
+    const supersedeVersion = supersedePendingMutations(session);
+    return enqueueRuntimeMutation(identity.storageKey, async () => {
+        const current = sessions.get(identity.storageKey);
+        if (!current) throw new Error("Playthrough state has not been loaded.");
+        const reset = resetPlaythroughState(current.state, current.blueprint, options);
+        try {
+            const committed = await replaceChatStateInQueue(identity, context, current.blueprint, reset.state, {
+                ...options, recoveryKey: "pre-reset-state",
+                rawRecovery: [{ key: "pre-reset-state", raw: current.record?.state ?? current.state }]
+            }, activeStore);
+            return { ...committed, snapshot: reset.snapshot };
+        } catch (error) {
+            // A failed destructive operation must not leave an uncommitted
+            // proposal visible as though it were durable.
+            if (current.mutationVersion === supersedeVersion &&
+                sameState(current.state, current.committedState) === false) {
+                replaceStateObject(current.state, current.committedState);
+                current.mutationEpoch = (current.mutationEpoch || 0) + 1;
+                current.mutationVersion = (current.mutationVersion || 0) + 1;
+            }
+            throw error;
+        }
     });
-    return { ...committed, snapshot: reset.snapshot };
 }
 
 export function buildDynamicPlaythroughPromptSource(blueprint, state) {

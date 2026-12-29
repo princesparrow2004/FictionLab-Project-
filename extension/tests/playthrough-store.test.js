@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createPlaythroughState } from "../playthrough-state.js";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
-import { loadChatState, buildDynamicPlaythroughPromptSource, createChatSnapshot, resetChatState, restoreChatSnapshot } from "../playthrough-runtime.js";
+import {
+    loadChatState, buildDynamicPlaythroughPromptSource, createChatSnapshot,
+    resetChatState, restoreChatSnapshot, persistChatState, readChatState,
+    getPlaythroughSessionStatus
+} from "../playthrough-runtime.js";
 import { createBlueprintStorage } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 
@@ -107,6 +111,36 @@ const makeState = (chatId, currentScene) => {
 const characterContext = (chatId, avatar = "char-a.png") => ({
     chatId, characterId: 0, characters: [{ avatar }], chatMetadata: {}
 });
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+}
+
+function createControlledRuntimeStore() {
+    const indexedDB = new FakeIndexedDB();
+    const durableStore = createPlaythroughStateStore({ indexedDB });
+    const gates = new Map();
+    const controlledStore = {
+        read: (...args) => durableStore.read(...args),
+        write(identity, proposal) {
+            const gate = gates.get(identity.storageKey);
+            if (!gate) return durableStore.write(identity, proposal);
+            gates.delete(identity.storageKey);
+            gate.started.resolve();
+            return gate.release.promise.then(() => durableStore.write(identity, proposal));
+        }
+    };
+    return {
+        indexedDB, durableStore, store: controlledStore,
+        delayNext(identity) {
+            const gate = { started: deferred(), release: deferred() };
+            gates.set(identity.storageKey, gate);
+            return gate;
+        }
+    };
+}
 
 test("database v1 to v2 upgrade preserves the blueprint store and creates isolated state indexes", async () => {
     const db = new FakeDatabase(1);
@@ -488,3 +522,158 @@ test("a null-only legacy wrapper is treated as empty state but retained for reco
     assert.equal(loaded.state.currentScene, null);
     assert.equal(proposal.rawRecovery[0].raw, null);
 });
+
+
+test("runtime serializes concurrent state captures and rebases each commit revision", async () => {
+    const context = characterContext("runtime-concurrent-updates");
+    const source = blueprint();
+    const identity = resolvePlaythroughIdentity(context);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(context, source, { store: controlled.store });
+
+    const live = readChatState(context);
+    live.currentScene = "first mutation";
+    const gate = controlled.delayNext(identity);
+    const first = persistChatState(context, { store: controlled.store });
+    await gate.started.promise;
+
+    live.currentScene = "second mutation";
+    live.currentLocation = "North tower";
+    const second = persistChatState(context, { store: controlled.store });
+    gate.release.resolve();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    const stored = await controlled.durableStore.read(identity);
+    assert.equal(firstResult.revision, 2);
+    assert.equal(secondResult.revision, 3);
+    assert.equal(stored.record.revision, 3);
+    assert.equal(stored.record.generation, 0);
+    assert.equal(stored.record.state.currentScene, "second mutation");
+    assert.equal(stored.record.state.currentLocation, "North tower");
+    assert.equal(readChatState(context).currentScene, "second mutation");
+    assert.equal(getPlaythroughSessionStatus(context).revision, 3);
+});
+
+test("runtime reset supersedes a pending ordinary save and commits a newer generation", async () => {
+    const context = characterContext("runtime-reset-pending");
+    const source = blueprint();
+    const identity = resolvePlaythroughIdentity(context);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(context, source, { store: controlled.store });
+
+    const live = readChatState(context);
+    live.currentScene = "pending ordinary mutation";
+    const gate = controlled.delayNext(identity);
+    const pendingSave = persistChatState(context, { store: controlled.store });
+    await gate.started.promise;
+
+    const resetPromise = resetChatState(context, { confirm: true, store: controlled.store });
+    gate.release.resolve();
+    const [saveResult, resetResult] = await Promise.all([pendingSave, resetPromise]);
+
+    const stored = await controlled.durableStore.read(identity);
+    assert.equal(saveResult.revision, 2);
+    assert.equal(resetResult.revision, 3);
+    assert.equal(resetResult.generation, 1);
+    assert.equal(stored.record.revision, 3);
+    assert.equal(stored.record.generation, 1);
+    assert.equal(stored.record.state.currentScene, null);
+    assert.equal(stored.record.state.snapshots.length, 1);
+    assert.equal(readChatState(context).currentScene, null);
+    assert.equal(getPlaythroughSessionStatus(context).revision, 3);
+    assert.equal(getPlaythroughSessionStatus(context).generation, 1);
+});
+
+test("runtime restore supersedes a pending save and restores the selected snapshot", async () => {
+    const context = characterContext("runtime-restore-pending");
+    const source = blueprint();
+    const identity = resolvePlaythroughIdentity(context);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(context, source, { store: controlled.store });
+
+    const live = readChatState(context);
+    live.currentStoryDate = "2042-04-05";
+    const snapshot = await createChatSnapshot(context, "restore target", "2042-04-05T00:00:00.000Z", { store: controlled.store });
+    assert.equal(getPlaythroughSessionStatus(context).revision, 2);
+    assert.equal(getPlaythroughSessionStatus(context).generation, 0);
+
+    live.currentStoryDate = "2043-09-10";
+    live.currentScene = "uncommitted before restore";
+    const gate = controlled.delayNext(identity);
+    const pendingSave = persistChatState(context, { store: controlled.store });
+    await gate.started.promise;
+
+    const restorePromise = restoreChatSnapshot(context, snapshot.id, { store: controlled.store });
+    gate.release.resolve();
+    const [saveResult, restored] = await Promise.all([pendingSave, restorePromise]);
+
+    const stored = await controlled.durableStore.read(identity);
+    assert.equal(saveResult.revision, 3);
+    assert.equal(restored.revision, 4);
+    assert.equal(restored.generation, 1);
+    assert.equal(stored.record.revision, 4);
+    assert.equal(stored.record.generation, 1);
+    assert.equal(stored.record.state.currentStoryDate, "2042-04-05");
+    assert.equal(stored.record.state.currentScene, null);
+    assert.equal(readChatState(context).currentStoryDate, "2042-04-05");
+    assert.equal(readChatState(context).currentScene, null);
+});
+
+test("runtime queues are independent across chats sharing one blueprint", async () => {
+    const source = blueprint();
+    const aContext = characterContext("runtime-independent-a");
+    const bContext = characterContext("runtime-independent-b");
+    const aIdentity = resolvePlaythroughIdentity(aContext);
+    const bIdentity = resolvePlaythroughIdentity(bContext);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(aContext, source, { store: controlled.store });
+    await loadChatState(bContext, source, { store: controlled.store });
+
+    readChatState(aContext).currentScene = "chat A pending";
+    const gateA = controlled.delayNext(aIdentity);
+    const pendingA = persistChatState(aContext, { store: controlled.store });
+    await gateA.started.promise;
+
+    readChatState(bContext).currentScene = "chat B independent";
+    const resultB = await persistChatState(bContext, { store: controlled.store });
+    const storedBWhileAIsPending = await controlled.durableStore.read(bIdentity);
+    assert.equal(resultB.revision, 2);
+    assert.equal(storedBWhileAIsPending.record.revision, 2);
+    assert.equal(storedBWhileAIsPending.record.state.currentScene, "chat B independent");
+
+    gateA.release.resolve();
+    const resultA = await pendingA;
+    const storedA = await controlled.durableStore.read(aIdentity);
+    assert.equal(resultA.revision, 2);
+    assert.equal(storedA.record.revision, 2);
+    assert.equal(storedA.record.state.currentScene, "chat A pending");
+    assert.equal((await controlled.durableStore.read(bIdentity)).record.state.currentScene, "chat B independent");
+});
+
+test("failed runtime persistence restores only the last committed state", async () => {
+    const context = characterContext("runtime-failed-save");
+    const source = blueprint();
+    const identity = resolvePlaythroughIdentity(context);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(context, source, { store: controlled.store });
+
+    readChatState(context).currentScene = "committed scene";
+    await persistChatState(context, { store: controlled.store });
+    const committed = await controlled.durableStore.read(identity);
+    assert.equal(committed.record.revision, 2);
+
+    readChatState(context).currentScene = "must not survive failure";
+    const gate = controlled.delayNext(identity);
+    const failed = persistChatState(context, { store: controlled.store });
+    await gate.started.promise;
+    gate.release.reject(Object.assign(new Error("controlled quota failure"), { name: "QuotaExceededError" }));
+    await assert.rejects(failed, /controlled quota failure/);
+
+    const after = await controlled.durableStore.read(identity);
+    assert.equal(after.record.revision, 2);
+    assert.equal(after.record.generation, 0);
+    assert.equal(after.record.state.currentScene, "committed scene");
+    assert.equal(readChatState(context).currentScene, "committed scene");
+    assert.equal(getPlaythroughSessionStatus(context).revision, 2);
+});
+
