@@ -344,7 +344,7 @@ test("memory schema rejects foreign chat provenance and dangling summary referen
     assert.equal(validateConversationMemory(memory, identity).valid, false);
 });
 
-test("database v2 to v3 upgrade preserves blueprint and playthrough stores and creates memory stores", async () => {
+test("database v2 to v4 upgrade preserves existing stores and creates memory job storage", async () => {
     const db = new FakeDatabase(2);
     const blueprints = db.createObjectStore("blueprints");
     blueprints.values.set("scenario-key", "original-blueprint");
