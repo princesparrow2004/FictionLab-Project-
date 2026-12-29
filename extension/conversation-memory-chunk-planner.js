@@ -79,8 +79,11 @@ function serializedPromptLength(ranges, sourcesById, identity, fingerprint) {
 function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint) {
     const emptyRange = { messageId: source.messageId, sourceHash: source.sourceHash,
         chatId: source.chatId, branchId: source.branchId, start, end: start };
-    const available = maxPromptCharacters -
-        serializedPromptLength([emptyRange], sourcesById, identity, fingerprint);
+    const baseLength = serializedPromptLength([emptyRange], sourcesById, identity, fingerprint);
+    // Reserve the maximum possible digit width for ownedEnd; its final value can
+    // have more digits than the empty-range placeholder used for the base length.
+    const endDigitAllowance = Math.max(0, String(source.text.length).length - String(start).length);
+    const available = maxPromptCharacters - baseLength - endDigitAllowance;
     let used = 0;
     let end = start;
     while (end < source.text.length) {
