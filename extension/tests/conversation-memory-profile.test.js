@@ -104,7 +104,7 @@ test("Memory request uses explicit isolated sampler values and disables preset/i
 });
 
 test("Gemini compatibility is model-gated and no unverified safety options are sent", async () => {
-    const profile = makeProfile("gemini", { api: "google", model: "gemini-2.5-pro", apiMap: { selected: "openai", source: "google" } });
+    const profile = makeProfile("gemini", { api: "google", model: "gemini-2.5-pro", apiMap: { selected: "openai", source: "makersuite" } });
     const h = harness({ profiles: [profile] });
     await h.adapter.selectProfile("gemini");
     const collected = await h.ready;
