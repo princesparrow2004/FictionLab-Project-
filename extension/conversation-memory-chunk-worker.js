@@ -5,6 +5,7 @@ const DEFAULT_LEASE_MS = 90000;
 const DEFAULT_TIMEOUT_MS = 60000;
 const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api"]);
 const RETRYABLE = new Set(["timeout", "network-error", "rate-limited", "provider-server-error", "provider-error", "storage-error"]);
+const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model"]);
 const INVALID_RESULTS = new Set(["invalid-response", "invalid-chunk-result", "evidence-source-integrity",
     "evidence-outside-owned-range", "missing-source-snapshot"]);
 const ERROR_MAP = new Map([
@@ -20,7 +21,7 @@ function retryDelay(attempt) {
     return Math.min(300000, 1000 * (2 ** Math.min(8, Math.max(0, attempt - 1))));
 }
 function safeCode(value) {
-    if (INVALID_RESULTS.has(value)) return "invalid-response";
+    if (INVALID_RESULTS.has(value) || PERMANENT_PROVIDER_ERRORS.has(value)) return "invalid-response";
     return ERROR_MAP.get(value) || "provider-error";
 }
 function chunkSourceSubset(sources, chunk) {
@@ -147,6 +148,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             } catch {
                 session.lost = true;
                 abortSession(session, "lease-lost");
+                closeSession(session);
             }
         }, Math.max(1000, Math.floor(leaseMs / 3)));
         sessions.set(identity.storageKey, session);
@@ -230,6 +232,12 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (response?.status !== "success" || !Array.isArray(response.claims)) {
                 const rawCode = response?.status || "provider-error";
                 const code = safeCode(rawCode);
+                if (PROFILE_BLOCKERS.has(rawCode)) {
+                    await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
+                        chunk.leaseToken, code, { retryable: false });
+                    await failSession(session, rawCode, false);
+                    return;
+                }
                 const retryable = RETRYABLE.has(rawCode) || (RETRYABLE.has(code) && !PROFILE_BLOCKERS.has(rawCode));
                 await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
                     chunk.leaseToken, code, { retryable, retryAt: retryable
