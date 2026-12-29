@@ -705,7 +705,18 @@ export function createConversationMemoryChunkStore(options = {}) {
                 }
                 const timestamp = now();
                 tx.objectStore("conversationMemoryGenerations").put({
-                    ...generation, cleanedAt: generation.cleanedAt || timestamp, updatedAt: timestamp
+                    storageKey: generation.storageKey, scopeKey: generation.scopeKey,
+                    scopeKind: generation.scopeKind, scopeId: generation.scopeId,
+                    chatId: generation.chatId, branchId: generation.branchId,
+                    generationId: generation.generationId, parentJobId: generation.parentJobId,
+                    sourceFingerprint: generation.sourceFingerprint, pipelineVersion: generation.pipelineVersion,
+                    baseMemoryRevision: generation.baseMemoryRevision,
+                    baseErasureLedgerRevision: generation.baseErasureLedgerRevision,
+                    manifest: structuredClone(generation.manifest), manifestHash: generation.manifestHash,
+                    expectedChunkCount: generation.expectedChunkCount, status: generation.status,
+                    createdAt: generation.createdAt, updatedAt: timestamp,
+                    completedAt: generation.completedAt, terminalReasonCode: generation.terminalReasonCode,
+                    cleanedAt: generation.cleanedAt || timestamp
                 });
                 result = { status: "cleaned", deletedResults };
             };
