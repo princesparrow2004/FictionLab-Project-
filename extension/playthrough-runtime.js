@@ -27,7 +27,7 @@ function metadataCandidates(metadata) {
     const candidates = [];
     for (let i = 0; i < STATE_KEYS.length; i++) {
         const key = STATE_KEYS[i];
-        if (Object.hasOwn(metadata, key) && metadata[key] != null) {
+        if (Object.hasOwn(metadata, key)) {
             const wrapper = metadata[key];
             const raw = wrapper?.state && typeof wrapper.state === "object" ? wrapper.state : wrapper;
             candidates.push({ key, priority: i, raw: structuredClone(raw), originalRaw: structuredClone(wrapper), revision: Number(wrapper?.revision ?? raw?.revision) || 0, generation: Number(wrapper?.generation ?? raw?.generation) || 0 });
@@ -151,8 +151,9 @@ export async function loadChatState(context = {}, blueprint, options = {}) {
         !sameState(valid[1].normalized.state, valid[0].normalized.state)) {
         return { status: "metadata-conflict", state: null, error: "Metadata candidates have equal revision and generation but conflicting values.", recoverableRaw: candidates.map(item => item.raw) };
     }
-    if (!valid.length && candidates.length && !options.allowBlueprintReplacement &&
-        !candidates.every(item => item.normalized.foreignChat === true)) {
+    const meaningfulCandidates = candidates.filter(item => item.raw !== null && item.raw !== undefined);
+    if (!valid.length && meaningfulCandidates.length && !options.allowBlueprintReplacement &&
+        !meaningfulCandidates.every(item => item.normalized.foreignChat === true)) {
         return { status: "recovery-required", state: null, error: "All existing metadata candidates are malformed or incompatible; original values were preserved.", recoverableRaw: candidates.map(item => item.raw) };
     }
     const state = valid[0]?.normalized.state || createPlaythroughState(blueprint, identity.chatId);

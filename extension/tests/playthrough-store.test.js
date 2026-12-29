@@ -447,3 +447,44 @@ test("higher generation metadata supersedes a stale wrapper with a larger revisi
     assert.equal(loaded.state.currentScene, "post-reset");
     assert.equal(written.state.currentScene, "post-reset");
 });
+
+test("null metadata wrapper is retained while a later valid wrapper is migrated", async () => {
+    const context = characterContext("chat-null-wrapper");
+    const valid = createPlaythroughState(blueprint(), "chat-null-wrapper");
+    valid.currentScene = "surviving wrapper";
+    context.chatMetadata.functionlabPlaythroughState = null;
+    context.chatMetadata.playthroughState = valid;
+    const identity = resolvePlaythroughIdentity(context);
+    let proposal;
+    const fakeStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write(_identity, value) {
+            proposal = value;
+            return { ...identity, schemaVersion: 1, blueprintId: value.blueprintId, revision: 1, generation: 0,
+                state: structuredClone(value.state), rawRecovery: value.rawRecovery, updatedAt: "now" };
+        }
+    };
+    const loaded = await loadChatState(context, blueprint(), { store: fakeStore });
+    assert.equal(loaded.state.currentScene, "surviving wrapper");
+    assert.equal(proposal.rawRecovery.length, 2);
+    assert.equal(proposal.rawRecovery[0].raw, null);
+});
+
+test("a null-only legacy wrapper is treated as empty state but retained for recovery", async () => {
+    const context = characterContext("chat-null-only");
+    context.chatMetadata.functionlabPlaythroughState = null;
+    const identity = resolvePlaythroughIdentity(context);
+    let proposal;
+    const fakeStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write(_identity, value) {
+            proposal = value;
+            return { ...identity, schemaVersion: 1, blueprintId: value.blueprintId, revision: 1, generation: 0,
+                state: structuredClone(value.state), rawRecovery: value.rawRecovery, updatedAt: "now" };
+        }
+    };
+    const loaded = await loadChatState(context, blueprint(), { store: fakeStore });
+    assert.equal(loaded.status, "initialized");
+    assert.equal(loaded.state.currentScene, null);
+    assert.equal(proposal.rawRecovery[0].raw, null);
+});
