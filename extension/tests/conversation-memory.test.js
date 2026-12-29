@@ -586,9 +586,10 @@ test("a delayed memory load cannot publish Chat A after switching to Chat B", as
 
 test("revision conflicts and failed writes preserve newer durable state and never report success", async () => {
     const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
-    const ctx = { ...context("ui-conflict"), chat: [] }, identity = resolveConversationMemoryIdentity(ctx);
+    const ctx = { ...context("ui-conflict"), chat: [{ mes: "Committed source.", is_user: true, extra: { fictionlabMemorySourceId: "m" } }] };
+    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity)).sources[0];
     const initial = createEmptyConversationMemory(identity);
-    initial.claims.push({ id: "keep", kind: "fact", text: "Committed value.", supportGroups: [[sourceRef("m", "h", identity)]] });
+    initial.claims.push({ id: "keep", kind: "fact", text: "Committed value.", supportGroups: [[sourceRef("m", source.sourceHash, identity)]] });
     await base.write(identity, initial, 0);
     let conflict = true;
     const conflictStore = {
@@ -620,9 +621,10 @@ test("revision conflicts and failed writes preserve newer durable state and neve
 
 test("duplicate pending UI mutations are serialized and cannot overwrite one another", async () => {
     const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
-    const ctx = { ...context("ui-busy"), chat: [] }, identity = resolveConversationMemoryIdentity(ctx);
+    const ctx = { ...context("ui-busy"), chat: [{ mes: "Initial source.", is_user: true, extra: { fictionlabMemorySourceId: "m" } }] };
+    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity)).sources[0];
     const memory = createEmptyConversationMemory(identity);
-    memory.claims.push({ id: "claim", kind: "fact", text: "Initial.", supportGroups: [[sourceRef("m", "h", identity)]] });
+    memory.claims.push({ id: "claim", kind: "fact", text: "Initial.", supportGroups: [[sourceRef("m", source.sourceHash, identity)]] });
     await base.write(identity, memory, 0);
     let release, entered;
     const enteredPromise = new Promise(resolve => { entered = resolve; });
