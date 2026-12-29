@@ -58,10 +58,13 @@ export function createConversationMemoryChunkWorker(options = {}) {
     let stopped = false;
 
     if (typeof getContext !== "function" || !memoryStore?.read || !memoryStore?.readLedger ||
-        !jobs?.claimNext || !jobs?.recoverExpired || !jobs?.ownsLease || !jobs?.renew ||
+        !jobs?.list || !jobs?.claimNext || !jobs?.recoverExpired || !jobs?.ownsLease || !jobs?.renew ||
+        !jobs?.fail || !jobs?.cancel || !jobs?.invalidate || !jobs?.requeue ||
         !chunkStore?.createGeneration || !chunkStore?.claimChunk || !chunkStore?.writeChunkResult ||
         !chunkStore?.failChunk || !chunkStore?.renewChunkLease || !chunkStore?.listChunks ||
-        !chunkStore?.recoverExpiredChunks || !chunkStore?.markReadyToPublish || !profileAdapter?.requestMemory) {
+        !chunkStore?.invalidateGenerations || !chunkStore?.recoverExpiredChunks ||
+        !chunkStore?.fenceGeneration || !chunkStore?.markReadyToPublish || !chunkStore?.cleanupGeneration ||
+        !profileAdapter?.requestMemory) {
         throw new Error("Chunk worker requires durable parent/chunk stores, recovery, lease renewal and the independent Memory profile adapter.");
     }
     if (leaseMs <= timeoutMs || leaseMs > 3600000) throw new Error("Worker lease must exceed the bounded provider timeout.");
