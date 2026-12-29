@@ -3,6 +3,8 @@ import {
     reconcileConversationMemory, resolveConversationMemoryIdentity
 } from "./conversation-memory.js";
 
+import { MEMORY_CHUNK_PIPELINE_VERSION } from "./conversation-memory-chunk-worker.js";
+
 const MEMORY_EVENTS = [
     "CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED",
     "MESSAGE_SENT", "MESSAGE_RECEIVED", "MESSAGE_EDITED", "MESSAGE_UPDATED",
@@ -78,7 +80,7 @@ export function createConversationMemoryRuntime(options = {}) {
             if (jobs) {
                 await jobs.invalidate(identity, collected.sourceFingerprint);
                 if (pending?.status === "pending" && pending.sourceFingerprint === collected.sourceFingerprint) {
-                    await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: "r4b-extract-1" });
+                    await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
                     void worker?.wake?.(identity);
                 }
                 worker?.cancelObsolete?.(identity, collected.sourceFingerprint);
@@ -102,7 +104,7 @@ export function createConversationMemoryRuntime(options = {}) {
         if (jobs) {
             await jobs.invalidate(identity, collected.sourceFingerprint);
             if (result.memory.pendingGeneration?.status === "pending" && collected.sources.length > 0) {
-                await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: "r4b-extract-1" });
+                await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
             }
             worker?.cancelObsolete?.(identity, collected.sourceFingerprint);
             if (result.memory.pendingGeneration?.status === "pending") void worker?.wake?.(identity);
