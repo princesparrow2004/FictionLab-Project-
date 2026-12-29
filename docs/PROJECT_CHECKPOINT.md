@@ -241,14 +241,14 @@ Every future audit or implementation prompt must require the following:
 
 ### Remaining R4B work
 
-- **Not implemented:** lifecycle-triggered durable enqueue and startup recovery integration; provider worker loop; extraction prompt construction; provider request execution through the selected Memory profile; in-flight provider abort on cancellation; claim merge and atomic job-fenced publication from the worker; scene/chapter summary generation; hierarchical consolidation; relevance retrieval/prompt injection.
-- The queue's durable cancellation invalidates the lease and blocks atomic publication, but cannot itself abort an in-flight network request. The future worker must connect cancellation to an AbortController.
-- Worker code must recollect/revalidate the source snapshot after provider completion and use writeFromJob() with the exact claimed lease. Do not publish through ordinary memory writes.
+- **Historical pre-worker limitations — superseded by the later worker increment:** the current code has a bounded one-request provider worker, lifecycle wake/recovery integration, AbortController cancellation, claim merge and job-fenced publication. It does not yet process multiple durable chunks or resume partial chunk results.
+- **Still open:** scene/chapter summary generation, hierarchical consolidation, semantic entailment beyond exact evidence-span validation, relevance retrieval/prompt injection, preservation-policy settings UI and off-device backup revocation.
+- The current worker revalidates the live source snapshot and uses the job-fenced atomic publication path. Stage 2 must extend this with per-chunk leases and a multi-store completion barrier.
 - Semantic entailment beyond exact evidence presence, preservation-policy settings UI, off-device backup revocation and remaining R4B acceptance criteria remain open.
 - R4B remains in progress. R5 has not started.
 - Live SillyTavern and Android verification remains deferred until the full R1–R6 implementation is complete.
 
-**Next task:** integrate durable job scheduling/recovery with the lifecycle runtime, then implement the bounded extraction worker around the independent Memory profile adapter. Preserve branch/source fencing and atomic publication. Do not begin R5.
+**Historical next-task note — superseded:** lifecycle scheduling and the bounded one-request worker are present in the current live code. The next planned increment is R4B Stage 2 chunked extraction under `docs/R4B_STAGE2_PLAN.md`; the 60,000-character single-request ceiling remains. Do not begin R5.
 
 
 ## R4B Stage 2 — auditor-owned chunked extraction plan (2026-12-30)

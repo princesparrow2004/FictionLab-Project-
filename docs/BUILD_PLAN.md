@@ -626,7 +626,7 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 
 **Still open:** the job store is not yet connected to source-lifecycle scheduling or a provider worker. It does not itself invoke the Memory profile adapter, build extraction prompts, abort in-flight provider requests, merge validated claims, create chapter summaries, or run a worker loop. A future worker must revalidate the live source fingerprint after provider completion, pass the exact claimed lease to `writeFromJob()`, and map only known transient provider failures to retryable states. Cancellation must also abort the worker's in-flight `AbortController`; durable cancellation alone cannot stop a network request. Do not mark automatic generation, chapter summaries, durable worker orchestration or R4B complete from this foundation alone.
 
-**Next R4B increment:** connect lifecycle reconciliation to durable job enqueue/recovery, then implement a bounded worker around the independent Memory profile adapter. Preserve the existing source/branch fences and atomic publication path. Live SillyTavern and Android verification remains deferred until after R6.
+**Historical sequencing note — superseded by the later R4B worker increment:** lifecycle scheduling and the bounded one-request worker are present in the current live code. This is not chunked/resumable extraction: one complete-source request remains subject to the 60,000-character serialized-source limit. The next planned increment is the chunked pipeline specified in `R4B_STAGE2_PLAN.md`. Live SillyTavern and Android verification remains deferred until after R6.
 
 
 ### R4B Stage 2 — durable chunked extraction (auditor plan, 2026-12-30)
