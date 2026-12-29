@@ -54,5 +54,46 @@ test("preview reports per-section accounting, budgets, and overflow without trun
     assert.match(report, /unlimited \(0\)/);
     assert.match(report, /OMITTED \[activatedLore\] Dropped/);
 });
-\n
-import { applyProviderTokenBudget, injectStructuredPromptSectionsAtomic } from "../inspect-ui.js";\n\nfunction budgetFixture(source, result, options) {\n    const sections = ["concealedNotes","activatedLore"].map((key,order) => { const records=(key==="concealedNotes"?(result.concealed||[]):(result.activated||[])); return { key,order,content:records.map(row=>row.text).join("\n"),entries:records,tokenAccounting:{tokens:0,isEstimate:true} }; });\n    const chars=sections.reduce((n,row)=>n+row.content.length,0);\n    return { sections,overflowReport:{hasOverflow:false,droppedEntries:[],actual:{chars,tokens:Math.ceil(chars/4),isTokenEstimate:true},limits:{}},budget:{cap:options.cap||0,unit:options.capUnit||"characters"},trimmedIds:[],omittedIds:[] };\n}\nconst rec=(id,score,pinned=false)=>({id,title:"entry-"+id,text:"body-"+id,score,pinned});\n\ntest("provider counts prune complete low-priority entries until the final prompt fits",async()=>{\n const result={activated:[rec("a",1),rec("b",2),rec("c",3)]};\n const out=await applyProviderTokenBudget({result,assemble:budgetFixture,context:{getTokenCountAsync:async text=>text.split("body-").length-1>1?9:4},options:{contextLimitTokens:5}});\n assert.deepEqual(out.sections[1].entries.map(row=>row.id),["c"]); assert.equal(out.overflowReport.actual.tokens,4); assert.equal(out.overflowReport.hasOverflow,false); assert.deepEqual(out.overflowReport.droppedEntries.map(row=>row.id),["a","b"]);\n});\ntest("provider counts that fit retain entries and zero user cap remains unlimited",async()=>{\n const out=await applyProviderTokenBudget({result:{activated:[rec("a",1),rec("b",2)]},assemble:budgetFixture,context:{getTokenCountAsync:async()=>3},options:{contextLimitTokens:5,cap:0}});\n assert.equal(out.sections[1].entries.length,2); assert.equal(out.overflowReport.userConfiguredBudget.cap,0); assert.equal(out.overflowReport.hasOverflow,false);\n});\ntest("provider tokenizer rejection uses deterministic explicitly estimated fallback",async()=>{\n const out=await applyProviderTokenBudget({result:{activated:[rec("a",1)]},assemble:budgetFixture,context:{getTokenCountAsync:async()=>{throw Error("offline")}},options:{contextLimitTokens:5}});\n assert.equal(out.overflowReport.actual.isEstimate,true); assert.equal(out.sections[1].tokenAccounting.isEstimate,true);\n});\ntest("pinned entries remain and pinned overflow is reported",async()=>{\n const out=await applyProviderTokenBudget({result:{activated:[rec("p",1,true)]},assemble:budgetFixture,context:{getTokenCountAsync:async()=>12},options:{contextLimitTokens:5}});\n assert.equal(out.sections[1].entries[0].id,"p"); assert.equal(out.overflowReport.hasOverflow,true); assert.equal(out.overflowReport.pinnedOverflow,true);\n});\ntest("atomic injection rolls back partial failure and preserves previous snapshot",()=>{\n const state={sections:[{key:"old",content:"old-body",placement:1,depth:2,scan:true,role:0}]}; let fail=true; const values=new Map([["FictionLab:old","old-body"]]);\n const setter=(key,content)=>{if(fail&&key==="FictionLab:new")throw Error("host failure");values.set(key,content);};\n assert.equal(injectStructuredPromptSectionsAtomic(setter,[{key:"new",content:"new-body"}],"FictionLab",state),false); assert.equal(values.get("FictionLab:old"),"old-body"); assert.equal(values.get("FictionLab:new"),""); assert.equal(state.sections[0].key,"old");\n fail=false; assert.equal(injectStructuredPromptSectionsAtomic(setter,[{key:"new",content:"new-body"}],"FictionLab",state),true); assert.equal(values.get("FictionLab:new"),"new-body");\n});\ntest("stale provider result is abandoned when request becomes obsolete",async()=>{\n let resolve;const pending=new Promise(r=>resolve=r);let current=true;\n const work=applyProviderTokenBudget({result:{activated:[rec("a",1)]},assemble:budgetFixture,context:{getTokenCountAsync:()=>pending},options:{contextLimitTokens:5},isCurrent:()=>current});\n current=false;resolve(2);assert.equal(await work,null);\n});\ntest("preview reflects provider-aware final accounting and whole-entry omissions",async()=>{\n const out=await applyProviderTokenBudget({result:{activated:[rec("a",1),rec("b",2)]},assemble:budgetFixture,context:{getTokenCountAsync:async text=>text.includes("body-b")?4:8},options:{contextLimitTokens:5}});\n const report=buildPromptPreviewReport(out,{contextLimitTokens:5}); assert.match(report,/tokens=4; tokenCountEstimated=false/); assert.match(report,/omitted entries: 1/); assert.match(report,/provider-token-budget/);\n});
+
+
+import { applyProviderTokenBudget, injectStructuredPromptSectionsAtomic } from "../inspect-ui.js";
+
+function budgetFixture(source, result, options) {
+    const sections = ["concealedNotes","activatedLore"].map((key,order) => { const records=(key==="concealedNotes"?(result.concealed||[]):(result.activated||[])); return { key,order,content:records.map(row=>row.text).join("\n"),entries:records,tokenAccounting:{tokens:0,isEstimate:true} }; });
+    const chars=sections.reduce((n,row)=>n+row.content.length,0);
+    return { sections,overflowReport:{hasOverflow:false,droppedEntries:[],actual:{chars,tokens:Math.ceil(chars/4),isTokenEstimate:true},limits:{}},budget:{cap:options.cap||0,unit:options.capUnit||"characters"},trimmedIds:[],omittedIds:[] };
+}
+const rec=(id,score,pinned=false)=>({id,title:"entry-"+id,text:"body-"+id,score,pinned});
+
+test("provider counts prune complete low-priority entries until the final prompt fits",async()=>{
+ const result={activated:[rec("a",1),rec("b",2),rec("c",3)]};
+ const out=await applyProviderTokenBudget({result,assemble:budgetFixture,context:{getTokenCountAsync:async text=>text.split("body-").length-1>1?9:4},options:{contextLimitTokens:5}});
+ assert.deepEqual(out.sections[1].entries.map(row=>row.id),["c"]); assert.equal(out.overflowReport.actual.tokens,4); assert.equal(out.overflowReport.hasOverflow,false); assert.deepEqual(out.overflowReport.droppedEntries.map(row=>row.id),["a","b"]);
+});
+test("provider counts that fit retain entries and zero user cap remains unlimited",async()=>{
+ const out=await applyProviderTokenBudget({result:{activated:[rec("a",1),rec("b",2)]},assemble:budgetFixture,context:{getTokenCountAsync:async()=>3},options:{contextLimitTokens:5,cap:0}});
+ assert.equal(out.sections[1].entries.length,2); assert.equal(out.overflowReport.userConfiguredBudget.cap,0); assert.equal(out.overflowReport.hasOverflow,false);
+});
+test("provider tokenizer rejection uses deterministic explicitly estimated fallback",async()=>{
+ const out=await applyProviderTokenBudget({result:{activated:[rec("a",1)]},assemble:budgetFixture,context:{getTokenCountAsync:async()=>{throw Error("offline")}},options:{contextLimitTokens:5}});
+ assert.equal(out.overflowReport.actual.isEstimate,true); assert.equal(out.sections[1].tokenAccounting.isEstimate,true);
+});
+test("pinned entries remain and pinned overflow is reported",async()=>{
+ const out=await applyProviderTokenBudget({result:{activated:[rec("p",1,true)]},assemble:budgetFixture,context:{getTokenCountAsync:async()=>12},options:{contextLimitTokens:5}});
+ assert.equal(out.sections[1].entries[0].id,"p"); assert.equal(out.overflowReport.hasOverflow,true); assert.equal(out.overflowReport.pinnedOverflow,true);
+});
+test("atomic injection rolls back partial failure and preserves previous snapshot",()=>{
+ const state={sections:[{key:"old",content:"old-body",placement:1,depth:2,scan:true,role:0}]}; let fail=true; const values=new Map([["FictionLab:old","old-body"]]);
+ const setter=(key,content)=>{if(fail&&key==="FictionLab:new")throw Error("host failure");values.set(key,content);};
+ assert.equal(injectStructuredPromptSectionsAtomic(setter,[{key:"new",content:"new-body"}],"FictionLab",state),false); assert.equal(values.get("FictionLab:old"),"old-body"); assert.equal(values.get("FictionLab:new"),""); assert.equal(state.sections[0].key,"old");
+ fail=false; assert.equal(injectStructuredPromptSectionsAtomic(setter,[{key:"new",content:"new-body"}],"FictionLab",state),true); assert.equal(values.get("FictionLab:new"),"new-body");
+});
+test("stale provider result is abandoned when request becomes obsolete",async()=>{
+ let resolve;const pending=new Promise(r=>resolve=r);let current=true;
+ const work=applyProviderTokenBudget({result:{activated:[rec("a",1)]},assemble:budgetFixture,context:{getTokenCountAsync:()=>pending},options:{contextLimitTokens:5},isCurrent:()=>current});
+ current=false;resolve(2);assert.equal(await work,null);
+});
+test("preview reflects provider-aware final accounting and whole-entry omissions",async()=>{
+ const out=await applyProviderTokenBudget({result:{activated:[rec("a",1),rec("b",2)]},assemble:budgetFixture,context:{getTokenCountAsync:async text=>text.includes("body-b")?4:8},options:{contextLimitTokens:5}});
+ const report=buildPromptPreviewReport(out,{contextLimitTokens:5}); assert.match(report,/tokens=4; tokenCountEstimated=false/); assert.match(report,/omitted entries: 1/); assert.match(report,/provider-token-budget/);
+});

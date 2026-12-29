@@ -83,7 +83,9 @@ export function redactPromptAssembly(assembly, source = {}, evaluation = {}, dis
                 chars: String(section?.content || "").length,
                 tokens: Math.ceil(String(section?.content || "").length / 4), isTokenEstimate: true };
         });
-        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("
+
+");
         const chars = text.length, tokens = Math.ceil(chars / 4);
         safe.overflowReport.actual = { chars, tokens, isTokenEstimate: true };
         const limits = safe.overflowReport.limits || {};
@@ -95,7 +97,9 @@ export function redactPromptAssembly(assembly, source = {}, evaluation = {}, dis
         if (Array.isArray(safe[key])) safe[key] = safe[key].filter(id => !hiddenIds.has(String(id)));
     }
     if (safe.budget) {
-        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("
+
+");
         safe.budget.usedCharacters = text.length;
         safe.budget.approximateTokens = Math.ceil(text.length / 4);
         safe.budget.tokenCountIsEstimate = true;
@@ -129,8 +133,122 @@ export function buildPromptPreviewReport(assembly, options = {}) {
     for (const item of overflow.droppedEntries || []) rows.push(`OMITTED [${item.section}] ${item.title || "Untitled"} (ID: ${item.id}) — ${item.reason}`);
     if (overflow.guidance) rows.push("Warning: " + overflow.guidance);
     rows.push("No prompt strings or entries are partially truncated.");
-    return rows.join("\n");
+    return rows.join("
+");
 }
 \n\n
 
-export async function applyProviderTokenBudget({ source = {}, result = {}, options = {}, context = {}, assemble, isCurrent = () => true } = {}) {\n    if (typeof assemble !== "function") throw new TypeError("A synchronous prompt assembler is required.");\n    let assembly = assemble(source, result, options);\n    const counter = context?.getTokenCountAsync || globalThis.getTokenCountAsync;\n    const fallback = () => {\n        for (const section of assembly.sections || []) { const chars = String(section.content || "").length; section.tokenAccounting = { tokens: Math.ceil(chars / 4), isEstimate: true }; }\n        const content = (assembly.sections || []).map(section => section.content || "").filter(Boolean).join("\n\n");\n        const report = assembly.overflowReport || (assembly.overflowReport = {});\n        report.actual = { chars: content.length, tokens: Math.ceil(content.length / 4), isTokenEstimate: true, isEstimate: true };\n        report.providerTokenBudget = Number(options.contextLimitTokens) > 0 ? Math.max(0, Number(options.contextLimitTokens) - (Number(options.reservedTokens) || 0)) : 0;\n        report.userConfiguredBudget = { cap: Number(options.cap) || 0, unit: options.capUnit === "tokens" ? "tokens" : "characters" };\n        report.hasOverflow = !!report.hasOverflow || (report.providerTokenBudget > 0 && report.actual.tokens > report.providerTokenBudget);\n        return assembly;\n    };\n    if (typeof counter !== "function") return fallback();\n    const providerLimit = Number(options.contextLimitTokens) > 0 ? Math.max(0, Number(options.contextLimitTokens) - (Number(options.reservedTokens) || 0)) : 0;\n    const userTokenLimit = options.capUnit === "tokens" && Number(options.cap) > 0 ? Number(options.cap) : 0;\n    const limits = [providerLimit, userTokenLimit].filter(value => value > 0);\n    const effectiveLimit = limits.length ? Math.min(...limits) : 0;\n    const countCurrent = async current => {\n        if (!isCurrent()) return null;\n        const texts = (current.sections || []).map(section => String(section.content || ""));\n        const sectionCounts = await Promise.all(texts.map(text => counter.call(context, text)));\n        if (!isCurrent()) return null;\n        const joined = texts.filter(Boolean).join("\n\n");\n        const total = await counter.call(context, joined);\n        if (!isCurrent()) return null;\n        const valid = value => Number.isFinite(value) && value >= 0;\n        if (!valid(total) || sectionCounts.some(value => !valid(value))) throw new Error("Provider tokenizer returned an invalid token count.");\n        return { total: Math.ceil(total), sectionCounts: sectionCounts.map(Math.ceil), chars: joined.length };\n    };\n    try {\n        let measured = await countCurrent(assembly); if (!measured) return null;\n        const dropped = [], originalDrops = [...(assembly.overflowReport?.droppedEntries || [])];\n        const included = new Set((assembly.sections || []).flatMap(section => (section.entries || []).map(entry => String(entry.id))));\n        const candidates = [\n            ...(result.concealed || []).map((piece, index) => ({ piece, section: "concealedNotes", index })),\n            ...(result.activated || []).map((piece, index) => ({ piece, section: "activatedLore", index }))\n        ].filter(row => row.piece?.pinned !== true && included.has(String(row.piece?.id)))\n         .sort((a,b) => (Number(a.piece.score)||0)-(Number(b.piece.score)||0) || (Number(b.piece.sourceIndex??b.index)||0)-(Number(a.piece.sourceIndex??a.index)||0) || b.index-a.index);\n        const working = { ...result, activated: [...(result.activated || [])], concealed: [...(result.concealed || [])] };\n        let cursor = 0;\n        while (effectiveLimit > 0 && measured.total > effectiveLimit && cursor < candidates.length) {\n            if (!isCurrent()) return null;\n            const candidate = candidates[cursor++], list = working[candidate.section === "concealedNotes" ? "concealed" : "activated"];\n            const at = list.findIndex(piece => String(piece.id) === String(candidate.piece.id)); if (at < 0) continue;\n            list.splice(at, 1); assembly = assemble(source, working, assemblerOptions); measured = await countCurrent(assembly); if (!measured) return null;\n            dropped.push({ id: candidate.piece.id, title: candidate.piece.title, section: candidate.section, reason: "provider-token-budget", score: Number(candidate.piece.score)||0 });\n        }\n        const report = assembly.overflowReport || (assembly.overflowReport = {});\n        report.droppedEntries = [...originalDrops, ...dropped];\n        report.actual = { chars: measured.chars, tokens: measured.total, isTokenEstimate: false, isEstimate: false };\n        report.providerTokenBudget = providerLimit; report.userConfiguredBudget = { cap: Number(options.cap)||0, unit: options.capUnit === "tokens" ? "tokens" : "characters" };\n        report.limits ||= {}; report.limits.providerContextLimitTokens = Number(options.contextLimitTokens)||0;\n        report.limits.reservedTokens = Number(options.reservedTokens)||0; report.limits.effectivePromptTokenLimit = effectiveLimit;\n        report.hasOverflow = !!report.hasOverflow || (effectiveLimit > 0 && measured.total > effectiveLimit);\n        report.pinnedOverflow = effectiveLimit > 0 && measured.total > effectiveLimit;\n        report.guidance = report.hasOverflow ? "Pinned or fixed prompt content still exceeds the available provider token budget; pinned entries were retained." : dropped.length ? "Provider token budgeting omitted complete non-pinned entries. Increase the available prompt budget to retain more lore." : report.guidance;\n        assembly.sections.forEach((section,index) => { section.tokenAccounting = { tokens: measured.sectionCounts[index], isEstimate: false }; });\n        assembly.budget ||= {}; assembly.budget.approximateTokens = measured.total; assembly.budget.tokenCountIsEstimate = false;\n        assembly.budget.providerTokenBudget = providerLimit; assembly.budget.providerOverflow = report.hasOverflow;\n        assembly.trimmedIds = [...(assembly.trimmedIds || []), ...dropped.map(row => row.id)]; assembly.trimmedCount = assembly.trimmedIds.length;\n        assembly.omittedIds = [...(assembly.omittedIds || []), ...dropped.map(row => row.id)]; assembly.budgetExceeded = !!assembly.budgetExceeded || report.hasOverflow;\n        return assembly;\n    } catch (error) { console.warn("[FictionLab] Provider tokenizer failed; deterministic estimates remain active.", error); return fallback(); }\n}\n\nexport function injectStructuredPromptSectionsAtomic(setExtensionPrompt, sections, extensionName = "FictionLab", state = { sections: [] }) {\n    if (typeof setExtensionPrompt !== "function") return false;\n    const normalize = list => {\n        const map = new Map();\n        for (const section of (Array.isArray(list) ? list : []).slice().sort((a,b)=>(Number(a?.order)||0)-(Number(b?.order)||0))) {\n            const key = String(section?.key || section?.id || "").trim(); if (!key || map.has(key)) continue;\n            const scenario = key === "scenarioRules", concealed = key === "concealedNotes";\n            map.set(key, { content: String(section?.content||""), placement: scenario ? 1 : (section?.placement===0||section?.placement===1?section.placement:1),\n                depth: scenario ? 1 : (Number.isInteger(section?.depth)&&section.depth>=0&&section.depth<=100?section.depth:1),\n                scan: concealed ? false : section?.scan!==false, role: scenario ? 0 : (section?.role===0||section?.role===1?section.role:0) });\n        } return map;\n    };\n    const next=normalize(sections), previous=normalize(state.sections||[]), keys=[...new Set([...previous.keys(),...next.keys()])];\n    const apply=(key,row)=>setExtensionPrompt(extensionName+":"+key,row?.content||"",row?.placement??1,row?.depth??1,row?.scan??true,row?.role??0);\n    try { for (const key of keys) apply(key,next.get(key)); state.sections=[...next.entries()].map(([key,row],order)=>({key,order,...row})); return true; }\n    catch(error) { for(const key of keys){try{apply(key,previous.get(key));}catch(rollbackError){console.error("[FictionLab] Prompt rollback failed for an extension section.",rollbackError);}} console.warn("[FictionLab] Prompt injection failed; attempted rollback to last successful prompt.",error); return false; }\n}\n
+export async function applyProviderTokenBudget({ source = {}, result = {}, options = {}, context = {}, assemble, isCurrent = () => true } = {}) {
+    if (typeof assemble !== "function") throw new TypeError("A synchronous prompt assembler is required.");
+    const assemblyOptions = { ...options };
+    let assembly = assemble(source, result, assemblyOptions);
+    const counter = context?.getTokenCountAsync || globalThis.getTokenCountAsync;
+    const providerLimit = Number(assemblyOptions.contextLimitTokens) > 0
+        ? Math.max(0, Number(assemblyOptions.contextLimitTokens) - (Number(assemblyOptions.reservedTokens) || 0)) : 0;
+    const userTokenLimit = assemblyOptions.capUnit === "tokens" && Number(assemblyOptions.cap) > 0
+        ? Number(assemblyOptions.cap) : 0;
+    const limits = [providerLimit, userTokenLimit].filter(value => value > 0);
+    const effectiveLimit = limits.length ? Math.min(...limits) : 0;
+    const estimate = current => {
+        const texts = (current.sections || []).map(section => String(section.content || ""));
+        const joined = texts.filter(Boolean).join("\n\n");
+        (current.sections || []).forEach((section, index) => {
+            section.tokenAccounting = { tokens: Math.ceil(texts[index].length / 4), isEstimate: true };
+        });
+        const report = current.overflowReport || (current.overflowReport = {});
+        report.actual = { chars: joined.length, tokens: Math.ceil(joined.length / 4), isTokenEstimate: true, isEstimate: true };
+        report.providerTokenBudget = providerLimit;
+        report.userConfiguredBudget = { cap: Number(assemblyOptions.cap) || 0, unit: assemblyOptions.capUnit === "tokens" ? "tokens" : "characters" };
+        report.limits ||= {};
+        report.limits.providerContextLimitTokens = Number(assemblyOptions.contextLimitTokens) || 0;
+        report.limits.reservedTokens = Number(assemblyOptions.reservedTokens) || 0;
+        report.limits.effectivePromptTokenLimit = effectiveLimit;
+        report.hasOverflow = !!report.hasOverflow || (effectiveLimit > 0 && report.actual.tokens > effectiveLimit);
+        report.pinnedOverflow = false;
+        current.budget ||= {};
+        current.budget.approximateTokens = report.actual.tokens;
+        current.budget.tokenCountIsEstimate = true;
+        current.budget.providerTokenBudget = providerLimit;
+        current.budget.providerOverflow = providerLimit > 0 && report.actual.tokens > providerLimit;
+        return current;
+    };
+    if (typeof counter !== "function") return estimate(assembly);
+    const countCurrent = async current => {
+        if (!isCurrent()) return null;
+        const texts = (current.sections || []).map(section => String(section.content || ""));
+        const sectionCounts = await Promise.all(texts.map(text => counter.call(context, text)));
+        if (!isCurrent()) return null;
+        const joined = texts.filter(Boolean).join("\n\n");
+        const total = await counter.call(context, joined);
+        if (!isCurrent()) return null;
+        const valid = value => Number.isFinite(value) && value >= 0;
+        if (!valid(total) || sectionCounts.some(value => !valid(value))) throw new Error("Provider tokenizer returned an invalid token count.");
+        return { total: Math.ceil(total), sectionCounts: sectionCounts.map(Math.ceil), chars: joined.length };
+    };
+    try {
+        let measured = await countCurrent(assembly);
+        if (!measured) return null;
+        const originalDrops = [...(assembly.overflowReport?.droppedEntries || [])];
+        const dropped = [];
+        const included = new Set((assembly.sections || []).flatMap(section => (section.entries || []).map(entry => String(entry.id))));
+        const candidates = [
+            ...(result.concealed || []).map((piece, index) => ({ piece, section: "concealedNotes", index })),
+            ...(result.activated || []).map((piece, index) => ({ piece, section: "activatedLore", index }))
+        ].filter(row => row.piece?.pinned !== true && included.has(String(row.piece?.id)))
+            .sort((a, b) => (Number(a.piece.score) || 0) - (Number(b.piece.score) || 0)
+                || (Number(b.piece.sourceIndex ?? b.index) || 0) - (Number(a.piece.sourceIndex ?? a.index) || 0)
+                || b.index - a.index);
+        const working = { ...result, activated: [...(result.activated || [])], concealed: [...(result.concealed || [])] };
+        let cursor = 0;
+        while (effectiveLimit > 0 && measured.total > effectiveLimit && cursor < candidates.length) {
+            if (!isCurrent()) return null;
+            const candidate = candidates[cursor++];
+            const list = working[candidate.section === "concealedNotes" ? "concealed" : "activated"];
+            const at = list.findIndex(piece => String(piece.id) === String(candidate.piece.id));
+            if (at < 0) continue;
+            list.splice(at, 1);
+            assembly = assemble(source, working, assemblyOptions);
+            measured = await countCurrent(assembly);
+            if (!measured) return null;
+            dropped.push({ id: candidate.piece.id, title: candidate.piece.title, section: candidate.section,
+                reason: "provider-token-budget", score: Number(candidate.piece.score) || 0 });
+        }
+        if (!isCurrent()) return null;
+        const report = assembly.overflowReport || (assembly.overflowReport = {});
+        const charOverflow = !!report.hasOverflow;
+        const providerOverflow = effectiveLimit > 0 && measured.total > effectiveLimit;
+        report.droppedEntries = [...originalDrops, ...dropped];
+        report.actual = { chars: measured.chars, tokens: measured.total, isTokenEstimate: false, isEstimate: false };
+        report.providerTokenBudget = providerLimit;
+        report.userConfiguredBudget = { cap: Number(assemblyOptions.cap) || 0, unit: assemblyOptions.capUnit === "tokens" ? "tokens" : "characters" };
+        report.limits ||= {};
+        report.limits.providerContextLimitTokens = Number(assemblyOptions.contextLimitTokens) || 0;
+        report.limits.reservedTokens = Number(assemblyOptions.reservedTokens) || 0;
+        report.limits.effectivePromptTokenLimit = effectiveLimit;
+        report.hasOverflow = charOverflow || providerOverflow;
+        report.pinnedOverflow = providerOverflow && cursor >= candidates.length;
+        report.guidance = report.hasOverflow
+            ? (providerOverflow ? "Pinned or fixed prompt content still exceeds the available provider token budget; pinned entries were retained."
+                : (report.guidance || "The configured character budget is still exceeded."))
+            : (dropped.length ? "Provider token budgeting omitted complete non-pinned entries. Increase the available prompt budget to retain more lore."
+                : (report.guidance || ""));
+        assembly.sections.forEach((section, index) => {
+            section.tokenAccounting = { tokens: measured.sectionCounts[index], isEstimate: false };
+        });
+        assembly.budget ||= {};
+        assembly.budget.approximateTokens = measured.total;
+        assembly.budget.tokenCountIsEstimate = false;
+        assembly.budget.providerTokenBudget = providerLimit;
+        assembly.budget.providerOverflow = providerOverflow;
+        assembly.trimmedIds = [...(assembly.trimmedIds || []), ...dropped.map(row => row.id)];
+        assembly.trimmedCount = assembly.trimmedIds.length;
+        assembly.omittedIds = [...(assembly.omittedIds || []), ...dropped.map(row => row.id)];
+        assembly.budgetExceeded = !!assembly.budgetExceeded || report.hasOverflow;
+        return assembly;
+    } catch (error) {
+        console.warn("[FictionLab] Provider tokenizer failed; deterministic estimates remain active.", error);
+        return estimate(assembly);
+    }
+}
+
+export function injectStructuredPromptSectionsAtomic(setExtensionPrompt, sections, extensionName = "FictionLab", state = { sections: [] }) {\n    if (typeof setExtensionPrompt !== "function") return false;\n    const normalize = list => {\n        const map = new Map();\n        for (const section of (Array.isArray(list) ? list : []).slice().sort((a,b)=>(Number(a?.order)||0)-(Number(b?.order)||0))) {\n            const key = String(section?.key || section?.id || "").trim(); if (!key || map.has(key)) continue;\n            const scenario = key === "scenarioRules", concealed = key === "concealedNotes";\n            map.set(key, { content: String(section?.content||""), placement: scenario ? 1 : (section?.placement===0||section?.placement===1?section.placement:1),\n                depth: scenario ? 1 : (Number.isInteger(section?.depth)&&section.depth>=0&&section.depth<=100?section.depth:1),\n                scan: concealed ? false : section?.scan!==false, role: scenario ? 0 : (section?.role===0||section?.role===1?section.role:0) });\n        } return map;\n    };\n    const next=normalize(sections), previous=normalize(state.sections||[]), keys=[...new Set([...previous.keys(),...next.keys()])];\n    const apply=(key,row)=>setExtensionPrompt(extensionName+":"+key,row?.content||"",row?.placement??1,row?.depth??1,row?.scan??true,row?.role??0);\n    try { for (const key of keys) apply(key,next.get(key)); state.sections=[...next.entries()].map(([key,row],order)=>({key,order,...row})); return true; }\n    catch(error) { for(const key of keys){try{apply(key,previous.get(key));}catch(rollbackError){console.error("[FictionLab] Prompt rollback failed for an extension section.",rollbackError);}} console.warn("[FictionLab] Prompt injection failed; attempted rollback to last successful prompt.",error); return false; }\n}\n
