@@ -433,7 +433,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         chunkRequest.onsuccess = () => { records = chunkRequest.result || []; check(); };
         parentRequest.onerror = generationRequest.onerror = chunkRequest.onerror =
             () => abort(Object.assign(new Error("Chunk claim read failed."), { code: "storage-error" }));
-        await done;
+        try { await done; } catch (error) { if (!failure) throw error; }
         if (failure) throw failure;
         return result;
     }
@@ -478,7 +478,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         chunkRequest.onsuccess = () => { records = chunkRequest.result || []; check(); };
         parentRequest.onerror = generationRequest.onerror = chunkRequest.onerror =
             () => abort(Object.assign(new Error("Chunk lease validation read failed."), { code: "storage-error" }));
-        await done;
+        try { await done; } catch (error) { if (!failure) throw error; }
         if (failure) throw failure;
         return result;
     }
