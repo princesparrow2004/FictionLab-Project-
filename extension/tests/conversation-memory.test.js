@@ -356,7 +356,7 @@ test("database v2 to v3 upgrade preserves blueprint and playthrough stores and c
     assert.equal(db.version, 4);
     assert.equal(db.stores.get("blueprints").values.get("scenario-key"), "original-blueprint");
     assert.equal(db.stores.get("playthroughStates").values.get("ptstate-key").revision, 7);
-    for (const name of ["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups"]) {
+    for (const name of ["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups", "conversationMemoryJobs"]) {
         assert.equal(db.objectStoreNames.contains(name), true);
     }
 });
@@ -1089,4 +1089,29 @@ test("memory jobs remain isolated by chat and branch identity", async () => {
     assert.equal((await jobs.list(a)).jobs.length, 1);
     assert.equal((await jobs.list(b)).jobs.length, 1);
     assert.notEqual((await jobs.list(a)).jobs[0].jobId, (await jobs.list(b)).jobs[0].jobId);
+});
+
+
+test("explicit retry requeues only failed or cancelled jobs and resets retry counters", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-requeue");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "requeue-source", pipelineVersion: "v1", maxAttempts: 1 });
+    const claimed = await jobs.claimNext(identity);
+    await jobs.fail(identity, queued.job.jobId, claimed.job.leaseToken, "provider-error", { retryable: false });
+    const requeued = await jobs.requeue(identity, queued.job.jobId);
+    assert.equal(requeued.status, "requeued");
+    assert.equal(requeued.job.status, "pending");
+    assert.equal(requeued.job.attempts, 0);
+    assert.equal((await jobs.requeue(identity, queued.job.jobId)).status, "not-retryable");
+});
+
+test("an expired lease cannot complete even before another worker reclaims it", async () => {
+    let clock = "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => clock });
+    const identity = memoryJobIdentity("memory-job-expired-fence");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "expired-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity, { leaseMs: 1000 });
+    clock = "2026-12-30T00:00:02.000Z";
+    assert.equal((await jobs.complete(identity, queued.job.jobId, claimed.job.leaseToken)).status, "missing-or-stale");
+    assert.equal((await jobs.list(identity)).jobs[0].status, "running");
 });
