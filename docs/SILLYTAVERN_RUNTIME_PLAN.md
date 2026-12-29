@@ -314,3 +314,23 @@ At f1c022a, the repository's GitHub Actions extension suite reports **215/215 te
 - Built-in embedding models and runtime semantic retrieval are not wired into the core extension; `evaluateScenarioAsync()` is only an optional external-call hook.
 - NexusMemory-ICA portrait hooks and inline portrait rendering are not wired into the core extension. ICA remains optional and separate.
 - Automated Node tests do not establish live SillyTavern compatibility or Android UI/performance acceptance; the remaining R0/R3–R6 host/device checks stay open.
+
+
+### R4B automatic memory pipeline — required runtime checklist
+
+The runtime implementation must follow the hierarchical memory contract in BUILD_PLAN.md under Phase 4B. This checklist is the runtime-specific acceptance surface; it does not claim the pipeline is implemented.
+
+- [ ] Capture source messages durably before scheduling background work; normal chat generation never waits for extraction or summarisation.
+- [ ] Maintain durable, restart-safe jobs keyed by chat, branch, source fingerprint and pipeline version; coalesce duplicate/overlapping work.
+- [ ] Extract structured, attributed claims/events/decisions/promises/relationship changes/goals/unresolved threads with source revision and evidence provenance.
+- [ ] Build incremental scene/chapter summaries with source intervals and links to structured memory.
+- [ ] Consolidate chapters into arc and volume/campaign summaries without discarding lower-level provenance or contradiction records.
+- [ ] Reprocess only affected source ranges and descendants after edit, deletion, truncation, swipe or branch changes.
+- [ ] Implement bounded retries/backoff, cancellation, timeout, abandoned-job recovery and permanent/transient error classification.
+- [ ] Validate schema, evidence, source freshness, branch identity and hierarchy integrity before atomic publication; preserve last valid memory on every failure.
+- [ ] Retrieve recent chapters plus relevant older chapters/arcs using current scene, entities, active characters and unresolved threads.
+- [ ] Enforce an independent memory token budget and deterministic priority/omission diagnostics before prompt injection.
+- [ ] Keep branch-specific memory isolated; promotion of shared facts requires explicit provenance-preserving policy.
+- [ ] Ensure pin/edit/merge/split/delete/erase/rebuild operations propagate through claims, summaries, indexes, caches, backups and exports.
+- [ ] Add deterministic tests for overlapping batches, contradictory claims, attribution, stale jobs, hierarchy regeneration, restart recovery, token-budget truncation and prompt isolation.
+- [ ] Defer live SillyTavern and Android checks to the consolidated post-R6 milestone.
