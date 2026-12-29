@@ -77,19 +77,26 @@ test("undated News titles and event records remain fail-closed", () => {
     assert.deepEqual(result.concealed, []);
 });
 
-test("descriptive matching uses only the latest user message", () => {
+test("descriptive matching retains user evidence within scanDepth, expires it outside, and ignores assistant messages", () => {
     const source = { lorePieces: [
-        { id: "auburn", type: "character", title: "Auburn Character", content: "# Appearance\nAuburn hair and green eyes." },
-        { id: "black", type: "character", title: "Black Character", content: "# Appearance\nBlack hair and blue eyes." }
+        { id: "auburn", type: "character", title: "Auburn Character", content: "# Appearance\\nAuburn hair and green eyes." },
+        { id: "black", type: "character", title: "Black Character", content: "# Appearance\\nBlack hair and blue eyes." }
     ] };
-    const history = [
-        { is_user: true, mes: "Auburn hair and green eyes" },
-        { is_user: false, mes: "Auburn hair and green eyes" },
-        { is_user: true, mes: "The tavern is quiet" }
-    ];
-    assert.deepEqual(evaluateScenario(source, history, createInitialState("latest-user")).activated, []);
-    assert.deepEqual(evaluateScenario(source, [{ is_user: false, mes: "Auburn hair and green eyes" }], createInitialState("assistant-only")).activated, []);
-});
+    const description = { is_user: true, mes: "Auburn hair and green eyes" };
+    const neutral = { is_user: true, mes: "The tavern is quiet" };
+
+    const insideWindow = evaluateScenario(source, [description, neutral], createInitialState("scan-depth-inside"), { scanDepth: 2 });
+    assert.deepEqual(insideWindow.activated.map(piece => piece.id), ["auburn"], "earlier user description remains active while inside scanDepth");
+
+    const outsideWindow = evaluateScenario(source, [description, neutral, neutral], createInitialState("scan-depth-expired"), { scanDepth: 2 });
+    assert.deepEqual(outsideWindow.activated, [], "description expires once it falls outside scanDepth");
+
+    const assistantOnly = evaluateScenario(source, [
+        { is_user: true, mes: "The tavern is quiet" },
+        { is_user: false, mes: "Auburn hair and green eyes" }
+    ], createInitialState("assistant-never-contributes"), { scanDepth: 2 });
+    assert.deepEqual(assistantOnly.activated, [], "assistant messages never contribute descriptive evidence");
+});;
 
 test("descriptive matching rejects highest-strength ties among more than two characters", () => {
     const pieces = ["a", "b", "c"].map(id => ({ id, type: "character", title: "Person " + id, content: "# Appearance\nAuburn hair and green eyes." }));
