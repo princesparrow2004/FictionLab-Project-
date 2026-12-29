@@ -265,8 +265,9 @@ export function createConversationMemoryStore(options = {}) {
                     }
                     if (jobLease) {
                         const currentTime = Date.parse(now());
-                        if (!jobRecord || jobRecord.storageKey !== identity.storageKey || jobRecord.chatId !== identity.chatId ||
-                            jobRecord.branchId !== identity.branchId || jobRecord.status !== "running" ||
+                        if (!jobRecord || jobRecord.storageKey !== identity.storageKey || jobRecord.scopeKey !== identity.scopeKey ||
+                            jobRecord.scopeKind !== identity.scopeKind || jobRecord.scopeId !== identity.scopeId ||
+                            jobRecord.chatId !== identity.chatId || jobRecord.branchId !== identity.branchId || jobRecord.status !== "running" ||
                             jobRecord.jobId !== jobLease.jobId || jobRecord.leaseToken !== jobLease.leaseToken ||
                             !Number.isFinite(Date.parse(jobRecord.leaseUntil)) || Date.parse(jobRecord.leaseUntil) <= currentTime ||
                             jobRecord.sourceFingerprint !== jobLease.sourceFingerprint ||
@@ -481,7 +482,9 @@ export function createConversationMemoryStore(options = {}) {
         });
     }
 
+    const writeFromJob = (identity, memory, expectedRevision, lease) => write(identity, memory, expectedRevision, lease);
+
     return Object.freeze({
-        openDatabase, read, readLedger, write, listBackups, createBackup, eraseClaims, restoreBackup
+        openDatabase, read, readLedger, write, writeFromJob, listBackups, createBackup, eraseClaims, restoreBackup
     });
 }
