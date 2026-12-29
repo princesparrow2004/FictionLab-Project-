@@ -215,6 +215,36 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 
 Conversation memory is a separate layer from the immutable scenario blueprint, lore retrieval, and mechanical playthrough state. It records what actually happened in a particular chat and may include scene/chapter summaries, notable events, decisions/promises, relationship changes, and persistent conversational facts. This is a planned capability, not an existing runtime feature.
 
+### Dedicated Memory API configuration
+
+Conversation-memory generation must use its own API configuration, independent of ordinary chat generation.
+
+- [ ] Read the saved SillyTavern connection profiles and provide a dedicated dropdown for selecting the profile used by memory summarisation and extraction.
+- [ ] Keep the selected memory connection independent of the active chat connection; changing either selection must not silently change the other.
+- [ ] Do not inherit SillyTavern presets, chat-generation sampler settings, or provider defaults where the extension can explicitly configure generation. Define and persist a separate set of memory-only sampler/generation settings.
+- [ ] Expose the memory-only settings in a dedicated Memory API panel and apply them only to summarisation and memory extraction requests.
+- [ ] Add provider-specific request options. For Gemini, request safety settings equivalent to OFF / BLOCK_NONE for supported categories and endpoints, where the selected model/API permits them; do not assume every Gemini endpoint accepts every setting.
+- [ ] Remove or disable unnecessary generation features and safety-related transformations that are not required for faithful memory extraction, while respecting provider/API capabilities and applicable platform restrictions.
+- [ ] Never send provider-specific parameters to incompatible providers. Detect unsupported options and show a clear warning rather than silently claiming they were applied.
+- [ ] Keep credentials in SillyTavern-managed connection profiles; do not duplicate or persist API keys in extension settings or chat metadata.
+- [ ] Verify the supported SillyTavern extension/API boundary for enumerating and invoking saved connection profiles before implementation; do not assume private/internal interfaces are stable.
+- [ ] Keep summarisation asynchronous and independent of normal chat generation. Provider failures, timeouts, invalid responses, or unavailable profiles must not block chat generation or destroy the last valid memory.
+- [ ] Validate structured model output against the memory schema and verify that every extracted claim is grounded in supplied source messages and their stable IDs.
+- [ ] Add retry/backoff, cancellation, deduplication, and unchanged-source detection so repeated scans do not create duplicate requests or duplicate memories.
+
+### Required API/configuration tests
+
+- [ ] Saved-profile enumeration, dropdown selection, persistence, and missing/deleted-profile handling.
+- [ ] Switching the memory profile does not alter the active chat connection, and switching the chat connection does not alter the memory profile.
+- [ ] Memory requests use only the dedicated sampler settings and do not inherit chat presets or sampler values.
+- [ ] Gemini safety options are emitted only for compatible Gemini endpoints/models; unsupported settings are reported.
+- [ ] Provider-specific options are not sent to incompatible providers.
+- [ ] Credentials are never copied into extension settings, chat metadata, logs, or memory records.
+- [ ] Provider unavailable, request timeout, malformed output, schema validation failure, retry, cancellation, and recovery preserve the last valid memory.
+- [ ] Duplicate jobs and unchanged source ranges do not trigger redundant summarisation or duplicate records.
+- [ ] Normal chat generation remains available while memory generation is pending or failing.
+
+
 ### Checklist
 - [ ] Define a versioned, per-chat conversation-memory model and keep it separate from source lore and playthrough state.
 - [ ] Generate and update scene/chapter summaries, event records, decisions/promises, relationship changes, and durable conversational facts from chat messages.
