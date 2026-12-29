@@ -1,5 +1,5 @@
 export const FICTIONLAB_DATABASE_NAME = "FictionLabBlueprints";
-export const FICTIONLAB_DATABASE_VERSION = 4;
+export const FICTIONLAB_DATABASE_VERSION = 5;
 
 function ensureIndex(store, name, keyPath) {
     if (!store.indexNames.contains(name)) store.createIndex(name, keyPath, { unique: false });
@@ -13,34 +13,30 @@ function ensureStore(db, transaction, name, options, indexes = []) {
     return store;
 }
 
-/**
- * Shared upgrade contract. Every module opening FictionLabBlueprints must use
- * the same database version and create every store during the same upgrade.
- * Existing blueprint/playthrough stores and records are never cleared.
- */
+/** Shared additive schema upgrade. Never delete or rewrite existing records. */
 export function ensureFictionLabDatabaseSchema(db, transaction) {
     if (!db.objectStoreNames.contains("blueprints")) db.createObjectStore("blueprints");
     ensureStore(db, transaction, "playthroughStates", { keyPath: "storageKey" }, [
-        ["byScope", "scopeKey"],
-        ["byBlueprint", "blueprintId"],
-        ["byUpdatedAt", "updatedAt"]
+        ["byScope", "scopeKey"], ["byBlueprint", "blueprintId"], ["byUpdatedAt", "updatedAt"]
     ]);
     ensureStore(db, transaction, "conversationMemories", { keyPath: "storageKey" }, [
-        ["byScope", "scopeKey"],
-        ["byUpdatedAt", "updatedAt"]
+        ["byScope", "scopeKey"], ["byUpdatedAt", "updatedAt"]
     ]);
     ensureStore(db, transaction, "memoryErasureLedger", { keyPath: "storageKey" }, [
-        ["byScope", "scopeKey"],
-        ["byUpdatedAt", "updatedAt"]
+        ["byScope", "scopeKey"], ["byUpdatedAt", "updatedAt"]
     ]);
     ensureStore(db, transaction, "conversationMemoryBackups", { keyPath: "backupId" }, [
-        ["byStorageKey", "storageKey"],
-        ["byCreatedAt", "createdAt"]
+        ["byStorageKey", "storageKey"], ["byCreatedAt", "createdAt"]
     ]);
     ensureStore(db, transaction, "conversationMemoryJobs", { keyPath: "jobId" }, [
-        ["byStorageKey", "storageKey"],
-        ["byStatus", "status"],
-        ["byNextRunAt", "nextRunAt"],
-        ["byUpdatedAt", "updatedAt"]
+        ["byStorageKey", "storageKey"], ["byStatus", "status"],
+        ["byNextRunAt", "nextRunAt"], ["byUpdatedAt", "updatedAt"]
+    ]);
+    ensureStore(db, transaction, "conversationMemoryGenerations", { keyPath: "generationId" }, [
+        ["byParentJob", "parentJobId"], ["byStorageKey", "storageKey"], ["byStatus", "status"]
+    ]);
+    ensureStore(db, transaction, "conversationMemoryChunks", { keyPath: "chunkId" }, [
+        ["byGeneration", "generationId"], ["byStatus", "status"],
+        ["byGenerationOrdinal", ["generationId", "ordinal"]]
     ]);
 }
