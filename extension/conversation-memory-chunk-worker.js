@@ -225,7 +225,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
     async function recoverParent(identity) {
         recoveredAt.delete(identity.storageKey);
         await ensureRecovery(identity, true);
-        await scheduleParentRetry(identity);
+        try { await scheduleParentRetry(identity); }
+        catch (error) { report(error?.code || "storage-error", identity); }
     }
 
     function scheduleChunkRetry(session, chunks) {
