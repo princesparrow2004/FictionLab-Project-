@@ -577,11 +577,17 @@ test("a delayed memory load cannot publish Chat A after switching to Chat B", as
         if (identity.storageKey === idA.storageKey && delayed) { delayed = false; await gate; }
         return base.read(identity);
     }};
-    let current = a;
-    const controller = createConversationMemoryController({ getContext: () => current, store });
+    let current = a, resolveBReady;
+    const bReady = new Promise(resolve => { resolveBReady = resolve; });
+    const controller = createConversationMemoryController({
+        getContext: () => current, store,
+        onStatus: state => {
+            if (state.status === "ready" && state.identity?.storageKey === idB.storageKey) resolveBReady();
+        }
+    });
     const staleLoad = controller.load();
     current = b; controller.onChatChange();
-    await new Promise(resolve => setImmediate(resolve));
+    await bReady;
     release(); await staleLoad;
     assert.equal(controller.getState().identity.storageKey, idB.storageKey);
     assert.deepEqual(controller.getState().memory.claims.map(claim => claim.text), ["Only B."]);
