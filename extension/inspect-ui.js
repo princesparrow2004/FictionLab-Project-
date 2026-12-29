@@ -131,7 +131,6 @@ export function buildPromptPreviewReport(assembly, options = {}) {
     rows.push("No prompt strings or entries are partially truncated.");
     return rows.join("\n");
 }
-\n\n
 
 export async function applyProviderTokenBudget({ source = {}, result = {}, options = {}, context = {}, assemble, isCurrent = () => true } = {}) {
     if (typeof assemble !== "function") throw new TypeError("A synchronous prompt assembler is required.");
