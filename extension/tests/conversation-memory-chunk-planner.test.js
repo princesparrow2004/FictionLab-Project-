@@ -52,8 +52,8 @@ test("source records must match the supplied chat and branch identity", async ()
 test("prompt framing contains real line breaks and serialized JSON remains within the bound", async () => {
     const result = await planConversationMemoryChunks([source("m1", "\\\"\\n".repeat(100))], identity, "fp", { maxPromptCharacters: 500 });
     for (const chunk of result.chunks) {
-        assert.equal(chunk.prompt.includes("Return JSON only.\\n{"), true);
-        assert.equal(chunk.prompt.endsWith("}\\nOnly cite verbatim evidence wholly inside an owned range."), true);
+        assert.equal(chunk.prompt.includes("Return JSON only.\n{"), true);
+        assert.equal(chunk.prompt.endsWith("}\nOnly cite verbatim evidence wholly inside an owned range."), true);
         assert.ok(chunk.prompt.length <= 500);
     }
 });
