@@ -33,9 +33,11 @@ function jsonStringLength(text, start = 0, end = text.length) {
             length += 2;
         } else if (unit < 0x20) {
             length += 6;
+        } else if (unit >= 0xD800 && unit <= 0xDBFF) {
+            length += 2; // JSON emits both UTF-16 code units of the validated pair
+            i++;
         } else {
             length++;
-            if (unit >= 0xD800 && unit <= 0xDBFF) i++; // validated surrogate pair; JSON emits both code units
         }
     }
     return length;
