@@ -596,8 +596,10 @@ export function createConversationMemoryChunkStore(options = {}) {
                 if (!validGeneration(generation, identity)) { abort(Object.assign(new Error("Generation record is corrupt during recovery."), { code: "corrupt-generation" })); return; }
                 if (!ACTIVE_GENERATIONS.has(generation.status)) continue;
                 const parent = byId.get(generation.parentJobId);
-                const parentLive = parent && sameIdentity(parent, identity) && ["running", "pending", "retry_wait", "ready_to_publish"].includes(parent.status) &&
-                    parent.leaseToken && Number.isFinite(Date.parse(parent.leaseUntil)) && Date.parse(parent.leaseUntil) > currentTime &&
+                const parentResumable = parent && ["pending", "retry_wait", "ready_to_publish"].includes(parent.status);
+                const parentLeaseLive = parent?.status === "running" && parent.leaseToken &&
+                    Number.isFinite(Date.parse(parent.leaseUntil)) && Date.parse(parent.leaseUntil) > currentTime;
+                const parentLive = parent && sameIdentity(parent, identity) && (parentResumable || parentLeaseLive) &&
                     parent.sourceFingerprint === generation.sourceFingerprint && parent.pipelineVersion === generation.pipelineVersion;
                 const childRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generation.generationId);
                 childRequest.onsuccess = () => {
