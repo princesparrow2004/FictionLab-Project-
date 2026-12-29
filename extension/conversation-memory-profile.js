@@ -296,6 +296,7 @@ export function createMemoryProfileAdapter({
                 try { profile = service.getProfile(profileId); }
                 catch (error) { throw Object.assign(new Error("Selected Memory profile was deleted or is unavailable."), { code: "missing-profile", cause: error }); }
                 const family = inspectProfile(profile, service);
+                if (controller.signal.aborted) throw Object.assign(new Error("Memory request was cancelled before provider dispatch."), { name: "AbortError" });
                 const generation = getGenerationSettings();
                 const payload = buildSamplerPayload(family, generation);
                 const response = await Promise.race([
