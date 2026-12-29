@@ -282,7 +282,7 @@ export function mountConversationMemoryUI(options) {
     const controller = createConversationMemoryController(options);
     controller.bind(options.root);
     const context = options.getContext(), events = context.eventSource, types = context.event_types || context.eventTypes || {};
-    for (const name of ["CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED"]) {
+    for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED"]) {
         try { events?.on?.(types[name] || name, controller.onChatChange); } catch { /* host event APIs vary */ }
     }
     void controller.load();
