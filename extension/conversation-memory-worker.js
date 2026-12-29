@@ -1,4 +1,5 @@
 import { collectConversationSources, resolveConversationMemoryIdentity } from "./conversation-memory.js";
+import { createConversationMemoryChunkWorker } from "./conversation-memory-chunk-worker.js";
 
 const MAX_SOURCE_CHARACTERS = 60000;
 const DEFAULT_LEASE_MS = 90000;
@@ -77,6 +78,7 @@ function retryPolicy(status) {
 }
 
 export function createConversationMemoryWorker(options = {}) {
+    if (options.chunkStore) return createConversationMemoryChunkWorker(options);
     const getContext = options.getContext;
     const memoryStore = options.store;
     const jobs = options.jobs;
