@@ -126,6 +126,10 @@ function parseStructuredResponse(result) {
     return parsed;
 }
 
+function profileAvailabilityStatus(error) {
+    return /Connection Manager is not available/i.test(error?.message || "") ? "manager-disabled" : "profile-unavailable";
+}
+
 function errorStatus(error, timedOut, externalSignal) {
     if (timedOut || error?.code === "memory-timeout") return "timeout";
     if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") return "cancelled";
@@ -204,7 +208,7 @@ export function createMemoryProfileAdapter({
         let profiles;
         try { profiles = service.getSupportedProfiles(); }
         catch (error) {
-            const status = errorStatus(error, false, null);
+            const status = profileAvailabilityStatus(error);
             throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: status, cause: error });
         }
         if (!Array.isArray(profiles)) throw Object.assign(new Error("Saved profile enumeration returned an invalid result."), { code: "profile-unavailable" });
@@ -282,7 +286,7 @@ export function createMemoryProfileAdapter({
                 let profiles;
                 try { profiles = service.getSupportedProfiles(); }
                 catch (error) {
-                    const status = errorStatus(error, false, signal);
+                    const status = profileAvailabilityStatus(error);
                     throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: status, cause: error });
                 }
                 if (!Array.isArray(profiles)) throw Object.assign(new Error("Saved profile enumeration returned an invalid result."), { code: "profile-unavailable" });
