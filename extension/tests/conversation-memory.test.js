@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
     resolveConversationMemoryIdentity, ensureMessageProvenance, collectConversationSources,
     createEmptyConversationMemory, validateConversationMemory, reconcileConversationMemory,
-    eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims
+    eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims, markMemoryClaimManuallyReviewed
 } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 
@@ -209,8 +209,8 @@ test("erasure removes claim from summary projections and restore filters tombsto
     const identity = resolveConversationMemoryIdentity(context("erase"));
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push(
-        { id: "erase-me", kind: "fact", text: "Private fact.", supportGroups: [[sourceRef("m1", "h1", identity)]] },
-        { id: "keep-me", kind: "event", text: "Public event.", supportGroups: [[sourceRef("m2", "h2", identity)]] }
+        { id: "erase-me", kind: "fact", text: "Private fact.", groundingStatus: "manual", supportGroups: [[sourceRef("m1", "h1", identity)]] },
+        { id: "keep-me", kind: "event", text: "Public event.", groundingStatus: "manual", supportGroups: [[sourceRef("m2", "h2", identity)]] }
     );
     memory.summaries.push({ id: "chapter-a", kind: "chapter", claimIds: ["erase-me", "keep-me"] });
     const erased = await eraseMemoryClaims(memory, ["erase-me"]);
@@ -290,6 +290,20 @@ test("evidence-span tombstones suppress paraphrased claims that reuse erased sou
     });
     const filtered = await applyMemoryErasureLedger(regenerated, { tombstones: erased.tombstones });
     assert.deepEqual(filtered.claims, []);
+});
+
+test("summary projection excludes unverified legacy claims until evidence validation or manual review", () => {
+    const identity = resolveConversationMemoryIdentity(context("review-status"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "legacy", kind: "fact", text: "Unverified legacy text.", supportGroups: [[sourceRef("m1", "h1", identity)]] },
+        { id: "manual", kind: "fact", text: "Reviewed manually.", groundingStatus: "manual", supportGroups: [[sourceRef("m2", "h2", identity)]] }
+    );
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["legacy", "manual"] });
+    assert.equal(buildMemorySummaryText(memory, "scene"), "Reviewed manually.");
+    const reviewed = markMemoryClaimManuallyReviewed(memory.claims[0], { now: () => "reviewed-at" });
+    assert.equal(reviewed.groundingStatus, "manual");
+    assert.equal(reviewed.reviewedAt, "reviewed-at");
 });
 
 test("memory schema rejects foreign chat provenance and dangling summary references", () => {

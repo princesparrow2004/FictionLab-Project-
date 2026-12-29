@@ -165,6 +165,10 @@ export function validateConversationMemory(memory, identity) {
             errors.push("A memory claim has an invalid ID, kind, text, or source-support structure.");
             continue;
         }
+        if (claim.groundingStatus !== undefined &&
+            !["verified", "manual", "legacy-unverified"].includes(claim.groundingStatus)) {
+            errors.push("A memory claim has an invalid grounding status.");
+        }
         ids.add(claim.id);
         for (const group of claim.supportGroups) {
             if (!Array.isArray(group) || !group.length || group.some(ref =>
@@ -404,9 +408,22 @@ export async function applyMemoryErasureLedger(memory, ledger) {
     };
 }
 
+export function markMemoryClaimManuallyReviewed(claim, options = {}) {
+    if (!claim || typeof claim !== "object" || typeof claim.id !== "string" ||
+        typeof claim.text !== "string" || !claim.text.trim()) {
+        throw new Error("A valid memory claim is required for manual review.");
+    }
+    return {
+        ...claim, groundingStatus: "manual",
+        reviewedAt: options.now?.() ?? new Date().toISOString()
+    };
+}
+
 export function buildMemorySummaryText(memory, summaryId) {
     const summary = memory.summaries.find(item => item.id === summaryId);
     if (!summary) return "";
-    const claims = new Map(memory.claims.map(claim => [claim.id, claim]));
+    const claims = new Map(memory.claims
+        .filter(claim => claim.groundingStatus === "verified" || claim.groundingStatus === "manual")
+        .map(claim => [claim.id, claim]));
     return summary.claimIds.map(id => claims.get(id)?.text).filter(Boolean).join("\n");
 }
