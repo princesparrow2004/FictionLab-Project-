@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport, getPromptOverflowNotice, applyProviderTokenBudget } from "../inspect-ui.js";
+import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport, getPromptOverflowNotice } from "../inspect-ui.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 import { formatInspectTrace, registerInspectCommand, injectPromptAndCommit } from "../index.js";
 
