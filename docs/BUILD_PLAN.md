@@ -211,6 +211,40 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 - [ ] Reset and restore.
 - [ ] Invalid model-proposed state changes.
 
+## Phase 4B — Conversation memory and message-deletion integrity
+
+Conversation memory is a separate layer from the immutable scenario blueprint, lore retrieval, and mechanical playthrough state. It records what actually happened in a particular chat and may include scene/chapter summaries, notable events, decisions/promises, relationship changes, and persistent conversational facts. This is a planned capability, not an existing runtime feature.
+
+### Checklist
+- [ ] Define a versioned, per-chat conversation-memory model and keep it separate from source lore and playthrough state.
+- [ ] Generate and update scene/chapter summaries, event records, decisions/promises, relationship changes, and durable conversational facts from chat messages.
+- [ ] Preserve stable source message IDs (and any required source ranges/branch identifiers) as provenance for every derived memory; do not rely on copied raw message text as the only link.
+- [ ] Detect message deletion, edit, truncation, chat branching, and relevant source changes; reconcile affected memories rather than leaving stale derived information silently.
+- [ ] Default to memory-aware deletion: when a source message is deleted, invalidate or regenerate every memory that depends on it, including summaries and downstream derived facts/events.
+- [ ] Offer an explicit, clearly labelled alternative policy to preserve derived memory when a user intentionally wants to remove a message from visible chat history without erasing what the system remembers.
+- [ ] Provide an explicit erase-memory operation that removes the selected source-derived facts from all dependent summaries, event records, relationship records, indexes, and caches; do not retain erased information through secondary copies.
+- [ ] Rebuild affected summaries from the remaining valid source messages and provenance; handle memories with multiple source messages without deleting valid information supported by surviving sources.
+- [ ] Support manual review, editing, deletion, and regeneration of memory records, with visible provenance where practical.
+- [ ] Keep memory isolated across chats, branches, duplicated chats, and playthroughs, with explicit and tested copy semantics.
+- [ ] Define retention, backup/restore, migration, and failure-recovery behaviour without silently resurrecting erased memories.
+
+### Acceptance criteria
+- Deleting a message under the default policy cannot leave a derived memory that depends solely on that deleted message.
+- Memories supported by multiple messages retain only claims still supported by surviving sources; affected summaries are regenerated.
+- The preserve-memory policy is opt-in and clearly distinguishes hiding/removing a message from erasing its remembered content.
+- An explicit erase request removes the information from all derived memory layers and does not reintroduce it during later regeneration or restore.
+- Per-chat memory never leaks across unrelated chats or branches.
+
+### Required tests
+- [ ] Delete a message that is the sole source of a fact/event; verify all dependent memories are invalidated or regenerated.
+- [ ] Delete one of several source messages; verify still-supported information remains and unsupported details disappear.
+- [ ] Delete a message referenced by a chapter/scene summary; verify summary regeneration.
+- [ ] Exercise the explicit preserve-memory policy and verify its behaviour is clearly separated from erase.
+- [ ] Explicitly erase a fact and verify it is absent from summaries, events, relationships, indexes, caches, and subsequent regeneration.
+- [ ] Edit/truncate a source message and reconcile its dependent memories.
+- [ ] Branch/duplicate chats and verify provenance and memory isolation.
+- [ ] Backup/restore and migration do not resurrect deleted or explicitly erased content.
+
 ## Phase 5 — Scenario UI, portraits, assets, and standalone ICA integration
 
 ### Scenario and asset UI
