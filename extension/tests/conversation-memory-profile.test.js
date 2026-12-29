@@ -254,3 +254,14 @@ test("missing or incompatible host request service fails closed", async () => {
     assert.equal(result.code, "unsupported-host-api");
     assert.equal(h.context.extensionSettings.connectionManager.selectedProfile, "active-chat-profile");
 });
+
+
+test("Vertex AI and Azure profiles without saved endpoint settings are rejected", async () => {
+    const vertex = makeProfile("vertex", { api: "vertexai", model: "gemini-2.5-pro",
+        apiMap: { selected: "openai", source: "vertexai" } });
+    const azure = makeProfile("azure", { api: "azure_openai", model: "gpt-4.1-mini",
+        apiMap: { selected: "openai", source: "azure_openai" } });
+    const h = harness({ profiles: [vertex, azure] });
+    await assert.rejects(h.adapter.selectProfile("vertex"), error => error.code === "unsupported-profile");
+    await assert.rejects(h.adapter.selectProfile("azure"), error => error.code === "unsupported-profile");
+});
