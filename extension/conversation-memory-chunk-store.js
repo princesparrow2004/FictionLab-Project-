@@ -90,7 +90,7 @@ function validChunk(record, generation) {
         Array.isArray(record.ownedRanges) && record.ownedRanges.length > 0 &&
         JSON.stringify(record.ownedRanges) === JSON.stringify(generation.manifest.chunks[record.ordinal]?.ownedRanges) &&
         Array.isArray(record.contextRanges) && record.contextRanges.length === 0 &&
-        JSON.stringify(record.contextRanges) === JSON.stringify(generation.manifest.chunks[record.ordinal]?.contextRanges)
+        JSON.stringify(record.contextRanges) === JSON.stringify(generation.manifest.chunks[record.ordinal]?.contextRanges) &&
         ["pending", "running", "retry_wait", "completed", "failed", "cancelled", "stale"].includes(record.status) &&
         Number.isSafeInteger(record.attempts) && record.attempts >= 0 &&
         Number.isSafeInteger(record.maxAttempts) && record.maxAttempts >= 1 &&
