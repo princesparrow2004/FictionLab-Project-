@@ -1,8 +1,9 @@
 const DATABASE_NAME = "FictionLabBlueprints";
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 const BLUEPRINT_STORE = "blueprints";
 const STATE_STORE = "playthroughStates";
 const KEY_PREFIX = "ptstate:v1:";
+import { ensureFictionLabDatabaseSchema } from "./storage-schema.js";
 
 function encodeKeyPart(value) {
     const bytes = new TextEncoder().encode(String(value));
@@ -75,21 +76,7 @@ export function createPlaythroughStateStore(options = {}) {
                 let request, wasBlocked = false;
                 try { request = indexedDb.open(DATABASE_NAME, DATABASE_VERSION); }
                 catch (error) { reject(error); return; }
-                request.onupgradeneeded = event => {
-                    const db = request.result;
-                    if (!db.objectStoreNames.contains(BLUEPRINT_STORE)) db.createObjectStore(BLUEPRINT_STORE);
-                    if (!db.objectStoreNames.contains(STATE_STORE)) {
-                        const store = db.createObjectStore(STATE_STORE, { keyPath: "storageKey" });
-                        store.createIndex("byScope", "scopeKey", { unique: false });
-                        store.createIndex("byBlueprint", "blueprintId", { unique: false });
-                        store.createIndex("byUpdatedAt", "updatedAt", { unique: false });
-                    } else {
-                        const store = request.transaction.objectStore(STATE_STORE);
-                        if (!store.indexNames.contains("byScope")) store.createIndex("byScope", "scopeKey", { unique: false });
-                        if (!store.indexNames.contains("byBlueprint")) store.createIndex("byBlueprint", "blueprintId", { unique: false });
-                        if (!store.indexNames.contains("byUpdatedAt")) store.createIndex("byUpdatedAt", "updatedAt", { unique: false });
-                    }
-                };
+                request.onupgradeneeded = () => ensureFictionLabDatabaseSchema(request.result, request.transaction);
                 request.onblocked = () => {
                     wasBlocked = true;
                     reject(Object.assign(new Error("IndexedDB upgrade is blocked by another open connection."), { code: "blocked" }));

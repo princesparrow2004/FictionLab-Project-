@@ -1,0 +1,297 @@
+import { sha256Hex } from "./runtime-contract.js";
+
+export const CONVERSATION_MEMORY_SCHEMA_VERSION = 1;
+export const MEMORY_SOURCE_ID_FIELD = "fictionlabMemorySourceId";
+
+function encodeKeyPart(value) {
+    const bytes = new TextEncoder().encode(String(value));
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function createId() {
+    if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+    return "flm-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+}
+
+export function resolveConversationMemoryIdentity(context = {}) {
+    let chatId = context.chatId ?? context.chatMetadata?.chatId;
+    if ((chatId === null || chatId === undefined || String(chatId).trim() === "") && typeof context.getCurrentChatId === "function") {
+        try { chatId = context.getCurrentChatId(); } catch { /* identity remains unavailable */ }
+    }
+    if (chatId === null || chatId === undefined || String(chatId).trim() === "") {
+        return { valid: false, error: "SillyTavern did not provide a stable chat ID." };
+    }
+    let scopeKind, scopeId;
+    if (context.groupId !== null && context.groupId !== undefined && String(context.groupId).trim()) {
+        scopeKind = "group";
+        scopeId = String(context.groupId);
+    } else {
+        const character = context.characters?.[context.characterId];
+        scopeId = character?.avatar || context.characterAvatar || null;
+        scopeKind = "character";
+        if (typeof scopeId !== "string" || !scopeId.trim()) {
+            return { valid: false, error: "A stable character avatar or group identity is unavailable." };
+        }
+    }
+    const normalizedChatId = String(chatId);
+    const normalizedScopeId = String(scopeId);
+    const integrity = context.chatMetadata?.integrity;
+    const branchId = typeof integrity === "string" && integrity.trim()
+        ? integrity.trim()
+        : "chat:" + normalizedChatId;
+    const scopeKey = scopeKind + ":" + encodeKeyPart(normalizedScopeId);
+    return {
+        valid: true, scopeKind, scopeId: normalizedScopeId, chatId: normalizedChatId,
+        branchId, branchIdentitySource: branchId.startsWith("chat:") ? "chat-id-fallback" : "host-integrity",
+        scopeKey,
+        storageKey: "memory:v1:" + scopeKind + ":" + encodeKeyPart(normalizedScopeId) + ":" +
+            encodeKeyPart(normalizedChatId) + ":" + encodeKeyPart(branchId)
+    };
+}
+
+function ensureExtra(owner) {
+    if (!owner.extra || typeof owner.extra !== "object" || Array.isArray(owner.extra)) owner.extra = {};
+    return owner.extra;
+}
+
+/**
+ * Assigns an extension-owned stable ID to each host message. Message-array
+ * indexes are deliberately not persisted as provenance. The ID is copied into
+ * each swipe's extra metadata so changing the active swipe does not lose it.
+ */
+export function ensureMessageProvenance(chat, options = {}) {
+    if (!Array.isArray(chat)) return { changed: false, messageIds: [] };
+    const makeId = options.createId || createId;
+    let changed = false;
+    const messageIds = [];
+    for (const message of chat) {
+        if (!message || typeof message !== "object" || Array.isArray(message)) continue;
+        const extra = ensureExtra(message);
+        let id = typeof extra[MEMORY_SOURCE_ID_FIELD] === "string" && extra[MEMORY_SOURCE_ID_FIELD].trim()
+            ? extra[MEMORY_SOURCE_ID_FIELD]
+            : null;
+        if (!id) {
+            id = makeId();
+            extra[MEMORY_SOURCE_ID_FIELD] = id;
+            changed = true;
+        }
+        if (Array.isArray(message.swipes)) {
+            if (!Array.isArray(message.swipe_info)) {
+                message.swipe_info = message.swipes.map(() => ({ extra: { [MEMORY_SOURCE_ID_FIELD]: id } }));
+                changed = true;
+            } else {
+                for (let i = 0; i < message.swipes.length; i++) {
+                    if (!message.swipe_info[i] || typeof message.swipe_info[i] !== "object") {
+                        message.swipe_info[i] = {};
+                        changed = true;
+                    }
+                    const swipeExtra = ensureExtra(message.swipe_info[i]);
+                    if (swipeExtra[MEMORY_SOURCE_ID_FIELD] !== id) {
+                        swipeExtra[MEMORY_SOURCE_ID_FIELD] = id;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        messageIds.push(id);
+    }
+    return { changed, messageIds };
+}
+
+export async function collectConversationSources(chat, identity, options = {}) {
+    if (!identity?.valid) throw new Error(identity?.error || "Conversation memory identity unavailable.");
+    const provenance = ensureMessageProvenance(chat, options);
+    const sources = [];
+    for (let index = 0; index < (chat || []).length; index++) {
+        const message = chat[index];
+        if (!message || typeof message !== "object" || Array.isArray(message)) continue;
+        const id = message.extra?.[MEMORY_SOURCE_ID_FIELD];
+        if (typeof id !== "string" || !id) continue;
+        const role = message.is_user ? "user" : message.is_system ? "system" : "assistant";
+        const text = typeof message.mes === "string" ? message.mes : "";
+        const speaker = typeof message.name === "string" ? message.name : "";
+        const sourceHash = await sha256Hex(JSON.stringify({ role, speaker, text }));
+        sources.push({
+            messageId: id, sourceHash, role, speaker, text,
+            chatId: identity.chatId, branchId: identity.branchId,
+            messageIndex: index
+        });
+    }
+    const sourceFingerprint = await sha256Hex(sources.map(source =>
+        source.messageId + ":" + source.sourceHash
+    ).sort().join("\n"));
+    return { sources, sourceFingerprint, provenanceChanged: provenance.changed };
+}
+
+export function createEmptyConversationMemory(identity) {
+    if (!identity?.valid) throw new Error(identity?.error || "Conversation memory identity unavailable.");
+    return {
+        schemaVersion: CONVERSATION_MEMORY_SCHEMA_VERSION,
+        identity: {
+            scopeKind: identity.scopeKind, scopeId: identity.scopeId,
+            chatId: identity.chatId, branchId: identity.branchId
+        },
+        sourceFingerprint: "",
+        claims: [],
+        summaries: [],
+        updatedAt: null
+    };
+}
+
+export function validateConversationMemory(memory, identity) {
+    const errors = [];
+    if (!memory || typeof memory !== "object" || Array.isArray(memory)) return { valid: false, errors: ["Memory document must be an object."] };
+    if (memory.schemaVersion !== CONVERSATION_MEMORY_SCHEMA_VERSION) errors.push("Unsupported conversation-memory schema version.");
+    if (!identity?.valid) errors.push(identity?.error || "Conversation memory identity unavailable.");
+    const expected = identity?.valid ? {
+        scopeKind: identity.scopeKind, scopeId: identity.scopeId,
+        chatId: identity.chatId, branchId: identity.branchId
+    } : null;
+    if (!memory.identity || !expected || Object.keys(expected).some(key => memory.identity[key] !== expected[key])) {
+        errors.push("Conversation memory identity does not match the active chat and branch.");
+    }
+    if (!Array.isArray(memory.claims) || !Array.isArray(memory.summaries)) errors.push("Memory claims and summaries must be arrays.");
+    const claims = Array.isArray(memory.claims) ? memory.claims : [];
+    const ids = new Set();
+    for (const claim of claims) {
+        if (!claim || typeof claim !== "object" || Array.isArray(claim) ||
+            typeof claim.id !== "string" || !claim.id || ids.has(claim.id) ||
+            typeof claim.kind !== "string" || typeof claim.text !== "string" ||
+            !Array.isArray(claim.supportGroups) || !claim.supportGroups.length) {
+            errors.push("A memory claim has an invalid ID, kind, text, or source-support structure.");
+            continue;
+        }
+        ids.add(claim.id);
+        for (const group of claim.supportGroups) {
+            if (!Array.isArray(group) || !group.length || group.some(ref =>
+                !ref || typeof ref.messageId !== "string" || !ref.messageId ||
+                typeof ref.sourceHash !== "string" || !ref.sourceHash ||
+                ref.chatId !== identity.chatId || ref.branchId !== identity.branchId
+            )) errors.push("A memory claim contains invalid or foreign source provenance.");
+        }
+    }
+    for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
+        if (!summary || typeof summary.id !== "string" || !summary.id ||
+            !["scene", "chapter"].includes(summary.kind) || !Array.isArray(summary.claimIds) ||
+            summary.claimIds.some(id => !ids.has(id))) {
+            errors.push("A memory summary contains invalid or dangling claim references.");
+        }
+    }
+    if (typeof memory.sourceFingerprint !== "string") errors.push("Memory source fingerprint must be a string.");
+    return { valid: errors.length === 0, errors };
+}
+
+/**
+ * Reconciles each atomic claim against independent evidence groups. A group is
+ * retained only when every source in that group still exists at the same
+ * revision. Alternate groups allow surviving messages to continue supporting
+ * a claim after one source is removed. Preserve policy applies only to deleted
+ * sources, never edited or truncated sources.
+ */
+export function reconcileConversationMemory(memory, currentSources, options = {}) {
+    const identity = options.identity;
+    const checked = validateConversationMemory(memory, identity);
+    if (!checked.valid) throw new Error("Cannot reconcile invalid conversation memory: " + checked.errors.join("; "));
+    const current = new Map((currentSources || []).map(source => [source.messageId, source]));
+    const preserveDeleted = options.preserveDeleted === true;
+    const nextClaims = [];
+    const removedClaimIds = [];
+    const changedClaimIds = [];
+    for (const claim of memory.claims) {
+        const retainedGroups = [];
+        let deletedOnly = false;
+        let editedOrTruncated = false;
+        for (const group of claim.supportGroups) {
+            const matches = group.map(ref => {
+                const source = current.get(ref.messageId);
+                if (!source) return { ref, reason: "deleted" };
+                if (source.sourceHash !== ref.sourceHash || source.chatId !== ref.chatId || source.branchId !== ref.branchId) {
+                    return { ref, reason: "changed" };
+                }
+                return { ref, source };
+            });
+            if (matches.every(item => item.source)) {
+                retainedGroups.push(group);
+            } else if (matches.some(item => item.reason === "deleted")) {
+                deletedOnly = deletedOnly || matches.every(item => item.reason === "deleted" || item.source);
+                editedOrTruncated = editedOrTruncated || matches.some(item => item.reason === "changed");
+            } else {
+                editedOrTruncated = true;
+            }
+        }
+        if (retainedGroups.length) {
+            nextClaims.push({ ...claim, supportGroups: retainedGroups, preserved: false });
+            if (retainedGroups.length !== claim.supportGroups.length) changedClaimIds.push(claim.id);
+        } else if (preserveDeleted && deletedOnly && !editedOrTruncated) {
+            nextClaims.push({ ...claim, preserved: true });
+            changedClaimIds.push(claim.id);
+        } else {
+            removedClaimIds.push(claim.id);
+        }
+    }
+    const survivingIds = new Set(nextClaims.map(claim => claim.id));
+    const summaries = [];
+    const summariesToRegenerate = [];
+    for (const summary of memory.summaries) {
+        const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
+        if (!claimIds.length) continue;
+        if (claimIds.length !== summary.claimIds.length) summariesToRegenerate.push(summary.id);
+        summaries.push({ ...summary, claimIds });
+    }
+    return {
+        memory: {
+            ...memory, claims: nextClaims, summaries,
+            sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint,
+            updatedAt: options.now?.() ?? new Date().toISOString()
+        },
+        removedClaimIds, changedClaimIds, summariesToRegenerate,
+        needsRegeneration: removedClaimIds.length > 0 || changedClaimIds.length > 0 || summariesToRegenerate.length > 0
+    };
+}
+
+export async function eraseMemoryClaims(memory, claimIds, options = {}) {
+    const selected = new Set(Array.isArray(claimIds) ? claimIds : [claimIds]);
+    const erased = memory.claims.filter(claim => selected.has(claim.id));
+    const retained = memory.claims.filter(claim => !selected.has(claim.id));
+    const erasedHashes = await Promise.all(erased.map(claim => sha256Hex(
+        JSON.stringify({ kind: claim.kind, text: claim.text })
+    )));
+    const survivingIds = new Set(retained.map(claim => claim.id));
+    return {
+        memory: {
+            ...memory, claims: retained,
+            summaries: memory.summaries.map(summary => ({
+                ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id))
+            })).filter(summary => summary.claimIds.length),
+            updatedAt: options.now?.() ?? new Date().toISOString()
+        },
+        tombstones: erased.map((claim, index) => ({
+            claimHash: erasedHashes[index],
+            sourceHashes: [...new Set(claim.supportGroups.flat().map(ref => ref.sourceHash))]
+        }))
+    };
+}
+
+export async function applyMemoryErasureLedger(memory, ledger) {
+    const erased = new Set((ledger?.tombstones || []).map(item => item.claimHash));
+    const hashes = await Promise.all(memory.claims.map(claim => sha256Hex(
+        JSON.stringify({ kind: claim.kind, text: claim.text })
+    )));
+    const retained = memory.claims.filter((claim, index) => !erased.has(hashes[index]));
+    const ids = new Set(retained.map(claim => claim.id));
+    return {
+        ...memory, claims: retained,
+        summaries: memory.summaries.map(summary => ({
+            ...summary, claimIds: summary.claimIds.filter(id => ids.has(id))
+        })).filter(summary => summary.claimIds.length)
+    };
+}
+
+export function buildMemorySummaryText(memory, summaryId) {
+    const summary = memory.summaries.find(item => item.id === summaryId);
+    if (!summary) return "";
+    const claims = new Map(memory.claims.map(claim => [claim.id, claim]));
+    return summary.claimIds.map(id => claims.get(id)?.text).filter(Boolean).join("\n");
+}

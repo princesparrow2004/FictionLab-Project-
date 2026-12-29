@@ -1,0 +1,239 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+    resolveConversationMemoryIdentity, ensureMessageProvenance, collectConversationSources,
+    createEmptyConversationMemory, validateConversationMemory, reconcileConversationMemory,
+    eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText
+} from "../conversation-memory.js";
+import { createConversationMemoryStore } from "../conversation-memory-store.js";
+
+class Names {
+    constructor(values = []) { this.values = new Set(values); }
+    contains(value) { return this.values.has(value); }
+    add(value) { this.values.add(value); }
+    [Symbol.iterator]() { return this.values[Symbol.iterator](); }
+}
+class FakeRequest {}
+class FakeStore {
+    constructor(db, name, keyPath = null) {
+        this.db = db; this.name = name; this.keyPath = keyPath;
+        this.values = new Map(); this.indexNames = new Names();
+    }
+    createIndex(name) { this.indexNames.add(name); }
+    get(key) {
+        const request = new FakeRequest();
+        queueMicrotask(() => {
+            request.result = this.values.get(key);
+            request.onsuccess?.();
+            queueMicrotask(() => this.db.activeTransaction?.complete());
+        });
+        return request;
+    }
+    put(value, key) {
+        const request = new FakeRequest();
+        const actualKey = this.keyPath ? value[this.keyPath] : key;
+        this.values.set(actualKey, structuredClone(value));
+        queueMicrotask(() => this.db.activeTransaction?.complete());
+        return request;
+    }
+}
+class FakeTransaction {
+    constructor(db, names) { this.db = db; this.names = names; this.aborted = false; db.activeTransaction = this; }
+    objectStore(name) {
+        if (!this.names.includes(name)) throw new Error("Store not in transaction: " + name);
+        return this.db.stores.get(name);
+    }
+    complete() { if (this.aborted || this.completed) return; this.completed = true; this.oncomplete?.(); }
+    abort(error = new Error("Transaction aborted")) { if (this.aborted || this.completed) return; this.aborted = true; this.error = error; this.onabort?.(); }
+}
+class FakeDatabase {
+    constructor(version = 2) { this.version = version; this.stores = new Map(); this.objectStoreNames = new Names(); }
+    createObjectStore(name, options = {}) {
+        const store = new FakeStore(this, name, options.keyPath || null);
+        this.stores.set(name, store); this.objectStoreNames.add(name); return store;
+    }
+    transaction(names) { return new FakeTransaction(this, Array.isArray(names) ? names : [names]); }
+    close() {}
+}
+class FakeIndexedDB {
+    constructor(db = new FakeDatabase()) { this.db = db; }
+    open(name, version) {
+        const request = new FakeRequest();
+        queueMicrotask(() => {
+            if (version < this.db.version) { request.error = new Error("VersionError"); request.onerror?.(); return; }
+            if (version > this.db.version) {
+                const oldVersion = this.db.version;
+                this.db.version = version;
+                request.result = this.db;
+                request.transaction = new FakeTransaction(this.db, [...this.db.stores.keys()]);
+                request.onupgradeneeded?.({ oldVersion, newVersion: version });
+            }
+            request.result = this.db;
+            request.onsuccess?.();
+        });
+        return request;
+    }
+}
+const context = (chatId, integrity = "branch-a") => ({
+    chatId, characterId: 0, characters: [{ avatar: "hero.png" }],
+    chatMetadata: { integrity }
+});
+const sourceRef = (messageId, sourceHash, identity) => ({
+    messageId, sourceHash, chatId: identity.chatId, branchId: identity.branchId
+});
+
+test("memory identity isolates chat, scope, group and branch integrity", () => {
+    const a = resolveConversationMemoryIdentity(context("chat-a", "branch-a"));
+    const b = resolveConversationMemoryIdentity(context("chat-b", "branch-a"));
+    const branch = resolveConversationMemoryIdentity(context("chat-a", "branch-b"));
+    const group = resolveConversationMemoryIdentity({ chatId: "chat-a", groupId: "group-a", chatMetadata: { integrity: "branch-a" } });
+    assert.equal(a.valid, true);
+    assert.notEqual(a.storageKey, b.storageKey);
+    assert.notEqual(a.storageKey, branch.storageKey);
+    assert.notEqual(a.storageKey, group.storageKey);
+    assert.equal(resolveConversationMemoryIdentity({ chatId: "x", characterId: 0, characters: [] }).valid, false);
+});
+
+test("message provenance IDs survive array reordering and are copied to swipe metadata", () => {
+    const chat = [
+        { mes: "hello", is_user: true, swipes: ["hello", "hello again"], swipe_id: 0,
+            swipe_info: [{ extra: {} }, { extra: {} }] },
+        { mes: "reply", name: "Hero" }
+    ];
+    let n = 0;
+    const first = ensureMessageProvenance(chat, { createId: () => "message-" + (++n) });
+    assert.equal(first.changed, true);
+    assert.equal(chat[0].extra.fictionlabMemorySourceId, "message-1");
+    assert.equal(chat[0].swipe_info[1].extra.fictionlabMemorySourceId, "message-1");
+    const ids = chat.map(message => message.extra.fictionlabMemorySourceId);
+    chat.reverse();
+    const second = ensureMessageProvenance(chat, { createId: () => "unexpected-" + (++n) });
+    assert.equal(second.changed, false);
+    assert.deepEqual(chat.map(message => message.extra.fictionlabMemorySourceId), ids.reverse());
+});
+
+test("source revisions change on edit while stable message provenance remains", async () => {
+    const identity = resolveConversationMemoryIdentity(context("source-edit"));
+    const chat = [{ mes: "A promise was made.", is_user: true }];
+    ensureMessageProvenance(chat, { createId: () => "stable-message" });
+    const first = await collectConversationSources(chat, identity);
+    chat[0].mes = "The promise was withdrawn.";
+    const second = await collectConversationSources(chat, identity);
+    assert.equal(first.sources[0].messageId, second.sources[0].messageId);
+    assert.notEqual(first.sources[0].sourceHash, second.sources[0].sourceHash);
+    assert.notEqual(first.sourceFingerprint, second.sourceFingerprint);
+});
+
+test("sole-source deletion removes a claim and its dependent summary reference", () => {
+    const identity = resolveConversationMemoryIdentity(context("delete-source"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-a", kind: "fact", text: "The key is hidden.", supportGroups: [[sourceRef("m1", "h1", identity)]] });
+    memory.summaries.push({ id: "scene-a", kind: "scene", claimIds: ["claim-a"] });
+    const result = reconcileConversationMemory(memory, [], { identity, sourceFingerprint: "empty" });
+    assert.deepEqual(result.removedClaimIds, ["claim-a"]);
+    assert.deepEqual(result.memory.claims, []);
+    assert.deepEqual(result.memory.summaries, []);
+    assert.equal(result.needsRegeneration, true);
+});
+
+test("alternate surviving source group retains a claim after partial deletion", () => {
+    const identity = resolveConversationMemoryIdentity(context("partial-delete"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({
+        id: "claim-a", kind: "decision", text: "They agreed to meet.",
+        supportGroups: [[sourceRef("m1", "h1", identity)], [sourceRef("m2", "h2", identity)]]
+    });
+    const result = reconcileConversationMemory(memory, [{ messageId: "m2", sourceHash: "h2", chatId: identity.chatId, branchId: identity.branchId }], { identity });
+    assert.equal(result.memory.claims.length, 1);
+    assert.deepEqual(result.memory.claims[0].supportGroups, [[sourceRef("m2", "h2", identity)]]);
+    assert.deepEqual(result.removedClaimIds, []);
+});
+
+test("preserve-memory retains deleted-source claims but never preserves edited-source claims", () => {
+    const identity = resolveConversationMemoryIdentity(context("preserve"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "deleted", kind: "fact", text: "Retain on opt-in.", supportGroups: [[sourceRef("m1", "h1", identity)]] },
+        { id: "edited", kind: "fact", text: "Do not retain edited source.", supportGroups: [[sourceRef("m2", "h2", identity)]] }
+    );
+    const result = reconcileConversationMemory(memory, [
+        { messageId: "m2", sourceHash: "changed", chatId: identity.chatId, branchId: identity.branchId }
+    ], { identity, preserveDeleted: true });
+    assert.deepEqual(result.memory.claims.map(claim => claim.id), ["deleted"]);
+    assert.equal(result.memory.claims[0].preserved, true);
+    assert.deepEqual(result.removedClaimIds, ["edited"]);
+});
+
+test("erasure removes claim from summary projections and restore filters tombstoned content", async () => {
+    const identity = resolveConversationMemoryIdentity(context("erase"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "erase-me", kind: "fact", text: "Private fact.", supportGroups: [[sourceRef("m1", "h1", identity)]] },
+        { id: "keep-me", kind: "event", text: "Public event.", supportGroups: [[sourceRef("m2", "h2", identity)]] }
+    );
+    memory.summaries.push({ id: "chapter-a", kind: "chapter", claimIds: ["erase-me", "keep-me"] });
+    const erased = await eraseMemoryClaims(memory, ["erase-me"]);
+    assert.equal(buildMemorySummaryText(erased.memory, "chapter-a"), "Public event.");
+    assert.equal(JSON.stringify(erased.tombstones).includes("Private fact."), false);
+    const restored = await applyMemoryErasureLedger(memory, { tombstones: erased.tombstones });
+    assert.deepEqual(restored.claims.map(claim => claim.id), ["keep-me"]);
+    assert.equal(buildMemorySummaryText(restored, "chapter-a"), "Public event.");
+});
+
+test("memory schema rejects foreign chat provenance and dangling summary references", () => {
+    const identity = resolveConversationMemoryIdentity(context("validate"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-a", kind: "fact", text: "x", supportGroups: [[
+        { messageId: "m1", sourceHash: "h1", chatId: "other-chat", branchId: identity.branchId }
+    ]] });
+    memory.summaries.push({ id: "summary-a", kind: "scene", claimIds: ["missing"] });
+    assert.equal(validateConversationMemory(memory, identity).valid, false);
+});
+
+test("database v2 to v3 upgrade preserves blueprint and playthrough stores and creates memory stores", async () => {
+    const db = new FakeDatabase(2);
+    const blueprints = db.createObjectStore("blueprints");
+    blueprints.values.set("scenario-key", "original-blueprint");
+    const states = db.createObjectStore("playthroughStates", { keyPath: "storageKey" });
+    states.values.set("ptstate-key", { storageKey: "ptstate-key", revision: 7 });
+    const indexedDB = new FakeIndexedDB(db);
+    const store = createConversationMemoryStore({ indexedDB });
+    await store.openDatabase();
+    assert.equal(db.version, 3);
+    assert.equal(db.stores.get("blueprints").values.get("scenario-key"), "original-blueprint");
+    assert.equal(db.stores.get("playthroughStates").values.get("ptstate-key").revision, 7);
+    for (const name of ["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups"]) {
+        assert.equal(db.objectStoreNames.contains(name), true);
+    }
+});
+
+test("memory store persists isolated chat records and enforces revision compare-and-swap", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createConversationMemoryStore({ indexedDB, now: () => "2026-12-29T00:00:00.000Z" });
+    const a = resolveConversationMemoryIdentity(context("store-a"));
+    const b = resolveConversationMemoryIdentity(context("store-b"));
+    const memoryA = createEmptyConversationMemory(a);
+    const memoryB = createEmptyConversationMemory(b);
+    const first = await store.write(a, memoryA, 0);
+    const second = await store.write(b, memoryB, 0);
+    assert.equal(first.revision, 1);
+    assert.equal(second.revision, 1);
+    assert.equal((await store.read(a)).record.memory.identity.chatId, "store-a");
+    assert.equal((await store.read(b)).record.memory.identity.chatId, "store-b");
+    await assert.rejects(store.write(a, memoryA, 0), error => error.code === "revision-conflict");
+});
+
+test("memory store refuses to overwrite a corrupt persisted record", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("store-corrupt"));
+    await store.openDatabase();
+    indexedDB.db.stores.get("conversationMemories").values.set(identity.storageKey, {
+        storageKey: identity.storageKey, scopeKey: identity.scopeKey, scopeKind: identity.scopeKind,
+        scopeId: identity.scopeId, chatId: identity.chatId, branchId: "foreign",
+        schemaVersion: 1, revision: 1, memory: {}, updatedAt: "now"
+    });
+    const result = await store.read(identity);
+    assert.equal(result.status, "corrupt");
+    await assert.rejects(store.write(identity, createEmptyConversationMemory(identity), 1), error => error.code === "corrupt-record");
+});

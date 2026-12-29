@@ -1,4 +1,5 @@
 import { createInitialState } from "./lore-engine.js";
+import { ensureFictionLabDatabaseSchema } from "./storage-schema.js";
 import { getBlueprintIdentity } from "./playthrough-state.js";
 import { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState } from "./playthrough-runtime.js";
 
@@ -34,22 +35,8 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
     let databasePromise;
     const open = () => databasePromise ||= new Promise((resolve, reject) => {
         let wasBlocked = false;
-        const request = indexedDb.open("FictionLabBlueprints", 2);
-        request.onupgradeneeded = () => {
-            const db = request.result;
-            if (!db.objectStoreNames.contains("blueprints")) db.createObjectStore("blueprints");
-            if (!db.objectStoreNames.contains("playthroughStates")) {
-                const states = db.createObjectStore("playthroughStates", { keyPath: "storageKey" });
-                states.createIndex("byScope", "scopeKey", { unique: false });
-                states.createIndex("byBlueprint", "blueprintId", { unique: false });
-                states.createIndex("byUpdatedAt", "updatedAt", { unique: false });
-            } else {
-                const states = request.transaction.objectStore("playthroughStates");
-                if (!states.indexNames.contains("byScope")) states.createIndex("byScope", "scopeKey", { unique: false });
-                if (!states.indexNames.contains("byBlueprint")) states.createIndex("byBlueprint", "blueprintId", { unique: false });
-                if (!states.indexNames.contains("byUpdatedAt")) states.createIndex("byUpdatedAt", "updatedAt", { unique: false });
-            }
-        };
+        const request = indexedDb.open("FictionLabBlueprints", 3);
+        request.onupgradeneeded = () => ensureFictionLabDatabaseSchema(request.result, request.transaction);
         request.onsuccess = () => {
             const db = request.result;
             if (wasBlocked) { db.close(); return; }
