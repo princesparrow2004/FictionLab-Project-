@@ -6,6 +6,7 @@ import {
     eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims, markMemoryClaimManuallyReviewed
 } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
+import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
 class Names {
@@ -785,4 +786,148 @@ test("switching chats during a pending permanent erasure cannot affect the newly
     assert.equal((await base.readLedger(idA)).record.tombstones.length, 1);
     assert.deepEqual((await base.read(idB)).record.memory.claims.map(claim => claim.text), ["B stays intact."]);
     assert.equal(controller.getState().identity.storageKey, idB.storageKey);
+});
+
+
+async function seedVerifiedSummary(store, ctx, label = "source") {
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const collected = await collectConversationSources(ctx.chat, identity);
+    const source = collected.sources[0];
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-" + label, kind: "fact", text: "Claim " + label,
+        groundingStatus: "verified", supportGroups: [[{
+            ...sourceRef(source.messageId, source.sourceHash, identity),
+            evidenceQuote: source.text, evidenceHash: "evidence-" + label
+        }]] });
+    memory.summaries.push({ id: "summary-" + label, kind: "scene", claimIds: ["claim-" + label] });
+    memory.sourceFingerprint = collected.sourceFingerprint;
+    await store.write(identity, memory, 0);
+    return identity;
+}
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+}
+
+test("summary rebuild revalidates a source edited while the first persistence write is pending", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-edit-during-write"), chat: [
+        { mes: "Original source text.", is_user: true, extra: { fictionlabMemorySourceId: "edit-source" } }
+    ], saveChat: async () => {} };
+    const identity = await seedVerifiedSummary(base, ctx, "edit");
+    const entered = deferred(), release = deferred();
+    let blocked = false;
+    const store = { ...base, write: async (...args) => {
+        if (!blocked) { blocked = true; entered.resolve(); await release.promise; }
+        return base.write(...args);
+    }};
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    ctx.chat[0].mes = "Edited source text.";
+    release.resolve();
+    await pending;
+    const persisted = await base.read(identity);
+    assert.deepEqual(persisted.record.memory.summaries, []);
+    assert.equal(persisted.record.memory.claims.length, 1, "stale evidence must not silently erase the claim");
+    assert.equal(persisted.record.memory.sourceFingerprint, (await collectConversationSources(ctx.chat, identity)).sourceFingerprint);
+});
+
+test("summary rebuild revalidates a source deleted while the first persistence write is pending", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-delete-during-write"), chat: [
+        { mes: "Source to delete.", is_user: true, extra: { fictionlabMemorySourceId: "delete-source" } }
+    ], saveChat: async () => {} };
+    const identity = await seedVerifiedSummary(base, ctx, "delete");
+    const entered = deferred(), release = deferred();
+    let blocked = false;
+    const store = { ...base, write: async (...args) => {
+        if (!blocked) { blocked = true; entered.resolve(); await release.promise; }
+        return base.write(...args);
+    }};
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    ctx.chat.splice(0, 1);
+    release.resolve();
+    await pending;
+    const persisted = await base.read(identity);
+    assert.deepEqual(persisted.record.memory.summaries, []);
+    assert.equal(persisted.record.memory.claims.length, 1);
+    assert.equal((await base.readLedger(identity)).record.tombstones.length, 0);
+});
+
+test("lifecycle reconciliation racing with UI summary rebuild wins by revision CAS without stale references", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-lifecycle-race"), chat: [
+        { mes: "Lifecycle source.", is_user: true, extra: { fictionlabMemorySourceId: "lifecycle-source" } }
+    ], saveChat: async () => {} };
+    const identity = await seedVerifiedSummary(base, ctx, "lifecycle");
+    const entered = deferred(), release = deferred();
+    const uiStore = { ...base, write: async (...args) => { entered.resolve(); await release.promise; return base.write(...args); } };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: uiStore });
+    await controller.load();
+    const pendingUi = controller.rebuildSummaries();
+    await entered.promise;
+    ctx.chat.splice(0, 1);
+    const runtime = createConversationMemoryRuntime({ getContext: () => ctx, store: base });
+    const lifecycle = runtime.schedule("MESSAGE_DELETED");
+    await lifecycle;
+    release.resolve();
+    await assert.rejects(pendingUi, error => error.code === "revision-conflict");
+    const persisted = await base.read(identity);
+    assert.deepEqual(persisted.record.memory.claims, []);
+    assert.deepEqual(persisted.record.memory.summaries, []);
+});
+
+test("concurrent memory revision during a delayed summary rebuild is never overwritten", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-revision-race"), chat: [
+        { mes: "Stable source.", is_user: true, extra: { fictionlabMemorySourceId: "stable-source" } }
+    ] };
+    const identity = await seedVerifiedSummary(base, ctx, "revision");
+    const entered = deferred(), release = deferred();
+    const uiStore = { ...base, write: async (...args) => { entered.resolve(); await release.promise; return base.write(...args); } };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: uiStore });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    const latest = await base.read(identity);
+    const concurrent = structuredClone(latest.record.memory);
+    concurrent.claims.push({ id: "concurrent-claim", kind: "decision", text: "Concurrent committed claim.",
+        supportGroups: [[sourceRef("other-source", "other-hash", identity)]] });
+    await base.write(identity, concurrent, latest.record.revision);
+    release.resolve();
+    await assert.rejects(pending, error => error.code === "revision-conflict");
+    const persisted = await base.read(identity);
+    assert.ok(persisted.record.memory.claims.some(claim => claim.id === "concurrent-claim"));
+    assert.ok(persisted.record.memory.claims.some(claim => claim.id === "claim-revision"));
+});
+
+test("failed delayed summary write cannot replace a newer committed record", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-failed-delayed"), chat: [
+        { mes: "Stable source.", is_user: true, extra: { fictionlabMemorySourceId: "stable-source" } }
+    ] };
+    const identity = await seedVerifiedSummary(base, ctx, "failed");
+    const entered = deferred(), release = deferred();
+    const failingStore = { ...base, write: async () => { entered.resolve(); await release.promise; throw new Error("controlled delayed failure"); } };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: failingStore });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    const latest = await base.read(identity);
+    const concurrent = structuredClone(latest.record.memory);
+    concurrent.claims.push({ id: "newer-claim", kind: "fact", text: "Newer committed state.",
+        supportGroups: [[sourceRef("newer-source", "newer-hash", identity)]] });
+    await base.write(identity, concurrent, latest.record.revision);
+    release.resolve();
+    await assert.rejects(pending, /controlled delayed failure/);
+    const persisted = await base.read(identity);
+    assert.ok(persisted.record.memory.claims.some(claim => claim.id === "newer-claim"));
+    assert.equal(persisted.record.revision, latest.record.revision + 1);
 });
