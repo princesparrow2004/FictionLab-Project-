@@ -52,7 +52,8 @@ function validLedgerSnapshot(record, identity) {
         Number.isSafeInteger(record.revision) && record.revision >= 0 &&
         Array.isArray(record.tombstones) && record.tombstones.every(item =>
             item && typeof item.claimHash === "string" && item.claimHash &&
-            Array.isArray(item.sourceHashes) && item.sourceHashes.every(hash => typeof hash === "string")));
+            Array.isArray(item.sourceHashes) && item.sourceHashes.every(hash => typeof hash === "string") &&
+            (item.evidenceHashes === undefined || (Array.isArray(item.evidenceHashes) && item.evidenceHashes.every(hash => typeof hash === "string")))));
 }
 
 function validBackup(record, identity) {
