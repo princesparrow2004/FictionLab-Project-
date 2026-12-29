@@ -264,6 +264,27 @@ test("swiping to a changed variant invalidates claims attached to the previous m
     assert.deepEqual(store.records.get(identity.storageKey).memory.claims, []);
 });
 
+test("failed source-message save leaves the last committed memory untouched", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "Durable event.", is_user: true, extra: { fictionlabMemorySourceId: "durable-id" } }];
+    const context = makeContext("runtime-delete-save-fail", chat, { eventSource: hub, failSave: true });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createMemoryStore();
+    const before = await collectConversationSources(chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "durable-claim", kind: "event", text: "This remains until deletion is saved.", supportGroups: [[ref("durable-id", before.sources[0].sourceHash, identity)]] });
+    memory.sourceFingerprint = before.sourceFingerprint;
+    store.seed(identity, memory);
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    const committed = structuredClone(store.records.get(identity.storageKey));
+    chat.splice(0, 1);
+    hub.emit("MESSAGE_DELETED", 0);
+    await runtime.flush();
+    assert.deepEqual(store.records.get(identity.storageKey), committed);
+});
+
 test("failed host chat save prevents memory provenance from being committed", async () => {
     const context = makeContext("runtime-save-fail", [{ mes: "No durable source ID." }], { failSave: true });
     const store = createMemoryStore();
