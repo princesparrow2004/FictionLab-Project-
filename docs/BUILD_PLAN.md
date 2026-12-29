@@ -144,7 +144,7 @@ The extension must not copy a platform-imposed lore ceiling. Default mode is **U
 
 ### R3 automated completion status
 
-R3 automated development is complete after the focused CI suites and full suite pass on the final runtime/test commit. This is a Node/fake-host simulation boundary, not live SillyTavern or Android acceptance.
+R3 automated development is complete: focused CI suites passed 57/57 and the full suite passed 269/269 on runtime/test commit `544e4314fc18aaac53735310390d8d75c4ac8b18`. This is a Node/fake-host simulation boundary, not live SillyTavern or Android acceptance.
 
 | Concern | Classification | Contract / evidence |
 |---|---|---|
@@ -164,14 +164,16 @@ R3 automated development is complete after the focused CI suites and full suite 
 
 ### Focused automated validation
 
-- [ ] Run `node --test tests/prompt-assembler.test.js`.
-- [ ] Run `node --test tests/prompt-assembler-scheduled.test.js`.
-- [ ] Run `node --test tests/phase3-runtime-preview.test.js`.
-- [ ] Run `node --test tests/generation-guard.test.js`.
-- [ ] Run the complete `npm test` suite.
-- [ ] Run configured JavaScript syntax checks.
+- [x] Run `node --test tests/prompt-assembler.test.js` — 16 passed.
+- [x] Run `node --test tests/prompt-assembler-scheduled.test.js` — 1 passed.
+- [x] Run `node --test tests/phase3-runtime-preview.test.js` — 32 passed.
+- [x] Run `node --test tests/generation-guard.test.js` — 8 passed.
+- [x] Run the complete `npm test` suite — 269 passed, 0 failed.
+- [x] Run configured JavaScript syntax checks — passed.
 - [ ] Confirm GitHub Actions tested the exact final runtime/test commit.
 
+
+GitHub Actions run #427 (`52548141939`) tested runtime/test commit `544e4314fc18aaac53735310390d8d75c4ac8b18`: 57 focused tests passed (16 prompt-assembler, 1 scheduled-prompt, 32 runtime-preview, 8 generation-guard), the full suite passed 269/269, and all configured syntax checks passed. [View run](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52548141939).
 **No-live-testing boundary:** actual prompt-hook placement, real provider context/output semantics, actual host lifecycle, host metadata/setter restoration, Android UI/performance, and mobile storage/persistence remain deferred to final integration after R6. These are not claimed complete by this phase.
 
 **R3 automated exit:** after the checks above pass, R3 is ready to hand off to R4. R4 alone owns mutable playthrough-state prompt content and active-character tracking; R4B owns conversation memory. No R4/R4B implementation is included here.
