@@ -610,3 +610,20 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 - [ ] Live SillyTavern/provider/Android verification remains deferred until the consolidated post-R6 milestone.
 
 **Sequencing:** implement after R4B durable source capture, validated summaries, hierarchy and retrieval foundations. Then add source-coverage tracking and compactable watermarks, deterministic prompt reconstruction, concurrency fencing/cache invalidation, diagnostics and automated regressions. R4C cannot pass while any failure path silently omits unrepresented raw messages. Live host/device checks remain deferred until after R6.
+
+
+### R4B — durable generation jobs and atomic publication foundation (2026-12-30)
+
+**Implemented foundation; automatic extraction/summarisation is not yet wired.**
+
+- Upgraded the shared IndexedDB schema from v3 to v4 by adding `conversationMemoryJobs` as a separate store. Existing blueprint, playthrough, memory, erasure-ledger and backup stores are preserved.
+- Added `extension/conversation-memory-jobs.js` with deterministic chat/branch + kind + source-fingerprint + pipeline-version deduplication; pending/running/retry_wait/completed/failed/cancelled/stale states; atomic leased claims; lease expiry; bounded exponential retry with deterministic jitter; retry limits; explicit requeue; cancellation; source-fingerprint invalidation; and expired-worker recovery.
+- Job records deliberately exclude prompts, conversation text, provider responses, credentials, endpoint URLs and raw provider error messages. Persisted error state is a bounded classification code only.
+- Added `writeFromJob()` to the memory store. It validates the active job lease and commits the memory record and job-completed transition in the same IndexedDB readwrite transaction. It also checks chat/branch identity, source fingerprint, memory revision CAS and erasure-ledger revision. Worker code must use this path for generated memory publication; a separate `jobs.complete()` after an ordinary memory write is not an atomic publication guarantee.
+- Automated coverage includes idempotent enqueue, cross-chat/branch isolation, exclusive claims, retry timing/limits, permanent failures, explicit requeue, cancellation, lease expiry/recovery, stale-source invalidation, late-worker fencing, atomic memory/job commit, cancellation-before-commit and CAS-conflict preservation.
+
+**Exact-SHA verification:** GitHub Actions run [#547](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52600061089) passed on `d17008f2d94b9d09fdb7a4c5778527e5c3af53f7`: focused R3 suites 16/16, 1/1, 32/32 and 8/8; focused Conversation Memory 78/78; focused R4 integration 142/142; complete extension suite 400/400; configured JavaScript syntax checks passed; zero failures, cancellations or skips. CI only; no local test execution is claimed.
+
+**Still open:** the job store is not yet connected to source-lifecycle scheduling or a provider worker. It does not itself invoke the Memory profile adapter, build extraction prompts, abort in-flight provider requests, merge validated claims, create chapter summaries, or run a worker loop. A future worker must revalidate the live source fingerprint after provider completion, pass the exact claimed lease to `writeFromJob()`, and map only known transient provider failures to retryable states. Cancellation must also abort the worker's in-flight `AbortController`; durable cancellation alone cannot stop a network request. Do not mark automatic generation, chapter summaries, durable worker orchestration or R4B complete from this foundation alone.
+
+**Next R4B increment:** connect lifecycle reconciliation to durable job enqueue/recovery, then implement a bounded worker around the independent Memory profile adapter. Preserve the existing source/branch fences and atomic publication path. Live SillyTavern and Android verification remains deferred until after R6.
