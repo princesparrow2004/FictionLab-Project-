@@ -84,3 +84,34 @@ test("generation interceptor treats legacy Host Character Cards without a conten
         assert.deepEqual(calls, []);
     }
 });
+
+test("normal, regeneration, swipe, continuation, and group-chat lifecycle types each invoke prompt preparation once", async () => {
+    const calls = [];
+    const context = { chatId: "lifecycle-chat", chatMetadata: { functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "hash" } } };
+    const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
+        resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }), onReady: (...args) => calls.push(args[5]) });
+    for (const type of ["normal", "regenerate", "swipe", "continue", "group-chat"]) await interceptor([], 1000, () => assert.fail("must not abort"), type);
+    assert.deepEqual(calls, ["normal", "regenerate", "swipe", "continue", "group-chat"]);
+});
+
+test("chat or group transition invalidates a pending blueprint resolution", async () => {
+    let resolveOld; const pending = new Promise(resolve => { resolveOld = resolve; });
+    const context = { groupId: "group-a", chatMetadata: { functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "hash" } } };
+    const ready = [];
+    const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}), resolveBlueprint: () => pending, onReady: () => ready.push("obsolete") });
+    const old = interceptor([], 1000, () => {}, "normal"); context.groupId = "group-b";
+    resolveOld({ source: { id: "scenario", lorePieces: [] } }); await old; assert.deepEqual(ready, []);
+});
+
+test("a newer concurrent generation wins even when an older blueprint lookup resolves later", async () => {
+    let resolveOlder; const olderLookup = new Promise(resolve => { resolveOlder = resolve; });
+    let lookupCount = 0; const ready = [];
+    const context = { chatId: "same-chat", chatMetadata: { functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "hash" } } };
+    const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
+        resolveBlueprint: () => ++lookupCount === 1 ? olderLookup : Promise.resolve({ source: { id: "newer", lorePieces: [] } }),
+        onReady: source => ready.push(source.id) });
+    const older = interceptor([], 1000, () => {}, "normal");
+    await interceptor([], 1000, () => {}, "regenerate");
+    resolveOlder({ source: { id: "older", lorePieces: [] } }); await older;
+    assert.deepEqual(ready, ["newer"]);
+});

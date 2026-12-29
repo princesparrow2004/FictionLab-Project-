@@ -26,26 +26,32 @@ export function showInspectPopup(context, report) {
 }
 
 
+function expandInjectionRows(sections) {
+    const rows = [];
+    const ordered = (Array.isArray(sections) ? sections : []).slice().sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0));
+    for (const section of ordered) {
+        const key = String(section?.key || section?.id || "").trim(); if (!key) continue;
+        const groups = Array.isArray(section.injectionGroups) && section.injectionGroups.length ? section.injectionGroups.slice().sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0)) : [section];
+        groups.forEach((group, index) => {
+            const suffix = groups.length > 1 ? `__${String(group?.key || `group-${index + 1}`).replace(/[^a-zA-Z0-9_-]/g, "_")}` : "";
+            rows.push({ key: key + suffix, sectionKey: key, order: rows.length, content: String(group?.content ?? section?.content ?? ""),
+                placement: group?.placement ?? section?.placement, depth: group?.depth ?? section?.depth, scan: group?.scan ?? section?.scan, role: group?.role ?? section?.role });
+        });
+    }
+    return rows;
+}
 export function injectStructuredPromptSections(setExtensionPrompt, sections, extensionName = "FictionLab") {
     if (typeof setExtensionPrompt !== "function") return false;
-    const rows = (Array.isArray(sections) ? sections : []).slice().sort((a, b) => {
-        const ao = Number.isFinite(Number(a?.order)) ? Number(a.order) : 0;
-        const bo = Number.isFinite(Number(b?.order)) ? Number(b.order) : 0;
-        return ao - bo;
-    });
     const seen = new Set();
-    for (const section of rows) {
-        const key = String(section?.key || section?.id || "").trim();
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        const scenarioRules = key === "scenarioRules";
-        const concealed = key === "concealedNotes";
-        const placement = scenarioRules ? 1 : (section?.placement === 0 || section?.placement === 1 ? section.placement : 1);
-        const role = scenarioRules ? 0 : (section?.role === 0 || section?.role === 1 ? section.role : 0);
-        const depthValue = Number(section?.depth);
+    for (const section of expandInjectionRows(sections)) {
+        if (seen.has(section.key)) continue; seen.add(section.key);
+        const scenarioRules = section.sectionKey === "scenarioRules";
+        const concealed = section.sectionKey === "concealedNotes";
+        const placement = scenarioRules ? 1 : (section.placement === 0 || section.placement === 1 ? section.placement : 1);
+        const role = scenarioRules ? 0 : (section.role === 0 || section.role === 1 ? section.role : 0);
+        const depthValue = Number(section.depth);
         const depth = scenarioRules ? 1 : (Number.isInteger(depthValue) && depthValue >= 0 && depthValue <= 100 ? depthValue : 1);
-        const scan = concealed ? false : section?.scan !== false;
-        setExtensionPrompt(`${extensionName}:${key}`, String(section?.content || ""), placement, depth, scan, role);
+        setExtensionPrompt(`${extensionName}:${section.key}`, section.content, placement, depth, concealed ? false : section.scan !== false, role);
     }
     return true;
 }
@@ -254,18 +260,15 @@ export function injectStructuredPromptSectionsAtomic(setExtensionPrompt, section
     if (typeof setExtensionPrompt !== "function") return false;
     const normalize = list => {
         const map = new Map();
-        for (const section of (Array.isArray(list) ? list : []).slice().sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0))) {
-            const key = String(section?.key || section?.id || "").trim();
-            if (!key || map.has(key)) continue;
-            const scenario = key === "scenarioRules";
-            const concealed = key === "concealedNotes";
-            map.set(key, {
-                content: String(section?.content || ""),
-                placement: scenario ? 1 : (section?.placement === 0 || section?.placement === 1 ? section.placement : 1),
-                depth: scenario ? 1 : (Number.isInteger(section?.depth) && section.depth >= 0 && section.depth <= 100 ? section.depth : 1),
-                scan: concealed ? false : section?.scan !== false,
-                role: scenario ? 0 : (section?.role === 0 || section?.role === 1 ? section.role : 0)
-            });
+        for (const section of expandInjectionRows(list)) {
+            const key = section.key; if (map.has(key)) continue;
+            const scenario = section.sectionKey === "scenarioRules";
+            const concealed = section.sectionKey === "concealedNotes";
+            map.set(key, { content: section.content,
+                placement: scenario ? 1 : (section.placement === 0 || section.placement === 1 ? section.placement : 1),
+                depth: scenario ? 1 : (Number.isInteger(section.depth) && section.depth >= 0 && section.depth <= 100 ? section.depth : 1),
+                scan: concealed ? false : section.scan !== false,
+                role: scenario ? 0 : (section.role === 0 || section.role === 1 ? section.role : 0) });
         }
         return map;
     };

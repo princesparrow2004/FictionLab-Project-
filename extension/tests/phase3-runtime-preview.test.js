@@ -371,3 +371,42 @@ test("provider tokenizer failure after a pruning pass restores the original prom
     assert.deepEqual(assembly.overflowReport.droppedEntries, []);
     assert.deepEqual(assembly.omittedIds, []);
 });
+test("provider output reservation is deducted before whole-entry pruning", async () => {
+    const out = await applyProviderTokenBudget({ result: { activated: [rec("low", 1), rec("high", 2)] }, assemble: budgetFixture,
+        options: { contextLimitTokens: 20, reservedTokens: 10 },
+        context: { getTokenCountAsync: async text => text.includes("body-low") && text.includes("body-high") ? 15 : 8 } });
+    assert.deepEqual(out.sections[1].entries.map(row => row.id), ["high"]);
+    assert.equal(out.overflowReport.limits.reservedTokens, 10);
+    assert.equal(out.overflowReport.limits.effectivePromptTokenLimit, 10);
+    assert.deepEqual(out.overflowReport.droppedEntries.map(row => [row.id, row.reason]), [["low", "provider-token-budget"]]);
+});
+
+test("missing or invalid provider context limits do not create a fabricated hard limit", async () => {
+    for (const options of [{}, { contextLimitTokens: "unknown", reservedTokens: "invalid" }, { contextLimitTokens: -1 }]) {
+        const out = await applyProviderTokenBudget({ result: { activated: [rec("a", 1), rec("b", 2)] }, assemble: budgetFixture, options, context: { getTokenCountAsync: async () => 50 } });
+        assert.equal(out.sections[1].entries.length, 2);
+        assert.equal(out.overflowReport.limits.effectivePromptTokenLimit, 0);
+        assert.equal(out.overflowReport.providerTokenBudget, 0);
+    }
+});
+
+test("atomic injection applies mixed placement groups separately and restores every prior group", () => {
+    const state = { sections: [
+        { key: "activatedLore__p0-r1-d4", content: "old-zero", placement: 0, role: 1, depth: 4, scan: true },
+        { key: "activatedLore__p1-r0-d2", content: "old-one", placement: 1, role: 0, depth: 2, scan: true }
+    ] };
+    const calls = [];
+    const values = new Map(state.sections.map(row => [`FictionLab:${row.key}`, row.content]));
+    const sections = [{ key: "activatedLore", order: 5, injectionGroups: [
+        { key: "p0-r1-d4", order: 0, content: "new-zero", placement: 0, role: 1, depth: 4, scan: true },
+        { key: "p1-r0-d2", order: 1, content: "new-one", placement: 1, role: 0, depth: 2, scan: true }
+    ] }];
+    let fail = true;
+    const setter = (key, content, ...meta) => { calls.push([key, content, ...meta]); if (key.endsWith("p1-r0-d2") && content === "new-one" && fail) { fail = false; throw new Error("second group failed"); } values.set(key, content); };
+    assert.equal(injectStructuredPromptSectionsAtomic(setter, sections, "FictionLab", state), false);
+    assert.equal(values.get("FictionLab:activatedLore__p0-r1-d4"), "old-zero");
+    assert.equal(values.get("FictionLab:activatedLore__p1-r0-d2"), "old-one");
+    assert.deepEqual(state.sections.map(row => row.content), ["old-zero", "old-one"]);
+    assert.ok(calls.some(row => row[0] === "FictionLab:activatedLore__p0-r1-d4" && row[1] === "old-zero"));
+    assert.ok(calls.some(row => row[0] === "FictionLab:activatedLore__p1-r0-d2" && row[1] === "old-one"));
+});

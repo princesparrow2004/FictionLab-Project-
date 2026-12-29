@@ -4,7 +4,7 @@ This plan covers only the SillyTavern extension/runtime that imports and execute
 
 ## Verification baseline
 
-**Automated CI baseline:** audited commit `4d18ead00bff751daa4381589cb4e73dc535cb29` on main, **254/254 tests passing**. This verifies Node-level regression behaviour only. Live SillyTavern host integration, browser lifecycle, and Android layout/performance checks remain open and are not marked complete by CI.
+**Automated CI baseline:** R3 completion commit on `main`; focused R3 suites and the complete extension suite are run by GitHub Actions. Node verification does not replace final live-host or Android checks. This verifies Node-level regression behaviour only. Live SillyTavern host integration, browser lifecycle, and Android layout/performance checks remain open and are not marked complete by CI.
 
 ## Goal
 
@@ -73,44 +73,66 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R3 — Prompt assembly and lore modes
 
-**Runtime status (audited at `4d18ead00bff751daa4381589cb4e73dc535cb29`):** Stage 2.1 repairs are implemented and CI-verified. `prompt-assembler.js` builds ordered scenario-rules, backstory, static-lore, playthrough-state, active-character, activated-lore, and concealed-note sections; `inspect-ui.js` performs whole-entry provider-aware pruning, final accounting, atomic section injection/rollback, preview redaction, and overflow-warning deduplication. `index.js` passes the host context size and recognized output-reservation fields, and commits the preview/evaluation snapshot only after successful injection. Unlimited / Full-Match and cap `0` remain the defaults. This is Node-level verification only; no live SillyTavern or Android run is evidenced.
+**Automated status:** R3 automated development and regression coverage are complete after the current change set. This covers deterministic Node-level assembly, provider-budgeting failure paths, simulated generation lifecycle, prompt-prefix stability, injection safety, and hidden-lore privacy. It does not claim live SillyTavern, provider-adapter, browser, or Android verification.
 
-### Requirement status and evidence
+### Section ownership and population contract
 
-| Requirement | Audit classification | Evidence / remaining limitation |
+| Section / concern | Owner | Source and population mechanism | Position, order and empty behaviour | Automated evidence |
+|---|---|---|---|---|
+| Scenario rules | R3 | `source.customInstructions`, copied as a distinct section. | First section; fixed SYSTEM role `0`, IN_CHAT placement `1`, depth `1`. Empty source yields an empty slot. | `prompt-assembler.test.js`; runtime-preview injection tests. |
+| Backstory / world foundation | R3 | `source.backStory`, copied as fixed context. | Second section; default SYSTEM / IN_CHAT / depth `1`; empty content when absent. | `prompt-assembler.test.js`. |
+| Static lore | R3 | Optional `source.staticLore` / `pinnedLore` / `staticPinnedLore`, plus evaluator-returned pinned records. | Third section; explicit `order`, then source index/input order; heterogeneous placement/role/depth becomes deterministic injection groups. Pinned records are retained. | `prompt-assembler.test.js`, `phase3-runtime-preview.test.js`. |
+| Activated lore | R3 | Non-pinned `evaluateScenario(...).activated` records, including eligible character-type lore. | Sixth section; deterministic score/source-index ordering; per-record placement/role/depth groups. Empty when no eligible matches. | `prompt-assembler.test.js`, lore-engine tests, runtime-preview provider tests. |
+| Concealed notes | R3 | `evaluateScenario(...).concealed`. | Last section; source ordering retained; placement groups deterministic; scanning always disabled; empty when no concealed records. | `prompt-assembler-scheduled.test.js`, `prompt-assembler.test.js`, runtime-preview privacy/injection tests. |
+| Character context | R3 | Character-type lore records enter activated or concealed lore according to evaluator eligibility; no unverified character list is invented. | Follows the ordering and metadata of its containing lore section. | Character matching and prompt-assembler regression tests. |
+| Active-character context | **Deferred to R4** | Requires per-chat active-character selection/progression; current generation path does not derive it from mutable chat state. | Empty-safe seventh-section slot; no active roster is fabricated. | Empty-slot regression; actual state population is R4 work. |
+| Mutable playthrough state | **Deferred to R4** | Versioned per-chat `functionlabPlaythroughState` metadata exists for date/discovery/variant gates, but rendering a state summary into prompt context is R4. | Empty-safe fourth-section slot; no state summary is invented in R3. | Empty-slot regression; state schema/isolation remain R4 acceptance work. |
+| Custom instructions | R3 | `source.customInstructions`; this is the scenario-rules section, not flattened into backstory/static lore. | SYSTEM role `0`, IN_CHAT `1`, depth `1`; first in deterministic section order. | `phase3-runtime-preview.test.js`, `prompt-assembler.test.js`. |
+
+**Ownership decision:** R3 owns the prompt-section interface, deterministic ordering, metadata preservation, and empty-safe placeholders. R4 owns mutable per-chat playthrough-state prompt content and active-character selection. Character definitions already present as lore records remain R3 lore context; dynamically tracking who is active is R4. The R3 placeholders do not count as implemented R4 functionality.
+
+### Automated R3 requirements and classifications
+
+| Requirement | Classification | Evidence / limitation |
 |---|---|---|
-| Separate scenario rules, static lore, activated lore, character context, and playthrough-state sections | **Partially implemented** | `prompt-assembler.js` defines all seven sections. Runtime source currently maps `customInstructions` to scenario rules and only consumes `source.staticLore/pinnedLore`, `source.playthroughState/state`, and `source.activeCharacters/characters`; it does not yet demonstrate population of live per-chat playthrough state or active-character context from chat metadata. |
-| Preserve source placement/depth/order metadata | **Implemented but insufficiently tested** | Per-record descriptors retain source index, placement, role, depth, playerDepth, weight, and order; injection applies section order and section-level placement/depth. Mixed per-record placement within one section is not independently injected. Existing descriptor regression covers preservation, not every live host placement combination. |
-| Custom instructions as a distinct System section at intended depth | **Implemented and verified** | `scenarioRules` is emitted as SYSTEM role (0), IN_CHAT (1), depth 1; regression: “custom instructions use SillyTavern numeric IN_CHAT and SYSTEM enums.” |
-| Unlimited / Full-Match default; Full-Scenario eligibility; zero cap unlimited | **Implemented and verified** | Defaults in `index.js`; eligibility gates in lore-engine tests; prompt cap and Full-Scenario regressions pass in full suite. |
-| Configurable caps and whole-entry deterministic pruning | **Implemented and verified** | `assemblePrompt()` and `applyProviderTokenBudget()`; regressions cover zero/nonzero cap, whole-entry pruning, repeated provider pruning, pinned/fixed overflow. |
-| No silent truncation/drop; omitted records and reasons reported | **Implemented and verified** | Entries are pruned as whole records and appended to `droppedEntries` / `omittedIds` with reasons; overflow preview and inspect diagnostics report omissions. This does not guarantee every impossible provider request can be made to fit. |
-| Pinned/fixed content retained and unavoidable overflow reported | **Implemented and verified** | Provider pruning candidates exclude pinned lore; fixed sections are not candidates; pinned/fixed overflow is surfaced in `overflowReport`. |
-| Provider token counting and deterministic fallback | **Implemented and verified** | Host async token counter is used when it returns valid counts; otherwise deterministic four-characters-per-token estimates remain labelled as estimates. Rejection/invalid-count regressions pass. |
-| Provider context propagation and output reservation | **Partially implemented** | Runtime uses `contextSize` as the available context limit and reserves the first positive value among `maxResponseLength`, `maxResponseTokens`, and `amount_gen`. Other provider-specific limit/reservation contracts are not normalized or verified; live host semantics remain open. |
-| Repeated pruning and final overflow/accounting recalculation | **Implemented and verified** | Provider-aware assembly repeats complete-entry pruning and recalculates final counts/overflow; regressions cover repeated passes and stale overflow resolution. |
-| Overflow omitted-record reasons, warning deduplication/reactivation | **Implemented and verified** | `droppedEntries` carries IDs/reasons; `getPromptOverflowNotice()` signature suppresses duplicates and permits reactivation after resolution/material change. |
-| Prompt preview reflects last successfully injected prompt | **Implemented and verified** | `injectPromptAndCommit()` commits `lastEvaluation` only after atomic injection succeeds; failure and successful-snapshot regressions pass. |
-| Rollback of partial injection and metadata; honest failed-restore reporting | **Implemented but insufficiently tested** | Atomic injection attempts restoration for every touched section and prior metadata snapshot; restoration failures are logged. Fake-host tests cover partial failure and rollback failure, but actual SillyTavern setter/metadata behaviour requires live verification. |
-| Stale async requests and chat-switch invalidation | **Implemented and verified** | Request/chat epochs and chat-key checks in `index.js`; controlled-promise regressions cover obsolete provider work and chat switching. |
-| `/fl-preview` and `/fl-inspect` compatibility | **Implemented and verified** | Legacy command registration test confirms both aliases remain registered. |
-| Hidden-lore privacy in previews and diagnostics | **Implemented and verified** | `redactPromptAssembly()` and `formatInspectTrace()` filter undiscovered hidden records/IDs and recalculate visible accounting; regression tests cover hidden IDs, titles, content, and omitted metadata. |
-| Stable prompt prefixes where practical | **Implemented but insufficiently tested** | Stable section ordering is deterministic; no dedicated cross-generation prefix snapshot or provider caching guarantee is tested. |
-| Rerolls, swipes, continuations, group chats and full host prompt placement | **Requires live SillyTavern verification** | Node tests do not prove the actual host invokes the interceptor consistently for each generation path or that the final host prompt contains exactly the expected sections. |
+| Separate scenario rules, backstory, static/pinned lore, activated lore, and concealed notes | **Implemented and automated-tested** | Pinned evaluator records route to static lore; non-pinned matches remain activated lore. |
+| Preserve source identity, source index, explicit order, placement, role, depth, playerDepth, and weight | **Implemented and automated-tested** | Per-record descriptors and deterministic placement groups; invalid values use safe injection defaults without mutating source records. |
+| Mixed per-record placement metadata | **Implemented and automated-tested** | Heterogeneous records use distinct stable host prompt keys; atomic rollback covers each key. |
+| Stable section and record ordering | **Implemented and automated-tested** | Fixed seven-section order; explicit source/order tie breaks; repeated assembly equality and unchanged-prefix tests. |
+| Empty/missing sections; long inputs above 32k; long individual records; Unicode | **Implemented and automated-tested** | Empty-slot, large corpus, long-record, multilingual preservation, and no-truncation regressions. |
+| Duplicate record IDs and conflicting placement metadata | **Implemented and automated-tested** | Duplicate IDs fail explicitly; valid conflicting placement is split into groups; invalid metadata falls back deterministically. |
+| Unlimited / Full-Match default; Full-Scenario eligibility; zero cap unlimited | **Implemented and automated-tested** | Runtime defaults, lore-engine eligibility tests, and cap regressions. |
+| Whole-entry pruning, pinned/fixed retention, omitted IDs/reasons, final accounting | **Implemented and automated-tested** | Provider tests cover repeated pruning, output reservation, overflow, and omitted reasons. |
+| Provider tokenizer success, initial failure, failure after pruning, deterministic fallback | **Implemented and automated-tested** | Controlled promises; a mid-pruning failure restores the original assembly before estimate fallback. |
+| Missing/invalid context limits and output reservation | **Implemented and automated-tested** | Unavailable/invalid limits do not become fabricated hard limits; reservation reduces the available prompt budget. |
+| Simulated normal, regenerate, swipe, continuation, group-chat and concurrent lifecycle | **Implemented and automated-tested** | Controlled-resolution tests reject obsolete lookups before `onReady`; request-current checks continue through provider counting and injection. |
+| Last-successful-injection preview, failed-injection snapshot preservation, rollback and honest restore errors | **Implemented and automated-tested** | Fake-host atomic injection tests; rollback attempts every affected physical key and preserves the previous metadata snapshot. |
+| Hidden undiscovered lore privacy in preview and diagnostics | **Implemented and automated-tested** | `redactPromptAssembly()` and `formatInspectTrace()` regressions. |
+| Stable prompt prefixes where content is unchanged | **Implemented and automated-tested** | Deterministic ordering and unchanged static-prefix snapshots; no provider caching claim. |
 
-### Stage 2.1 regression evidence
+### Focused automated validation
 
-The dedicated `phase3-runtime-preview.test.js` suite contains 29 cases covering structured section mapping, metadata, hidden-lore redaction, caps, provider token counting/fallback, repeated whole-entry pruning, pinned/fixed overflow, injection rollback, failed rollback reporting, retry, stale requests, chat switching, warning deduplication/reactivation, command compatibility, and successful-injection preview snapshots. The full repository suite passed 254/254 tests on the audited commit. CI syntax checks passed for `index.js`, `lore-engine.js`, `prompt-assembler.js`, and `generation-guard.js`. Individual test files were not separately invoked in that CI run.
+- [ ] Run `node --test tests/prompt-assembler.test.js`.
+- [ ] Run `node --test tests/prompt-assembler-scheduled.test.js`.
+- [ ] Run `node --test tests/phase3-runtime-preview.test.js`.
+- [ ] Run `node --test tests/generation-guard.test.js`.
+- [ ] Run the complete `npm test` suite.
+- [ ] Run configured JavaScript syntax checks.
+- [ ] Confirm GitHub Actions tested the exact final runtime/test commit.
 
-### Remaining R3 exit work
+### Deferred final live-host and Android verification
 
-- [ ] Populate and verify the playthrough-state and active-character sections from the intended per-chat runtime state, or explicitly narrow the R3 contract to static section plumbing and keep state injection in R4.
-- [ ] Verify actual SillyTavern provider context/output reservation semantics and final prompt placement on the supported host version.
-- [ ] Verify rerolls, swipes, continuations, group chats, chat switching, and Android behaviour in live SillyTavern.
-- [ ] Add focused tests for large (>32k) eligible scenarios, long single entries/Unicode, and mixed section metadata placement if those remain in the R3 acceptance scope.
-- [ ] Decide/document whether stable-prefix behaviour is an explicit R3 acceptance requirement; do not claim provider caching.
+**Deferred until after R6; not part of the automated R3 gate.** Do not mark these verified from Node tests:
 
-**Exit criteria:** Node-level assembly, budgeting, injection safety, preview, and privacy checks pass; live SillyTavern prompt-hook/provider behaviour is verified; any remaining section-scope limitations are explicitly resolved or moved to the correct later phase without weakening acceptance criteria.
+- [ ] Actual SillyTavern prompt-hook placement and invocation order.
+- [ ] Real section population and host placement/depth semantics.
+- [ ] Real provider context-limit propagation and output-token reservation semantics.
+- [ ] Actual lifecycle behaviour for normal generation, regeneration, swipes, continuations, group chats, and chat switching.
+- [ ] Host metadata and `setExtensionPrompt` setter restoration behaviour, including partial setter failure.
+- [ ] Android UI layout, accessibility, and performance.
+- [ ] Mobile storage, persistence, chat metadata, backup/restore, and recovery behaviour.
+
+**R3 automated exit criteria:** R3-owned assembly/budget/injection/privacy/lifecycle-simulation requirements have focused automated coverage; the complete Node suite and syntax checks pass; both checklists agree; R4-owned state population remains deferred; live-host and device verification remain explicitly open. R3 automated completion is independent of final integration sign-off.
 
 ## Phase R4 — Per-chat playthrough state
 

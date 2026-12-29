@@ -2,7 +2,7 @@
 
 > This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
-> Status at `4d18ead00bff751daa4381589cb4e73dc535cb29`: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (254/254 tests passing). Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
+> Current main: Phase 0 discovery evidence and Phase 1–2 runtime thin-slice capabilities are covered by automated CI. Phase 3 automated status is recorded separately below; the final suite count is reported by the matching CI run. Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
 
 ## Product goal
 
@@ -140,51 +140,41 @@ The semantic hook is an external-call boundary only: built-in embedding models a
 
 ### Lore budget policy
 
-The extension must not copy a platform-imposed lore ceiling. Default mode should be **Unlimited / Full-Match**, meaning no arbitrary extension-level character/token cutoff is applied to eligible matched lore. This does not override the model provider's context window, request-size limits, or SillyTavern's own prompt constraints.
+The extension must not copy a platform-imposed lore ceiling. Default mode is **Unlimited / Full-Match**: all eligible matched records are retained in full unless an explicit user/provider budget makes that impossible. Zero means no extension-level cap. Every omission must identify the record and reason.
 
-Provide these modes:
+### R3 automated completion status
 
-1. **Unlimited / Full-Match (default):** inject all eligible matching records, linked eligible records, and pinned records in full. No silent truncation.
-2. **Full-Scenario:** inject the selected static scenario knowledge set as a stable prompt section. Dynamic/conditional state still needs correct handling; do not include mutually exclusive state variants simultaneously.
-3. **Configurable cap:** optional user-defined character/token cap for smaller-context providers. A value of zero means no extension-level cap.
+R3 automated development is complete after the focused CI suites and full suite pass on the final runtime/test commit. This is a Node/fake-host simulation boundary, not live SillyTavern or Android acceptance.
 
-### Checklist and audited status at `4d18ead00bff751daa4381589cb4e73dc535cb29`
+| Concern | Classification | Contract / evidence |
+|---|---|---|
+| Scenario rules and custom instructions | **Implemented and automated-tested** | `source.customInstructions`; separate first System section, SYSTEM role `0`, IN_CHAT `1`, depth `1`. |
+| Backstory | **Implemented and automated-tested** | `source.backStory`; second fixed section, empty-safe. |
+| Static lore | **Implemented and automated-tested** | Optional static/pinned source aliases plus pinned evaluator records; pinned records are retained and routed to the static section. |
+| Activated lore and character definitions | **Implemented and automated-tested** | Non-pinned evaluator matches; character-type lore remains in activated/concealed lore according to eligibility. |
+| Concealed notes | **Implemented and automated-tested** | Evaluator concealed records; deterministic ordering; scanning disabled. |
+| Active-character context | **Deferred to R4** | Dynamic active-character selection requires per-chat progression state; no roster is fabricated in R3. |
+| Mutable playthrough-state prompt content | **Deferred to R4** | Per-chat metadata exists for retrieval gates, but state-summary injection belongs to R4. R3 retains an empty-safe section contract only. |
+| Mixed placement/depth/role metadata | **Implemented and automated-tested** | Distinct deterministic injection keys for heterogeneous records; rollback restores all affected keys. |
+| Stable ordering/prefix behaviour | **Implemented and automated-tested** | Deterministic section/record ordering and stable unchanged-prefix regression; no provider caching claim. |
+| Large inputs, >32k scenarios, long records, Unicode, duplicates, missing/invalid metadata | **Implemented and automated-tested** | Focused prompt-assembler regression coverage. |
+| Provider counting/fallback/output reservation/invalid limits | **Implemented and automated-tested** | Controlled tokenizer success/failure; failed mid-pruning count restores original assembly; invalid limits do not become fabricated hard limits. |
+| Simulated generation lifecycle, concurrency, chat/group changes | **Implemented and automated-tested** | Controlled-promise interceptor tests plus request-current checks through provider counting and injection. |
+| Preview, rollback, privacy and diagnostics | **Implemented and automated-tested** | Fake-host atomic injection and hidden-lore redaction/diagnostic tests. |
 
-- [x] Implement ordered prompt sections for scenario rules, static lore, activated lore, character context, and playthrough state as assembly inputs. **Scope note:** live per-chat state and active-character population are not yet demonstrated; see the runtime plan's R3 audit table.
-- [ ] Validate prompt hook position against the target SillyTavern release (requires live host verification).
-- [x] Preserve source ordering and per-record placement/depth/role/playerDepth/weight descriptors; section-level injection is covered, while mixed per-record placement remains insufficiently tested.
-- [x] Implement Unlimited / Full-Match mode as the default.
-- [x] Implement Full-Scenario mode for eligible static knowledge without bypassing hidden/date/conditional gates.
-- [x] Implement configurable cap with zero = unlimited.
-- [x] Use provider token counts when valid and deterministic labelled estimates when unavailable or rejected.
-- [x] Never truncate an individual entry; whole-entry pruning reports omitted IDs and reasons.
-- [x] Report provider overflow after repeated pruning, retaining pinned/fixed content and reporting unavoidable overflow.
-- [ ] Normalize and verify all supported provider context/output reservation contracts; current runtime uses host `contextSize` and recognized response-length fields only.
-- [x] Provide prompt preview and per-section token/character accounting for the last successfully injected snapshot.
-- [ ] Verify rerolls, swipes, continuations, and group chats against the live SillyTavern prompt lifecycle.
-- [ ] Add/confirm focused coverage for >32k eligible scenarios, long single records/Unicode, and heterogeneous per-record placement metadata if retained in the Phase 3 acceptance scope.
-- [ ] Verify stable-prefix behaviour across actual generations; do not imply provider caching without provider confirmation.
+### Focused automated validation
 
-**Stage 2.1 evidence:** `extension/inspect-ui.js` implements provider-aware whole-entry pruning, final overflow/accounting recalculation, atomic injection/rollback, preview redaction, and warning deduplication. `extension/index.js` commits the evaluation snapshot only after successful injection and rejects stale request/chat epochs. `extension/tests/phase3-runtime-preview.test.js` contains 29 focused regression cases. GitHub Actions run #421 passed the full suite (253/253) and the configured syntax checks. Individual test files were not separately launched by that workflow; live SillyTavern and Android verification remain open.
+- [ ] Run `node --test tests/prompt-assembler.test.js`.
+- [ ] Run `node --test tests/prompt-assembler-scheduled.test.js`.
+- [ ] Run `node --test tests/phase3-runtime-preview.test.js`.
+- [ ] Run `node --test tests/generation-guard.test.js`.
+- [ ] Run the complete `npm test` suite.
+- [ ] Run configured JavaScript syntax checks.
+- [ ] Confirm GitHub Actions tested the exact final runtime/test commit.
 
-**R3 remains open:** automated Node verification is green, but provider contract coverage, live host prompt placement/lifecycle, and Android checks have not been completed. Do not start Phase 4/R4 work until the R3 exit criteria are explicitly closed.
+**No-live-testing boundary:** actual prompt-hook placement, real provider context/output semantics, actual host lifecycle, host metadata/setter restoration, Android UI/performance, and mobile storage/persistence remain deferred to final integration after R6. These are not claimed complete by this phase.
 
-### Acceptance criteria
-- No hardcoded 32k-character lore cap.
-- Unlimited mode includes every eligible matched record in full unless the provider/request limit makes the prompt impossible.
-- Any omitted content is explicitly reported with a reason; no silent loss.
-- Full-Scenario mode does not accidentally inject conflicting conditional variants.
-- Prompt preview matches the content passed to the generation hook.
-
-### Required tests
-- [ ] Unlimited mode with a scenario larger than 32k characters.
-- [ ] Full-Scenario mode with static and conditional records.
-- [ ] Configurable cap at zero and nonzero values.
-- [ ] Context overflow and output reservation.
-- [ ] Long single record and Unicode content.
-- [ ] Prompt ordering and depth/placement.
-- [ ] Reroll/swipe/continuation consistency.
-- [ ] Provider tokenizer unavailable fallback.
+**R3 automated exit:** after the checks above pass, R3 is ready to hand off to R4. R4 alone owns mutable playthrough-state prompt content and active-character tracking; R4B owns conversation memory. No R4/R4B implementation is included here.
 
 ## Phase 4 — Per-chat playthrough state
 
@@ -343,6 +333,10 @@ Conversation-memory generation must use its own API configuration, independent o
 - Documentation describes supported schema versions and known limitations honestly.
 
 ---
+
+### Final live-host and device integration sequence (after R6)
+
+Only after R1–R6 development and automated acceptance are complete, run the deferred integration checklist: actual prompt-hook placement; real section population and placement; provider context limits and output reservation; generation lifecycle; metadata/setter restoration; Android UI/performance; and mobile storage/persistence. Record supported SillyTavern versions, provider adapters, device/browser details, and observed limitations. Do not infer these results from Node tests.
 
 ## Cross-cutting engineering rules
 

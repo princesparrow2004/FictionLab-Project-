@@ -546,8 +546,10 @@ if (typeof globalThis.jQuery === "function") {
         getStorage: getBlueprintStorage,
         resolveBlueprint: resolveScenarioBlueprint,
         toastr: globalThis.toastr,
-        onReady: async (loadedBlueprint, context, chat, contextSize, abort, type) => {
+        onReady: async (loadedBlueprint, context, chat, contextSize, abort, type, request = {}) => {
+            if (typeof request.isCurrent === "function" && !request.isCurrent()) return;
             const requestEpoch = ++interceptorEpoch;
+            const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
             const thisChat = getChatKey(context);
             if (thisChat !== activeChatKey) {
                 activeChatKey = thisChat;
@@ -578,9 +580,9 @@ if (typeof globalThis.jQuery === "function") {
             const assembleOptions = { cap: settings.cap, capUnit: settings.capUnit, contextLimitTokens: providerLimit, reservedTokens };
             const sections = await applyProviderTokenBudget({
                 source: blueprint, result, options: assembleOptions, context, assemble: assemblePrompt,
-                isCurrent: () => requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
+                isCurrent: () => requestIsCurrent() && requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
-            if (!sections || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
+            if (!sections || !requestIsCurrent() || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
             const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
             const injected = injectPromptAndCommit(setPrompt, sections.sections, lastInjectedPromptState, () => {
                 const resolvedIndex = getResolvedEvaluationIndex(result);

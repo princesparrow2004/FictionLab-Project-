@@ -21,7 +21,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm test
+      - name: Run focused R3 regression suites
+        run: |
+          node --test tests/prompt-assembler.test.js
+          node --test tests/prompt-assembler-scheduled.test.js
+          node --test tests/phase3-runtime-preview.test.js
+          node --test tests/generation-guard.test.js
+        working-directory: extension
+      - name: Run complete extension test suite
+        run: npm test
         working-directory: extension
       - run: node --check index.js && node --check lore-engine.js && node --check prompt-assembler.js && node --check generation-guard.js
         working-directory: extension

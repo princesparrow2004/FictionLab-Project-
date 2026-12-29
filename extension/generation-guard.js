@@ -5,8 +5,13 @@ export function createFictionLabGenerateInterceptor({
     toastr = globalThis.toastr,
     onReady
 }) {
+    let invocationEpoch = 0;
+    const chatKey = context => String(context?.chatId ?? context?.chatMetadata?.chatId ?? context?.groupId ?? context?.characterId ?? "active-chat");
     return async function functionLabGenerateInterceptor(chat, contextSize, abort, type) {
+        const requestEpoch = ++invocationEpoch;
         const context = getContext();
+        const capturedChatKey = chatKey(context);
+        const isCurrent = () => requestEpoch === invocationEpoch && capturedChatKey === chatKey(getContext());
         if (context?.chatMetadata?.functionlabScenarioDetached === true) return;
         const binding = context?.chatMetadata?.functionlabScenarioBinding;
         let hostCard = context?.characters?.[context?.characterId];
@@ -14,6 +19,7 @@ export function createFictionLabGenerateInterceptor({
             try { await context.unshallowCharacter(context.characterId); hostCard = context?.characters?.[context?.characterId]; }
             catch { /* unresolved card binding is treated as an ordinary chat */ }
         }
+        if (!isCurrent()) return;
         const cardBinding = hostCard?.data?.extensions?.fictionlab;
         // Ordinary SillyTavern chats are outside FictionLab's scope. A Host Card binding
         // also marks a branched/renamed chat as FictionLab-owned when metadata was reset.
@@ -30,6 +36,7 @@ export function createFictionLabGenerateInterceptor({
                 error: `Could not load the bound FictionLab scenario: ${error?.message || error}. Please re-import this scenario.`
             };
         }
+        if (!isCurrent()) return;
         if (!resolution?.source) {
             const message = resolution?.error
                 || "The FictionLab scenario bound to this chat could not be loaded. Please re-import this scenario.";
@@ -39,6 +46,6 @@ export function createFictionLabGenerateInterceptor({
             if (typeof abort === "function") abort(true);
             return;
         }
-        return onReady(resolution.source, context, chat, contextSize, abort, type);
+        return onReady(resolution.source, context, chat, contextSize, abort, type, { requestEpoch, chatKey: capturedChatKey, isCurrent });
     };
 }
