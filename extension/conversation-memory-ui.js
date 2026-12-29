@@ -161,7 +161,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
         } catch (error) {
             if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) publish({ ...state, error: error?.message || String(error), notice: "" });
             throw error;
-        } finally { busy = false; }
+        } finally { busy = false; if (state.status === "ready") render(state); }
     }
     async function editClaim(claimId, text, kind) {
         const replacement = String(text ?? "").trim();
@@ -229,7 +229,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
         } catch (error) {
             if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) publish({ ...state, error: error?.message || String(error), notice: "" });
             throw error;
-        } finally { busy = false; }
+        } finally { busy = false; if (state.status === "ready") render(state); }
     }
     async function rebuildSummaries() {
         return mutate(memory => {
