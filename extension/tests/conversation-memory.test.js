@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
     resolveConversationMemoryIdentity, ensureMessageProvenance, collectConversationSources,
     createEmptyConversationMemory, validateConversationMemory, reconcileConversationMemory,
-    eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText
+    eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims
 } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 
@@ -236,6 +236,58 @@ test("erasure tombstones normalize whitespace and case to block regenerated dupl
     const erased = await eraseMemoryClaims(original, ["old"]);
     const regenerated = createEmptyConversationMemory(identity);
     regenerated.claims.push({ id: "new-id", kind: "fact", text: "secret detail", supportGroups: [[sourceRef("m2", "hash-2", identity)]] });
+    const filtered = await applyMemoryErasureLedger(regenerated, { tombstones: erased.tombstones });
+    assert.deepEqual(filtered.claims, []);
+});
+
+test("grounding validator accepts exact current evidence and rejects unsupported or stale claims", async () => {
+    const identity = resolveConversationMemoryIdentity(context("grounding"));
+    const chat = [{ mes: "We will meet tomorrow at the old station.", is_user: true }];
+    const collected = await collectConversationSources(chat, identity);
+    const source = collected.sources[0];
+    const baseClaim = {
+        id: "claim-1", kind: "promise", text: "They agreed to meet tomorrow.",
+        supportGroups: [[{
+            messageId: source.messageId, sourceHash: source.sourceHash,
+            chatId: identity.chatId, branchId: identity.branchId,
+            evidenceQuote: "We will meet tomorrow"
+        }]]
+    };
+    const accepted = await validateGroundedMemoryClaims([baseClaim], collected.sources, identity);
+    assert.equal(accepted.accepted.length, 1);
+    assert.equal(accepted.accepted[0].groundingStatus, "verified");
+    assert.equal(accepted.accepted[0].supportGroups[0][0].evidenceHash.length, 64);
+    const unsupported = structuredClone(baseClaim);
+    unsupported.id = "claim-2";
+    unsupported.supportGroups[0][0].evidenceQuote = "We will meet in another city";
+    const stale = structuredClone(baseClaim);
+    stale.id = "claim-3";
+    stale.supportGroups[0][0].sourceHash = "stale-hash";
+    const rejected = await validateGroundedMemoryClaims([unsupported, stale], collected.sources, identity);
+    assert.equal(rejected.accepted.length, 0);
+    assert.equal(rejected.rejected.length, 2);
+});
+
+test("evidence-span tombstones suppress paraphrased claims that reuse erased source evidence", async () => {
+    const identity = resolveConversationMemoryIdentity(context("erase-evidence"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({
+        id: "original", kind: "promise", text: "They agreed to meet tomorrow.",
+        supportGroups: [[{
+            ...sourceRef("m1", "hash-1", identity),
+            evidenceQuote: "We will meet tomorrow", evidenceHash: "placeholder"
+        }]]
+    });
+    const erased = await eraseMemoryClaims(memory, ["original"]);
+    assert.equal(erased.tombstones[0].evidenceHashes.length, 1);
+    const regenerated = createEmptyConversationMemory(identity);
+    regenerated.claims.push({
+        id: "paraphrase", kind: "event", text: "A meeting was arranged for the following day.",
+        supportGroups: [[{
+            ...sourceRef("m2", "hash-2", identity),
+            evidenceQuote: "We will meet tomorrow"
+        }]]
+    });
     const filtered = await applyMemoryErasureLedger(regenerated, { tombstones: erased.tombstones });
     assert.deepEqual(filtered.claims, []);
 });

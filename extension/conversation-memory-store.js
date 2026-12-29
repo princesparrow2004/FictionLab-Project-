@@ -71,6 +71,7 @@ function mergeTombstones(identity, ledgers, revision, now) {
             if (!item || typeof item.claimHash !== "string" || !item.claimHash) continue;
             const current = merged.get(item.claimHash) || { claimHash: item.claimHash, sourceHashes: [] };
             current.sourceHashes = [...new Set([...current.sourceHashes, ...(item.sourceHashes || [])])];
+            current.evidenceHashes = [...new Set([...(current.evidenceHashes || []), ...(item.evidenceHashes || [])])];
             merged.set(item.claimHash, current);
         }
     }

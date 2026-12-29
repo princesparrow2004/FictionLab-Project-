@@ -260,6 +260,91 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     };
 }
 
+function normalizeEvidenceQuote(quote) {
+    return String(quote || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+async function hashEvidenceQuote(quote) {
+    return sha256Hex(normalizeEvidenceQuote(quote));
+}
+
+/**
+ * Accepts only claims with exact evidence spans from the supplied current
+ * source revisions. Invalid alternative evidence groups are discarded; a
+ * claim is rejected when no complete valid support group remains.
+ */
+export async function validateGroundedMemoryClaims(proposedClaims, sources, identity) {
+    if (!identity?.valid) return { accepted: [], rejected: (proposedClaims || []).map((claim, index) => ({ index, id: claim?.id, errors: [identity?.error || "Chat identity unavailable."] })) };
+    if (!Array.isArray(proposedClaims) || !Array.isArray(sources)) {
+        return { accepted: [], rejected: [{ index: -1, errors: ["Claims and source messages must be arrays."] }] };
+    }
+    const sourceMap = new Map(sources.map(source => [source.messageId, source]));
+    const accepted = [];
+    const rejected = [];
+    const seen = new Set();
+    for (let index = 0; index < proposedClaims.length; index++) {
+        const proposal = proposedClaims[index];
+        const errors = [];
+        if (!proposal || typeof proposal !== "object" || Array.isArray(proposal)) {
+            rejected.push({ index, errors: ["Claim must be an object."] });
+            continue;
+        }
+        if (typeof proposal.id !== "string" || !proposal.id || seen.has(proposal.id)) errors.push("Claim ID is missing or duplicated.");
+        if (typeof proposal.kind !== "string" || !proposal.kind.trim()) errors.push("Claim kind is missing.");
+        if (typeof proposal.text !== "string" || !proposal.text.trim()) errors.push("Claim text is missing.");
+        if (!Array.isArray(proposal.supportGroups) || !proposal.supportGroups.length) errors.push("Claim has no evidence groups.");
+        if (errors.length) {
+            rejected.push({ index, id: proposal.id, errors });
+            continue;
+        }
+        seen.add(proposal.id);
+        const validGroups = [];
+        const rejectedGroups = [];
+        for (let groupIndex = 0; groupIndex < proposal.supportGroups.length; groupIndex++) {
+            const group = proposal.supportGroups[groupIndex];
+            const groupErrors = [];
+            const groundedRefs = [];
+            if (!Array.isArray(group) || !group.length) {
+                rejectedGroups.push({ groupIndex, errors: ["Evidence group is empty or malformed."] });
+                continue;
+            }
+            for (const ref of group) {
+                const source = sourceMap.get(ref?.messageId);
+                if (!source || ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                    source.chatId !== identity.chatId || source.branchId !== identity.branchId) {
+                    groupErrors.push("Evidence refers to a missing or foreign source message.");
+                    continue;
+                }
+                if (ref.sourceHash !== source.sourceHash) {
+                    groupErrors.push("Evidence refers to a stale source revision.");
+                    continue;
+                }
+                const quote = typeof ref.evidenceQuote === "string" ? ref.evidenceQuote.trim() : "";
+                if (!quote || !source.text.includes(quote)) {
+                    groupErrors.push("Evidence quote is not an exact substring of the supplied source message.");
+                    continue;
+                }
+                groundedRefs.push({
+                    messageId: source.messageId, sourceHash: source.sourceHash,
+                    chatId: identity.chatId, branchId: identity.branchId,
+                    evidenceQuote: quote, evidenceHash: await hashEvidenceQuote(quote)
+                });
+            }
+            if (groupErrors.length === 0 && groundedRefs.length === group.length) validGroups.push(groundedRefs);
+            else rejectedGroups.push({ groupIndex, errors: groupErrors });
+        }
+        if (!validGroups.length) {
+            rejected.push({ index, id: proposal.id, errors: ["No complete evidence group passed grounding validation."], rejectedGroups });
+            continue;
+        }
+        accepted.push({
+            id: proposal.id, kind: proposal.kind.trim(), text: proposal.text.trim(),
+            supportGroups: validGroups, groundingStatus: "verified"
+        });
+    }
+    return { accepted, rejected };
+}
+
 function normalizeClaimForErasure(claim) {
     const text = String(claim?.text || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
     return JSON.stringify({ text });
@@ -274,6 +359,13 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     const erased = memory.claims.filter(claim => selected.has(claim.id));
     const retained = memory.claims.filter(claim => !selected.has(claim.id));
     const erasedHashes = await Promise.all(erased.map(hashMemoryClaim));
+    const tombstones = await Promise.all(erased.map(async (claim, index) => ({
+        claimHash: erasedHashes[index],
+        sourceHashes: [...new Set(claim.supportGroups.flat().map(ref => ref.sourceHash))],
+        evidenceHashes: [...new Set(await Promise.all(claim.supportGroups.flat()
+            .map(ref => ref.evidenceQuote).filter(quote => typeof quote === "string" && quote.trim())
+            .map(hashEvidenceQuote)))]
+    })));
     const survivingIds = new Set(retained.map(claim => claim.id));
     return {
         memory: {
@@ -283,17 +375,20 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
             })).filter(summary => summary.claimIds.length),
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
-        tombstones: erased.map((claim, index) => ({
-            claimHash: erasedHashes[index],
-            sourceHashes: [...new Set(claim.supportGroups.flat().map(ref => ref.sourceHash))]
-        }))
+        tombstones
     };
 }
 
 export async function applyMemoryErasureLedger(memory, ledger) {
     const erased = new Set((ledger?.tombstones || []).map(item => item.claimHash));
+    const erasedEvidence = new Set((ledger?.tombstones || []).flatMap(item => item.evidenceHashes || []));
     const hashes = await Promise.all(memory.claims.map(hashMemoryClaim));
-    const retained = memory.claims.filter((claim, index) => !erased.has(hashes[index]));
+    const evidenceHashes = await Promise.all(memory.claims.map(async claim => Promise.all(
+        claim.supportGroups.flat().map(ref => ref.evidenceQuote)
+            .filter(quote => typeof quote === "string" && quote.trim()).map(hashEvidenceQuote)
+    )));
+    const retained = memory.claims.filter((claim, index) =>
+        !erased.has(hashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
     const ids = new Set(retained.map(claim => claim.id));
     return {
         ...memory, claims: retained,
