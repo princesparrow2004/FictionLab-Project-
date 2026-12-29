@@ -349,8 +349,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
     async function scheduleParentRetry(identity) {
         const listed = await jobs.list(identity);
         if (listed?.status !== "valid") return;
-        const due = listed.jobs.filter(job => job.status === "retry_wait")
-            .map(job => Date.parse(job.nextRunAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+        const due = listed.jobs.filter(job => job.status === "retry_wait" || job.status === "running")
+            .map(job => Date.parse(job.status === "retry_wait" ? job.nextRunAt : job.leaseUntil))
+            .filter(Number.isFinite).sort((a, b) => a - b)[0];
         if (!Number.isFinite(due)) return;
         const previous = retryTimers.get(identity.storageKey);
         if (previous) clearTimeout(previous);
