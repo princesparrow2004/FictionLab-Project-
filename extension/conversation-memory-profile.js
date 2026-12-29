@@ -228,7 +228,7 @@ export function createMemoryProfileAdapter({
         let profiles;
         try { profiles = service.getSupportedProfiles(); }
         catch (error) {
-            const status = errorStatus(error, false, null);
+            const status = profileAvailabilityStatus(error);
             throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: status, cause: error });
         }
         if (!Array.isArray(profiles)) throw Object.assign(new Error("Saved profile enumeration returned an invalid result."), { code: "profile-unavailable" });
