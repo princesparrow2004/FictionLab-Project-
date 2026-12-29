@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport, getPromptOverflowNotice } from "../inspect-ui.js";
+import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport, getPromptOverflowNotice, applyProviderTokenBudget } from "../inspect-ui.js";
+import { assemblePrompt } from "../prompt-assembler.js";
 import { formatInspectTrace, registerInspectCommand, injectPromptAndCommit } from "../index.js";
 
 test("structured sections map in stable order with SillyTavern enums and preserved metadata", () => {
@@ -345,8 +346,8 @@ test("provider tokenizer failure after a pruning pass restores the original prom
     const source = {};
     const result = {
         activated: [
-            { id: "keep-a", title: "Keep A", content: "A".repeat(80), score: 10, sourceIndex: 0 },
-            { id: "drop-b", title: "Drop B", content: "B".repeat(80), score: 1, sourceIndex: 1 }
+            { id: "keep-a", title: "Keep A", content: "A".repeat(20), score: 10, sourceIndex: 0 },
+            { id: "drop-b", title: "Drop B", content: "B".repeat(20), score: 1, sourceIndex: 1 }
         ],
         concealed: []
     };
@@ -355,12 +356,12 @@ test("provider tokenizer failure after a pruning pass restores the original prom
         source, result, options: { contextLimitTokens: 10 },
         context: { getTokenCountAsync: async text => {
             calls++;
-            if (calls <= 3) return 100;
+            if (calls <= 8) return 100;
             throw new Error("provider tokenizer became unavailable during remeasurement");
         } },
         assemble: (input, evaluated, options) => assemblePrompt(input, evaluated, options)
     });
-    assert.ok(calls > 3, "the test must fail after provider pruning has started");
+    assert.ok(calls > 8, "the test must fail after provider pruning has started");
     assert.deepEqual(
         assembly.sections.find(section => section.key === "activatedLore").entries.map(entry => entry.id),
         ["keep-a", "drop-b"],
