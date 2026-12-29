@@ -8,6 +8,7 @@ import { resolveConversationMemoryIdentity } from "./conversation-memory.js";
 import { createConversationMemoryRuntime } from "./conversation-memory-runtime.js";
 import { createConversationMemoryJobStore } from "./conversation-memory-jobs.js";
 import { createConversationMemoryWorker } from "./conversation-memory-worker.js";
+import { createConversationMemoryChunkStore } from "./conversation-memory-chunk-store.js";
 import { mountConversationMemoryUI } from "./conversation-memory-ui.js";
 import { createMemoryProfileAdapter } from "./conversation-memory-profile.js";
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
@@ -762,6 +763,7 @@ if (typeof globalThis.jQuery === "function") {
         bindChatGuards(context);
         const memoryStore = createConversationMemoryStore();
         const memoryJobs = createConversationMemoryJobStore();
+        const memoryChunks = createConversationMemoryChunkStore();
         const memoryProfileAdapter = createMemoryProfileAdapter({
             getContext,
             onSelectionChanged: () => {
@@ -770,7 +772,7 @@ if (typeof globalThis.jQuery === "function") {
             }
         });
         const memoryWorker = createConversationMemoryWorker({
-            getContext, store: memoryStore, jobs: memoryJobs, profileAdapter: memoryProfileAdapter,
+            getContext, store: memoryStore, jobs: memoryJobs, chunkStore: memoryChunks, profileAdapter: memoryProfileAdapter,
             concurrency: 2, leaseMs: 90000, timeoutMs: 60000,
             onError: (_error, detail) => console.warn("[FictionLab] Memory extraction worker:", detail?.code || "worker-error")
         });
