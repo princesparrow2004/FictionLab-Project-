@@ -386,6 +386,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                         try { await jobs.fail(identity, session.job.jobId, session.job.leaseToken, "storage-error", { retryable: true }); }
                         catch (failure) { report(failure?.code || "storage-error", identity); }
                         closeSession(session);
+                        await scheduleParentRetry(identity);
                     } else {
                         await failSession(session, "unknown-provider-error", false);
                     }
