@@ -268,7 +268,8 @@ export function createMemoryProfileAdapter({
             return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
         }
         const managerContext = getContext() || {};
-        if (disabled(managerContext)) return { status: "manager-disabled", error: "SillyTavern Connection Manager is disabled." };
+        try { assertManagerEnabled(managerContext); }
+        catch (error) { return { status: errorStatus(error, false, signal), error: error?.message || String(error) }; }
         const profileId = getSelection();
         if (!profileId) return { status: "missing-profile", error: "Select a saved Memory profile first." };
         if (signal?.aborted) return { status: "cancelled", error: "Memory request was cancelled." };
