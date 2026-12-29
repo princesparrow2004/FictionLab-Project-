@@ -2,7 +2,7 @@
 
 > This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
-> Status at f1c022a: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (215/215 tests passing). This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
+ > Status at `4d18ead00bff751daa4381589cb4e73dc535cb29`: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (253/253 tests passing). Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
 
 ## Product goal
 
@@ -148,20 +148,26 @@ Provide these modes:
 2. **Full-Scenario:** inject the selected static scenario knowledge set as a stable prompt section. Dynamic/conditional state still needs correct handling; do not include mutually exclusive state variants simultaneously.
 3. **Configurable cap:** optional user-defined character/token cap for smaller-context providers. A value of zero means no extension-level cap.
 
-### Checklist
-- [ ] Implement a prompt assembly pipeline with separate sections for scenario rules, static lore, activated lore, character context, and playthrough state.
-- [ ] Validate prompt hook position against the target SillyTavern release.
-- [ ] Preserve explicit ordering/depth/placement metadata when the source schema provides it.
-- [ ] Implement Unlimited / Full-Match mode as the default.
-- [ ] Implement Full-Scenario mode for static eligible knowledge.
-- [ ] Implement configurable cap with zero = unlimited.
-- [ ] Estimate token usage using provider/tokenizer information when available; label estimates as estimates.
-- [ ] Never silently truncate an entry or drop a matched record.
-- [ ] When the actual provider context is insufficient, show a clear overflow report and configurable resolution choices.
-- [ ] Reserve room for system instructions, chat history, user message, and model output where the provider exposes those constraints.
-- [ ] Keep stable prompt prefixes where practical, but do not promise provider prompt caching unless the provider confirms its caching rules.
-- [ ] Add a prompt preview and per-section token/character accounting.
-- [ ] Ensure rerolls, swipes, continuations, and group chats use the same documented assembly rules.
+### Checklist and audited status at `4d18ead00bff751daa4381589cb4e73dc535cb29`
+
+- [x] Implement ordered prompt sections for scenario rules, static lore, activated lore, character context, and playthrough state as assembly inputs. **Scope note:** live per-chat state and active-character population are not yet demonstrated; see the runtime plan's R3 audit table.
+- [ ] Validate prompt hook position against the target SillyTavern release (requires live host verification).
+- [x] Preserve source ordering and per-record placement/depth/role/playerDepth/weight descriptors; section-level injection is covered, while mixed per-record placement remains insufficiently tested.
+- [x] Implement Unlimited / Full-Match mode as the default.
+- [x] Implement Full-Scenario mode for eligible static knowledge without bypassing hidden/date/conditional gates.
+- [x] Implement configurable cap with zero = unlimited.
+- [x] Use provider token counts when valid and deterministic labelled estimates when unavailable or rejected.
+- [x] Never truncate an individual entry; whole-entry pruning reports omitted IDs and reasons.
+- [x] Report provider overflow after repeated pruning, retaining pinned/fixed content and reporting unavoidable overflow.
+- [ ] Normalize and verify all supported provider context/output reservation contracts; current runtime uses host `contextSize` and recognized response-length fields only.
+- [x] Provide prompt preview and per-section token/character accounting for the last successfully injected snapshot.
+- [ ] Verify rerolls, swipes, continuations, and group chats against the live SillyTavern prompt lifecycle.
+- [ ] Add/confirm focused coverage for >32k eligible scenarios, long single records/Unicode, and heterogeneous per-record placement metadata if retained in the Phase 3 acceptance scope.
+- [ ] Verify stable-prefix behaviour across actual generations; do not imply provider caching without provider confirmation.
+
+**Stage 2.1 evidence:** `extension/inspect-ui.js` implements provider-aware whole-entry pruning, final overflow/accounting recalculation, atomic injection/rollback, preview redaction, and warning deduplication. `extension/index.js` commits the evaluation snapshot only after successful injection and rejects stale request/chat epochs. `extension/tests/phase3-runtime-preview.test.js` contains 28 focused regression cases. GitHub Actions run #421 passed the full suite (253/253) and the configured syntax checks. Individual test files were not separately launched by that workflow; live SillyTavern and Android verification remain open.
+
+**R3 remains open:** automated Node verification is green, but provider contract coverage, live host prompt placement/lifecycle, and Android checks have not been completed. Do not start Phase 4/R4 work until the R3 exit criteria are explicitly closed.
 
 ### Acceptance criteria
 - No hardcoded 32k-character lore cap.
