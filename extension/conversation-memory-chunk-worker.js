@@ -95,9 +95,11 @@ export function createConversationMemoryChunkWorker(options = {}) {
     }
 
     function enqueue(identity) {
-        if (!identity?.valid || stopped || queued.has(identity.storageKey)) return;
-        queued.add(identity.storageKey);
-        queue.push(identity);
+        if (!identity?.valid || stopped) return;
+        if (!queued.has(identity.storageKey)) {
+            queued.add(identity.storageKey);
+            queue.push(identity);
+        }
         void pump();
     }
 
