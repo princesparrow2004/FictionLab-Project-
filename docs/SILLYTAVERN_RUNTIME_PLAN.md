@@ -4,7 +4,7 @@ This plan covers only the SillyTavern extension/runtime that imports and execute
 
 ## Verification baseline
 
-**Automated CI baseline:** audited commit `4d18ead00bff751daa4381589cb4e73dc535cb29` on main, **253/253 tests passing**. This verifies Node-level regression behaviour only. Live SillyTavern host integration, browser lifecycle, and Android layout/performance checks remain open and are not marked complete by CI.
+**Automated CI baseline:** audited commit `4d18ead00bff751daa4381589cb4e73dc535cb29` on main, **254/254 tests passing**. This verifies Node-level regression behaviour only. Live SillyTavern host integration, browser lifecycle, and Android layout/performance checks remain open and are not marked complete by CI.
 
 ## Goal
 
