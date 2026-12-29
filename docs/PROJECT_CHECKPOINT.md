@@ -195,3 +195,12 @@ Every future audit or implementation prompt must require the following:
 7. Before giving another implementation prompt or saying what comes next, explicitly re-check and update this checkpoint against the live repository.
 8. Never claim live SillyTavern, provider, or Android verification based on Node tests.
 9. Preserve user data; do not silently drop, overwrite, or migrate away recoverable state.
+
+
+## R4B hierarchical automatic memory architecture — documentation update
+
+- **Design contract added:** `docs/BUILD_PLAN.md` now defines the FictionLab-style layered memory model: durable conversation source ledger; attributed structured Memory Matrix; incremental scene/chapter summaries; chapter-to-arc-to-volume consolidation; relevance-based retrieval and bounded prompt assembly.
+- **Runtime acceptance checklist added:** `docs/SILLYTAVERN_RUNTIME_PLAN.md` now includes durable asynchronous job scheduling, deduplication, incremental source-range processing, restart recovery, retry/backoff/cancellation, source-freshness validation, hierarchical regeneration, retrieval, token budgeting, privacy/erasure propagation and deterministic regression requirements.
+- **Implementation status:** documentation/design only. Automatic extraction, chapter summaries, hierarchical consolidation, semantic deduplication, durable job recovery and memory retrieval/prompt injection remain unimplemented unless separately verified by later code and exact-SHA CI. Existing manual Memory UI and independent profile adapter are not evidence that this pipeline is wired.
+- **Sequencing:** durable job/retry/recovery primitives → structured extraction and incremental chapter summaries → arc/volume consolidation → relevance retrieval and prompt integration → quality, controls and performance acceptance. R4B remains in progress; do not start R5 until the build-plan R4B exit criteria are met.
+- **Verification boundary:** no live SillyTavern or Android testing during R4B. All live-host/device verification remains deferred until after R6. Documentation changes require exact-SHA CI; no CI result is claimed for this documentation update until the run is inspected.
