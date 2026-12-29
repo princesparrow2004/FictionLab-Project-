@@ -1115,3 +1115,59 @@ test("an expired lease cannot complete even before another worker reclaims it", 
     assert.equal((await jobs.complete(identity, queued.job.jobId, claimed.job.leaseToken)).status, "missing-or-stale");
     assert.equal((await jobs.list(identity)).jobs[0].status, "running");
 });
+
+
+test("memory publication and job completion commit atomically under the active lease", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const memoryStore = createConversationMemoryStore({ indexedDB, now });
+    const identity = memoryJobIdentity("memory-job-atomic-commit");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "atomic-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = "atomic-source";
+    const saved = await memoryStore.writeFromJob(identity, memory, 0, {
+        jobId: queued.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: "atomic-source"
+    });
+    assert.equal(saved.revision, 1);
+    assert.equal((await memoryStore.read(identity)).record.memory.sourceFingerprint, "atomic-source");
+    const job = (await jobs.list(identity)).jobs[0];
+    assert.equal(job.status, "completed");
+    assert.equal(job.leaseToken, null);
+});
+
+test("cancelled generation jobs cannot publish memory through the atomic write path", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const memoryStore = createConversationMemoryStore({ indexedDB, now });
+    const identity = memoryJobIdentity("memory-job-cancelled-commit");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "cancelled-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    await jobs.cancel(identity, queued.job.jobId);
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = "cancelled-source";
+    await assert.rejects(memoryStore.writeFromJob(identity, memory, 0, {
+        jobId: queued.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: "cancelled-source"
+    }), error => error.code === "stale-job-lease");
+    assert.equal((await memoryStore.read(identity)).status, "missing");
+    assert.equal((await jobs.list(identity)).jobs[0].status, "cancelled");
+});
+
+test("memory revision conflicts do not complete the associated generation job", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const memoryStore = createConversationMemoryStore({ indexedDB, now });
+    const identity = memoryJobIdentity("memory-job-cas");
+    const initial = createEmptyConversationMemory(identity);
+    initial.sourceFingerprint = "cas-source";
+    await memoryStore.write(identity, initial, 0);
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "cas-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    await assert.rejects(memoryStore.writeFromJob(identity, initial, 0, {
+        jobId: queued.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: "cas-source"
+    }), error => error.code === "revision-conflict");
+    assert.equal((await jobs.list(identity)).jobs[0].status, "running");
+});
