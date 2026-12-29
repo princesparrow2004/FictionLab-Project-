@@ -75,11 +75,13 @@ export function createConversationMemoryRuntime(options = {}) {
         });
         if (!result.needsRegeneration && loaded.status === "valid") {
             const pending = loaded.record.memory.pendingGeneration;
-            if (pending?.status === "pending" && pending.sourceFingerprint === collected.sourceFingerprint && jobs) {
+            if (jobs) {
                 await jobs.invalidate(identity, collected.sourceFingerprint);
-                await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: "r4b-extract-1" });
+                if (pending?.status === "pending" && pending.sourceFingerprint === collected.sourceFingerprint) {
+                    await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: "r4b-extract-1" });
+                    void worker?.wake?.(identity);
+                }
                 worker?.cancelObsolete?.(identity, collected.sourceFingerprint);
-                void worker?.wake?.(identity);
             }
             return { status: "unchanged" };
         }

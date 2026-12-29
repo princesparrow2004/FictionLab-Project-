@@ -296,6 +296,10 @@ export function createMemoryProfileAdapter({
                     reject(Object.assign(new Error("Memory provider request timed out."), { code: "memory-timeout" }));
                 }, timeoutMs);
             });
+            // The service module may still be loading when cancellation/timeout fires.
+            // Attach handlers now so an early rejection is never unhandled.
+            void aborted.catch(() => {});
+            void timeout.catch(() => {});
             try {
                 const service = await getService();
                 let profiles;

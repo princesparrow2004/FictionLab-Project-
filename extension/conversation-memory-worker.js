@@ -174,7 +174,11 @@ export function createConversationMemoryWorker(options = {}) {
                 timeoutMs
             });
             if (controller.signal.aborted) {
-                await failClaim(identity, job, "cancelled");
+                const reason = controller.signal.reason;
+                if (reason === "chat-changed" || reason === "worker-stopped") await failClaim(identity, job, "network-error");
+                else if (reason !== "source-changed" && reason !== "lease-lost" && reason !== "lease-check-failed") {
+                    await failClaim(identity, job, "cancelled");
+                }
                 return;
             }
             if (response.status !== "success") {
@@ -301,6 +305,8 @@ export function createConversationMemoryWorker(options = {}) {
                 }
             }
         }
+        const currentPump = pumps.get(identity.storageKey);
+        if (currentPump) await currentPump;
         return pump(identity);
     }
 
