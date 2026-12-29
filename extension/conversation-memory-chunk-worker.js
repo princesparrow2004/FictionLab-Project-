@@ -411,8 +411,21 @@ export function createConversationMemoryChunkWorker(options = {}) {
         return pumpTask;
     }
 
+    async function revalidateActiveSession(identity) {
+        const session = sessions.get(identity.storageKey);
+        if (!session || session.lost) return;
+        const context = getContext(identity);
+        const resolved = resolveConversationMemoryIdentity(context || {});
+        if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return;
+        const current = await collectConversationSources(context.chat, identity);
+        if (current.sourceFingerprint !== session.job.sourceFingerprint) {
+            await invalidateSession(session, current.sourceFingerprint);
+        }
+    }
+
     async function wake(identity, { profileChanged = false, forceRecovery = false } = {}) {
         if (!identity?.valid || stopped) return { status: "unavailable" };
+        await revalidateActiveSession(identity);
         if (forceRecovery) recoveredAt.delete(identity.storageKey);
         if (profileChanged && typeof profileAdapter.getSelection === "function" && profileAdapter.getSelection()) {
             const listed = await jobs.list(identity);
