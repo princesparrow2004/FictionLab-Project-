@@ -124,15 +124,15 @@ test("Google profile with a non-Gemini model is rejected", async () => {
     await assert.rejects(h.adapter.selectProfile("google-other"), error => error.code === "unsupported-profile");
 });
 
-test("legacy Custom profiles are rejected and versioned profiles never persist credentials", async () => {
+test("legacy and versioned Custom profiles are rejected because host settings cannot be isolated", async () => {
     const legacy = makeProfile("legacy-custom", { api: "custom", apiMap: { selected: "openai", source: "custom" } });
     const h = harness({ profiles: [legacy] });
     await assert.rejects(h.adapter.selectProfile("legacy-custom"), error => error.code === "unsupported-profile");
     const safe = makeProfile("safe-custom", { api: "custom", apiMap: { selected: "openai", source: "custom" },
         "custom-connection": { version: 1, excluded: false, credential: { mode: "reference", id: "host-only-secret" } } });
     const h2 = harness({ profiles: [safe] });
-    await h2.adapter.selectProfile("safe-custom");
-    assert.deepEqual(h2.context.extensionSettings.fictionlab, { memoryProfileId: "safe-custom" });
+    await assert.rejects(h2.adapter.selectProfile("safe-custom"), error => error.code === "unsupported-profile");
+    assert.deepEqual(h2.context.extensionSettings.fictionlab, {});
     assert.equal(JSON.stringify(h2.context.extensionSettings.fictionlab).includes("host-only-secret"), false);
 });
 
@@ -202,7 +202,7 @@ test("malformed or stale-evidence responses are rejected before any memory commi
 
 test("Text Completion profile maps only backend-allowed Memory sampler fields", async () => {
     const profile = makeProfile("kobold", { api: "koboldcpp", model: "kobold-model",
-        apiMap: { selected: "textgenerationwebui", type: "koboldcpp" } });
+        apiMap: { selected: "textgenerationwebui", type: "koboldcpp" }, "api-url": "http://127.0.0.1:5001" });
     const h = harness({ profiles: [profile] });
     await h.adapter.selectProfile("kobold");
     const collected = await h.ready;
