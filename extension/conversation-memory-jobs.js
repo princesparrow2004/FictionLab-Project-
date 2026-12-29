@@ -39,6 +39,7 @@ function identityFields(identity) {
 function validJob(job, identity) {
     return Boolean(job && typeof job === "object" && !Array.isArray(job) &&
         job.storageKey === identity.storageKey && job.scopeKey === identity.scopeKey &&
+        job.scopeKind === identity.scopeKind && job.scopeId === identity.scopeId &&
         job.chatId === identity.chatId && job.branchId === identity.branchId &&
         typeof job.jobId === "string" && typeof job.sourceFingerprint === "string" &&
         job.sourceFingerprint.length > 0 && typeof job.pipelineVersion === "string" &&
@@ -94,14 +95,18 @@ export function createConversationMemoryJobStore(options = {}) {
         if (!indexedDb) return Promise.reject(Object.assign(new Error("IndexedDB is unavailable."), { code: "unavailable" }));
         if (!databasePromise) {
             databasePromise = new Promise((resolve, reject) => {
-                let request;
+                let request, wasBlocked = false;
                 try { request = indexedDb.open(FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION); }
                 catch (error) { reject(error); return; }
                 request.onupgradeneeded = () => ensureFictionLabDatabaseSchema(request.result, request.transaction);
                 request.onerror = () => reject(request.error || new Error("Could not open memory job storage."));
-                request.onblocked = () => reject(Object.assign(new Error("Memory job storage upgrade is blocked."), { code: "blocked" }));
+                request.onblocked = () => {
+                    wasBlocked = true;
+                    reject(Object.assign(new Error("Memory job storage upgrade is blocked."), { code: "blocked" }));
+                };
                 request.onsuccess = () => {
                     const db = request.result;
+                    if (wasBlocked) { db.close(); return; }
                     db.onversionchange = () => { db.close(); databasePromise = null; };
                     resolve(db);
                 };
@@ -169,7 +174,8 @@ export function createConversationMemoryJobStore(options = {}) {
 
     async function claimNext(identity, { owner = "worker", leaseMs = 120000 } = {}) {
         if (!validIdentity(identity)) return { status: "identity-unavailable", job: null };
-        if (typeof owner !== "string" || !owner.trim() || !Number.isFinite(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) {
+        if (typeof owner !== "string" || !owner.trim() || owner.length > 80 || /[\\r\\n]/.test(owner) ||
+            !Number.isFinite(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) {
             throw Object.assign(new Error("Invalid memory job lease parameters."), { code: "invalid-lease" });
         }
         const db = await openDatabase();
