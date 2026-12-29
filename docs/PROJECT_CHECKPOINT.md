@@ -8,7 +8,6 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Latest main HEAD:** `6a84b8bf21b4361bd4d9be00a3c13e494ad77c96` (documentation/checkpoint refresh; exact-SHA CI run #483 pending at checkpoint edit time).
 - **Latest verified runtime code SHA:** `7810295d7893839c8dc4e84c09107c00c8bc666b` (manual Conversation Memory management UI and destructive chat-switch regression coverage).
 - **Latest R4B code commit:** `7810295d7893839c8dc4e84c09107c00c8bc666b`.
 - **Latest exact-SHA code CI:** GitHub Actions run [#482](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52590054352), exact code SHA `7810295d7893839c8dc4e84c09107c00c8bc666b`, successful; focused R3 suites 16/16, 1/1, 32/32, and 8/8; focused R4/R4B 121/121; full suite 364/364; 0 failed, 0 cancelled, 0 skipped; configured syntax checks passed.
