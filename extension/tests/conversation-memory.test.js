@@ -486,9 +486,118 @@ test("manual memory UI renders empty/populated states, grounding labels, summari
     const html = renderConversationMemoryMarkup({ status: "ready", identity, memory, sources: [] });
     assert.doesNotMatch(html, /Verified evidence span/); assert.match(html, /Manually reviewed/); assert.match(html, /Unverified/);
     assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /Scene · scene/);
+    assert.match(html, /public but undocumented ConnectionManagerRequestService/);
     const view = buildConversationMemoryView(memory, identity, []);
     assert.equal(view.groups.fact[0].sourceLabel, "Source deleted — claim no longer grounded");
     assert.equal(view.summaries[0].text, "Manually checked.");
+});
+
+
+test("summary rebuilding persists only effectively grounded claims and preserves manual review policy", async () => {
+    const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
+    const ctx = { ...context("rebuild-grounding"), chat: [
+        { mes: "Current evidence.", is_user: true, extra: { fictionlabMemorySourceId: "m-current" } },
+        { mes: "Edited evidence.", is_user: false, extra: { fictionlabMemorySourceId: "m-edited" } }
+    ] };
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const collected = await collectConversationSources(ctx.chat, identity);
+    const sourceMap = new Map(collected.sources.map(source => [source.messageId, source]));
+    const currentRef = {
+        ...sourceRef("m-current", sourceMap.get("m-current").sourceHash, identity),
+        evidenceQuote: "Current evidence.", evidenceHash: "e-current"
+    };
+    const editedRef = {
+        ...sourceRef("m-edited", "old-source-revision", identity),
+        evidenceQuote: "Old evidence.", evidenceHash: "e-edited"
+    };
+    const deletedRef = {
+        ...sourceRef("m-deleted", "deleted-source-revision", identity),
+        evidenceQuote: "Deleted evidence.", evidenceHash: "e-deleted"
+    };
+    const manualDeletedRef = {
+        ...sourceRef("m-manual-deleted", "manual-deleted-revision", identity),
+        evidenceQuote: "Manually reviewed evidence."
+    };
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "current", kind: "fact", text: "Current claim.", groundingStatus: "verified", supportGroups: [[currentRef]] },
+        { id: "edited", kind: "fact", text: "Edited-source claim.", groundingStatus: "verified", supportGroups: [[editedRef]] },
+        { id: "deleted", kind: "event", text: "Deleted-source claim.", groundingStatus: "verified", supportGroups: [[deletedRef]] },
+        { id: "manual", kind: "promise", text: "Manually reviewed claim.", groundingStatus: "manual", reviewedAt: "2026-12-30T00:00:00.000Z", supportGroups: [[manualDeletedRef]] },
+        { id: "alternative", kind: "decision", text: "Alternative support claim.", groundingStatus: "verified", supportGroups: [[currentRef], [editedRef]] },
+        { id: "conjunctive", kind: "relationship", text: "Conjunctive support claim.", groundingStatus: "verified", supportGroups: [[currentRef, editedRef]] }
+    );
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: memory.claims.map(claim => claim.id) });
+    await store.write(identity, memory, 0);
+
+    const otherIdentity = resolveConversationMemoryIdentity(context("rebuild-other-chat"));
+    const otherMemory = createEmptyConversationMemory(otherIdentity);
+    otherMemory.claims.push({ id: "other-chat-claim", kind: "fact", text: "Other chat remains untouched.", supportGroups: [[sourceRef("other", "other-hash", otherIdentity)]] });
+    otherMemory.summaries.push({ id: "other-scene", kind: "scene", claimIds: ["other-chat-claim"] });
+    await store.write(otherIdentity, otherMemory, 0);
+
+    const otherBranchIdentity = resolveConversationMemoryIdentity(context("rebuild-grounding", "branch-b"));
+    const otherBranchMemory = createEmptyConversationMemory(otherBranchIdentity);
+    otherBranchMemory.claims.push({ id: "other-branch-claim", kind: "fact", text: "Other branch remains untouched.", supportGroups: [[sourceRef("branch", "branch-hash", otherBranchIdentity)]] });
+    otherBranchMemory.summaries.push({ id: "branch-scene", kind: "scene", claimIds: ["other-branch-claim"] });
+    await store.write(otherBranchIdentity, otherBranchMemory, 0);
+
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load();
+    await controller.rebuildSummaries();
+
+    const persisted = await store.read(identity);
+    assert.equal(persisted.status, "valid");
+    assert.deepEqual(persisted.record.memory.summaries[0].claimIds, ["current", "manual", "alternative"]);
+    const persistedClaims = new Map(persisted.record.memory.claims.map(claim => [claim.id, claim]));
+    assert.equal(persistedClaims.get("current").groundingStatus, "verified");
+    assert.equal(persistedClaims.get("edited").text, "Edited-source claim.", "unrelated claim records are retained");
+    assert.equal(persistedClaims.get("deleted").text, "Deleted-source claim.", "ordinary rebuilding does not erase claims");
+    assert.equal(persistedClaims.get("manual").groundingStatus, "manual", "manual review status is preserved");
+    assert.equal(persistedClaims.get("alternative").groundingStatus, "verified");
+    assert.equal(persistedClaims.get("conjunctive").groundingStatus, "verified");
+    const displayed = buildConversationMemoryView(persisted.record.memory, identity, collected.sources);
+    assert.deepEqual(displayed.summaries[0].claimIds, ["current", "manual", "alternative"]);
+    assert.equal(displayed.claims.find(claim => claim.id === "manual").effectiveGrounding, "manual");
+    assert.equal(displayed.claims.find(claim => claim.id === "manual").sourceLabel, "Source deleted — claim no longer grounded");
+    assert.equal(displayed.claims.find(claim => claim.id === "edited").effectiveGrounding, "legacy-unverified");
+    assert.equal(displayed.claims.find(claim => claim.id === "deleted").effectiveGrounding, "legacy-unverified");
+    assert.equal((await store.readLedger(identity)).record.tombstones.length, 0);
+    assert.deepEqual((await store.read(otherIdentity)).record.memory.summaries[0].claimIds, ["other-chat-claim"]);
+    assert.deepEqual((await store.read(otherBranchIdentity)).record.memory.summaries[0].claimIds, ["other-branch-claim"]);
+});
+
+test("failed summary rebuild leaves the last committed persisted and displayed projection unchanged", async () => {
+    const indexedDB = new FakeIndexedDB(), base = createConversationMemoryStore({ indexedDB });
+    const ctx = { ...context("rebuild-failed-write"), chat: [
+        { mes: "Still current.", is_user: true, extra: { fictionlabMemorySourceId: "m-current" } }
+    ] };
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const collected = await collectConversationSources(ctx.chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "current", kind: "fact", text: "Current claim.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m-current", collected.sources[0].sourceHash, identity), evidenceQuote: "Still current.", evidenceHash: "e1" }]] },
+        { id: "stale", kind: "fact", text: "Stale claim.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m-deleted", "missing-revision", identity), evidenceQuote: "Missing source.", evidenceHash: "e2" }]] }
+    );
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["current", "stale"] });
+    await base.write(identity, memory, 0);
+    const failingStore = {
+        ...base,
+        read: identityArg => base.read(identityArg),
+        write: async () => { throw new Error("controlled summary write failure"); }
+    };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: failingStore });
+    await controller.load();
+    const beforeRevision = (await base.read(identity)).record.revision;
+    const beforeStateProjection = [...controller.getState().memory.summaries[0].claimIds];
+    await assert.rejects(controller.rebuildSummaries(), /controlled summary write failure/);
+    const after = await base.read(identity);
+    assert.equal(after.record.revision, beforeRevision);
+    assert.deepEqual(after.record.memory.summaries[0].claimIds, ["current", "stale"]);
+    assert.deepEqual(controller.getState().memory.summaries[0].claimIds, beforeStateProjection);
+    assert.match(controller.getState().error, /controlled summary write failure/);
 });
 
 test("manual UI edits, explicit review, ordinary deletion and permanent erasure persist correctly", async () => {
