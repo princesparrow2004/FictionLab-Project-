@@ -197,12 +197,31 @@ test("empty extraction completes safely while preserving the previous valid gene
     assert.equal(h.record.memory.pendingGeneration, null);
 });
 
-test("worker revalidates memory revision and erasure ledger revision before publication", async () => {
+test("worker revalidates memory revision before publication", async () => {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
-    const h = makeHarness({ provider: async ({ setRevision, setLedgerRevision, sources, identity }) => {
+    const h = makeHarness({ provider: async ({ setRevision, sources, identity }) => {
         await gate;
         setRevision(2);
+        return { status: "success", claims: [{
+            id: "x", kind: "fact", text: "The silver key is expected tomorrow.",
+            supportGroups: [[{ messageId: sources[0].messageId, sourceHash: sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: "silver key tomorrow" }]]
+        }] };
+    } });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+    assert.ok(h.failed.some(item => item.code === "source-changed"));
+});
+
+test("worker revalidates erasure-ledger revision before publication", async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({ provider: async ({ setLedgerRevision, sources, identity }) => {
+        await gate;
         setLedgerRevision(1);
         return { status: "success", claims: [{
             id: "x", kind: "fact", text: "The silver key is expected tomorrow.",
@@ -215,7 +234,7 @@ test("worker revalidates memory revision and erasure ledger revision before publ
     release();
     await h.worker.flush();
     assert.equal(h.writes, 0);
-    assert.ok(h.failed.some(item => item.code === "revision-conflict" || item.code === "erasure-ledger-conflict"));
+    assert.ok(h.failed.some(item => item.code === "source-changed"));
 });
 
 test("worker bounds concurrent provider requests and a failed job does not block unrelated jobs", async () => {
