@@ -170,7 +170,9 @@ export function validateConversationMemory(memory, identity) {
             if (!Array.isArray(group) || !group.length || group.some(ref =>
                 !ref || typeof ref.messageId !== "string" || !ref.messageId ||
                 typeof ref.sourceHash !== "string" || !ref.sourceHash ||
-                ref.chatId !== identity.chatId || ref.branchId !== identity.branchId
+                ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                (ref.evidenceQuote !== undefined && typeof ref.evidenceQuote !== "string") ||
+                (ref.evidenceHash !== undefined && typeof ref.evidenceHash !== "string")
             )) errors.push("A memory claim contains invalid or foreign source provenance.");
         }
     }
@@ -309,7 +311,11 @@ export async function validateGroundedMemoryClaims(proposedClaims, sources, iden
                 continue;
             }
             for (const ref of group) {
-                const source = sourceMap.get(ref?.messageId);
+                if (!ref || typeof ref !== "object" || Array.isArray(ref)) {
+                    groupErrors.push("Evidence reference is malformed.");
+                    continue;
+                }
+                const source = sourceMap.get(ref.messageId);
                 if (!source || ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
                     source.chatId !== identity.chatId || source.branchId !== identity.branchId) {
                     groupErrors.push("Evidence refers to a missing or foreign source message.");
