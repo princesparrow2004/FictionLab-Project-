@@ -89,7 +89,7 @@ class FakeIndexedDB {
             if (version > this.db.version) {
                 this.db.version = version;
                 request.result = this.db;
-                request.transaction = new FakeTransaction(this.db, []);
+                request.transaction = new FakeTransaction(this.db, [...this.db.stores.keys()]);
                 request.onupgradeneeded?.({ oldVersion: version - 1, newVersion: version });
             }
             request.result = this.db;
@@ -142,20 +142,21 @@ function createControlledRuntimeStore() {
     };
 }
 
-test("database v1 to v2 upgrade preserves the blueprint store and creates isolated state indexes", async () => {
+test("database v1 to v3 upgrade preserves existing stores and creates memory stores", async () => {
     const db = new FakeDatabase(1);
     const blueprints = db.createObjectStore("blueprints");
     blueprints.put("original-blueprint", "scenario-key");
     const indexedDB = new FakeIndexedDB(db);
     const store = createPlaythroughStateStore({ indexedDB });
     await store.openDatabase();
-    assert.equal(db.version, 2);
+    assert.equal(db.version, 3);
     assert.equal(db.objectStoreNames.contains("blueprints"), true);
     assert.equal(db.objectStoreNames.contains("playthroughStates"), true);
     assert.equal(db.stores.get("blueprints").values.get("scenario-key"), "original-blueprint");
     for (const index of ["byScope", "byBlueprint", "byUpdatedAt"]) {
         assert.equal(db.stores.get("playthroughStates").indexNames.contains(index), true);
     }
+    for (const name of ["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups"]) assert.equal(db.objectStoreNames.contains(name), true);
     await store.openDatabase();
     assert.equal(db.stores.get("blueprints").values.get("scenario-key"), "original-blueprint");
 });
