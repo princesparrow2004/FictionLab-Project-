@@ -7,6 +7,7 @@ import {
 } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
+import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
 class Names {
@@ -930,4 +931,39 @@ test("failed delayed summary write cannot replace a newer committed record", asy
     const persisted = await base.read(identity);
     assert.ok(persisted.record.memory.claims.some(claim => claim.id === "newer-claim"));
     assert.equal(persisted.record.revision, latest.record.revision + 1);
+});
+
+
+test("invalid profile-adapter output leaves the last valid persisted memory record unchanged", async () => {
+    const store = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("adapter-preserve"), chat: [
+        { mes: "Alice lives in Oslo.", is_user: true, extra: { fictionlabMemorySourceId: "adapter-source" } }
+    ] };
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const collected = await collectConversationSources(ctx.chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "last-valid", kind: "fact", text: "Alice lives in Oslo.", groundingStatus: "verified",
+        supportGroups: [[{ ...sourceRef("adapter-source", collected.sources[0].sourceHash, identity),
+            evidenceQuote: "Alice lives in Oslo.", evidenceHash: "valid-evidence" }]] });
+    memory.summaries.push({ id: "last-summary", kind: "scene", claimIds: ["last-valid"] });
+    await store.write(identity, memory, 0);
+    const before = await store.read(identity);
+    const profile = { id: "memory-profile", name: "Memory", api: "openai", model: "gpt-4.1-mini",
+        apiMap: { selected: "openai", source: "openai" } };
+    ctx.extensionSettings = { disabledExtensions: [], connectionManager: { selectedProfile: "chat-profile", profiles: [profile] }, fictionlab: {} };
+    const adapter = createMemoryProfileAdapter({ getContext: () => ctx, loadService: async () => ({
+        ConnectionManagerRequestService: {
+            getSupportedProfiles: () => [profile],
+            getProfile: () => profile,
+            validateProfile: value => value.apiMap,
+            sendRequest: async () => ({ content: "not valid JSON" })
+        }
+    }) });
+    await adapter.selectProfile("memory-profile");
+    const result = await adapter.requestMemory({ prompt: "extract", identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "invalid-response");
+    const after = await store.read(identity);
+    assert.equal(after.record.revision, before.record.revision);
+    assert.deepEqual(after.record.memory, before.record.memory);
 });
