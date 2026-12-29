@@ -586,6 +586,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         const jobsRequest = tx.objectStore("conversationMemoryJobs").index("byStorageKey").getAll(identity.storageKey);
         const generationsRequest = tx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
         let jobs = [], generations = [], received = 0, recovered = 0, fenced = 0, failure = null;
+        const fencedIds = [];
         const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const process = () => {
             if (++received !== 2 || failure) return;
@@ -619,6 +620,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                             });
                         }
                         fenced++;
+                        fencedIds.push(generation.generationId);
                         return;
                     }
                     for (const child of children) {
@@ -643,6 +645,7 @@ export function createConversationMemoryChunkStore(options = {}) {
             () => abort(Object.assign(new Error("Generation recovery read failed."), { code: "storage-error" }));
         await done;
         if (failure) throw failure;
+        for (const generationId of fencedIds) await cleanupGeneration(identity, generationId);
         return { status: "recovered", recovered, fenced };
     }
 
