@@ -1,6 +1,6 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 
-const ACTIVE = new Set(["pending", "running", "retry_wait"]);
+const ACTIVE = new Set(["pending", "running", "retry_wait", "ready_to_publish"]);
 const TERMINAL = new Set(["completed", "failed", "cancelled", "stale"]);
 const ERROR_CODES = new Set([
     "provider-error", "timeout", "rate-limited", "network-error", "invalid-response",
@@ -46,7 +46,7 @@ function validJob(job, identity) {
         typeof job.jobId === "string" && typeof job.sourceFingerprint === "string" &&
         job.sourceFingerprint.length > 0 && typeof job.pipelineVersion === "string" &&
         ["extract", "summarize"].includes(job.kind) &&
-        ["pending", "running", "retry_wait", "completed", "failed", "cancelled", "stale"].includes(job.status) &&
+        ["pending", "running", "retry_wait", "ready_to_publish", "completed", "failed", "cancelled", "stale"].includes(job.status) &&
         Number.isSafeInteger(job.attempts) && job.attempts >= 0 &&
         Number.isSafeInteger(job.maxAttempts) && job.maxAttempts >= 1 &&
         typeof job.createdAt === "string" && Number.isFinite(Date.parse(job.createdAt)) &&
@@ -258,6 +258,15 @@ export function createConversationMemoryJobStore(options = {}) {
         } catch { return false; }
     }
 
+    async function renew(identity, jobId, leaseToken, leaseMs = 120000) {
+        if (!Number.isFinite(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) {
+            throw Object.assign(new Error("Invalid memory job lease duration."), { code: "invalid-lease" });
+        }
+        return updateOwned(identity, jobId, leaseToken, job => ({
+            ...job, leaseUntil: new Date(Date.parse(now()) + leaseMs).toISOString(), updatedAt: now()
+        }));
+    }
+
     async function complete(identity, jobId, leaseToken) {
         return updateOwned(identity, jobId, leaseToken, job => ({
             ...job, status: "completed", leaseToken: null, leaseUntil: null, leaseOwner: null,
@@ -384,5 +393,5 @@ export function createConversationMemoryJobStore(options = {}) {
         return result;
     }
 
-    return Object.freeze({ enqueue, list, claimNext, ownsLease, complete, fail, cancel, invalidate, recoverExpired, requeue });
+    return Object.freeze({ enqueue, list, claimNext, ownsLease, renew, complete, fail, cancel, invalidate, recoverExpired, requeue });
 }
