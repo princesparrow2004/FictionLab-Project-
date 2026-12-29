@@ -148,10 +148,11 @@ export function createConversationMemoryController({ getContext, store, onStatus
             return publish({ status: "error", identity, memory: null, sources: [], error: error?.message || String(error) });
         }
     }
-    async function mutate(mutator, notice) {
+    async function mutate(mutator, notice, afterCommit = null) {
         if (busy) throw new Error("Another Conversation Memory operation is already in progress.");
         busy = true;
         const epoch = ++operationEpoch, identity = identityNow();
+        let committed = false;
         try {
             if (!identity.valid) throw new Error(identity.error);
             const loaded = await readCurrent(identity);
@@ -160,11 +161,13 @@ export function createConversationMemoryController({ getContext, store, onStatus
             const memory = structuredClone(loaded.memory);
             const collected = await collectReadOnlySources(identity);
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
-            await mutator(memory, identity, collected.sources);
+            await mutator(memory, identity, collected.sources, collected);
             const validation = validateConversationMemory(memory, identity);
             if (!validation.valid) throw new Error("Memory edit rejected: " + validation.errors.join("; "));
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
             const saved = await store.write(identity, memory, loaded.revision);
+            committed = true;
+            const finalRevision = typeof afterCommit === "function" ? await afterCommit(identity, saved) : saved.revision;
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
             const refreshed = await readCurrent(identity);
             if (refreshed.status !== "valid") throw new Error(refreshed.error || "Saved memory could not be reloaded.");
@@ -172,9 +175,17 @@ export function createConversationMemoryController({ getContext, store, onStatus
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
             publish({ status: "ready", identity, memory: refreshed.memory, revision: refreshed.revision,
                 sources: latestSources.sources, error: "", notice });
-            return { status: "saved", revision: saved.revision };
+            return { status: "saved", revision: finalRevision ?? refreshed.revision };
         } catch (error) {
-            if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) publish({ ...state, error: error?.message || String(error), notice: "" });
+            if (committed && isCurrent(identity) && epoch === operationEpoch) {
+                try {
+                    const [latest, latestSources] = await Promise.all([readCurrent(identity), collectReadOnlySources(identity)]);
+                    if (latest.status === "valid" && isCurrent(identity)) publish({ status: "ready", identity, memory: latest.memory,
+                        revision: latest.revision, sources: latestSources.sources, error: error?.message || String(error), notice: "" });
+                } catch { /* retain the last published state if recovery reads also fail */ }
+            } else if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) {
+                publish({ ...state, error: error?.message || String(error), notice: "" });
+            }
             throw error;
         } finally { busy = false; if (state.status === "ready") render(state); }
     }
@@ -247,18 +258,49 @@ export function createConversationMemoryController({ getContext, store, onStatus
         } finally { busy = false; if (state.status === "ready") render(state); }
     }
     async function rebuildSummaries() {
-        return mutate((memory, identity, sources) => {
-            // Use the exact effective-grounding projection used by the UI, including
-            // source revisions, evidence spans, branch identity and alternate groups.
+        const filterProjection = (memory, identity, sources) => {
+            // Use the exact effective-grounding projection used by the UI. Each
+            // support group is conjunctive; alternative groups are disjunctive.
             const view = buildConversationMemoryView(memory, identity, sources);
             if (!view.valid) throw new Error("Cannot rebuild summaries from invalid memory: " + view.errors.join("; "));
             const eligible = new Set(view.claims
                 .filter(claim => claim.effectiveGrounding === "verified" || claim.effectiveGrounding === "manual")
                 .map(claim => claim.id));
-            memory.summaries = memory.summaries
+            return memory.summaries
                 .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => eligible.has(id)) }))
                 .filter(summary => summary.claimIds.length);
-        }, "Summary projections rebuilt from currently eligible claims. No model generation was performed.");
+        };
+        return mutate((memory, identity, sources, collected) => {
+            memory.summaries = filterProjection(memory, identity, sources);
+            memory.sourceFingerprint = collected.sourceFingerprint;
+        }, "Summary projections rebuilt from currently eligible claims. No model generation was performed.",
+        async (identity, firstCommit) => {
+            // A chat edit/delete can occur while IndexedDB is awaiting the first
+            // write. Re-read both durable memory and live sources after every commit;
+            // CAS conflicts with lifecycle reconciliation are retried from its latest
+            // record, never by replaying an obsolete memory snapshot.
+            for (let attempt = 0; attempt < 8; attempt++) {
+                if (!isCurrent(identity)) return firstCommit.revision;
+                const [latest, collected] = await Promise.all([store.read(identity), collectReadOnlySources(identity)]);
+                if (!isCurrent(identity)) return firstCommit.revision;
+                if (latest.status !== "valid") throw new Error(latest.error || "Committed memory could not be revalidated.");
+                const current = latest.record.memory;
+                const summaries = filterProjection(current, identity, collected.sources);
+                const sameSummaries = JSON.stringify(summaries) === JSON.stringify(current.summaries);
+                if (current.sourceFingerprint === collected.sourceFingerprint && sameSummaries) return latest.record.revision;
+                const corrected = structuredClone(current);
+                corrected.sourceFingerprint = collected.sourceFingerprint;
+                corrected.summaries = summaries;
+                try {
+                    const saved = await store.write(identity, corrected, latest.record.revision);
+                    if (!isCurrent(identity)) return saved.revision;
+                } catch (error) {
+                    if (error?.code === "revision-conflict") continue;
+                    throw error;
+                }
+            }
+            throw new Error("Conversation sources kept changing during summary rebuilding; the last committed record was retained for lifecycle reconciliation.");
+        });
     }
     function bind(root) {
         render = next => {
