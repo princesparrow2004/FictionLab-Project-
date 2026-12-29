@@ -211,7 +211,7 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 
 ### R4 Stage 2 runtime storage and lifecycle decision (2026-12-29)
 
-**Implementation status: runtime integration is implemented on `r4-stage2-playthrough-runtime` and passed exact-SHA GitHub Actions run [#445](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52572479191) at `23e7724b91ac72b0d897c2207ad2ba343e49bcb7`: focused R3 16/16, focused R4 72/72, full extension suite 315/315, and all configured syntax checks. PR-to-main and live SillyTavern/Android verification remain pending. Model-assisted state proposals remain validation-only and are not automatically applied.
+**Implementation status: merged into `main` through PR [#2](https://github.com/princesparrow2004/FictionLab-Project-/pull/2), merge commit `8d907b4fdf4ef3af64217237e23415a1f3765fa6`. Exact-SHA GitHub Actions run [#448](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52573363299) passed: focused R3 16/16, focused R4 72/72, full extension suite 315/315, and all configured syntax checks. Live SillyTavern/Android verification remains deferred. Model-assisted state proposals remain validation-only and are not automatically applied.
 
 #### IndexedDB schema
 

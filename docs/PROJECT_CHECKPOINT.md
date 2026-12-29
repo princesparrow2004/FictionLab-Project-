@@ -8,10 +8,10 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Verified live `main` HEAD:** `236473a48e044c6b499a63bbc8fb60c2394cedf5` (re-checked against the GitHub branch API before R4 Stage 2 implementation).
-- **Latest code commit:** `fix(state): handle empty legacy dates and metadata reconciliation` (`678104d808480b0bdfa10250eaa0d74fe7ff81be`)
-- **Latest baseline CI:** GitHub Actions run [#437](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52553278892), exact baseline SHA `236473a48e044c6b499a63bbc8fb60c2394cedf5`, successful; 296 tests passed and configured syntax checks passed.
-- **Previously reported automated result:** 296 tests passed, 0 failed, 0 skipped; configured syntax checks passed.
+- **Verified live `main` HEAD:** `8d907b4fdf4ef3af64217237e23415a1f3765fa6` (R4 Stage 2 PR #2 merged; branch rechecked after merge).
+- **Latest code commit:** R4 Stage 2 merge commit `8d907b4fdf4ef3af64217237e23415a1f3765fa6` (PR #2).
+- **Latest exact-SHA CI:** GitHub Actions run [#448](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52573363299), exact merged `main` SHA `8d907b4fdf4ef3af64217237e23415a1f3765fa6`, successful; focused R3 16/16, focused R4 72/72, full suite 315/315, syntax checks passed.
+- **Current automated result:** 315 full-suite tests passed, 0 failed, 0 skipped; focused R3/R4 suites and configured syntax checks also passed on the merged SHA.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
 - **Checkpoint status:** R4 Stage 1.1 remains complete. R4 Stage 2 implementation is in progress on `r4-stage2-playthrough-runtime`; implementation and follow-up commits through `a7e4b1bb7b1a9fc6c9a535e7cde010de307d86b5` are on the branch. CI run #441 passed focused R3 and all 69 focused R4 tests; the full suite reported 307 passed / 5 failed from legacy rename/identity/UI assertions. Run #442 passed both focused groups and reported 310 passed / 3 failed; run #443 passed both focused groups and reported 312 passed / 1 failed. The remaining failure was the legacy `createInitialState()` empty-string date in a backup restore fixture; restore now normalizes that legacy empty date to null, and metadata migration recognizes the same schema-v1 shape. Additional hardening includes strict IndexedDB record-envelope validation, generation-first metadata conflict ordering, hidden-character prompt projection, and wrapper-level foreign-chat identity checks. The local environment still cannot resolve github.com, so exact-SHA CI is required after the implementation commit.
 
@@ -37,7 +37,7 @@
 | R3 | Automated development complete | Build plan records focused suites and full 269/269 on runtime/test commit `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`; later full suite was reported 296/296 at code commit `678104d...`. |
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
-| R4 Stage 2 | Implementation in progress; verification pending | IndexedDB v2 state store, per-chat identity/revision adapter, metadata reconciliation, prompt-state projection, reset/snapshot/restore wiring, and regression tests are committed on `r4-stage2-playthrough-runtime` through `23e7724b91ac72b0d897c2207ad2ba343e49bcb7`; CI run #445 passed 315/315 tests and all syntax checks. PR-to-main and live-host verification remain pending. |
+| R4 Stage 2 | Implemented, merged, automated acceptance passed; live-host verification deferred | PR #2 merged to `main` at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; exact merge SHA CI run #448 passed 315/315 tests and all syntax checks. Live SillyTavern/Android verification remains deferred. |
 | R4B | Not started | Conversation memory, dedicated API configuration, and message-deletion integrity remain planned. |
 | R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
@@ -76,37 +76,35 @@ Do not perform or mark these as verified before R6 is complete:
 
 ## R4 Stage 2 implementation checkpoint — 2026-12-29
 
-**Verified starting point:** live `main` was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation branch `r4-stage2-playthrough-runtime` was created from that exact SHA. Implementation and follow-up commits through `23e7724b91ac72b0d897c2207ad2ba343e49bcb7` are pushed to the feature branch; the branch is eight commits ahead of the unchanged main baseline.
+**Verified starting point:** live `main` was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation was developed on `r4-stage2-playthrough-runtime` and merged through PR [#2](https://github.com/princesparrow2004/FictionLab-Project-/pull/2). **Current verified live `main` HEAD:** `8d907b4fdf4ef3af64217237e23415a1f3765fa6`.
 
-### Implemented in commit `2404c552ed87e3fc56e2b117173a7b174720f81f` (verification pending)
+### Merged implementation
 
-- Added a dedicated `playthroughStates` object store to `FictionLabBlueprints` schema v2 while preserving the existing `blueprints` store. Both adapters open the same schema version and create missing stores/indexes idempotently.
-- Added full per-chat identity keys using character-avatar or group scope plus the host chat ID; missing identity fails closed.
-- Added per-chat serialized writes, transaction-level revision/generation checks, reset/restore generation bumps, and explicit storage failure statuses.
-- Added schema-v1 runtime hydration, metadata wrapper/legacy migration, raw-value recovery envelopes, authoritative IndexedDB precedence, equal-rank conflict recovery, and clean-start handling for foreign-chat metadata.
-- Removed implicit chat-ID migration/copying. The inspected host APIs do not provide a verified immutable source-chat relationship for branch/duplicate copying.
-- Replaced playthrough-state `saveMetadata()` writes with IndexedDB commits. Metadata is updated in memory as a compatibility mirror; the known host save-lock race prevents claiming durable metadata mirror writes are safe.
-- Integrated state hydration into scenario import, startup, chat changes, and the generation interceptor. Prompt assembly now receives a validated dynamic playthrough-state section and active-character projection without mutating the immutable blueprint.
-- Wired runtime snapshot creation, snapshot restore, and confirmed reset with generation changes and recovery preservation; added controls in the extension panel.
-- Added focused regression coverage for database upgrade, identity, write ordering, stale revisions, quota failures, generation invalidation, metadata reconciliation/migration, two chats sharing one blueprint, prompt projection, and reset/restore.
+- Added the IndexedDB v2 `playthroughStates` object store while preserving the existing `blueprints` object store and its records.
+- Added strict character/group + host-chat identity keys, per-chat serialized writes, transaction-level revision/generation checks, and envelope validation that refuses to overwrite corrupt records.
+- Added schema-v1 metadata reconciliation, legacy migration, wrapper-level identity checks, deterministic generation/revision conflict ordering, and raw recovery retention including null/malformed wrappers.
+- Made IndexedDB authoritative after successful migration. Valid metadata fallback is read-only when storage is unavailable; no state write calls the unsafe delayed `saveMetadata()` API.
+- Integrated hydration into scenario load, startup, chat changes, and generation. Prompt assembly receives validated dynamic state and visible active-character projections; undiscovered hidden characters and hidden variants are filtered.
+- Added snapshot creation/restore and confirmed reset controls. Reset/restore supersede stale writes through generation changes.
+- Added deterministic storage/lifecycle tests for database upgrade, two chats sharing one blueprint, serialization, stale revisions, failed/quota writes, recovery, hidden-record projection, prompt integration, and reset/restore.
+- Documented a fail-closed clean-start policy for foreign branch/duplicate metadata because SillyTavern does not expose a verified immutable source-chat relationship.
 
-### Remaining verification and known limitations
+### Exact-SHA verification
 
-- GitHub Actions run [#440](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52569465569) targeted exact SHA `d2093a5865949bdceb2ca0c811d0e27806d5bf18`: focused R3 passed and focused R4 reported 68/69; the only failure was the metadata-mirror assertion described above.
-- GitHub Actions run [#441](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52569953308) targeted exact SHA `aea37ad1a1113d75b989066ab2dde99e369b3fac`: focused R3 passed; focused R4 passed 69/69; full suite reported 307 passed / 5 failed from outdated rename and identity expectations.
-- GitHub Actions run [#442](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52570763992) targeted exact SHA `070441b1a22ae861efded475ca9f534b8c063034`: focused R3 and R4 passed; full suite reported 310 passed / 3 failed. Two backup restore fixtures needed valid source identity and injected durable-state stores; one UI source assertion needed a longer inspected snippet.
-- GitHub Actions run [#443](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52571454974) targeted exact SHA `a7e4b1bb7b1a9fc6c9a535e7cde010de307d86b5`: focused R3/R4 passed; full suite reported 312 passed / 1 failed from a legacy empty-string date, which was repaired.
-- GitHub Actions run [#444](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52572059174) targeted exact SHA `37a31143f2fb66933a7653f157abf353b047ef7b`: all steps passed; focused R3 16/16, focused R4 70/70, full suite 313/313, syntax checks passed.
-- GitHub Actions run [#445](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52572479191) targeted exact SHA `23e7724b91ac72b0d897c2207ad2ba343e49bcb7`: all steps passed; focused R3 16/16, focused R4 72/72, full suite 315/315, 0 failed, 0 skipped, all configured syntax checks passed. The job had one configured test job; every step completed successfully. Local tests were not run because the environment could not resolve github.com; the exact-SHA GitHub Actions run is the verification evidence.
-- The new fake IndexedDB tests and existing runtime-blocker tests must be run first; then run the complete `npm test` suite and every configured syntax check. Inspect every CI job and log and verify `head_sha`.
-- The host's `saveMetadata()` can save whichever chat is active after waiting on a global save lock. State persistence therefore uses IndexedDB as authoritative and does not invoke delayed metadata saves.
-- No verified stable source-chat ID exists for SillyTavern branch/duplicate chats. Automatic state copying is intentionally disabled. Foreign-chat metadata is retained as recovery data and the destination starts clean.
-- Character avatar filenames and host chat IDs are the best stable identifiers observed. Avatar changes/chat renames may orphan a previous key; the previous record remains preserved and no speculative re-keying is attempted.
-- Live SillyTavern chat-switch, browser quota, Android storage, and provider prompt-hook checks remain deferred; Node/CI tests cannot prove those behaviours.
-- R4B, R5, R6, and all unrelated redesign work remain out of scope.
+- GitHub Actions run [#445](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52572479191) passed on feature-branch SHA `23e7724b91ac72b0d897c2207ad2ba343e49bcb7`: focused R3 16/16, focused R4 72/72, full suite 315/315, syntax checks passed.
+- GitHub Actions run [#447](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52573171381) passed on the PR head SHA `d94adb4a20c4d413dc9081d5233074264073c01f`: focused R3 16/16, focused R4 72/72, full suite 315/315, syntax checks passed.
+- GitHub Actions run [#448](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52573363299) passed on the merged `main` SHA `8d907b4fdf4ef3af64217237e23415a1f3765fa6`: focused R3 16/16, focused R4 72/72, full suite 315/315, 0 failed, 0 skipped, all configured syntax checks passed.
+- Local tests were not run because the execution environment could not resolve github.com. The exact-SHA GitHub Actions runs are the verification evidence.
 
-**Next action:** commit the backup identity/store injection fixes, UI assertion update, and final storage/metadata/hidden-lore hardening; rerun focused suites, the complete suite, and syntax checks on the new exact SHA. Fix and rerun every failure before considering merge. Do not merge or mark R4 Stage 2 complete until all checks pass.
+### Remaining limitations and next task
 
+- Live SillyTavern chat-switch timing, browser IndexedDB quota behaviour, Android/Termux persistence, and provider prompt-hook behaviour have not been tested on a live host/device.
+- `saveMetadata()` may save whichever chat is active after waiting on SillyTavern's global save lock. State writes therefore use IndexedDB only; metadata is an in-memory compatibility mirror.
+- No immutable branch/duplicate source-chat identifier is exposed by the inspected host API. Automatic playthrough copying is disabled. Foreign state is preserved; a copied binding still tied to the old chat may require explicit re-import/rebind.
+- Character avatar changes or chat renames may change the available key; previous records remain preserved under their old keys.
+- Model-assisted state proposals remain validation-only and are not automatically applied. R4B, R5, and unrelated redesign work remain out of scope.
+
+**Next task:** perform live SillyTavern browser/device verification of chat switching, IndexedDB upgrade/persistence, prompt injection, reset, and restore before starting R4B.
 ## Mandatory handoff protocol
 
 Every future audit or implementation prompt must require the following:
