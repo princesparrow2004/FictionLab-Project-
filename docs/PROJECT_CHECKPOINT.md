@@ -289,3 +289,17 @@ Every future audit or implementation prompt must require the following:
 - **Verification:** no tests, syntax checks or CI runs were started or polled during these corrections. This is an implementation correction, not a test-verified or approved gate. Independent auditor testing remains required.
 - **Remaining limitations:** no worker orchestration, provider request execution, completion barrier or final memory publication was added. The transient source snapshot supplied to `writeChunkResult` must now include `text`, `role` and `speaker` per message; callers/tests must conform to that contract. Hash integrity detects manifest changes that retain an old hash; it is not a keyed authenticity mechanism against an actor able to rewrite both the manifest and its hash.
 - **Handoff:** stop for independent Gate 2 audit. Do not start Gate 3 or R5.
+
+
+## R4B Stage 2 — Gate 2 independent audit in progress (2026-12-30)
+
+- **Live audit baseline:** `main` SHA `613e500e0ada45bdcdde46b48af44494be856b20`. This includes the Builder's Gate 2 correction commit `038f5c548a0e63e45fc85dc64b02127d6f6403be`, auditor-owned chunk-store regression tests, and CI syntax-check coverage for the planner/store modules.
+- **Backup preservation:** `backup/pre-r3-prompt-assembler` was independently rechecked at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
+- **Source-hash correction reviewed:** the chunk store now hashes `JSON.stringify({ role, speaker, text })`, matching `collectConversationSources()` and its SHA-256 contract. Same-length substitute text is covered by an auditor-owned regression test.
+- **Manifest integrity reviewed:** persisted manifest hash is recomputed synchronously and compared with the embedded and generation-level hashes. A persisted-manifest tampering regression is added.
+- **Concurrency coverage added:** auditor-owned tests cover competing claims, expired/replaced chunk leases, expired parent-lease recovery and stale result rejection.
+- **Privacy cleanup blocker:** the current `cleanupGeneration()` aborts when `validChunkSet()` fails. This prevents scrubbing sensitive `resultClaims` from remaining generation-scoped chunks when the chunk set is incomplete/corrupt. The Stage 2 plan explicitly requires cleanup of corrupt generations and removal of sensitive intermediate results. An auditor-owned regression now requires generation-scoped sensitive-result scrubbing to remain possible despite an incomplete chunk set. Gate 2 remains blocked pending correction.
+- **Test status:** new `extension/tests/conversation-memory-chunk-store.test.js` is committed but has not yet been executed. No CI result is claimed for this test file. The exact-SHA workflow syntax step now explicitly checks both `conversation-memory-chunk-planner.js` and `conversation-memory-chunk-store.js`.
+- **Changed files since Builder correction:** auditor-owned test file and workflow syntax-check list only; the Builder's production chunk-store correction remains unchanged.
+- **Next action:** Builder fixes the corrupt/incomplete-set cleanup blocker only, without modifying auditor-owned tests or workflow files. Then the auditor reviews the diff and runs exact-SHA CI. Do not start Gate 3 or R5.
+- **Verification boundary:** no local Node execution, live SillyTavern/provider or Android verification is claimed. Live-host/device testing remains deferred until R1–R6 are complete.
