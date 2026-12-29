@@ -436,8 +436,8 @@ export function createConversationMemoryChunkStore(options = {}) {
         const done = transactionDone(tx);
         const parentRequest = tx.objectStore("conversationMemoryJobs").get(parentLease?.jobId);
         const generationRequest = tx.objectStore("conversationMemoryGenerations").get(generationId);
-        const chunkRequest = tx.objectStore("conversationMemoryChunks").get(chunkId);
-        let parent, generation, chunk, received = 0, result = { status: "missing-or-stale", chunk: null }, failure = null;
+        const chunkRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generationId);
+        let parent, generation, records, received = 0, result = { status: "missing-or-stale", chunk: null }, failure = null;
         const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const check = () => {
             if (++received !== 3 || failure) return;
@@ -450,8 +450,12 @@ export function createConversationMemoryChunkStore(options = {}) {
                 generation.pipelineVersion !== parent.pipelineVersion) {
                 result = { status: "generation-invalid", chunk: null }; return;
             }
-            if (!validChunk(chunk, generation) || chunk.chunkId !== chunkId || chunk.status !== "running" ||
-                chunk.leaseToken !== chunkLeaseToken || Date.parse(chunk.leaseUntil) <= currentTime) return;
+            if (!validChunkSet(records, generation)) {
+                abort(Object.assign(new Error("Generation chunk set is incomplete or corrupt."), { code: "corrupt-chunk-set" })); return;
+            }
+            const chunk = records.find(item => item.chunkId === chunkId);
+            if (!chunk || chunk.status !== "running" || chunk.leaseToken !== chunkLeaseToken ||
+                !Number.isFinite(Date.parse(chunk.leaseUntil)) || Date.parse(chunk.leaseUntil) <= currentTime) return;
             let next;
             try { next = update(structuredClone(chunk), generation); }
             catch (error) { abort(error); return; }
@@ -460,7 +464,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         };
         parentRequest.onsuccess = () => { parent = parentRequest.result; check(); };
         generationRequest.onsuccess = () => { generation = generationRequest.result; check(); };
-        chunkRequest.onsuccess = () => { chunk = chunkRequest.result; check(); };
+        chunkRequest.onsuccess = () => { records = chunkRequest.result || []; check(); };
         parentRequest.onerror = generationRequest.onerror = chunkRequest.onerror =
             () => abort(Object.assign(new Error("Chunk lease validation read failed."), { code: "storage-error" }));
         await done;
@@ -504,28 +508,38 @@ export function createConversationMemoryChunkStore(options = {}) {
         const tx = db.transaction(["conversationMemoryGenerations", "conversationMemoryChunks"], "readwrite");
         const done = transactionDone(tx);
         const request = tx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
-        let invalidated = 0, failure = null;
+        let invalidated = 0, failure = null, pending = 0;
+        const abort = error => { failure = error; try { tx.abort(); } catch {} };
         request.onsuccess = () => {
             const generations = tx.objectStore("conversationMemoryGenerations");
             const chunks = tx.objectStore("conversationMemoryChunks");
-            for (const generation of request.result || []) {
-                if (!validGeneration(generation, identity)) { failure = Object.assign(new Error("Generation record is corrupt during invalidation."), { code: "corrupt-generation" }); try { tx.abort(); } catch {} return; }
+            const records = request.result || [];
+            for (const generation of records) {
+                if (!validGeneration(generation, identity)) {
+                    abort(Object.assign(new Error("Generation record is corrupt during invalidation."), { code: "corrupt-generation" })); return;
+                }
                 if (!ACTIVE_GENERATIONS.has(generation.status) || generation.sourceFingerprint === currentFingerprint) continue;
-                const timestamp = now();
-                generations.put({ ...generation, status: "stale", terminalReasonCode: "source-changed",
-                    completedAt: timestamp, updatedAt: timestamp });
+                pending++;
                 const childRequest = chunks.index("byGeneration").getAll(generation.generationId);
                 childRequest.onsuccess = () => {
-                    if (!validChunkSet(childRequest.result || [], generation)) { failure = Object.assign(new Error("Chunk set is corrupt."), { code: "corrupt-chunk-set" }); try { tx.abort(); } catch {} return; }
+                    if (!validChunkSet(childRequest.result || [], generation)) {
+                        abort(Object.assign(new Error("Generation chunk set is corrupt during invalidation."), { code: "corrupt-chunk-set" })); return;
+                    }
+                    const timestamp = now();
+                    generations.put({ ...generation, status: "stale", terminalReasonCode: "source-changed",
+                        completedAt: timestamp, updatedAt: timestamp });
                     for (const child of childRequest.result || []) {
+                        if (TERMINAL_CHUNKS.has(child.status)) continue;
                         chunks.put({ ...child, status: "stale", leaseOwner: null, leaseToken: null,
                             leaseUntil: null, nextRunAt: null, lastErrorCode: "source-changed", updatedAt: timestamp });
                     }
+                    invalidated++;
+                    pending--;
                 };
-                childRequest.onerror = () => { failure = Object.assign(new Error("Chunk invalidation failed."), { code: "storage-error" }); try { tx.abort(); } catch {} };
-                invalidated++;
+                childRequest.onerror = () => abort(Object.assign(new Error("Chunk invalidation failed."), { code: "storage-error" }));
             }
         };
+        request.onerror = () => abort(Object.assign(new Error("Generation invalidation read failed."), { code: "storage-error" }));
         await done;
         if (failure) throw failure;
         return { status: "invalidated", invalidated };
@@ -613,25 +627,38 @@ export function createConversationMemoryChunkStore(options = {}) {
         request.onsuccess = () => {
             const generation = request.result;
             if (!generation) return;
-            if (!validGeneration(generation, identity)) { failure = Object.assign(new Error("Generation identity or schema validation failed."), { code: "corrupt-generation" }); try { tx.abort(); } catch {} return; }
-            if (TERMINAL_GENERATIONS.has(generation.status)) {
-                result = { status: "already-terminal", generation: structuredClone(generation) }; return;
+            if (!validGeneration(generation, identity)) {
+                failure = Object.assign(new Error("Generation identity or manifest integrity validation failed."), { code: "corrupt-generation" });
+                try { tx.abort(); } catch {} return;
             }
-            const timestamp = now();
-            const next = { ...generation, status, terminalReasonCode: safeFailureCode(reasonCode),
-                completedAt: timestamp, updatedAt: timestamp };
-            generationStore.put(next);
             const children = chunkStore.index("byGeneration").getAll(generationId);
             children.onsuccess = () => {
+                if (!validChunkSet(children.result || [], generation)) {
+                    failure = Object.assign(new Error("Generation chunk set is corrupt."), { code: "corrupt-chunk-set" });
+                    try { tx.abort(); } catch {} return;
+                }
+                if (TERMINAL_GENERATIONS.has(generation.status)) {
+                    result = { status: "already-terminal", generation: structuredClone(generation) }; return;
+                }
+                const timestamp = now();
+                const next = { ...generation, status, terminalReasonCode: safeFailureCode(reasonCode),
+                    completedAt: timestamp, updatedAt: timestamp };
+                generationStore.put(next);
                 for (const child of children.result || []) {
-                    if (!validChunk(child, generation)) { failure = Object.assign(new Error("Chunk record is corrupt."), { code: "corrupt-chunk" }); try { tx.abort(); } catch {} return; }
                     if (TERMINAL_CHUNKS.has(child.status)) continue;
                     chunkStore.put({ ...child, status, leaseOwner: null, leaseToken: null,
                         leaseUntil: null, nextRunAt: null, lastErrorCode: safeFailureCode(reasonCode), updatedAt: timestamp });
                 }
+                result = { status: "fenced", generation: structuredClone(next) };
             };
-            children.onerror = () => { failure = Object.assign(new Error("Generation cleanup read failed."), { code: "storage-error" }); try { tx.abort(); } catch {} };
-            result = { status: "fenced", generation: structuredClone(next) };
+            children.onerror = () => {
+                failure = Object.assign(new Error("Generation fencing read failed."), { code: "storage-error" });
+                try { tx.abort(); } catch {}
+            };
+        };
+        request.onerror = () => {
+            failure = Object.assign(new Error("Generation fencing read failed."), { code: "storage-error" });
+            try { tx.abort(); } catch {}
         };
         await done;
         if (failure) throw failure;
@@ -649,25 +676,47 @@ export function createConversationMemoryChunkStore(options = {}) {
         generationRequest.onsuccess = () => {
             const generation = generationRequest.result;
             if (!generation) return;
-            if (!validGeneration(generation, identity)) { failure = Object.assign(new Error("Generation identity or schema validation failed."), { code: "corrupt-generation" }); try { tx.abort(); } catch {} return; }
+            if (!validGeneration(generation, identity)) {
+                failure = Object.assign(new Error("Generation identity or manifest integrity validation failed."), { code: "corrupt-generation" });
+                try { tx.abort(); } catch {} return;
+            }
             if (!TERMINAL_GENERATIONS.has(generation.status)) {
                 result = { status: "not-terminal", deletedResults: 0 }; return;
             }
             const request = chunkStore.index("byGeneration").getAll(generationId);
             request.onsuccess = () => {
+                if (!validChunkSet(request.result || [], generation)) {
+                    failure = Object.assign(new Error("Generation chunk set is corrupt during cleanup."), { code: "corrupt-chunk-set" });
+                    try { tx.abort(); } catch {} return;
+                }
                 for (const chunk of request.result || []) {
-                    if (!validChunk(chunk, generation)) { failure = Object.assign(new Error("Chunk record is corrupt during cleanup."), { code: "corrupt-chunk" }); try { tx.abort(); } catch {} return; }
                     if (chunk.resultClaims !== null && chunk.resultClaims !== undefined) deletedResults++;
-                    const { sensitiveResult: _discardedSensitiveResult, ...safeChunk } = chunk;
-                    const cleaned = { ...safeChunk, resultClaims: null,
-                        leaseOwner: null, leaseToken: null, leaseUntil: null, updatedAt: now() };
-                    chunkStore.put(cleaned);
+                    // Rebuild from an explicit allowlist so unexpected persisted
+                    // provider payloads or other sensitive fields are discarded.
+                    chunkStore.put({
+                        generationId: chunk.generationId, chunkId: chunk.chunkId, ordinal: chunk.ordinal,
+                        planHash: chunk.planHash, ownedRanges: structuredClone(chunk.ownedRanges),
+                        contextRanges: structuredClone(chunk.contextRanges), status: chunk.status,
+                        attempts: chunk.attempts, maxAttempts: chunk.maxAttempts,
+                        leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
+                        resultClaims: null, lastErrorCode: chunk.lastErrorCode,
+                        createdAt: chunk.createdAt, updatedAt: now()
+                    });
                 }
                 const timestamp = now();
-                tx.objectStore("conversationMemoryGenerations").put({ ...generation, cleanedAt: generation.cleanedAt || timestamp, updatedAt: timestamp });
+                tx.objectStore("conversationMemoryGenerations").put({
+                    ...generation, cleanedAt: generation.cleanedAt || timestamp, updatedAt: timestamp
+                });
                 result = { status: "cleaned", deletedResults };
             };
-            request.onerror = () => { failure = Object.assign(new Error("Generation cleanup failed."), { code: "storage-error" }); try { tx.abort(); } catch {} };
+            request.onerror = () => {
+                failure = Object.assign(new Error("Generation cleanup failed."), { code: "storage-error" });
+                try { tx.abort(); } catch {}
+            };
+        };
+        generationRequest.onerror = () => {
+            failure = Object.assign(new Error("Generation cleanup read failed."), { code: "storage-error" });
+            try { tx.abort(); } catch {}
         };
         await done;
         if (failure) throw failure;
