@@ -230,6 +230,10 @@ export function createConversationMemoryStore(options = {}) {
             if (!["valid", "missing"].includes(ledgerRead.status)) {
                 throw Object.assign(new Error(ledgerRead.error || "Memory erasure ledger unavailable."), { code: ledgerRead.status });
             }
+            if (jobLease && Number.isSafeInteger(jobLease.expectedLedgerRevision) &&
+                ledgerRead.record.revision !== jobLease.expectedLedgerRevision) {
+                throw Object.assign(new Error("Erasure ledger changed during extraction."), { code: "erasure-ledger-conflict" });
+            }
             const filteredMemory = await applyMemoryErasureLedger(memory, ledgerRead.record);
             if (jobLease && typeof memory.sourceFingerprint === "string" && memory.sourceFingerprint !== jobLease.sourceFingerprint) {
                 throw Object.assign(new Error("Memory source fingerprint does not match the generation job."), { code: "stale-job-lease" });

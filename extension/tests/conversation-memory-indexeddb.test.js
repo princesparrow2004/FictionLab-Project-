@@ -238,7 +238,7 @@ test("erasure-ledger revision change during extraction rejects publication", asy
     ] };
     await assert.rejects(
         h.memory.writeFromJob(h.identity, next, before.record.revision, {
-            jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint
+            jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint, expectedLedgerRevision: 0
         }),
         error => error.code === "erasure-ledger-conflict"
     );

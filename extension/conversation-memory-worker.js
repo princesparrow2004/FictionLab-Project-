@@ -237,7 +237,8 @@ export function createConversationMemoryWorker(options = {}) {
             };
             const merged = mergeExtractedClaims(baseMemory, response.claims, job, now);
             await memoryStore.writeFromJob(identity, merged, expectedRevision, {
-                jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint
+                jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint,
+                expectedLedgerRevision
             });
         } catch (error) {
             const code = error?.code || "provider-error";
