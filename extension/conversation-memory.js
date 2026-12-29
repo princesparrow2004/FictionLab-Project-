@@ -261,9 +261,8 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
 }
 
 function normalizeClaimForErasure(claim) {
-    const kind = String(claim?.kind || "").normalize("NFKC").trim().toLowerCase();
     const text = String(claim?.text || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-    return JSON.stringify({ kind, text });
+    return JSON.stringify({ text });
 }
 
 async function hashMemoryClaim(claim) {

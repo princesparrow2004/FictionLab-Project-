@@ -186,7 +186,16 @@ export function createConversationMemoryStore(options = {}) {
             if (records.some(record => !validBackup(record, identity))) {
                 return { status: "corrupt", backups: [], error: "One or more memory backups failed identity or schema validation." };
             }
-            return { status: "valid", backups: records.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))) };
+            const ledgerRead = await readLedger(identity);
+            if (!["valid", "missing"].includes(ledgerRead.status)) {
+                return { status: "corrupt-ledger", backups: [], error: ledgerRead.error };
+            }
+            const filtered = await Promise.all(records.map(async record => {
+                const ledger = mergeTombstones(identity, [ledgerRead.record, record.ledger],
+                    Math.max(ledgerRead.record.revision, record.ledger.revision), now);
+                return { ...record, memory: await applyMemoryErasureLedger(record.memory, ledger), ledger };
+            }));
+            return { status: "valid", backups: filtered.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))) };
         } catch (error) {
             return { status: error?.code || "unavailable", backups: [], error: error?.message || String(error) };
         }
