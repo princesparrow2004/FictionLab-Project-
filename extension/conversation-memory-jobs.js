@@ -175,7 +175,7 @@ export function createConversationMemoryJobStore(options = {}) {
         return result;
     }
 
-    async function claimNext(identity, { owner = "worker", leaseMs = 120000 } = {}) {
+    async function claimNext(identity, { owner = "worker", leaseMs = 120000, kind = null, pipelineVersion = null } = {}) {
         if (!validIdentity(identity)) return { status: "identity-unavailable", job: null };
         if (typeof owner !== "string" || !owner.trim() || owner.length > 80 || /[\r\n]/.test(owner) ||
             !Number.isFinite(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) {
@@ -195,8 +195,9 @@ export function createConversationMemoryJobStore(options = {}) {
                 return;
             }
             const eligible = records.filter(job =>
-                (job.status === "pending" || (job.status === "retry_wait" && Date.parse(job.nextRunAt) <= currentTime)) ||
-                (job.status === "running" && Date.parse(job.leaseUntil) <= currentTime)
+                (!kind || job.kind === kind) && (!pipelineVersion || job.pipelineVersion === pipelineVersion) &&
+                ((job.status === "pending" || (job.status === "retry_wait" && Date.parse(job.nextRunAt) <= currentTime)) ||
+                (job.status === "running" && Date.parse(job.leaseUntil) <= currentTime))
             ).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
             if (!eligible.length) return;
             const job = structuredClone(eligible[0]);
@@ -344,6 +345,39 @@ export function createConversationMemoryJobStore(options = {}) {
         return { status: "invalidated", invalidated };
     }
 
+    async function invalidateObsoletePipelines(identity, pipelineVersion, kind = "extract") {
+        if (!validIdentity(identity) || typeof pipelineVersion !== "string" || !pipelineVersion ||
+            !["extract", "summarize"].includes(kind)) return { status: "invalid-request", invalidated: 0 };
+        const db = await openDatabase();
+        const tx = db.transaction("conversationMemoryJobs", "readwrite");
+        const done = transactionDone(tx);
+        const store = tx.objectStore("conversationMemoryJobs");
+        const request = store.index("byStorageKey").getAll(identity.storageKey);
+        let invalidated = 0, failure = null;
+        request.onsuccess = () => {
+            const records = request.result || [];
+            if (records.some(record => !validJob(record, identity))) {
+                failure = Object.assign(new Error("Memory job record is corrupt during pipeline migration."), { code: "corrupt-job" });
+                try { tx.abort(); } catch {}
+                return;
+            }
+            const timestamp = now();
+            for (const job of records) {
+                if (!ACTIVE.has(job.status) || job.kind !== kind || job.pipelineVersion === pipelineVersion) continue;
+                store.put({ ...job, status: "stale", leaseToken: null, leaseUntil: null, leaseOwner: null,
+                    nextRunAt: null, lastErrorCode: "source-changed", completedAt: timestamp, updatedAt: timestamp });
+                invalidated++;
+            }
+        };
+        request.onerror = () => {
+            failure = Object.assign(new Error("Memory pipeline migration read failed."), { code: "storage-error" });
+            try { tx.abort(); } catch {}
+        };
+        await done;
+        if (failure) throw failure;
+        return { status: "invalidated", invalidated };
+    }
+
     async function recoverExpired(identity) {
         if (!validIdentity(identity)) return { status: "identity-unavailable", recovered: 0 };
         const db = await openDatabase();
@@ -393,5 +427,5 @@ export function createConversationMemoryJobStore(options = {}) {
         return result;
     }
 
-    return Object.freeze({ enqueue, list, claimNext, ownsLease, renew, complete, fail, cancel, invalidate, recoverExpired, requeue });
+    return Object.freeze({ enqueue, list, claimNext, ownsLease, renew, complete, fail, cancel, invalidate, invalidateObsoletePipelines, recoverExpired, requeue });
 }
