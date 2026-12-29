@@ -707,3 +707,32 @@ test("a failed earlier save cannot roll back a newer queued runtime mutation", a
     assert.equal(readChatState(context).currentScene, "newer queued mutation");
 });
 
+test("failed runtime reset retains the last committed state and generation", async () => {
+    const context = characterContext("runtime-failed-reset");
+    const source = blueprint();
+    const identity = resolvePlaythroughIdentity(context);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(context, source, { store: controlled.store });
+
+    readChatState(context).currentScene = "last committed scene";
+    await persistChatState(context, { store: controlled.store });
+    const before = await controlled.durableStore.read(identity);
+    assert.equal(before.record.revision, 2);
+    assert.equal(before.record.generation, 0);
+
+    readChatState(context).currentScene = "uncommitted edit before reset";
+    const gate = controlled.delayNext(identity);
+    const failedReset = resetChatState(context, { confirm: true, store: controlled.store });
+    await gate.started.promise;
+    gate.release.reject(new Error("controlled reset write failure"));
+    await assert.rejects(failedReset, /controlled reset write failure/);
+
+    const after = await controlled.durableStore.read(identity);
+    assert.equal(after.record.revision, 2);
+    assert.equal(after.record.generation, 0);
+    assert.equal(after.record.state.currentScene, "last committed scene");
+    assert.equal(readChatState(context).currentScene, "last committed scene");
+    assert.equal(getPlaythroughSessionStatus(context).revision, 2);
+    assert.equal(getPlaythroughSessionStatus(context).generation, 0);
+});
+
