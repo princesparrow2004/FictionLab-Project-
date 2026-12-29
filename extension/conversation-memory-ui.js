@@ -14,15 +14,21 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
     if (!validation.valid) return { valid: false, errors: validation.errors };
     const sourceMap = new Map(sources.map(source => [source.messageId, source]));
     const claims = memory.claims.map(claim => {
-        const sourceStates = claim.supportGroups.flat().map(ref => {
+        // Each support group is conjunctive; separate groups are alternatives.
+        // A verified claim remains grounded when at least one complete group is current.
+        const sourceStatesByGroup = claim.supportGroups.map(group => group.map(ref => {
             const source = sourceMap.get(ref.messageId);
             if (!source) return { ref, status: claim.preserved ? "deleted-preserved" : "deleted" };
-            if (source.sourceHash !== ref.sourceHash || (ref.evidenceQuote && !source.text.includes(ref.evidenceQuote))) return { ref, status: "edited" };
+            if (source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
+                source.sourceHash !== ref.sourceHash || (ref.evidenceQuote && !source.text.includes(ref.evidenceQuote))) {
+                return { ref, status: "edited" };
+            }
             return { ref, status: "current" };
-        });
-        const sourcesCurrent = sourceStates.every(item => item.status === "current");
+        }));
+        const sourceStates = sourceStatesByGroup.flat();
+        const hasCurrentSupportGroup = sourceStatesByGroup.some(group => group.every(item => item.status === "current"));
         const effectiveGrounding = claim.groundingStatus === "manual" ? "manual" :
-            claim.groundingStatus === "verified" && sourcesCurrent ? "verified" : "legacy-unverified";
+            claim.groundingStatus === "verified" && hasCurrentSupportGroup ? "verified" : "legacy-unverified";
         return {
             ...claim, sourceStates, effectiveGrounding,
             groundingLabel: effectiveGrounding === "verified" ? "Verified evidence span" :
@@ -35,6 +41,7 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
     });
     return {
         valid: true,
+        claims,
         groups: Object.fromEntries(CLAIM_KINDS.map(kind => [kind, claims.filter(claim => claim.kind === kind)])),
         unsupported: claims.filter(claim => !CLAIM_KINDS.includes(claim.kind)),
         summaries: memory.summaries.map(summary => {
@@ -55,7 +62,7 @@ export function renderConversationMemoryMarkup(state) {
     let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' claims · ' +
         state.memory.summaries.length + ' summaries</span><span role="status" aria-live="polite">' + escapeHtml(state.notice || "") + '</span></div>';
     html += '<p class="fl-memory-explanation">Manual memory management only. Exact quotes confirm source presence, not semantic entailment. Edited claims become unverified until explicitly reviewed.</p>';
-    html += '<section class="fl-memory-api" aria-label="Memory API status"><strong>Automatic memory generation: unavailable</strong><p>Independent saved-profile invocation is blocked pending a supported SillyTavern API. FictionLab will not switch your active connection or use private Connection Manager services.</p></section>';
+    html += '<section class="fl-memory-api" aria-label="Memory API status"><strong>Automatic memory generation: not implemented</strong><p>SillyTavern exposes independent saved-profile requests through its public but undocumented ConnectionManagerRequestService. FictionLab has not wired Memory generation to it. The active chat connection is not switched.</p></section>';
     for (const kind of CLAIM_KINDS) {
         const group = view.groups[kind];
         html += '<section class="fl-memory-kind"><h4>' + KIND_LABELS[kind] + ' (' + group.length + ')</h4>';
@@ -239,10 +246,18 @@ export function createConversationMemoryController({ getContext, store, onStatus
         } finally { busy = false; if (state.status === "ready") render(state); }
     }
     async function rebuildSummaries() {
-        return mutate(memory => {
-            const eligible = new Set(memory.claims.filter(claim => claim.groundingStatus === "verified" || claim.groundingStatus === "manual").map(claim => claim.id));
-            memory.summaries = memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => eligible.has(id)) })).filter(summary => summary.claimIds.length);
-        }, "Summary projections rebuilt from eligible claims. No model generation was performed.");
+        return mutate((memory, identity, sources) => {
+            // Use the exact effective-grounding projection used by the UI, including
+            // source revisions, evidence spans, branch identity and alternate groups.
+            const view = buildConversationMemoryView(memory, identity, sources);
+            if (!view.valid) throw new Error("Cannot rebuild summaries from invalid memory: " + view.errors.join("; "));
+            const eligible = new Set(view.claims
+                .filter(claim => claim.effectiveGrounding === "verified" || claim.effectiveGrounding === "manual")
+                .map(claim => claim.id));
+            memory.summaries = memory.summaries
+                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => eligible.has(id)) }))
+                .filter(summary => summary.claimIds.length);
+        }, "Summary projections rebuilt from currently eligible claims. No model generation was performed.");
     }
     function bind(root) {
         render = next => {
