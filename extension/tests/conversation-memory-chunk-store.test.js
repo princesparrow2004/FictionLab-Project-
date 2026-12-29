@@ -197,6 +197,25 @@ test("valid source snapshot can persist a claim only when its quote is inside th
     assert.equal(result.chunk.leaseToken, null);
 });
 
+test("terminal cleanup scrubs sensitive payloads when the generation manifest is corrupt", async () => {
+    const h = harness();
+    const { captured, generation, parent } = await createFixture(h);
+    const lease = { jobId: parent.jobId, leaseToken: parent.leaseToken };
+    const claimed = await h.chunks.claimChunk(h.identity, lease, generation.generationId, { leaseMs: 5000 });
+    const completed = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,
+        claimed.chunk.chunkId, claimed.chunk.leaseToken, claimFor(h, captured),
+        new Map(captured.sources.map(source => [source.messageId, source])));
+    assert.equal(completed.status, "updated");
+    await h.chunks.fenceGeneration(h.identity, generation.generationId, "cancelled", "cancelled");
+    await mutateRaw(h, "conversationMemoryGenerations", generation.generationId, record => ({
+        ...record, manifest: { ...record.manifest, sourceFingerprint: "tampered-after-terminal" }
+    }));
+    const cleanup = await h.chunks.cleanupGeneration(h.identity, generation.generationId);
+    assert.equal(cleanup.status, "cleaned");
+    const remaining = await readRaw(h, "conversationMemoryChunks", claimed.chunk.chunkId);
+    assert.equal(remaining.resultClaims, null);
+});
+
 test("terminal cleanup scrubs sensitive payloads even when the chunk set is incomplete", async () => {
     const h = harness("x".repeat(5000));
     const { captured, generation, parent } = await createFixture(h, { maxPromptCharacters: 1500 });
