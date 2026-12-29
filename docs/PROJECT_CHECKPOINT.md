@@ -8,11 +8,12 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Latest verified runtime code SHA:** `31b2a6435b113c889e24f976ca09d67265e077b5` (R4B evidence-span validation and SillyTavern lifecycle event mapping).
-- **Latest R4B code commit:** `31b2a6435b113c889e24f976ca09d67265e077b5`.
-- **Latest code commit:** `31b2a6435b113c889e24f976ca09d67265e077b5` (`fix(memory): use SillyTavern event_types for lifecycle hooks`).
-- **Latest exact-SHA CI:** GitHub Actions run [#469](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52584601886), exact code SHA `31b2a6435b113c889e24f976ca09d67265e077b5`, successful; focused R3 16/16, focused R4 113/113, full suite 356/356, 0 failed, 0 cancelled, 0 skipped, configured syntax checks passed.
-- **Current automated result:** 356 full-suite tests passed, 0 failed, 0 cancelled, 0 skipped; focused R3 16/16, focused R4 113/113, and configured syntax checks passed on the R4B lifecycle-event compatibility SHA.
+- **Latest main HEAD:** `6a84b8bf21b4361bd4d9be00a3c13e494ad77c96` (documentation/checkpoint refresh; exact-SHA CI run #483 pending at checkpoint edit time).
+- **Latest verified runtime code SHA:** `7810295d7893839c8dc4e84c09107c00c8bc666b` (manual Conversation Memory management UI and destructive chat-switch regression coverage).
+- **Latest R4B code commit:** `7810295d7893839c8dc4e84c09107c00c8bc666b`.
+- **Latest exact-SHA code CI:** GitHub Actions run [#482](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52590054352), exact code SHA `7810295d7893839c8dc4e84c09107c00c8bc666b`, successful; focused R3 suites 16/16, 1/1, 32/32, and 8/8; focused R4/R4B 121/121; full suite 364/364; 0 failed, 0 cancelled, 0 skipped; configured syntax checks passed.
+- **Current automated result:** 364 full-suite tests passed, 0 failed, 0 cancelled, 0 skipped; focused R4/R4B 121/121 and configured syntax checks passed on the manual memory UI code SHA. The documentation-only follow-up SHA has a separate exact-SHA workflow run pending.
+
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
 - **Checkpoint status:** R4 Stage 1.1 and R4 Stage 2 remain complete. The independent runtime-concurrency audit identified and repaired stale revision capture in `persistChatState()`, replacement reads outside the runtime queue, and unsafe shared-state rollback. The repair is committed directly to `main` at `e9b3310d984c91f0ed268cae6daae3015ec05637`; run #455 passed all focused and full-suite tests (including destructive reset failure recovery). The backup branch `backup/pre-r3-prompt-assembler` was observed at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` and was not modified. Local test execution remains unavailable because this environment cannot resolve github.com; exact-SHA CI is the verification evidence.
 
