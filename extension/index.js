@@ -2,7 +2,7 @@ import { createInitialState, evaluateScenario, characterBridge, extractLatestSto
 import { assemblePrompt } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
-import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly } from "./inspect-ui.js";
+import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
@@ -13,7 +13,7 @@ let blueprintStorage = null;
 let activeRawSourceHash = null;
 let blueprintChatKey = "";
 let lastEvaluation = null;
-let lastOverflowNotice = "";
+let lastOverflowNotice = "";\nlet lastInjectedPromptState = { sections: [] };
 let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
@@ -566,11 +566,17 @@ if (typeof globalThis.jQuery === "function") {
                 : (Number.isFinite(Number(context?.contextSize)) && Number(context.contextSize) > 0 ? Math.floor(Number(context.contextSize)) : 0);
             const reservedTokens = [context?.maxResponseLength, context?.maxResponseTokens, context?.amount_gen]
                 .map(Number).find(value => Number.isFinite(value) && value > 0) || 0;
-            const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit, contextLimitTokens: providerLimit, reservedTokens });
-            await accountProviderTokens(sections, context);
-            if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
+            const assembleOptions = { cap: settings.cap, capUnit: settings.capUnit, contextLimitTokens: providerLimit, reservedTokens };
+            const sections = await applyProviderTokenBudget({
+                source: blueprint, result, options: assembleOptions, context, assemble: assemblePrompt,
+                isCurrent: () => requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
+            });
+            if (!sections || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
             const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-            injectStructuredPromptSections(setPrompt, sections.sections, EXTENSION_NAME);
+            if (!injectStructuredPromptSectionsAtomic(setPrompt, sections.sections, EXTENSION_NAME, lastInjectedPromptState)) {
+                console.warn("[FictionLab] Prompt injection failed; previous successfully injected prompt was restored where host API permitted.");
+                return;
+            }
             const resolvedIndex = getResolvedEvaluationIndex(result);
             lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
                 schemaVersion: resolvedIndex.schemaVersion,
