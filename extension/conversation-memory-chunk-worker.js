@@ -222,6 +222,12 @@ export function createConversationMemoryChunkWorker(options = {}) {
         closeSession(session);
     }
 
+    async function recoverParent(identity) {
+        recoveredAt.delete(identity.storageKey);
+        await ensureRecovery(identity, true);
+        await scheduleParentRetry(identity);
+    }
+
     function scheduleChunkRetry(session, chunks) {
         const due = chunks.filter(chunk => chunk.status === "retry_wait")
             .map(chunk => Date.parse(chunk.nextRunAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
@@ -289,7 +295,13 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 await invalidateSession(session, live.sourceFingerprint);
                 return;
             }
-            if (!(await jobs.ownsLease(identity, parentLease.jobId, parentLease.leaseToken))) return;
+            if (!(await jobs.ownsLease(identity, parentLease.jobId, parentLease.leaseToken))) {
+                session.lost = true;
+                abortSession(session, "lease-lost");
+                closeSession(session);
+                void recoverParent(identity);
+                return;
+            }
             if (controller.signal.aborted || session.lost) return;
             const written = await chunkStore.writeChunkResult(identity, parentLease, session.generationId,
                 chunk.chunkId, chunk.leaseToken, response.claims, session.sourceTexts);
@@ -297,6 +309,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 session.lost = true;
                 abortSession(session, "lease-lost");
                 closeSession(session);
+                if (written?.status === "parent-lease-lost") void recoverParent(identity);
                 return;
             }
             if (written?.status !== "updated") return;
@@ -394,6 +407,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                         session.lost = true;
                         abortSession(session, "lease-lost");
                         closeSession(session);
+                        if (error?.code === "parent-lease-lost") await recoverParent(identity);
                     } else if (["storage-error", "unavailable", "blocked"].includes(error?.code)) {
                         try { await jobs.fail(identity, session.job.jobId, session.job.leaseToken, "storage-error", { retryable: true }); }
                         catch (failure) { report(failure?.code || "storage-error", identity); }
