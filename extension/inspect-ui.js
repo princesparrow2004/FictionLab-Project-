@@ -83,7 +83,9 @@ export function redactPromptAssembly(assembly, source = {}, evaluation = {}, dis
                 chars: String(section?.content || "").length,
                 tokens: Math.ceil(String(section?.content || "").length / 4), isTokenEstimate: true };
         });
-        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("
+
+");
         const chars = text.length, tokens = Math.ceil(chars / 4);
         safe.overflowReport.actual = { chars, tokens, isTokenEstimate: true };
         const limits = safe.overflowReport.limits || {};
@@ -95,7 +97,9 @@ export function redactPromptAssembly(assembly, source = {}, evaluation = {}, dis
         if (Array.isArray(safe[key])) safe[key] = safe[key].filter(id => !hiddenIds.has(String(id)));
     }
     if (safe.budget) {
-        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("
+
+");
         safe.budget.usedCharacters = text.length;
         safe.budget.approximateTokens = Math.ceil(text.length / 4);
         safe.budget.tokenCountIsEstimate = true;
@@ -129,8 +133,10 @@ export function buildPromptPreviewReport(assembly, options = {}) {
     for (const item of overflow.droppedEntries || []) rows.push(`OMITTED [${item.section}] ${item.title || "Untitled"} (ID: ${item.id}) — ${item.reason}`);
     if (overflow.guidance) rows.push("Warning: " + overflow.guidance);
     rows.push("No prompt strings or entries are partially truncated.");
-    return rows.join("\n");
+    return rows.join("
+");
 }
+\n\n
 
 export async function applyProviderTokenBudget({ source = {}, result = {}, options = {}, context = {}, assemble, isCurrent = () => true } = {}) {
     if (typeof assemble !== "function") throw new TypeError("A synchronous prompt assembler is required.");
@@ -245,52 +251,4 @@ export async function applyProviderTokenBudget({ source = {}, result = {}, optio
     }
 }
 
-export function injectStructuredPromptSectionsAtomic(setExtensionPrompt, sections, extensionName = "FictionLab", state = { sections: [] }) {
-    if (typeof setExtensionPrompt !== "function") return false;
-    const normalize = list => {
-        const map = new Map();
-        for (const section of (Array.isArray(list) ? list : []).slice().sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0))) {
-            const key = String(section?.key || section?.id || "").trim();
-            if (!key || map.has(key)) continue;
-            const scenario = key === "scenarioRules";
-            const concealed = key === "concealedNotes";
-            map.set(key, {
-                content: String(section?.content || ""),
-                placement: scenario ? 1 : (section?.placement === 0 || section?.placement === 1 ? section.placement : 1),
-                depth: scenario ? 1 : (Number.isInteger(section?.depth) && section.depth >= 0 && section.depth <= 100 ? section.depth : 1),
-                scan: concealed ? false : section?.scan !== false,
-                role: scenario ? 0 : (section?.role === 0 || section?.role === 1 ? section.role : 0)
-            });
-        }
-        return map;
-    };
-    const next = normalize(sections);
-    const previous = normalize(state.sections || []);
-    const keys = [...new Set([...previous.keys(), ...next.keys()])];
-    const apply = (key, row) => setExtensionPrompt(
-        extensionName + ":" + key, row?.content || "", row?.placement ?? 1,
-        row?.depth ?? 1, row?.scan ?? true, row?.role ?? 0
-    );
-    try {
-        for (const key of keys) apply(key, next.get(key));
-        state.sections = [...next.entries()].map(([key, row], order) => ({ key, order, ...row }));
-        return true;
-    } catch (error) {
-        let rollbackSucceeded = true;
-        for (const key of keys) {
-            try {
-                apply(key, previous.get(key));
-            } catch (rollbackError) {
-                rollbackSucceeded = false;
-                console.error("[FictionLab] Prompt rollback failed for section " + key + ".", rollbackError);
-            }
-        }
-        console.warn(
-            rollbackSucceeded
-                ? "[FictionLab] Prompt injection failed; previous prompt restoration was attempted."
-                : "[FictionLab] Prompt injection failed and one or more restoration calls also failed; host state may be partially changed.",
-            error
-        );
-        return false;
-    }
-}
+export function injectStructuredPromptSectionsAtomic(setExtensionPrompt, sections, extensionName = "FictionLab", state = { sections: [] }) {\n    if (typeof setExtensionPrompt !== "function") return false;\n    const normalize = list => {\n        const map = new Map();\n        for (const section of (Array.isArray(list) ? list : []).slice().sort((a,b)=>(Number(a?.order)||0)-(Number(b?.order)||0))) {\n            const key = String(section?.key || section?.id || "").trim(); if (!key || map.has(key)) continue;\n            const scenario = key === "scenarioRules", concealed = key === "concealedNotes";\n            map.set(key, { content: String(section?.content||""), placement: scenario ? 1 : (section?.placement===0||section?.placement===1?section.placement:1),\n                depth: scenario ? 1 : (Number.isInteger(section?.depth)&&section.depth>=0&&section.depth<=100?section.depth:1),\n                scan: concealed ? false : section?.scan!==false, role: scenario ? 0 : (section?.role===0||section?.role===1?section.role:0) });\n        } return map;\n    };\n    const next=normalize(sections), previous=normalize(state.sections||[]), keys=[...new Set([...previous.keys(),...next.keys()])];\n    const apply=(key,row)=>setExtensionPrompt(extensionName+":"+key,row?.content||"",row?.placement??1,row?.depth??1,row?.scan??true,row?.role??0);\n    try { for (const key of keys) apply(key,next.get(key)); state.sections=[...next.entries()].map(([key,row],order)=>({key,order,...row})); return true; }\n    catch(error) { for(const key of keys){try{apply(key,previous.get(key));}catch(rollbackError){console.error("[FictionLab] Prompt rollback failed for an extension section.",rollbackError);}} console.warn("[FictionLab] Prompt injection failed; attempted rollback to last successful prompt.",error); return false; }\n}\n

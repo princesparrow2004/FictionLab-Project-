@@ -84,7 +84,7 @@ test("pinned entries remain and pinned overflow is reported",async()=>{
 });
 test("atomic injection rolls back partial failure and preserves previous snapshot",()=>{
  const state={sections:[{key:"old",content:"old-body",placement:1,depth:2,scan:true,role:0}]}; let fail=true; const values=new Map([["FictionLab:old","old-body"]]);
- const setter=(key,content)=>{if(fail&&key==="FictionLab:new")throw Error("host failure");values.set(key,content);};
+ const setter=(key,content)=>{if(fail&&key==="FictionLab:new"){fail=false;throw Error("host failure");}values.set(key,content);};
  assert.equal(injectStructuredPromptSectionsAtomic(setter,[{key:"new",content:"new-body"}],"FictionLab",state),false); assert.equal(values.get("FictionLab:old"),"old-body"); assert.equal(values.get("FictionLab:new"),""); assert.equal(state.sections[0].key,"old");
  fail=false; assert.equal(injectStructuredPromptSectionsAtomic(setter,[{key:"new",content:"new-body"}],"FictionLab",state),true); assert.equal(values.get("FictionLab:new"),"new-body");
 });
@@ -94,6 +94,115 @@ test("stale provider result is abandoned when request becomes obsolete",async()=
  current=false;resolve(2);assert.equal(await work,null);
 });
 test("preview reflects provider-aware final accounting and whole-entry omissions",async()=>{
- const out=await applyProviderTokenBudget({result:{activated:[rec("a",1),rec("b",2)]},assemble:budgetFixture,context:{getTokenCountAsync:async text=>text.includes("body-b")?4:8},options:{contextLimitTokens:5}});
+ const out=await applyProviderTokenBudget({result:{activated:[rec("a",1),rec("b",2)]},assemble:budgetFixture,context:{getTokenCountAsync:async text=>text.includes("body-a")&&text.includes("body-b")?8:4},options:{contextLimitTokens:5}});
  const report=buildPromptPreviewReport(out,{contextLimitTokens:5}); assert.match(report,/tokens=4; tokenCountEstimated=false/); assert.match(report,/omitted entries: 1/); assert.match(report,/provider-token-budget/);
+});
+
+test("provider reassembles with the exact original options on every pruning pass", async () => {
+    const options = { cap: 1234, capUnit: "characters", contextLimitTokens: 6, reservedTokens: 1, customFlag: "preserve-me" };
+    const seen = [];
+    const result = { activated: [rec("a", 1), rec("b", 2)] };
+    const out = await applyProviderTokenBudget({
+        result, options,
+        assemble(source, current, passedOptions) {
+            seen.push(passedOptions);
+            return budgetFixture(source, current, passedOptions);
+        },
+        context: { getTokenCountAsync: async text => text.includes("body-a") && text.includes("body-b") ? 9 : 4 }
+    });
+    assert.ok(seen.length > 1);
+    assert.ok(seen.every(value => value === seen[0]));
+    assert.equal(seen[0].customFlag, "preserve-me");
+    assert.equal(seen[0].cap, 1234);
+    assert.equal(out.overflowReport.limits.reservedTokens, 1);
+});
+
+test("provider budgeting repeats whole-entry pruning until the measured prompt fits", async () => {
+    const result = { activated: [rec("a", 1), rec("b", 2), rec("c", 3), rec("d", 4)] };
+    let totalMeasurements = 0;
+    const out = await applyProviderTokenBudget({
+        result, assemble: budgetFixture, options: { contextLimitTokens: 5 },
+        context: { getTokenCountAsync: async text => {
+            if (text.includes("body-")) {
+                totalMeasurements++;
+                const count = (text.match(/body-/g) || []).length;
+                return count > 1 ? 10 : 3;
+            }
+            return 0;
+        } }
+    });
+    assert.equal(out.sections[1].entries.length, 1);
+    assert.equal(out.overflowReport.actual.tokens, 3);
+    assert.equal(out.overflowReport.hasOverflow, false);
+    assert.equal(out.overflowReport.droppedEntries.length, 3);
+    assert.ok(totalMeasurements >= 4);
+});
+
+test("provider budget leaves fixed content intact and reports overflow when no lore is eligible", async () => {
+    const out = await applyProviderTokenBudget({
+        result: { activated: [] }, assemble: () => ({
+            sections: [{ key: "scenarioRules", content: "fixed", entries: [] }],
+            overflowReport: { hasOverflow: false, droppedEntries: [], actual: {} }, budget: {}
+        }),
+        context: { getTokenCountAsync: async () => 9 }, options: { contextLimitTokens: 5 }
+    });
+    assert.equal(out.sections[0].content, "fixed");
+    assert.equal(out.overflowReport.hasOverflow, true);
+    assert.equal(out.overflowReport.pinnedOverflow, true);
+});
+
+test("provider fallback reports deterministic estimates when the tokenizer is absent", async () => {
+    const out = await applyProviderTokenBudget({
+        result: { activated: [rec("a", 1)] }, assemble: budgetFixture,
+        context: {}, options: { contextLimitTokens: 2 }
+    });
+    assert.equal(out.overflowReport.actual.tokens, Math.ceil(out.overflowReport.actual.chars / 4));
+    assert.equal(out.overflowReport.actual.isTokenEstimate, true);
+    assert.equal(out.sections[1].tokenAccounting.isEstimate, true);
+});
+
+test("chat-switch invalidation abandons a pending provider measurement", async () => {
+    let resolve;
+    const pending = new Promise(done => { resolve = done; });
+    let currentChat = "chat-a";
+    const work = applyProviderTokenBudget({
+        result: { activated: [rec("a", 1)] }, assemble: budgetFixture,
+        context: { getTokenCountAsync: () => pending }, options: { contextLimitTokens: 5 },
+        isCurrent: () => currentChat === "chat-a"
+    });
+    currentChat = "chat-b";
+    resolve(3);
+    assert.equal(await work, null);
+});
+
+test("atomic injection reports missing host APIs without changing the prior snapshot", () => {
+    const state = { sections: [{ key: "old", content: "kept", placement: 1, depth: 1, scan: true, role: 0 }] };
+    assert.equal(injectStructuredPromptSectionsAtomic(null, [{ key: "new", content: "new" }], "FictionLab", state), false);
+    assert.equal(state.sections[0].content, "kept");
+});
+
+test("atomic injection attempts restoration for every affected key when rollback itself fails", () => {
+    const state = { sections: [{ key: "old", content: "old-body" }] };
+    const calls = [];
+    const setter = (key, content) => {
+        calls.push([key, content]);
+        if (key === "FictionLab:new") throw new Error("host unavailable");
+    };
+    assert.equal(injectStructuredPromptSectionsAtomic(setter, [{ key: "new", content: "new-body" }], "FictionLab", state), false);
+    assert.deepEqual(calls.map(row => row[0]), ["FictionLab:old", "FictionLab:new", "FictionLab:old", "FictionLab:new"]);
+    assert.equal(state.sections[0].content, "old-body");
+});
+
+test("successful retry after a one-shot host failure updates the injected snapshot", () => {
+    const state = { sections: [{ key: "old", content: "old-body" }] };
+    let shouldFail = true;
+    const values = new Map([["FictionLab:old", "old-body"]]);
+    const setter = (key, content) => {
+        if (key === "FictionLab:new" && shouldFail) { shouldFail = false; throw new Error("transient host failure"); }
+        values.set(key, content);
+    };
+    assert.equal(injectStructuredPromptSectionsAtomic(setter, [{ key: "new", content: "new-body" }], "FictionLab", state), false);
+    assert.equal(injectStructuredPromptSectionsAtomic(setter, [{ key: "new", content: "new-body" }], "FictionLab", state), true);
+    assert.equal(state.sections[0].key, "new");
+    assert.equal(values.get("FictionLab:new"), "new-body");
 });
