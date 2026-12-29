@@ -3,6 +3,9 @@ import { assemblePrompt } from "./prompt-assembler.js";
 import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
 import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
+import { createConversationMemoryStore } from "./conversation-memory-store.js";
+import { createConversationMemoryRuntime } from "./conversation-memory-runtime.js";
+import { mountConversationMemoryUI } from "./conversation-memory-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 
@@ -338,6 +341,9 @@ function mountDrawer() {
             <button id="fl-set-cover-button" class="menu_button" type="button">Set cover from scenario</button>
           </div>
         </div>
+        <details id="fl-memory-panel" class="fl-memory-panel"><summary>Conversation Memory</summary>
+          <div id="fl-memory-content" aria-live="polite"><p role="status">Waiting for active chat identity…</p></div>
+        </details>
         <div class="fl-status-block">
           <span class="fl-section-label">Active Scenario Status</span>
           <p id="fl-runtime-status" role="status" aria-live="polite">No scenario bound to this chat.</p>
@@ -748,13 +754,16 @@ if (typeof globalThis.jQuery === "function") {
         activeChatKey = getChatKey(context);
         registerInspectCommand(context);
         bindChatGuards(context);
+        const memoryStore = createConversationMemoryStore();
         const memoryRuntime = createConversationMemoryRuntime({
             getContext,
-            store: createConversationMemoryStore(),
+            store: memoryStore,
             getPreserveDeleted: () => getExtensionSettings().memory?.preserveDeleted === true,
             onError: (error, detail) => console.warn("[FictionLab] Conversation-memory reconciliation failed:", detail, error)
         });
         memoryRuntime.start();
+        const memoryPanel = document.getElementById("fl-memory-panel");
+        if (memoryPanel) mountConversationMemoryUI({ root: memoryPanel, getContext, store: memoryStore });
         try {
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
             activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
