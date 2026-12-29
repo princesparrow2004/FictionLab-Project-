@@ -8,12 +8,12 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Latest verified `main` SHA:** `f5830cfd0b5acd1622161e3f835b7d51b56b207f` (runtime concurrency repair and deterministic regression tests; checkpoint refresh follows this SHA).
-- **Latest code commit:** `f5830cfd0b5acd1622161e3f835b7d51b56b207f` (`test(runtime): cover superseded saves and failure rollback`).
-- **Latest exact-SHA CI:** GitHub Actions run [#453](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52576658859), exact `main` SHA `f5830cfd0b5acd1622161e3f835b7d51b56b207f`, successful; focused R3 16/16, focused R4 78/78, full suite 321/321, syntax checks passed.
-- **Current automated result:** 321 full-suite tests passed, 0 failed, 0 skipped; focused R3/R4 suites and configured syntax checks passed on the concurrency-fix SHA.
+- **Latest verified runtime code SHA:** `e9b3310d984c91f0ed268cae6daae3015ec05637` (runtime concurrency repair plus destructive-operation failure regression coverage; checkpoint refresh is documentation-only).
+- **Latest code commit:** `e9b3310d984c91f0ed268cae6daae3015ec05637` (`test(runtime): verify failed reset preserves committed state`).
+- **Latest exact-SHA CI:** GitHub Actions run [#455](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577287356), exact runtime code SHA `e9b3310d984c91f0ed268cae6daae3015ec05637`, successful; focused R3 16/16, focused R4 79/79, full suite 322/322, syntax checks passed.
+- **Current automated result:** 322 full-suite tests passed, 0 failed, 0 skipped; focused R3/R4 suites and configured syntax checks passed on the concurrency-fix SHA.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
-- **Checkpoint status:** R4 Stage 1.1 and R4 Stage 2 remain complete. The independent runtime-concurrency audit identified and repaired stale revision capture in `persistChatState()`, replacement reads outside the runtime queue, and unsafe shared-state rollback. The repair is committed directly to `main` at `f5830cfd0b5acd1622161e3f835b7d51b56b207f`; run #453 passed all focused and full-suite tests. The backup branch `backup/pre-r3-prompt-assembler` was observed at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` and was not modified. Local test execution remains unavailable because this environment cannot resolve github.com; exact-SHA CI is the verification evidence.
+- **Checkpoint status:** R4 Stage 1.1 and R4 Stage 2 remain complete. The independent runtime-concurrency audit identified and repaired stale revision capture in `persistChatState()`, replacement reads outside the runtime queue, and unsafe shared-state rollback. The repair is committed directly to `main` at `e9b3310d984c91f0ed268cae6daae3015ec05637`; run #455 passed all focused and full-suite tests (including destructive reset failure recovery). The backup branch `backup/pre-r3-prompt-assembler` was observed at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` and was not modified. Local test execution remains unavailable because this environment cannot resolve github.com; exact-SHA CI is the verification evidence.
 
 ## Mandatory test execution rule
 
@@ -37,7 +37,7 @@
 | R3 | Automated development complete | Build plan records focused suites and full 269/269 on runtime/test commit `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`; later full suite was reported 296/296 at code commit `678104d...`. |
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
-| R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `f5830cfd0b5acd1622161e3f835b7d51b56b207f`; exact-SHA run #453 passed focused R3 16/16, focused R4 78/78, full suite 321/321 and syntax checks. Live SillyTavern/Android verification remains deferred. |
+| R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
 | R4B | Not started | Conversation memory, dedicated API configuration, and message-deletion integrity remain planned. |
 | R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
@@ -49,12 +49,13 @@
 |---|---|---|
 | Empty legacy `storyDate` / `currentStoryDate` rejected instead of normalizing to null | Fixed; source audited | Current migration maps absent, null, or empty dates to null; malformed non-empty dates remain errors. |
 | Ordinary chat metadata without playthrough state incorrectly treated as raw state | Fixed; source audited | Reconciliation initializes clean state when no recognized state property/field exists; recognized corrupt or mismatched state remains recoverable. |
-| Runtime state capture and revision selection raced across concurrent persists; replacement read occurred before runtime serialization; stale failures could roll back newer in-memory state | Fixed; runtime-boundary tests and exact-SHA CI passed | `extension/playthrough-runtime.js` now serializes per-chat runtime mutations, captures each persist snapshot at invocation, selects the latest revision inside the queue, invalidates stale queued saves on reset/restore, and rolls back only when the failed snapshot is still current. Tests assert final fake-IndexedDB records, revisions, generations, and in-memory state for concurrent updates, reset/restore during pending saves, independent chats, and failure rollback. See run #453.
+| Runtime state capture and revision selection raced across concurrent persists; replacement read occurred before runtime serialization; stale failures could roll back newer in-memory state | Fixed; runtime-boundary tests and exact-SHA CI passed | `extension/playthrough-runtime.js` now serializes per-chat runtime mutations, captures each persist snapshot at invocation, selects the latest revision inside the queue, invalidates stale queued saves on reset/restore, and rolls back only when the failed snapshot is still current. Tests assert final fake-IndexedDB records, revisions, generations, and in-memory state for concurrent updates, reset/restore during pending saves, independent chats, and failure rollback. See run #455.
 
 ## Latest verification
 
 - GitHub Actions run [#453](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52576658859) targeted exact `main` SHA `f5830cfd0b5acd1622161e3f835b7d51b56b207f` and completed successfully. Focused R3 suites: 16/16; focused R4 suite: 78/78; full extension suite: **321 passed, 0 failed, 0 skipped**; all configured JavaScript syntax checks passed. The run contained one job and all configured steps completed successfully.
 - CI logs show the controlled-promise runtime tests are included in the 78-test focused R4 group and full 321-test suite. Added cases cover concurrent update snapshots/revision rebasing, reset during pending persistence (including invalidation of a queued stale save), restore during pending persistence, independent chat queues, failed-write rollback, and ensuring an earlier failed write cannot roll back a newer queued mutation.
+- A final destructive-reset failure test was added after run #453. Run [#455](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577287356) verifies the exact follow-up code SHA `e9b3310d984c91f0ed268cae6daae3015ec05637`: focused R3 16/16, focused R4 79/79, full suite **322/322**, 0 failed, 0 skipped, syntax checks passed.
 - Local `npm test` and `node --check` were not executed in this environment because no local checkout/runtime could be populated while GitHub DNS resolution is unavailable. The above is GitHub Actions evidence, not a local run.
 - No lint or TypeScript type-check script is configured in `extension/package.json`; the workflow's configured JavaScript syntax checks passed.
 
@@ -79,7 +80,7 @@ Do not perform or mark these as verified before R6 is complete:
 
 ## R4 Stage 2 implementation checkpoint — 2026-12-29
 
-**Verified starting point:** live `main` for Stage 2 implementation was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation was merged through PR [#2](https://github.com/princesparrow2004/FictionLab-Project-/pull/2), then the runtime-concurrency audit was repaired directly on `main`. **Current verified live `main` HEAD before this checkpoint refresh:** `f5830cfd0b5acd1622161e3f835b7d51b56b207f`.
+**Verified starting point:** live `main` for Stage 2 implementation was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation was merged through PR [#2](https://github.com/princesparrow2004/FictionLab-Project-/pull/2), then the runtime-concurrency audit was repaired directly on `main`. **Current verified runtime code SHA before this checkpoint refresh:** `e9b3310d984c91f0ed268cae6daae3015ec05637`.
 
 ### Merged implementation
 
@@ -109,8 +110,8 @@ Do not perform or mark these as verified before R6 is complete:
 - Added per-session mutation epochs and versions. Reset/restore invalidate queued older saves immediately; a save already inside IndexedDB may finish, but reset/restore runs after it and commits a higher generation. Transaction-level store revision checks were not changed.
 - Prevented stale rollback: a failed persist restores the last committed state only when its captured epoch/version and in-memory snapshot are still current. An earlier failed save cannot overwrite a newer queued mutation.
 - Added controlled-promise tests asserting exact IndexedDB records, revisions, generations, and in-memory state for concurrent updates, reset during pending persistence, restore during pending persistence, independent chats, failed persistence, and stale rollback prevention.
-- Direct-to-main implementation/test commit: `f5830cfd0b5acd1622161e3f835b7d51b56b207f`.
-- Exact-SHA CI: run [#453](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52576658859), 16/16 focused R3, 78/78 focused R4, 321/321 full suite, all syntax checks passed.
+- Direct-to-main implementation/test commit: `e9b3310d984c91f0ed268cae6daae3015ec05637`.
+- Exact-SHA CI: run [#455](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577287356), 16/16 focused R3, 79/79 focused R4, 322/322 full suite, all syntax checks passed.
 - Backup branch `backup/pre-r3-prompt-assembler` remained at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`; it was not modified.
 - Live SillyTavern/Android verification remains deferred. R4B has not started.
 
