@@ -38,6 +38,14 @@ function makeHarness(options = {}) {
             const claimedJob = jobRecords.find(item => item.jobId === jobId);
             return owns && claimedJob?.leaseToken === token;
         },
+        async invalidate(_identity, fingerprint) {
+            if (fingerprint !== job.sourceFingerprint) {
+                owns = false;
+                failed.push({ code: "source-changed", retryable: false });
+            }
+            return { status: "invalidated", invalidated: 1 };
+        },
+        async cancel() { owns = false; return { status: "cancelled" }; },
         async fail(_identity, _jobId, _token, code, policy) { failed.push({ code, retryable: policy.retryable }); return { status: "updated" }; },
         async list() { return { status: "valid", jobs: [] }; }
     };
@@ -144,7 +152,7 @@ test("worker aborts the in-flight provider request when cancellation is signalle
     await h.worker.wake(h.identity);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(observedSignal?.aborted, false);
-    h.worker.cancel(h.identity, "worker-job-1");
+    await h.worker.cancel(h.identity, "worker-job-1");
     await h.worker.flush();
     assert.equal(observedSignal.aborted, true);
     assert.equal(h.writes, 0);
