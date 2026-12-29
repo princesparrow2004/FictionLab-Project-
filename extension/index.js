@@ -6,6 +6,8 @@ import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { createConversationMemoryStore } from "./conversation-memory-store.js";
 import { createConversationMemoryRuntime } from "./conversation-memory-runtime.js";
 import { mountConversationMemoryUI } from "./conversation-memory-ui.js";
+import { createMemoryProfileAdapter } from "./conversation-memory-profile.js";
+import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 
@@ -342,6 +344,7 @@ function mountDrawer() {
           </div>
         </div>
         <details id="fl-memory-panel" class="fl-memory-panel"><summary>Conversation Memory</summary>
+          <div id="fl-memory-profile-settings"></div>
           <div id="fl-memory-content" aria-live="polite"><p role="status">Waiting for active chat identity…</p></div>
         </details>
         <div class="fl-status-block">
@@ -763,7 +766,11 @@ if (typeof globalThis.jQuery === "function") {
         });
         memoryRuntime.start();
         const memoryPanel = document.getElementById("fl-memory-panel");
-        if (memoryPanel) mountConversationMemoryUI({ root: memoryPanel, getContext, store: memoryStore });
+        if (memoryPanel) {
+            const memoryProfileAdapter = createMemoryProfileAdapter({ getContext });
+            mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), memoryProfileAdapter);
+            mountConversationMemoryUI({ root: memoryPanel, getContext, store: memoryStore });
+        }
         try {
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
             activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
