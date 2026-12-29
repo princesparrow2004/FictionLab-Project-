@@ -344,7 +344,7 @@ test("memory schema rejects foreign chat provenance and dangling summary referen
     assert.equal(validateConversationMemory(memory, identity).valid, false);
 });
 
-test("database v2 to v4 upgrade preserves existing stores and creates memory job storage", async () => {
+test("database v2 to v5 upgrade preserves existing stores and creates memory job and chunk storage", async () => {
     const db = new FakeDatabase(2);
     const blueprints = db.createObjectStore("blueprints");
     blueprints.values.set("scenario-key", "original-blueprint");
@@ -353,10 +353,10 @@ test("database v2 to v4 upgrade preserves existing stores and creates memory job
     const indexedDB = new FakeIndexedDB(db);
     const store = createConversationMemoryStore({ indexedDB });
     await store.openDatabase();
-    assert.equal(db.version, 4);
+    assert.equal(db.version, 5);
     assert.equal(db.stores.get("blueprints").values.get("scenario-key"), "original-blueprint");
     assert.equal(db.stores.get("playthroughStates").values.get("ptstate-key").revision, 7);
-    for (const name of ["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups", "conversationMemoryJobs"]) {
+    for (const name of ["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups", "conversationMemoryJobs", "conversationMemoryGenerations", "conversationMemoryChunks"]) {
         assert.equal(db.objectStoreNames.contains(name), true);
     }
 });
