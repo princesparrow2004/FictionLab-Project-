@@ -61,16 +61,44 @@ export function redactPromptAssembly(assembly, source = {}, evaluation = {}, dis
     if (!hidden.size) return safe;
     const render = piece => `[${piece.title || "Untitled lore"}]\n${piece.content || piece.description || ""}`;
     const hiddenIds = new Set(hidden.keys());
+    const hiddenDroppedBySection = new Map();
+    for (const row of safe.overflowReport?.droppedEntries || []) {
+        if (hiddenIds.has(String(row.id))) hiddenDroppedBySection.set(row.section, (hiddenDroppedBySection.get(row.section) || 0) + 1);
+    }
     for (const section of safe.sections || []) {
         for (const piece of hidden.values()) {
             const text = render(piece);
             if (text.length) section.content = String(section.content || "").split(text).join("[Undiscovered hidden record redacted]");
         }
         section.entries = (section.entries || []).filter(entry => !hiddenIds.has(String(entry.id)));
+        const chars = String(section.content || "").length;
+        section.tokenAccounting = { tokens: Math.ceil(chars / 4), isEstimate: true };
     }
-    if (safe.overflowReport) safe.overflowReport.droppedEntries = (safe.overflowReport.droppedEntries || []).filter(row => !hiddenIds.has(String(row.id)));
+    if (safe.overflowReport) {
+        safe.overflowReport.droppedEntries = (safe.overflowReport.droppedEntries || []).filter(row => !hiddenIds.has(String(row.id)));
+        safe.overflowReport.sectionAccounting = (safe.overflowReport.sectionAccounting || []).map(row => {
+            const section = (safe.sections || []).find(item => item.key === row.section);
+            return { ...row, includedCount: section?.entries?.length ?? 0,
+                droppedCount: Math.max(0, (Number(row.droppedCount) || 0) - (hiddenDroppedBySection.get(row.section) || 0)),
+                chars: String(section?.content || "").length,
+                tokens: Math.ceil(String(section?.content || "").length / 4), isTokenEstimate: true };
+        });
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
+        const chars = text.length, tokens = Math.ceil(chars / 4);
+        safe.overflowReport.actual = { chars, tokens, isTokenEstimate: true };
+        const limits = safe.overflowReport.limits || {};
+        const charOverflow = Number(limits.maxPromptChars) > 0 && chars > Number(limits.maxPromptChars);
+        const tokenLimit = Number(limits.effectivePromptTokenLimit) || 0;
+        safe.overflowReport.hasOverflow = charOverflow || (tokenLimit > 0 && tokens > tokenLimit);
+    }
     for (const key of ["includedIds", "concealedIds", "omittedIds", "originalActivatedIds", "originalConcealedIds", "retainedActivatedIds", "retainedConcealedIds", "trimmedIds"]) {
         if (Array.isArray(safe[key])) safe[key] = safe[key].filter(id => !hiddenIds.has(String(id)));
+    }
+    if (safe.budget) {
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
+        safe.budget.usedCharacters = text.length;
+        safe.budget.approximateTokens = Math.ceil(text.length / 4);
+        safe.budget.tokenCountIsEstimate = true;
     }
     return safe;
 }
@@ -97,7 +125,7 @@ export function buildPromptPreviewReport(assembly, options = {}) {
     rows.push(`User-configured budget: ${Number(options.userCap) > 0 ? options.userCap + " " + (options.userCapUnit || "characters") : "unlimited (0)"}`);
     rows.push(`Effective prompt token budget: ${overflow.limits?.effectivePromptTokenLimit > 0 ? overflow.limits.effectivePromptTokenLimit : "unlimited / unavailable"}`);
     rows.push(`Included entries: ${sections.reduce((sum, section) => sum + (section.entries || []).length, 0)}; omitted entries: ${(overflow.droppedEntries || []).length}`);
-    rows.push(`Overflow: ${overflow.hasOverflow ? "yes" : "no"}; pinned overflow: ${overflow.hasOverflow && !(overflow.droppedEntries || []).length ? "possible (pinned/fixed content retained)" : "not reported"}`);
+    rows.push(`Overflow: ${overflow.hasOverflow ? "yes" : "no"}; pinned overflow: ${assembly.budget?.pinnedExceedsCap ? "yes" : "no"}`);
     for (const item of overflow.droppedEntries || []) rows.push(`OMITTED [${item.section}] ${item.title || "Untitled"} (ID: ${item.id}) — ${item.reason}`);
     if (overflow.guidance) rows.push("Warning: " + overflow.guidance);
     rows.push("No prompt strings or entries are partially truncated.");
