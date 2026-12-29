@@ -452,10 +452,12 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const session = sessions.get(identity.storageKey);
         if (session && session.job.sourceFingerprint !== fingerprint) {
             await invalidateSession(session, fingerprint);
+            enqueue(identity);
             return true;
         }
         try {
             const result = await chunkStore.invalidateGenerations(identity, fingerprint);
+            enqueue(identity);
             return result?.invalidated > 0;
         } catch (error) {
             report(error?.code || "storage-error", identity);
