@@ -99,10 +99,14 @@ function validChunk(record, generation) {
             Number.isFinite(Date.parse(record.leaseUntil)))) &&
         (record.status !== "retry_wait" || Number.isFinite(Date.parse(record.nextRunAt))));
 }
-function validateClaims(claims, generation, chunk) {
+function validateClaims(claims, generation, chunk, sourceTexts) {
     if (!Array.isArray(claims) || claims.length > 2000) fail("invalid-chunk-result", "Chunk result claims are invalid.");
+    if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
+        fail("missing-source-snapshot", "A transient source-text map is required to verify chunk evidence.");
+    }
     const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups"]);
     const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote"]);
+    const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
     const ownedByMessage = new Map();
     for (const range of chunk.ownedRanges) {
         const list = ownedByMessage.get(range.messageId) || [];
@@ -129,10 +133,24 @@ function validateClaims(claims, generation, chunk) {
                     fail("invalid-chunk-result", "Chunk evidence attribution is invalid.");
                 }
                 const ranges = ownedByMessage.get(ref.messageId) || [];
-                if (!ranges.some(range => range.sourceHash === ref.sourceHash &&
-                    range.chatId === ref.chatId && range.branchId === ref.branchId)) {
-                    fail("evidence-outside-owned-range", "Chunk evidence must belong to this chunk's owned source ranges.");
+                const source = sourceMetadata.get(ref.messageId);
+                const sourceText = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) :
+                    (Object.hasOwn(sourceTexts, ref.messageId) ? sourceTexts[ref.messageId] : undefined);
+                if (!source || !ranges.some(range => range.sourceHash === ref.sourceHash &&
+                    range.chatId === ref.chatId && range.branchId === ref.branchId) ||
+                    typeof sourceText !== "string" || sourceText.length !== source.length) {
+                    fail("evidence-outside-owned-range", "Chunk evidence source identity is not owned by this chunk.");
                 }
+                const contained = ranges.some(range => {
+                    if (range.sourceHash !== ref.sourceHash) return false;
+                    let offset = sourceText.indexOf(ref.evidenceQuote, range.start);
+                    while (offset !== -1 && offset < range.end) {
+                        if (offset + ref.evidenceQuote.length <= range.end) return true;
+                        offset = sourceText.indexOf(ref.evidenceQuote, offset + 1);
+                    }
+                    return false;
+                });
+                if (!contained) fail("evidence-outside-owned-range", "Evidence quote is not wholly contained in an owned source range.");
             }
         }
     }
@@ -407,9 +425,9 @@ export function createConversationMemoryChunkStore(options = {}) {
         return result;
     }
 
-    async function writeChunkResult(identity, parentLease, generationId, chunkId, chunkLeaseToken, validatedClaims) {
+    async function writeChunkResult(identity, parentLease, generationId, chunkId, chunkLeaseToken, validatedClaims, sourceTexts) {
         return updateOwnedChunk(identity, parentLease, generationId, chunkId, chunkLeaseToken, (chunk, generation) => {
-            const resultClaims = validateClaims(validatedClaims, generation, chunk);
+            const resultClaims = validateClaims(validatedClaims, generation, chunk, sourceTexts);
             return { ...chunk, status: "completed", resultClaims,
                 leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
                 lastErrorCode: null, updatedAt: now() };
