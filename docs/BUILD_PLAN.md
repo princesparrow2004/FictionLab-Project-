@@ -2,7 +2,7 @@
 
 > This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
-> Status at `4d18ead00bff751daa4381589cb4e73dc535cb29`: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (253/253 tests passing). Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
+> Status at `4d18ead00bff751daa4381589cb4e73dc535cb29`: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (254/254 tests passing). Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
 
 ## Product goal
 
@@ -165,7 +165,7 @@ Provide these modes:
 - [ ] Add/confirm focused coverage for >32k eligible scenarios, long single records/Unicode, and heterogeneous per-record placement metadata if retained in the Phase 3 acceptance scope.
 - [ ] Verify stable-prefix behaviour across actual generations; do not imply provider caching without provider confirmation.
 
-**Stage 2.1 evidence:** `extension/inspect-ui.js` implements provider-aware whole-entry pruning, final overflow/accounting recalculation, atomic injection/rollback, preview redaction, and warning deduplication. `extension/index.js` commits the evaluation snapshot only after successful injection and rejects stale request/chat epochs. `extension/tests/phase3-runtime-preview.test.js` contains 28 focused regression cases. GitHub Actions run #421 passed the full suite (253/253) and the configured syntax checks. Individual test files were not separately launched by that workflow; live SillyTavern and Android verification remain open.
+**Stage 2.1 evidence:** `extension/inspect-ui.js` implements provider-aware whole-entry pruning, final overflow/accounting recalculation, atomic injection/rollback, preview redaction, and warning deduplication. `extension/index.js` commits the evaluation snapshot only after successful injection and rejects stale request/chat epochs. `extension/tests/phase3-runtime-preview.test.js` contains 29 focused regression cases. GitHub Actions run #421 passed the full suite (253/253) and the configured syntax checks. Individual test files were not separately launched by that workflow; live SillyTavern and Android verification remain open.
 
 **R3 remains open:** automated Node verification is green, but provider contract coverage, live host prompt placement/lifecycle, and Android checks have not been completed. Do not start Phase 4/R4 work until the R3 exit criteria are explicitly closed.
 
