@@ -47,7 +47,9 @@ function validJob(job, identity) {
         Number.isSafeInteger(job.attempts) && job.attempts >= 0 &&
         Number.isSafeInteger(job.maxAttempts) && job.maxAttempts >= 1 &&
         typeof job.createdAt === "string" && typeof job.updatedAt === "string" &&
-        (job.status !== "running" || (typeof job.leaseToken === "string" && typeof job.leaseUntil === "string")));
+        (job.status !== "retry_wait" || Number.isFinite(Date.parse(job.nextRunAt))) &&
+        (job.status !== "running" || (typeof job.leaseToken === "string" && typeof job.leaseUntil === "string" &&
+            Number.isFinite(Date.parse(job.leaseUntil)) && typeof job.leaseOwner === "string")));
 }
 
 function createToken() {
@@ -71,7 +73,7 @@ function normalizeErrorCode(value) {
 }
 
 function jobKey(identity, kind, sourceFingerprint, pipelineVersion) {
-    return [identity.storageKey, kind, pipelineVersion, sourceFingerprint].join("::");
+    return JSON.stringify([identity.storageKey, kind, pipelineVersion, sourceFingerprint]);
 }
 
 /**
@@ -224,7 +226,8 @@ export function createConversationMemoryJobStore(options = {}) {
         let result = { status: "missing-or-stale", job: null };
         request.onsuccess = () => {
             const current = request.result;
-            if (!current || !validJob(current, identity) || current.status !== "running" || current.leaseToken !== leaseToken) return;
+            if (!current || !validJob(current, identity) || current.status !== "running" || current.leaseToken !== leaseToken ||
+                Date.parse(current.leaseUntil) <= Date.parse(now())) return;
             const next = updater(structuredClone(current));
             store.put(next);
             result = { status: "updated", job: structuredClone(next) };
@@ -334,5 +337,30 @@ export function createConversationMemoryJobStore(options = {}) {
         return { status: "recovered", recovered };
     }
 
-    return Object.freeze({ enqueue, list, claimNext, complete, fail, cancel, invalidate, recoverExpired });
+    async function requeue(identity, jobId) {
+        if (!validIdentity(identity) || typeof jobId !== "string") return { status: "invalid-request", job: null };
+        const db = await openDatabase();
+        const tx = db.transaction("conversationMemoryJobs", "readwrite");
+        const done = transactionDone(tx);
+        const store = tx.objectStore("conversationMemoryJobs");
+        const request = store.get(jobId);
+        let result = { status: "missing", job: null };
+        request.onsuccess = () => {
+            const current = request.result;
+            if (!current || !validJob(current, identity)) return;
+            if (current.status !== "failed" && current.status !== "cancelled") {
+                result = { status: "not-retryable", job: structuredClone(current) };
+                return;
+            }
+            const next = { ...current, status: "pending", attempts: 0, nextRunAt: now(),
+                leaseToken: null, leaseUntil: null, leaseOwner: null, lastErrorCode: null,
+                completedAt: null, updatedAt: now() };
+            store.put(next);
+            result = { status: "requeued", job: structuredClone(next) };
+        };
+        await done;
+        return result;
+    }
+
+    return Object.freeze({ enqueue, list, claimNext, complete, fail, cancel, invalidate, recoverExpired, requeue });
 }
