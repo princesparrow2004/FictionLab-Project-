@@ -40,9 +40,18 @@ export function createConversationMemoryRuntime(options = {}) {
         if (!Array.isArray(context.chat)) return { status: "chat-unavailable" };
 
         let collected = await collectConversationSources(context.chat, identity, options);
-        if (collected.provenanceChanged) {
+        const loaded = await store.read(identity);
+        if (loaded.status === "corrupt") return { status: "corrupt-memory", error: loaded.error };
+        if (!["valid", "missing"].includes(loaded.status)) {
+            return { status: loaded.status || "storage-unavailable", error: loaded.error };
+        }
+        if (loaded.status === "missing" && collected.sources.length === 0) return { status: "empty-chat-no-memory" };
+
+        const sourceChanged = loaded.status === "missing" ||
+            loaded.record.memory.sourceFingerprint !== collected.sourceFingerprint;
+        if (collected.provenanceChanged || sourceChanged) {
             if (typeof context.saveChat !== "function") {
-                return { status: "provenance-not-persisted", error: "Host context does not expose saveChat()." };
+                return { status: "source-save-unavailable", error: "Host context does not expose saveChat()." };
             }
             context = getContext();
             identity = currentIdentity(context);
@@ -55,13 +64,6 @@ export function createConversationMemoryRuntime(options = {}) {
             }
             collected = await collectConversationSources(context.chat, identity, options);
         }
-
-        const loaded = await store.read(identity);
-        if (loaded.status === "corrupt") return { status: "corrupt-memory", error: loaded.error };
-        if (!["valid", "missing"].includes(loaded.status)) {
-            return { status: loaded.status || "storage-unavailable", error: loaded.error };
-        }
-        if (loaded.status === "missing" && collected.sources.length === 0) return { status: "empty-chat-no-memory" };
 
         const memory = loaded.status === "valid" ? loaded.record.memory : createEmptyConversationMemory(identity);
         let preserveDeleted = false;
