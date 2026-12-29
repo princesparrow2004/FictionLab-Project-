@@ -22,7 +22,7 @@ function harness(text = "Mira promised to return the silver key tomorrow.") {
     return { indexedDB, now, advance: ms => { clock += ms; }, context, identity, jobs, chunks };
 }
 
-async function createFixture(h, { maxPromptCharacters = 500, parentLeaseMs = 10000 } = {}) {
+async function createFixture(h, { maxPromptCharacters = 1500, parentLeaseMs = 10000 } = {}) {
     const captured = await collectConversationSources(h.context.chat, h.identity);
     const planned = await planConversationMemoryChunks(captured.sources, h.identity, captured.sourceFingerprint,
         { maxPromptCharacters });
@@ -75,7 +75,7 @@ async function mutateRaw(h, storeName, key, mutate) {
 
 test("generation persists a complete ordered chunk set and rejects a modified persisted manifest", async () => {
     const h = harness("x".repeat(5000));
-    const { generation } = await createFixture(h, { maxPromptCharacters: 500 });
+    const { generation } = await createFixture(h, { maxPromptCharacters: 1500 });
     assert.ok(generation.expectedChunkCount > 1);
     const listed = await h.chunks.listChunks(h.identity, generation.generationId);
     assert.equal(listed.status, "valid");
@@ -186,7 +186,7 @@ test("valid source snapshot can persist a claim only when its quote is inside th
 
 test("terminal cleanup scrubs sensitive payloads even when the chunk set is incomplete", async () => {
     const h = harness("x".repeat(5000));
-    const { captured, generation, parent } = await createFixture(h, { maxPromptCharacters: 500 });
+    const { captured, generation, parent } = await createFixture(h, { maxPromptCharacters: 1500 });
     const lease = { jobId: parent.jobId, leaseToken: parent.leaseToken };
     const claimed = await h.chunks.claimChunk(h.identity, lease, generation.generationId, { leaseMs: 5000 });
     const completed = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,
