@@ -259,6 +259,16 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 
 Conversation memory is a separate layer from the immutable scenario blueprint, lore retrieval, and mechanical playthrough state. It records what actually happened in a particular chat and may include scene/chapter summaries, notable events, decisions/promises, relationship changes, and persistent conversational facts. This is a planned capability, not an existing runtime feature.
 
+**R4B preflight audit — 2026-12-29 (no implementation changes yet):**
+
+- Starting repository baseline: `main` at `0ffc4529e31afe743b16c7ded7a7929071db6550`; backup branch `backup/pre-r3-prompt-assembler` verified unchanged at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
+- Baseline exact-SHA CI run [#456](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577488046): focused R3 16/16, focused R4 79/79, full suite 322/322, configured syntax checks passed. This is GitHub Actions evidence, not a local run or live-host test.
+- The current SillyTavern extension-facing `generateRaw()` API uses the active connection and does not accept a saved profile ID. Profile slash commands can list/get profiles, but `/profile` changes the active connection. The staging Connection Manager's `profile-genstream` path relies on private request-service internals, includes the profile preset, and exposes no explicit sampler overrides. The newer host-keyed provider request API is not saved-profile invocation. **Dedicated saved-profile generation with independent sampler settings is blocked pending a supported host API; do not switch the active profile or depend on private Connection Manager internals.**
+- The inspected host `ChatMessage` type has no immutable message ID; message formatter IDs are chat-array indexes. R4B must create namespaced stable provenance IDs in supported message metadata, treat indexes only as transient event locators, and combine provenance with chat/scope/integrity identity. If branch ancestry cannot be established, branch memory copying must fail closed.
+- The existing database is `FictionLabBlueprints` schema version 2 with distinct `blueprints` and `playthroughStates` stores. R4B must add separate memory stores through a non-destructive version upgrade.
+- The current extension only listens to message lifecycle events to refresh story-date state; no memory reconciliation, preserve-memory policy, or explicit erase operation exists. Existing automated tests have no R4B message-deletion/erasure coverage.
+- Live SillyTavern and Android testing is not an R4B prerequisite. All host/device verification remains consolidated after R6.
+
 ### Dedicated Memory API configuration
 
 Conversation-memory generation must use its own API configuration, independent of ordinary chat generation.
