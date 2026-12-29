@@ -344,7 +344,7 @@ export function createConversationMemoryStore(options = {}) {
                 newTombstones.push(...erasedBackup.tombstones);
                 backupChanges.push({ backup, memory: erasedBackup.memory });
             }
-            const uniqueLedger = mergeTombstones(identity, [ledgerRead.record, ...backupsRead.backups.map(item => item.ledger), { tombstones: newTombstones }], ledgerRead.record.revision + 1, now);
+            const uniqueLedger = mergeTombstones(identity, [ledgerRead.record, ...backupsRead.backups.map(item => item.ledger), { tombstones: newTombstones }], Math.max(ledgerRead.record.revision, ...backupsRead.backups.map(item => item.ledger.revision)) + 1, now);
             const ledgerChanged = JSON.stringify(uniqueLedger.tombstones) !== JSON.stringify(ledgerRead.record.tombstones);
             if (newTombstones.length === 0 && !ledgerChanged) return { status: "nothing-to-erase", erased: 0 };
             const finalMemory = await applyMemoryErasureLedger(erasedCurrent.memory, uniqueLedger);
@@ -410,7 +410,7 @@ export function createConversationMemoryStore(options = {}) {
                 throw Object.assign(new Error(memoryRead.error || ledgerRead.error || "Current memory state is unavailable."), { code: "restore-source-invalid" });
             }
             const backup = backupRead.record;
-            const ledger = mergeTombstones(identity, [ledgerRead.record, backup.ledger], ledgerRead.record.revision + 1, now);
+            const ledger = mergeTombstones(identity, [ledgerRead.record, backup.ledger], Math.max(ledgerRead.record.revision, backup.ledger.revision) + 1, now);
             const restoredMemory = await applyMemoryErasureLedger(backup.memory, ledger);
             const db = await openDatabase();
             return new Promise((resolve, reject) => {
