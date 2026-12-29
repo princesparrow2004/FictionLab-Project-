@@ -19,7 +19,14 @@ class FakeStore {
         this.db = db; this.name = name; this.keyPath = keyPath;
         this.values = new Map(); this.indexNames = new Names();
     }
-    createIndex(name) { this.indexNames.add(name); }
+    createIndex(name, keyPath) { this.indexNames.add(name); this.indexKeyPaths ||= new Map(); this.indexKeyPaths.set(name, keyPath); }
+    index(name) { return new FakeIndex(this, this.indexKeyPaths?.get(name)); }
+    delete(key) {
+        const request = new FakeRequest();
+        this.values.delete(key);
+        queueMicrotask(() => this.db.activeTransaction?.complete());
+        return request;
+    }
     get(key) {
         const request = new FakeRequest();
         queueMicrotask(() => {
@@ -34,6 +41,18 @@ class FakeStore {
         const actualKey = this.keyPath ? value[this.keyPath] : key;
         this.values.set(actualKey, structuredClone(value));
         queueMicrotask(() => this.db.activeTransaction?.complete());
+        return request;
+    }
+}
+class FakeIndex {
+    constructor(store, keyPath) { this.store = store; this.keyPath = keyPath; }
+    getAll(value) {
+        const request = new FakeRequest();
+        queueMicrotask(() => {
+            request.result = [...this.store.values.values()].filter(item => item[this.keyPath] === value);
+            request.onsuccess?.();
+            queueMicrotask(() => this.store.db.activeTransaction?.complete());
+        });
         return request;
     }
 }
@@ -242,6 +261,88 @@ test("memory store persists isolated chat records and enforces revision compare-
     assert.equal((await store.read(a)).record.memory.identity.chatId, "store-a");
     assert.equal((await store.read(b)).record.memory.identity.chatId, "store-b");
     await assert.rejects(store.write(a, memoryA, 0), error => error.code === "revision-conflict");
+});
+
+test("erasure atomically scrubs the current memory, hash ledger, and every stored backup", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createConversationMemoryStore({ indexedDB, now: () => "2026-12-29T00:00:00.000Z" });
+    const identity = resolveConversationMemoryIdentity(context("erase-persisted"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "secret-claim", kind: "fact", text: "Secret detail must be erased.", supportGroups: [[sourceRef("m1", "source-hash-1", identity)]] },
+        { id: "safe-claim", kind: "event", text: "This event remains.", supportGroups: [[sourceRef("m2", "source-hash-2", identity)]] }
+    );
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["secret-claim", "safe-claim"] });
+    await store.write(identity, memory, 0);
+    const backup = await store.createBackup(identity);
+    assert.ok(backup.backupId);
+    const erased = await store.eraseClaims(identity, ["secret-claim"]);
+    assert.equal(erased.status, "erased");
+    assert.equal(erased.backupsScrubbed, 1);
+    const current = await store.read(identity);
+    assert.deepEqual(current.record.memory.claims.map(claim => claim.id), ["safe-claim"]);
+    assert.deepEqual(current.record.memory.summaries[0].claimIds, ["safe-claim"]);
+    const ledger = await store.readLedger(identity);
+    assert.equal(ledger.status, "valid");
+    assert.equal(ledger.record.tombstones.length, 1);
+    assert.equal(JSON.stringify(ledger.record).includes("Secret detail must be erased."), false);
+    const backups = await store.listBackups(identity);
+    assert.equal(backups.backups.length, 1);
+    assert.deepEqual(backups.backups[0].memory.claims.map(claim => claim.id), ["safe-claim"]);
+    assert.equal(JSON.stringify(backups.backups[0]).includes("Secret detail must be erased."), false);
+});
+
+test("restoring a pre-erasure backup cannot resurrect a tombstoned claim", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("restore-erased"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "erase", kind: "promise", text: "Never restore this promise.", supportGroups: [[sourceRef("m1", "hash-1", identity)]] });
+    memory.summaries.push({ id: "chapter", kind: "chapter", claimIds: ["erase"] });
+    await store.write(identity, memory, 0);
+    const backup = await store.createBackup(identity);
+    await store.eraseClaims(identity, ["erase"]);
+    const restored = await store.restoreBackup(identity, backup.backupId);
+    assert.equal(restored.status, "restored");
+    const current = await store.read(identity);
+    assert.deepEqual(current.record.memory.claims, []);
+    assert.deepEqual(current.record.memory.summaries, []);
+    assert.equal((await store.readLedger(identity)).record.tombstones.length, 1);
+});
+
+test("ordinary memory writes are filtered through the persistent erasure ledger", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("write-after-erase"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "erase", kind: "fact", text: "Tombstoned fact.", supportGroups: [[sourceRef("m1", "hash-1", identity)]] });
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["erase"] });
+    await store.write(identity, memory, 0);
+    await store.eraseClaims(identity, ["erase"]);
+    const restoredCandidate = structuredClone(memory);
+    restoredCandidate.claims.push({ id: "new-safe", kind: "event", text: "New event.", supportGroups: [[sourceRef("m2", "hash-2", identity)]] });
+    restoredCandidate.summaries[0].claimIds.push("new-safe");
+    const current = await store.read(identity);
+    await store.write(identity, restoredCandidate, current.record.revision);
+    const after = await store.read(identity);
+    assert.deepEqual(after.record.memory.claims.map(claim => claim.id), ["new-safe"]);
+    assert.deepEqual(after.record.memory.summaries[0].claimIds, ["new-safe"]);
+});
+
+test("backup retention is bounded and restore rejects backups from another chat", async () => {
+    const indexedDB = new FakeIndexedDB();
+    let tick = 0;
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2, now: () => String(++tick).padStart(4, "0") });
+    const identity = resolveConversationMemoryIdentity(context("backup-retention"));
+    await store.write(identity, createEmptyConversationMemory(identity), 0);
+    const first = await store.createBackup(identity);
+    await store.createBackup(identity);
+    await store.createBackup(identity);
+    const backups = await store.listBackups(identity);
+    assert.equal(backups.backups.length, 2);
+    assert.equal(backups.backups.some(item => item.backupId === first.backupId), false);
+    const other = resolveConversationMemoryIdentity(context("other-chat"));
+    await assert.rejects(store.restoreBackup(other, backups.backups[0].backupId), error => error.code === "invalid-backup");
 });
 
 test("memory store refuses to overwrite a corrupt persisted record", async () => {
