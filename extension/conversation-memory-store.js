@@ -43,6 +43,17 @@ function validLedger(record, identity) {
             Array.isArray(item.sourceHashes) && item.sourceHashes.every(hash => typeof hash === "string")));
 }
 
+function validLedgerSnapshot(record, identity) {
+    return Boolean(record && typeof record === "object" && record.storageKey === identity.storageKey &&
+        record.scopeKey === identity.scopeKey && record.scopeKind === identity.scopeKind &&
+        record.scopeId === identity.scopeId && record.chatId === identity.chatId &&
+        record.branchId === identity.branchId && record.schemaVersion === 1 &&
+        Number.isSafeInteger(record.revision) && record.revision >= 0 &&
+        Array.isArray(record.tombstones) && record.tombstones.every(item =>
+            item && typeof item.claimHash === "string" && item.claimHash &&
+            Array.isArray(item.sourceHashes) && item.sourceHashes.every(hash => typeof hash === "string")));
+}
+
 function validBackup(record, identity) {
     return Boolean(record && typeof record === "object" && record.storageKey === identity.storageKey &&
         record.scopeKey === identity.scopeKey && record.scopeKind === identity.scopeKind &&
@@ -50,7 +61,7 @@ function validBackup(record, identity) {
         record.branchId === identity.branchId && record.schemaVersion === 1 &&
         typeof record.backupId === "string" && Number.isSafeInteger(record.revision) &&
         record.revision > 0 && validateConversationMemory(record.memory, identity).valid &&
-        record.ledger && (record.ledger.revision === 0 || validLedger(record.ledger, identity)));
+        validLedgerSnapshot(record.ledger, identity));
 }
 
 function mergeTombstones(identity, ledgers, revision, now) {
@@ -145,15 +156,14 @@ export function createConversationMemoryStore(options = {}) {
             const memoryPromise = requestResult(tx.objectStore("conversationMemories").get(identity.storageKey));
             const ledgerPromise = requestResult(tx.objectStore("memoryErasureLedger").get(identity.storageKey));
             const [record, ledgerRecord] = await Promise.all([memoryPromise, ledgerPromise, done]);
+            if (ledgerRecord && !validLedger(ledgerRecord, identity)) {
+                return { status: "corrupt-ledger", record: null, error: "Memory erasure ledger is corrupt." };
+            }
             if (!record) return { status: "missing", record: null };
             if (!validEnvelope(record, identity)) {
                 return { status: "corrupt", record: null, raw: record, error: "Stored conversation memory failed schema or identity validation." };
             }
-            let ledger = emptyLedger(identity);
-            if (ledgerRecord) {
-                if (!validLedger(ledgerRecord, identity)) return { status: "corrupt-ledger", record: null, error: "Memory erasure ledger is corrupt." };
-                ledger = ledgerRecord;
-            }
+            const ledger = ledgerRecord || emptyLedger(identity);
             const filteredMemory = await applyMemoryErasureLedger(record.memory, ledger);
             return {
                 status: "valid",
@@ -326,7 +336,8 @@ export function createConversationMemoryStore(options = {}) {
                 backupChanges.push({ backup, memory: erasedBackup.memory });
             }
             const uniqueLedger = mergeTombstones(identity, [ledgerRead.record, ...backupsRead.backups.map(item => item.ledger), { tombstones: newTombstones }], ledgerRead.record.revision + 1, now);
-            if (newTombstones.length === 0) return { status: "nothing-to-erase", erased: 0 };
+            const ledgerChanged = JSON.stringify(uniqueLedger.tombstones) !== JSON.stringify(ledgerRead.record.tombstones);
+            if (newTombstones.length === 0 && !ledgerChanged) return { status: "nothing-to-erase", erased: 0 };
             const finalMemory = await applyMemoryErasureLedger(erasedCurrent.memory, uniqueLedger);
             const finalBackups = await Promise.all(backupChanges.map(async item => ({
                 ...item.backup,
@@ -364,7 +375,7 @@ export function createConversationMemoryStore(options = {}) {
                     memoryStore.put(memoryEnvelope);
                     ledgerStore.put(ledgerEnvelope);
                     for (const backup of finalBackups) backupStore.put(backup);
-                    result = { status: "erased", erased: newTombstones.length, memoryRevision: memoryEnvelope.revision, ledgerRevision: ledgerEnvelope.revision, backupsScrubbed: finalBackups.length };
+                    result = { status: "erased", erased: new Set(newTombstones.map(item => item.claimHash)).size, memoryRevision: memoryEnvelope.revision, ledgerRevision: ledgerEnvelope.revision, backupsScrubbed: finalBackups.length };
                 };
                 const a = memoryStore.get(identity.storageKey);
                 const b = ledgerStore.get(identity.storageKey);

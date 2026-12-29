@@ -260,13 +260,21 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     };
 }
 
+function normalizeClaimForErasure(claim) {
+    const kind = String(claim?.kind || "").normalize("NFKC").trim().toLowerCase();
+    const text = String(claim?.text || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
+    return JSON.stringify({ kind, text });
+}
+
+async function hashMemoryClaim(claim) {
+    return sha256Hex(normalizeClaimForErasure(claim));
+}
+
 export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     const selected = new Set(Array.isArray(claimIds) ? claimIds : [claimIds]);
     const erased = memory.claims.filter(claim => selected.has(claim.id));
     const retained = memory.claims.filter(claim => !selected.has(claim.id));
-    const erasedHashes = await Promise.all(erased.map(claim => sha256Hex(
-        JSON.stringify({ kind: claim.kind, text: claim.text })
-    )));
+    const erasedHashes = await Promise.all(erased.map(hashMemoryClaim));
     const survivingIds = new Set(retained.map(claim => claim.id));
     return {
         memory: {
@@ -285,9 +293,7 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
 
 export async function applyMemoryErasureLedger(memory, ledger) {
     const erased = new Set((ledger?.tombstones || []).map(item => item.claimHash));
-    const hashes = await Promise.all(memory.claims.map(claim => sha256Hex(
-        JSON.stringify({ kind: claim.kind, text: claim.text })
-    )));
+    const hashes = await Promise.all(memory.claims.map(hashMemoryClaim));
     const retained = memory.claims.filter((claim, index) => !erased.has(hashes[index]));
     const ids = new Set(retained.map(claim => claim.id));
     return {
