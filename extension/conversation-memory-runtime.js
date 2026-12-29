@@ -116,7 +116,7 @@ export function createConversationMemoryRuntime(options = {}) {
         if (started) return { status: "already-started" };
         const context = getContext();
         const eventSource = context.eventSource;
-        const eventTypes = context.eventTypes || {};
+        const eventTypes = context.event_types || context.eventTypes || {};
         if (!eventSource || typeof eventSource.on !== "function") return { status: "events-unavailable" };
         for (const name of MEMORY_EVENTS) {
             const eventName = eventTypes[name] || name;

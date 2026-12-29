@@ -57,7 +57,7 @@ function createMemoryStore() {
 const makeContext = (chatId, chat, options = {}) => ({
     chatId, characterId: 0, characters: [{ avatar: "hero.png" }],
     chatMetadata: { integrity: options.integrity || "branch-" + chatId },
-    chat, eventSource: options.eventSource || new EventHub(), eventTypes: options.eventTypes || {},
+    chat, eventSource: options.eventSource || new EventHub(), event_types: options.eventTypes || {}, eventTypes: options.eventTypes || {},
     saveCount: 0,
     async saveChat() {
         this.saveCount++;
@@ -83,6 +83,23 @@ test("startup assigns provenance, persists it through host saveChat, and records
     assert.equal(record.revision, 1);
     assert.equal(record.memory.pendingGeneration.status, "pending");
     assert.equal(record.memory.sourceFingerprint.length, 64);
+});
+
+test("runtime subscribes through SillyTavern's event_types mapping", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "Mapped event.", is_user: true }];
+    const eventTypes = { MESSAGE_SENT: "st-message-sent" };
+    const context = makeContext("runtime-event-map", chat, { eventSource: hub, eventTypes });
+    const store = createMemoryStore();
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    const before = store.writes;
+    chat.push({ mes: "Second message.", is_user: true });
+    hub.emit("st-message-sent");
+    await runtime.flush();
+    assert.equal(store.writes, before + 1);
+    assert.ok(chat[1].extra.fictionlabMemorySourceId);
 });
 
 test("duplicate lifecycle events do not create duplicate memory writes for unchanged sources", async () => {
