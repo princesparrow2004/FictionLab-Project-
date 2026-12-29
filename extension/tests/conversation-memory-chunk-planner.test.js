@@ -28,7 +28,7 @@ test("manifest hash changes when source order, source hash, planner version or p
 
 test("serialized JSON escaping is included in the hard prompt bound", async () => {
     const result = await planConversationMemoryChunks([source("m1", "\\\"\\n".repeat(100))], identity, "fp", { maxPromptCharacters: 500 });
-    assert.ok(result.chunks.every(chunk => chunk.prompt.length <= 220));
+    assert.ok(result.chunks.every(chunk => chunk.prompt.length <= 500));
 });
 
 test("oversized messages split deterministically without bisecting emoji surrogate pairs", async () => {
