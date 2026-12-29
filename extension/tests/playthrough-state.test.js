@@ -69,6 +69,7 @@ test("branch policy copies a snapshot or starts clean deterministically", () => 
     assert.equal(clean.currentScene, null);
     assert.equal(clean.currentStoryDate, null);
     assert.deepEqual(clean.discoveredIds, []);
+    assert.equal(Object.hasOwn(clean, "futureExtension"), false);
 });
 test("manual edits validate atomically and preserve original on failure", () => {
     const state = make();
@@ -135,4 +136,11 @@ test("trusted proposal policy can explicitly approve a valid atomic patch", () =
     const result = validateStateProposal({ patch: { currentLocation: "Tower" } }, fixture(), make(), { trustedAutomaticApplication: true });
     assert.equal(result.approved, true);
     assert.equal(result.state.currentLocation, "Tower");
+});
+
+test("proposal approval cannot be bypassed by requireApproval false without trusted policy", () => {
+    const result = validateStateProposal({ patch: { currentLocation: "Tower" } }, fixture(), make(), { requireApproval: false });
+    assert.equal(result.ok, true);
+    assert.equal(result.requiresApproval, true);
+    assert.equal(result.approved, false);
 });

@@ -162,7 +162,12 @@ export function clonePlaythroughStateForBranch(sourceState, { targetChatId, mode
     if (!["snapshot-copy", "clean-start"].includes(mode)) throw new Error("Branch mode must be snapshot-copy or clean-start.");
     if (!targetChatId) throw new Error("targetChatId is required.");
     const copy = clone(sourceState);
-    if (mode === "clean-start") return { ...copy, chatId: String(targetChatId), currentStoryDate: null, discoveredIds: [], stateOverlay: { disabledIds: [], activeVariantIds: [], values: {}, variantSelectionEnabled: false }, currentScene: null, currentLocation: null, activeCharacterIds: [], progressionFlags: {}, snapshots: [] };
+    if (mode === "clean-start") return {
+        schemaVersion: copy.schemaVersion, blueprintId: copy.blueprintId, sourceFingerprint: copy.sourceFingerprint,
+        chatId: String(targetChatId), currentStoryDate: null, discoveredIds: [],
+        stateOverlay: { disabledIds: [], activeVariantIds: [], values: {}, variantSelectionEnabled: false },
+        currentScene: null, currentLocation: null, activeCharacterIds: [], progressionFlags: {}, snapshots: []
+    };
     return { ...copy, chatId: String(targetChatId), snapshots: [] };
 }
 function commitPatch(current, patch, blueprint) {
@@ -243,7 +248,7 @@ export function migratePlaythroughState(rawState, blueprint, chatId = rawState?.
     } catch (error) { return { ok: false, state: null, migrated: false, errors: [error.message], recoverableRaw: clone(rawState) }; }
 }
 export function validateStateProposal(proposal, blueprint, currentState, policy = {}) {
-    const requireApproval = policy.trustedAutomaticApplication !== true && policy.requireApproval !== false;
+    const requireApproval = policy.trustedAutomaticApplication !== true || policy.requireApproval === true;
     try {
         const parsed = typeof proposal === "string" ? JSON.parse(proposal) : clone(proposal);
         if (!isObject(parsed)) throw new Error("Proposal must be a JSON object.");
