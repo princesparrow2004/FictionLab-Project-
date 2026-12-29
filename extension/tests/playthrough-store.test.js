@@ -350,7 +350,7 @@ test("blueprint adapter opens the upgraded schema without omitting the playthrou
     const indexedDB = new FakeIndexedDB(db);
     const blueprints = createBlueprintStorage({ indexedDB });
     await blueprints.setItem("existing-blueprint", "preserve-me");
-    assert.equal(db.version, 2);
+    assert.equal(db.version, 3);
     assert.equal(db.stores.get("blueprints").values.get("existing-blueprint"), "preserve-me");
     assert.equal(db.objectStoreNames.contains("playthroughStates"), true);
     assert.equal(db.stores.get("playthroughStates").indexNames.contains("byScope"), true);
