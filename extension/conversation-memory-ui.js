@@ -1,5 +1,5 @@
 import {
-    buildMemorySummaryText, collectConversationSources, createEmptyConversationMemory,
+    collectConversationSources, createEmptyConversationMemory,
     markMemoryClaimManuallyReviewed, resolveConversationMemoryIdentity, validateConversationMemory
 } from "./conversation-memory.js";
 
@@ -20,10 +20,13 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
             if (source.sourceHash !== ref.sourceHash || (ref.evidenceQuote && !source.text.includes(ref.evidenceQuote))) return { ref, status: "edited" };
             return { ref, status: "current" };
         });
+        const sourcesCurrent = sourceStates.every(item => item.status === "current");
+        const effectiveGrounding = claim.groundingStatus === "manual" ? "manual" :
+            claim.groundingStatus === "verified" && sourcesCurrent ? "verified" : "legacy-unverified";
         return {
-            ...claim, sourceStates,
-            groundingLabel: claim.groundingStatus === "verified" ? "Verified evidence span" :
-                claim.groundingStatus === "manual" ? "Manually reviewed" : "Unverified",
+            ...claim, sourceStates, effectiveGrounding,
+            groundingLabel: effectiveGrounding === "verified" ? "Verified evidence span" :
+                effectiveGrounding === "manual" ? "Manually reviewed" : "Unverified — source evidence is stale or unavailable",
             sourceLabel: sourceStates.some(x => x.status === "edited") ? "Source edited — evidence stale" :
                 sourceStates.some(x => x.status === "deleted") ? "Source deleted — claim no longer grounded" :
                 sourceStates.some(x => x.status === "deleted-preserved") ? "Source deleted — preserved by policy" :
@@ -34,7 +37,11 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         valid: true,
         groups: Object.fromEntries(CLAIM_KINDS.map(kind => [kind, claims.filter(claim => claim.kind === kind)])),
         unsupported: claims.filter(claim => !CLAIM_KINDS.includes(claim.kind)),
-        summaries: memory.summaries.map(summary => ({ ...summary, text: buildMemorySummaryText(memory, summary.id) }))
+        summaries: memory.summaries.map(summary => {
+            const byId = new Map(claims.filter(claim => claim.effectiveGrounding === "verified" || claim.effectiveGrounding === "manual")
+                .map(claim => [claim.id, claim]));
+            return { ...summary, text: summary.claimIds.map(id => byId.get(id)?.text).filter(Boolean).join("\\n") };
+        })
     };
 }
 
