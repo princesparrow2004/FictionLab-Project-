@@ -136,6 +136,11 @@ export async function applyProviderTokenBudget({ source = {}, result = {}, optio
     if (typeof assemble !== "function") throw new TypeError("A synchronous prompt assembler is required.");
     const assemblyOptions = { ...options };
     let assembly = assemble(source, result, assemblyOptions);
+    // Keep the unpruned provider-budget result as the safe fallback. If token
+    // counting fails after a pruning pass, returning the partially pruned
+    // assembly would silently omit entries whose provider-budget reason was
+    // never committed to the overflow report.
+    const originalAssembly = assembly;
     const counter = context?.getTokenCountAsync || globalThis.getTokenCountAsync;
     const providerLimit = Number(assemblyOptions.contextLimitTokens) > 0
         ? Math.max(0, Number(assemblyOptions.contextLimitTokens) - (Number(assemblyOptions.reservedTokens) || 0)) : 0;
@@ -241,7 +246,7 @@ export async function applyProviderTokenBudget({ source = {}, result = {}, optio
         return assembly;
     } catch (error) {
         console.warn("[FictionLab] Provider tokenizer failed; deterministic estimates remain active.", error);
-        return estimate(assembly);
+        return estimate(originalAssembly);
     }
 }
 
