@@ -112,6 +112,10 @@ export function createConversationMemoryChunkWorker(options = {}) {
         if (listed?.status === "valid" && listed.jobs.some(job =>
             job.status === "ready_to_publish" && job.sourceFingerprint === captured.sourceFingerprint)) return null;
         const claimed = await jobs.claimNext(identity, { owner, leaseMs });
+        if (claimed.status === "exhausted") {
+            await chunkStore.recoverExpiredChunks(identity);
+            return null;
+        }
         if (claimed.status !== "claimed" || !claimed.job) return null;
         const job = claimed.job;
         if (job.sourceFingerprint !== captured.sourceFingerprint) {
