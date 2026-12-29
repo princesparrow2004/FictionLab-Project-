@@ -23,6 +23,16 @@ async function malformedFrom(valid, mutate) {
     return rehash(copy);
 }
 
+async function refreshChunkIds(manifest) {
+    for (const chunk of manifest.chunks) {
+        const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical({
+            plannerVersion: manifest.plannerVersion, ordinal: chunk.ordinal, ownedRanges: chunk.ownedRanges
+        })));
+        chunk.chunkId = "cmc-" + String(chunk.ordinal).padStart(6, "0") + "-" +
+            [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 16);
+    }
+}
+
 test("identical ordered inputs produce deterministic manifests and valid chunk IDs", async () => {
     const sources = [source("m1", "Short message."), source("m2", "Second message.")];
     const a = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 500 });
@@ -127,6 +137,57 @@ test("validator rejects duplicate or inconsistent chunk identities and uncovered
     assert.equal(await validateConversationMemoryManifest(duplicate), false);
     const gap = await malformedFrom(valid, m => { m.chunks[0].ownedRanges[0].start = 1; });
     assert.equal(await validateConversationMemoryManifest(gap), false);
+});
+
+
+test("rehash cannot legitimize swapped chunks that preserve complete per-message coverage", async () => {
+    const planned = await planConversationMemoryChunks([source("m1", "0123456789".repeat(120))],
+        identity, "fp", { maxPromptCharacters: 260 });
+    assert.ok(planned.manifest.chunks.length > 2);
+    const malformed = structuredClone(planned.manifest);
+    [malformed.chunks[0].ownedRanges, malformed.chunks[1].ownedRanges] =
+        [malformed.chunks[1].ownedRanges, malformed.chunks[0].ownedRanges];
+    await refreshChunkIds(malformed);
+    const rehashed = await rehash(malformed);
+    assert.equal(await validateConversationMemoryManifest(rehashed), false);
+});
+
+test("rehash cannot legitimize ranges reordered across source messages", async () => {
+    const planned = await planConversationMemoryChunks([source("m1", "first"), source("m2", "second")],
+        identity, "fp", { maxPromptCharacters: 500 });
+    assert.equal(planned.manifest.chunks.length, 1);
+    assert.equal(planned.manifest.chunks[0].ownedRanges.length, 2);
+    const malformed = structuredClone(planned.manifest);
+    malformed.chunks[0].ownedRanges.reverse();
+    await refreshChunkIds(malformed);
+    const rehashed = await rehash(malformed);
+    assert.equal(await validateConversationMemoryManifest(rehashed), false);
+});
+
+test("bounded sizing never serializes an oversized candidate source slice", async () => {
+    const text = "😀".repeat(600000);
+    const maxPromptCharacters = 1200;
+    const originalStringify = JSON.stringify;
+    let largestSerializedSource = 0;
+    JSON.stringify = function (value, ...args) {
+        if (value && Array.isArray(value.sources)) {
+            for (const record of value.sources) {
+                if (typeof record.text === "string") largestSerializedSource = Math.max(largestSerializedSource, record.text.length);
+            }
+        }
+        return originalStringify.call(this, value, ...args);
+    };
+    let result;
+    try {
+        result = await planConversationMemoryChunks([source("stress", text)], identity, "stress-fp",
+            { maxPromptCharacters });
+    } finally {
+        JSON.stringify = originalStringify;
+    }
+    assert.ok(result.chunks.length > 500);
+    assert.ok(result.chunks.every(chunk => chunk.prompt.length <= maxPromptCharacters));
+    assert.ok(largestSerializedSource <= maxPromptCharacters);
+    assert.equal(await validateConversationMemoryManifest(result.manifest), true);
 });
 
 test("unpaired UTF-16 surrogates and a code point larger than the bound fail explicitly", async () => {
