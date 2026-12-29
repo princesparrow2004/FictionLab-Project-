@@ -306,6 +306,30 @@ test("summary projection excludes unverified legacy claims until evidence valida
     assert.equal(reviewed.reviewedAt, "reviewed-at");
 });
 
+test("verified claims must retain an exact evidence span in the current source revision", async () => {
+    const identity = resolveConversationMemoryIdentity(context("verified-structure"));
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({
+        id: "bad-verified", kind: "fact", text: "Claim without a quote.",
+        groundingStatus: "verified",
+        supportGroups: [[sourceRef("m1", "h1", identity)]]
+    });
+    assert.equal(validateConversationMemory(memory, identity).valid, false);
+    const chat = [{ mes: "A precise source quote.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } }];
+    const collected = await collectConversationSources(chat, identity);
+    const valid = await validateGroundedMemoryClaims([{
+        id: "good-verified", kind: "fact", text: "A grounded claim.",
+        supportGroups: [[{
+            messageId: "m1", sourceHash: collected.sources[0].sourceHash,
+            chatId: identity.chatId, branchId: identity.branchId,
+            evidenceQuote: "precise source quote"
+        }]]
+    }], collected.sources, identity);
+    const goodMemory = createEmptyConversationMemory(identity);
+    goodMemory.claims.push(valid.accepted[0]);
+    assert.equal(validateConversationMemory(goodMemory, identity).valid, true);
+});
+
 test("memory schema rejects foreign chat provenance and dangling summary references", () => {
     const identity = resolveConversationMemoryIdentity(context("validate"));
     const memory = createEmptyConversationMemory(identity);

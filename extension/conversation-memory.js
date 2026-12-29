@@ -176,7 +176,10 @@ export function validateConversationMemory(memory, identity) {
                 typeof ref.sourceHash !== "string" || !ref.sourceHash ||
                 ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
                 (ref.evidenceQuote !== undefined && typeof ref.evidenceQuote !== "string") ||
-                (ref.evidenceHash !== undefined && typeof ref.evidenceHash !== "string")
+                (ref.evidenceHash !== undefined && typeof ref.evidenceHash !== "string") ||
+                (claim.groundingStatus === "verified" &&
+                    (typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() ||
+                        typeof ref.evidenceHash !== "string" || !ref.evidenceHash))
             )) errors.push("A memory claim contains invalid or foreign source provenance.");
         }
     }
@@ -221,7 +224,8 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
             const matches = group.map(ref => {
                 const source = current.get(ref.messageId);
                 if (!source) return { ref, reason: "deleted" };
-                if (source.sourceHash !== ref.sourceHash || source.chatId !== ref.chatId || source.branchId !== ref.branchId) {
+                if (source.sourceHash !== ref.sourceHash || source.chatId !== ref.chatId || source.branchId !== ref.branchId ||
+                    (typeof ref.evidenceQuote === "string" && !source.text.includes(ref.evidenceQuote))) {
                     return { ref, reason: "changed" };
                 }
                 return { ref, source };
