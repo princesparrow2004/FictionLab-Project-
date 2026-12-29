@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateScenario, createInitialState, extractStoryDate, extractLatestStoryDate } from "../lore-engine.js";
 import { injectPromptSections, assemblePrompt } from "../prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, resolveScenarioBlueprint, sha256Hex, migrateChatState, findDuplicateLoreIds, assertUniqueLoreIds, validateCanonicalPackage } from "../runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, resolveScenarioBlueprint, sha256Hex, migrateChatState, findDuplicateLoreIds, assertUniqueLoreIds, validateCanonicalPackage } from "../runtime-contract.js";
 
 test("custom instructions use SillyTavern numeric IN_CHAT and SYSTEM enums", () => {
     const calls = [];
@@ -11,14 +11,31 @@ test("custom instructions use SillyTavern numeric IN_CHAT and SYSTEM enums", () 
     assert.deepEqual(calls[1], ["FictionLab:lore", "lore", 1, 2, true, 0]);
 });
 
-test("chat state uses camelCase chatMetadata and persists through saveMetadata", async () => {
-    let saves = 0;
-    const context = { chatId: "chat-a", chatMetadata: {}, saveMetadata: async () => { saves++; } };
+test("chat state hydrates and persists through the per-chat durable adapter without saveMetadata", async () => {
+    let saves = 0, record = null;
+    const context = { chatId: "chat-a", chatMetadata: {}, characterId: 0,
+        characters: [{ avatar: "char-a.png" }], saveMetadata: async () => { saves++; } };
+    const blueprint = { id: "scenario-state", sourceFingerprint: "sha256:state", lorePieces: [] };
+    const identity = { storageKey: "test-key", scopeKey: "character:char-a", scopeKind: "character",
+        scopeId: "char-a", chatId: "chat-a" };
+    const store = {
+        async read() { return record ? { status: "valid", record } : { status: "missing", record: null }; },
+        async write(_identity, proposal) {
+            record = { ...identity, blueprintId: proposal.blueprintId, schemaVersion: 1,
+                revision: (record?.revision || 0) + 1,
+                generation: proposal.incrementGeneration ? (record?.generation || 0) + 1 : (record?.generation || 0),
+                state: structuredClone(proposal.state), rawRecovery: proposal.rawRecovery || [], updatedAt: "now" };
+            return structuredClone(record);
+        }
+    };
+    const loaded = await loadChatState(context, blueprint, { store });
+    assert.equal(loaded.status, "initialized");
     const state = readChatState(context);
     state.currentStoryDate = "1912-09-02";
-    await persistChatState(context);
+    await persistChatState(context, { store });
     assert.equal(context.chatMetadata.functionlabPlaythroughState.currentStoryDate, "1912-09-02");
-    assert.equal(saves, 1);
+    assert.equal(record.revision, 2);
+    assert.equal(saves, 0);
     assert.equal(context.chat_metadata, undefined);
     assert.equal(getChatKey(context), "chat-a");
 });
@@ -185,7 +202,7 @@ test("all pinned lore survives a cap and reports pinned overflow", () => {
     assert.equal(prompt.budget.pinnedExceedsCap, true);
 });
 
-test("chat ID changes copy playthrough state and detach future mutations", () => {
+test("chat ID changes never imply a branch-copy relationship", () => {
     const originalState = { schemaVersion: 1, chatId: "branch-a", currentStoryDate: "1912-09-02",
         discoveredIds: ["lore-1"], stateOverlay: { activeVariantIds: ["v1"], variantSelectionEnabled: true, values: { x: 1 } } };
     const context = { chatId: "branch-a", chatMetadata: {
@@ -193,15 +210,10 @@ test("chat ID changes copy playthrough state and detach future mutations", () =>
         functionlabPlaythroughState: originalState
     } };
     context.chatId = "branch-b";
-    assert.equal(migrateChatState(context), true);
-    const copied = context.chatMetadata.functionlabPlaythroughState;
-    assert.equal(copied.chatId, "branch-b");
-    assert.equal(copied.currentStoryDate, "1912-09-02");
-    assert.deepEqual(copied.discoveredIds, ["lore-1"]);
-    assert.deepEqual(copied.stateOverlay.activeVariantIds, ["v1"]);
-    copied.discoveredIds.push("branch-only");
-    assert.deepEqual(originalState.discoveredIds, ["lore-1"]);
-    assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId, "branch-b");
+    assert.equal(migrateChatState(context), false);
+    assert.equal(context.chatMetadata.functionlabPlaythroughState.chatId, "branch-a");
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId, "branch-a");
+    assert.deepEqual(context.chatMetadata.functionlabPlaythroughState.discoveredIds, ["lore-1"]);
 });
 
 test("empty explicit variant selection resets the filter", () => {
@@ -223,7 +235,7 @@ test("pure JavaScript SHA-256 fallback matches Web Crypto", async () => {
     }
 });
 
-test("a Host Character Card binding can restore a branched chat scenario", async () => {
+test("a Host Character Card binding resolves a branch without copying foreign playthrough metadata", async () => {
     const source = { id: "scenario-card", lorePieces: [] };
     const values = new Map();
     const storage = { setItem: async (key, value) => values.set(key, value), getItem: async key => values.get(key) ?? null };
@@ -232,13 +244,13 @@ test("a Host Character Card binding can restore a branched chat scenario", async
     await bindScenarioBlueprint(original, source, storage, { characterAvatar: "host.png" });
     const binding = original.chatMetadata.functionlabScenarioBinding;
     original.characters[0].data.extensions.fictionlab = { blueprintId: binding.blueprintId, contentHash: binding.contentHash };
-    const branch = { chatId: "after", chatMetadata: { functionlabPlaythroughState: {
-        schemaVersion: 1, chatId: "before", currentStoryDate: "1912-09-02", discoveredIds: ["d1"],
-        stateOverlay: { disabledIds: [], activeVariantIds: ["v1"], variantSelectionEnabled: true, values: { flag: true } }
-    } }, characterId: 0, characters: original.characters };
+    const foreignState = { schemaVersion: 1, chatId: "before", currentStoryDate: "1912-09-02", discoveredIds: ["d1"],
+        stateOverlay: { disabledIds: [], activeVariantIds: ["v1"], variantSelectionEnabled: true, values: { flag: true } } };
+    const branch = { chatId: "after", chatMetadata: { functionlabPlaythroughState: foreignState },
+        characterId: 0, characters: original.characters };
     const resolved = await resolveScenarioBlueprint(branch, storage);
     assert.equal(resolved.source.id, "scenario-card");
-    assert.equal(branch.chatMetadata.functionlabPlaythroughState.chatId, "after");
+    assert.equal(branch.chatMetadata.functionlabPlaythroughState.chatId, "before");
     assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.discoveredIds, ["d1"]);
     assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.stateOverlay.values, { flag: true });
 });

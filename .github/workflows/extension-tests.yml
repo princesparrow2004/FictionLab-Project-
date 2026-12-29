@@ -30,8 +30,13 @@ jobs:
           node --test tests/phase3-runtime-preview.test.js
           node --test tests/generation-guard.test.js
         working-directory: extension
+      - name: Run focused R4 playthrough-state integration suites
+        run: node --test tests/playthrough-state.test.js tests/playthrough-store.test.js tests/runtime-blockers.test.js
+        working-directory: extension
       - name: Run complete extension test suite
         run: npm test
         working-directory: extension
-      - run: node --check index.js && node --check lore-engine.js && node --check prompt-assembler.js && node --check generation-guard.js
+      - name: Check extension JavaScript syntax
+        run: node --check index.js && node --check lore-engine.js && node --check prompt-assembler.js && node --check generation-guard.js && node --check runtime-contract.js && node --check playthrough-state.js && node --check playthrough-runtime.js && node --check playthrough-store.js && node --check scenario-helpers.js
+        working-directory: extension
         working-directory: extension
