@@ -589,13 +589,18 @@ export function createConversationMemoryChunkStore(options = {}) {
         const jobsRequest = tx.objectStore("conversationMemoryJobs").index("byStorageKey").getAll(identity.storageKey);
         const generationsRequest = tx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
         let jobs = [], generations = [], received = 0, recovered = 0, fenced = 0, failure = null;
-        const fencedIds = [];
+        const fencedIds = [], terminalCleanupIds = [];
         const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const process = () => {
             if (++received !== 2 || failure) return;
             const currentTime = timestampMs(now);
             const byId = new Map(jobs.map(job => [job.jobId, job]));
             for (const generation of generations) {
+                if (sameIdentity(generation, identity) && typeof generation.generationId === "string" &&
+                    TERMINAL_GENERATIONS.has(generation.status)) {
+                    terminalCleanupIds.push(generation.generationId);
+                    continue;
+                }
                 if (!validGeneration(generation, identity)) { abort(Object.assign(new Error("Generation record is corrupt during recovery."), { code: "corrupt-generation" })); return; }
                 if (!ACTIVE_GENERATIONS.has(generation.status)) continue;
                 const parent = byId.get(generation.parentJobId);
@@ -650,7 +655,7 @@ export function createConversationMemoryChunkStore(options = {}) {
             () => abort(Object.assign(new Error("Generation recovery read failed."), { code: "storage-error" }));
         await done;
         if (failure) throw failure;
-        for (const generationId of fencedIds) await cleanupGeneration(identity, generationId);
+        for (const generationId of new Set([...fencedIds, ...terminalCleanupIds])) await cleanupGeneration(identity, generationId);
         return { status: "recovered", recovered, fenced };
     }
 
@@ -759,9 +764,15 @@ export function createConversationMemoryChunkStore(options = {}) {
         const request = tx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
         const [records] = await Promise.all([requestResult(request), done]);
         const targets = (records || []).filter(generation => sameIdentity(generation, identity) &&
-            generation.parentJobId === parentJobId && ACTIVE_GENERATIONS.has(generation.status));
+            generation.parentJobId === parentJobId &&
+            (ACTIVE_GENERATIONS.has(generation.status) || TERMINAL_GENERATIONS.has(generation.status)));
         let fenced = 0;
         for (const generation of targets) {
+            if (TERMINAL_GENERATIONS.has(generation.status)) {
+                await cleanupGeneration(identity, generation.generationId);
+                fenced++;
+                continue;
+            }
             const result = await fenceGeneration(identity, generation.generationId, status, reasonCode);
             if (result.status === "fenced" || result.status === "already-terminal") {
                 await cleanupGeneration(identity, generation.generationId);
