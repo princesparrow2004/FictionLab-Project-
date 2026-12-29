@@ -47,7 +47,8 @@ function validJob(job, identity) {
         ["pending", "running", "retry_wait", "completed", "failed", "cancelled", "stale"].includes(job.status) &&
         Number.isSafeInteger(job.attempts) && job.attempts >= 0 &&
         Number.isSafeInteger(job.maxAttempts) && job.maxAttempts >= 1 &&
-        typeof job.createdAt === "string" && typeof job.updatedAt === "string" &&
+        typeof job.createdAt === "string" && Number.isFinite(Date.parse(job.createdAt)) &&
+        typeof job.updatedAt === "string" && Number.isFinite(Date.parse(job.updatedAt)) &&
         (job.status !== "retry_wait" || Number.isFinite(Date.parse(job.nextRunAt))) &&
         (job.status !== "running" || (typeof job.leaseToken === "string" && typeof job.leaseUntil === "string" &&
             Number.isFinite(Date.parse(job.leaseUntil)) && typeof job.leaseOwner === "string")));
