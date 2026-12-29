@@ -512,9 +512,10 @@ test("manual UI edits, explicit review, ordinary deletion and permanent erasure 
     memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["edit", "delete", "erase"] });
     await store.write(identity, memory, 0); await store.createBackup(identity);
     const controller = createConversationMemoryController({ getContext: () => ctx, store });
-    await controller.load(); await controller.editClaim("edit", "Alice moved to Oslo.", "fact");
+    await controller.load(); await controller.editClaim("edit", "Alice moved to Oslo.", "relationship");
     let persisted = await store.read(identity);
     assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "legacy-unverified");
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").kind, "relationship");
     await controller.reviewClaim("edit"); persisted = await store.read(identity);
     assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "manual");
     await controller.deleteClaim("delete"); persisted = await store.read(identity);
@@ -641,4 +642,32 @@ test("duplicate pending UI mutations are serialized and cannot overwrite one ano
     await assert.rejects(controller.deleteClaim("claim"), /already in progress/);
     release(); await first;
     assert.equal((await base.read(identity)).record.memory.claims[0].text, "First edit.");
+});
+
+test("switching chats during a pending permanent erasure cannot affect the newly active chat", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const a = { ...context("erase-chat-a"), chat: [] }, b = { ...context("erase-chat-b"), chat: [] };
+    const idA = resolveConversationMemoryIdentity(a), idB = resolveConversationMemoryIdentity(b);
+    const memoryA = createEmptyConversationMemory(idA), memoryB = createEmptyConversationMemory(idB);
+    memoryA.claims.push({ id: "erase-a", kind: "fact", text: "A private fact.", supportGroups: [[sourceRef("a", "ha", idA)]] });
+    memoryB.claims.push({ id: "keep-b", kind: "fact", text: "B stays intact.", supportGroups: [[sourceRef("b", "hb", idB)]] });
+    await base.write(idA, memoryA, 0); await base.write(idB, memoryB, 0);
+    let release, entered;
+    const enteredPromise = new Promise(resolve => { entered = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const store = { ...base, read: identity => base.read(identity), eraseClaims: async (...args) => {
+        entered(); await gate; return base.eraseClaims(...args);
+    }};
+    let current = a; const controller = createConversationMemoryController({ getContext: () => current, store });
+    await controller.load();
+    const pendingErase = controller.eraseClaim("erase-a", true);
+    await enteredPromise;
+    current = b; controller.onChatChange();
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    assert.equal((await pendingErase).status, "stale-chat");
+    assert.deepEqual((await base.read(idA)).record.memory.claims, []);
+    assert.equal((await base.readLedger(idA)).record.tombstones.length, 1);
+    assert.deepEqual((await base.read(idB)).record.memory.claims.map(claim => claim.text), ["B stays intact."]);
+    assert.equal(controller.getState().identity.storageKey, idB.storageKey);
 });
