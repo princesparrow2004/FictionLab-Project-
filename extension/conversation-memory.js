@@ -137,7 +137,8 @@ export function createEmptyConversationMemory(identity) {
         sourceFingerprint: "",
         claims: [],
         summaries: [],
-        updatedAt: null
+        updatedAt: null,
+        pendingGeneration: null
     };
 }
 
@@ -181,6 +182,12 @@ export function validateConversationMemory(memory, identity) {
         }
     }
     if (typeof memory.sourceFingerprint !== "string") errors.push("Memory source fingerprint must be a string.");
+    if (memory.pendingGeneration !== null && memory.pendingGeneration !== undefined &&
+        (!memory.pendingGeneration || typeof memory.pendingGeneration !== "object" ||
+            typeof memory.pendingGeneration.sourceFingerprint !== "string" ||
+            memory.pendingGeneration.status !== "pending")) {
+        errors.push("Pending memory generation marker is malformed.");
+    }
     return { valid: errors.length === 0, errors };
 }
 

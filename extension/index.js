@@ -748,6 +748,13 @@ if (typeof globalThis.jQuery === "function") {
         activeChatKey = getChatKey(context);
         registerInspectCommand(context);
         bindChatGuards(context);
+        const memoryRuntime = createConversationMemoryRuntime({
+            getContext,
+            store: createConversationMemoryStore(),
+            getPreserveDeleted: () => getExtensionSettings().memory?.preserveDeleted === true,
+            onError: (error, detail) => console.warn("[FictionLab] Conversation-memory reconciliation failed:", detail, error)
+        });
+        memoryRuntime.start();
         try {
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
             activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;

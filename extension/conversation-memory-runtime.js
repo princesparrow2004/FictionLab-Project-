@@ -1,0 +1,149 @@
+import {
+    collectConversationSources, createEmptyConversationMemory,
+    reconcileConversationMemory, resolveConversationMemoryIdentity
+} from "./conversation-memory.js";
+
+const MEMORY_EVENTS = [
+    "CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED",
+    "MESSAGE_SENT", "MESSAGE_RECEIVED", "MESSAGE_EDITED", "MESSAGE_UPDATED",
+    "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_SWIPE_DELETED"
+];
+
+/**
+ * Binds source provenance and memory reconciliation to the host's public
+ * context/event APIs. Event callbacks only enqueue background work; they do
+ * not invoke a model or block the normal chat generation path.
+ */
+export function createConversationMemoryRuntime(options = {}) {
+    const getContext = options.getContext;
+    const store = options.store;
+    const now = options.now || (() => new Date().toISOString());
+    const getPreserveDeleted = options.getPreserveDeleted || (() => false);
+    const onError = options.onError || (() => {});
+    const queues = new Map();
+    const listeners = [];
+    let started = false;
+
+    if (typeof getContext !== "function") throw new Error("Conversation memory runtime requires getContext().");
+    if (!store || typeof store.read !== "function" || typeof store.write !== "function") {
+        throw new Error("Conversation memory runtime requires a durable memory store.");
+    }
+
+    function currentIdentity(context) {
+        return resolveConversationMemoryIdentity(context || {});
+    }
+
+    async function processCurrentChat(expectedStorageKey, reason) {
+        let context = getContext();
+        let identity = currentIdentity(context);
+        if (!identity.valid || identity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
+        if (!Array.isArray(context.chat)) return { status: "chat-unavailable" };
+
+        let collected = await collectConversationSources(context.chat, identity, options);
+        if (collected.provenanceChanged) {
+            if (typeof context.saveChat !== "function") {
+                return { status: "provenance-not-persisted", error: "Host context does not expose saveChat()." };
+            }
+            context = getContext();
+            identity = currentIdentity(context);
+            if (!identity.valid || identity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
+            await context.saveChat();
+            context = getContext();
+            identity = currentIdentity(context);
+            if (!identity.valid || identity.storageKey !== expectedStorageKey || !Array.isArray(context.chat)) {
+                return { status: "stale-chat" };
+            }
+            collected = await collectConversationSources(context.chat, identity, options);
+        }
+
+        const loaded = await store.read(identity);
+        if (loaded.status === "corrupt") return { status: "corrupt-memory", error: loaded.error };
+        if (!["valid", "missing"].includes(loaded.status)) {
+            return { status: loaded.status || "storage-unavailable", error: loaded.error };
+        }
+        if (loaded.status === "missing" && collected.sources.length === 0) return { status: "empty-chat-no-memory" };
+
+        const memory = loaded.status === "valid" ? loaded.record.memory : createEmptyConversationMemory(identity);
+        let preserveDeleted = false;
+        try { preserveDeleted = getPreserveDeleted() === true; } catch { /* fail closed to default deletion policy */ }
+        const result = reconcileConversationMemory(memory, collected.sources, {
+            identity, preserveDeleted, sourceFingerprint: collected.sourceFingerprint, now
+        });
+        if (!result.needsRegeneration && loaded.status === "valid") return { status: "unchanged" };
+
+        if (result.needsRegeneration && collected.sources.length > 0) {
+            result.memory.pendingGeneration = {
+                status: "pending", sourceFingerprint: collected.sourceFingerprint,
+                reason: String(reason || "source-change"), updatedAt: now()
+            };
+        } else if (result.needsRegeneration) {
+            result.memory.pendingGeneration = null;
+        }
+
+        const latestIdentity = currentIdentity(getContext());
+        if (!latestIdentity.valid || latestIdentity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
+        const expectedRevision = loaded.status === "valid" ? loaded.record.revision : 0;
+        const saved = await store.write(identity, result.memory, expectedRevision);
+        return {
+            status: "saved", revision: saved.revision,
+            removedClaimIds: result.removedClaimIds, changedClaimIds: result.changedClaimIds,
+            summariesToRegenerate: result.summariesToRegenerate,
+            pendingGeneration: result.memory.pendingGeneration
+        };
+    }
+
+    function enqueue(storageKey, reason) {
+        const previous = queues.get(storageKey) || Promise.resolve();
+        const task = previous.catch(() => {}).then(() => processCurrentChat(storageKey, reason));
+        queues.set(storageKey, task);
+        task.finally(() => { if (queues.get(storageKey) === task) queues.delete(storageKey); }).catch(() => {});
+        return task;
+    }
+
+    function schedule(reason = "event") {
+        const context = getContext();
+        const identity = currentIdentity(context);
+        if (!identity.valid) return Promise.resolve({ status: "identity-unavailable", error: identity.error });
+        return enqueue(identity.storageKey, reason).catch(error => {
+            try { onError(error, { reason, storageKey: identity.storageKey }); } catch { /* diagnostics cannot affect chat */ }
+            return { status: "error", error: error?.message || String(error) };
+        });
+    }
+
+    function start() {
+        if (started) return { status: "already-started" };
+        const context = getContext();
+        const eventSource = context.eventSource;
+        const eventTypes = context.eventTypes || {};
+        if (!eventSource || typeof eventSource.on !== "function") return { status: "events-unavailable" };
+        for (const name of MEMORY_EVENTS) {
+            const eventName = eventTypes[name] || name;
+            const handler = () => { void schedule(name); };
+            try {
+                eventSource.on(eventName, handler);
+                listeners.push({ eventSource, eventName, handler });
+            } catch (error) {
+                try { onError(error, { event: name }); } catch { /* ignore diagnostics */ }
+            }
+        }
+        started = true;
+        void schedule("startup");
+        return { status: "started", events: listeners.length };
+    }
+
+    function stop() {
+        for (const { eventSource, eventName, handler } of listeners.splice(0)) {
+            try {
+                if (typeof eventSource.off === "function") eventSource.off(eventName, handler);
+                else if (typeof eventSource.removeListener === "function") eventSource.removeListener(eventName, handler);
+            } catch { /* event API varies by host version */ }
+        }
+        started = false;
+    }
+
+    async function flush() {
+        while (queues.size) await Promise.all([...queues.values()]);
+    }
+
+    return Object.freeze({ start, stop, schedule, flush });
+}
