@@ -249,3 +249,15 @@ Every future audit or implementation prompt must require the following:
 - Live SillyTavern and Android verification remains deferred until the full R1–R6 implementation is complete.
 
 **Next task:** integrate durable job scheduling/recovery with the lifecycle runtime, then implement the bounded extraction worker around the independent Memory profile adapter. Preserve branch/source fencing and atomic publication. Do not begin R5.
+
+
+## R4B Stage 2 — auditor-owned chunked extraction plan (2026-12-30)
+
+- **Verified baseline:** `main` SHA `813ca89762d4dac6d34b5bac78e0a6836461b0fe`; backup `backup/pre-r3-prompt-assembler` SHA `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` (unchanged).
+- **Live code inspected:** `extension/storage-schema.js` is schema v4 and has no generation/chunk stores. `conversation-memory-worker.js` sends one complete-source request and enforces a 60,000-character serialized-source ceiling. `conversation-memory-jobs.js` provides parent-job leases/retry/recovery; `conversation-memory-store.js` provides atomic single-job publication.
+- **Plan authored:** `docs/R4B_STAGE2_PLAN.md` defines schema v5, deterministic source-range chunking, Unicode-safe splitting, owned/context separation, chunk-scoped evidence validation, dual parent/chunk fencing, restart recovery, retry-only-incomplete semantics, exact completion barrier, atomic publication, migration/privacy requirements, 34 acceptance criteria and deterministic regression cases.
+- **Test ownership:** auditor owns test design and test files. Executable Stage 2 tests are not yet added: adding assertions before the Builder establishes the new APIs would fail on missing interfaces rather than verify a defined implementation. The full test matrix is specified and will be converted into staged executable tests before or alongside each implementation gate.
+- **Implementation status:** design/documentation only. No production source or workflow files changed. No tests were executed by this documentation update. Existing schema-v4 one-request behaviour remains the code baseline.
+- **Cross-system limitation:** SillyTavern transcript storage and FictionLab IndexedDB cannot share one atomic transaction. Final publication must re-snapshot source immediately before its IndexedDB transaction; do not claim a host-side lock.
+- **Sequence:** schema/planner → chunk store and leases → worker orchestration/recovery → completion barrier/atomic publication → integrated audit. No stage advances without focused and full exact-SHA automated checks.
+- **Next task:** Builder implements only Stage 2 Gate 1 (schema-v5 migration and pure deterministic planner) after the user authorizes production implementation. Do not start R5. Live SillyTavern/provider/Android testing remains deferred until all R1–R6 implementation is complete.

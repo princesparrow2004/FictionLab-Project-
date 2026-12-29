@@ -358,3 +358,10 @@ This feature changes only the prompt sent to the model. It must not visually hid
 - [ ] Add deterministic regressions for coverage gaps, failed jobs, source mutations, branch races, simultaneous prompt builds, cache invalidation, restart and token truncation.
 - [ ] Explicitly verify no code path mutates transcript storage or changes user-visible message rendering.
 - [ ] Keep live SillyTavern, provider and Android UI checks deferred to the consolidated post-R6 milestone.
+
+
+### R4B Stage 2 — durable chunked extraction
+
+The authoritative design, lifecycle contracts, 34 acceptance criteria and deterministic regression matrix are maintained in [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md). This stage replaces the single-request worker with deterministic bounded chunks, exact owned-range coverage, parent and chunk lease fencing, restart-safe partial progress, retry-only-incomplete behaviour, chunk-scoped evidence validation and atomic final publication across generation/chunk/job/memory/erasure stores.
+
+**Current state:** planned only. Schema v4 and the one-request worker remain the implementation baseline. Do not mark chunking, resumability, chunk recovery or hierarchical summaries implemented until source, tests and exact-SHA CI establish them. R5 and live host/device testing remain deferred.
