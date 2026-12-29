@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 import { collectConversationSources, resolveConversationMemoryIdentity, createEmptyConversationMemory } from "../conversation-memory.js";
-import { createConversationMemoryStore } from "../conversation-memory-store.js";
 
 function makeProfile(id = "memory-profile", overrides = {}) {
     return {
@@ -191,20 +190,14 @@ test("duplicate requests for the same chat/source fingerprint share one provider
     assert.equal((await second).status, "success");
 });
 
-test("malformed or stale-evidence responses cannot replace the last valid persisted memory", async () => {
-    const store = createConversationMemoryStore({ indexedDB: new (class {
-        constructor() { this.db = null; }
-        open() { const req = {}; queueMicrotask(() => { const { FakeIndexedDB } = {}; req.error = new Error("Use adapter unit test memory boundary"); req.onerror?.(); }); return req; }
-    })() });
-    assert.ok(store, "the adapter has no write access to the memory store");
+test("malformed or stale-evidence responses are rejected before any memory commit", async () => {
     const h = harness({ sendRequest: () => Promise.resolve({ content: "not-json" }) });
     await h.adapter.selectProfile("memory-profile");
     const collected = await h.ready;
-    const before = { marker: "last-valid-memory" };
     const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources,
         sourceFingerprint: collected.sourceFingerprint });
     assert.equal(result.status, "invalid-response");
-    assert.deepEqual(before, { marker: "last-valid-memory" });
+    assert.equal(typeof h.adapter.commit, "undefined", "the adapter cannot write or replace persisted memory");
 });
 
 test("Text Completion profile maps only backend-allowed Memory sampler fields", async () => {
