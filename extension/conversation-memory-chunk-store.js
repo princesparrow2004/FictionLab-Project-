@@ -575,7 +575,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 if (!validGeneration(generation, identity)) { abort(Object.assign(new Error("Generation record is corrupt during recovery."), { code: "corrupt-generation" })); return; }
                 if (!ACTIVE_GENERATIONS.has(generation.status)) continue;
                 const parent = byId.get(generation.parentJobId);
-                const parentLive = parent && sameIdentity(parent, identity) && parent.status === "running" &&
+                const parentLive = parent && sameIdentity(parent, identity) && ["running", "pending", "retry_wait", "ready_to_publish"].includes(parent.status) &&
                     parent.leaseToken && Number.isFinite(Date.parse(parent.leaseUntil)) && Date.parse(parent.leaseUntil) > currentTime &&
                     parent.sourceFingerprint === generation.sourceFingerprint && parent.pipelineVersion === generation.pipelineVersion;
                 const childRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generation.generationId);
@@ -678,6 +678,49 @@ export function createConversationMemoryChunkStore(options = {}) {
         return result;
     }
 
+    async function markReadyToPublish(identity, parentLease, generationId) {
+        if (!validIdentity(identity) || typeof generationId !== "string" || !parentLease) {
+            return { status: "invalid-request", generation: null };
+        }
+        const db = await openDatabase();
+        const tx = db.transaction(["conversationMemoryJobs", "conversationMemoryGenerations", "conversationMemoryChunks"], "readwrite");
+        const done = transactionDone(tx);
+        const parentRequest = tx.objectStore("conversationMemoryJobs").get(parentLease.jobId);
+        const generationRequest = tx.objectStore("conversationMemoryGenerations").get(generationId);
+        const chunkRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generationId);
+        let parent, generation, chunks, received = 0, result = { status: "not-ready", generation: null }, failure = null;
+        const abort = error => { failure = error; try { tx.abort(); } catch {} };
+        const finish = () => {
+            if (++received !== 3 || failure) return;
+            const currentTime = timestampMs(now);
+            if (!validParentLease(parent, identity, parentLease, currentTime)) {
+                result = { status: "parent-lease-lost", generation: null }; return;
+            }
+            if (!validGeneration(generation, identity) || generation.parentJobId !== parent.jobId ||
+                !ACTIVE_GENERATIONS.has(generation.status) || generation.sourceFingerprint !== parent.sourceFingerprint ||
+                generation.pipelineVersion !== parent.pipelineVersion) {
+                result = { status: "generation-invalid", generation: null }; return;
+            }
+            if (!validChunkSet(chunks, generation) || chunks.some(chunk => chunk.status !== "completed")) return;
+            const timestamp = now();
+            const readyGeneration = { ...generation, status: "ready_to_publish", updatedAt: timestamp };
+            const readyParent = { ...parent, status: "ready_to_publish", leaseToken: null, leaseUntil: null,
+                leaseOwner: null, nextRunAt: null, updatedAt: timestamp };
+            tx.objectStore("conversationMemoryGenerations").put(readyGeneration);
+            tx.objectStore("conversationMemoryJobs").put(readyParent);
+            result = { status: "ready_to_publish", generation: structuredClone(readyGeneration) };
+        };
+        const check = () => { try { finish(); } catch (error) { abort(error); } };
+        parentRequest.onsuccess = () => { parent = parentRequest.result; check(); };
+        generationRequest.onsuccess = () => { generation = generationRequest.result; check(); };
+        chunkRequest.onsuccess = () => { chunks = chunkRequest.result || []; check(); };
+        parentRequest.onerror = generationRequest.onerror = chunkRequest.onerror =
+            () => abort(Object.assign(new Error("Generation readiness read failed."), { code: "storage-error" }));
+        await done;
+        if (failure) throw failure;
+        return result;
+    }
+
     async function cleanupGeneration(identity, generationId) {
         if (!validIdentity(identity) || typeof generationId !== "string") return { status: "invalid-request", deletedResults: 0 };
         const db = await openDatabase();
@@ -774,6 +817,6 @@ export function createConversationMemoryChunkStore(options = {}) {
     return Object.freeze({
         openDatabase, createGeneration, getGeneration, listChunks, claimChunk,
         writeChunkResult, renewChunkLease, failChunk, invalidateGenerations,
-        recoverExpiredChunks, fenceGeneration, cleanupGeneration
+        recoverExpiredChunks, fenceGeneration, markReadyToPublish, cleanupGeneration
     });
 }
