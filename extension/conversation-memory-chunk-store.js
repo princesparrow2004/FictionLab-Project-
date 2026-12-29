@@ -175,9 +175,9 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                 const source = sourceMetadata.get(ref.messageId);
                 const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) :
                     (Object.hasOwn(sourceTexts, ref.messageId) ? sourceTexts[ref.messageId] : undefined);
-                const sourceText = typeof supplied === "string" ? supplied : supplied?.text;
-                const role = typeof supplied === "object" && supplied !== null ? (supplied.role ?? "") : "";
-                const speaker = typeof supplied === "object" && supplied !== null ? (supplied.speaker ?? "") : "";
+                const sourceText = supplied && typeof supplied === "object" && !Array.isArray(supplied) ? supplied.text : undefined;
+                const role = supplied && typeof supplied === "object" && !Array.isArray(supplied) ? supplied.role : undefined;
+                const speaker = supplied && typeof supplied === "object" && !Array.isArray(supplied) ? supplied.speaker : undefined;
                 if (!source || !ranges.some(range => range.sourceHash === ref.sourceHash &&
                     range.chatId === ref.chatId && range.branchId === ref.branchId) ||
                     typeof sourceText !== "string" || sourceText.length !== source.length ||
@@ -305,8 +305,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                 generations.put(stale);
                 const childRequest = chunks.index("byGeneration").getAll(old.generationId);
                 childRequest.onsuccess = () => {
+                    if (!validChunkSet(childRequest.result || [], old)) { abort(Object.assign(new Error("Existing chunk set is corrupt."), { code: "corrupt-chunk-set" })); return; }
                     for (const child of childRequest.result || []) {
-                        if (!validChunk(child, old)) { abort(Object.assign(new Error("Existing chunk record is corrupt."), { code: "corrupt-chunk" })); return; }
                         chunks.put({ ...child, status: "stale", leaseOwner: null, leaseToken: null,
                             leaseUntil: null, nextRunAt: null, lastErrorCode: "superseded", updatedAt: timestamp });
                     }
@@ -391,8 +391,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 generation.pipelineVersion !== parent.pipelineVersion) {
                 abort(Object.assign(new Error("Generation is stale or does not belong to the active parent job."), { code: "generation-invalid" })); return;
             }
-            if (!Array.isArray(records) || records.length !== generation.expectedChunkCount ||
-                records.some(item => !validChunk(item, generation))) {
+            if (!validChunkSet(records, generation)) {
                 abort(Object.assign(new Error("Generation chunk set is incomplete or corrupt."), { code: "corrupt-chunk-set" })); return;
             }
             const eligible = records.filter(item =>
@@ -517,8 +516,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                     completedAt: timestamp, updatedAt: timestamp });
                 const childRequest = chunks.index("byGeneration").getAll(generation.generationId);
                 childRequest.onsuccess = () => {
+                    if (!validChunkSet(childRequest.result || [], generation)) { failure = Object.assign(new Error("Chunk set is corrupt."), { code: "corrupt-chunk-set" }); try { tx.abort(); } catch {} return; }
                     for (const child of childRequest.result || []) {
-                        if (!validChunk(child, generation)) { failure = Object.assign(new Error("Chunk record is corrupt."), { code: "corrupt-chunk" }); try { tx.abort(); } catch {} return; }
                         chunks.put({ ...child, status: "stale", leaseOwner: null, leaseToken: null,
                             leaseUntil: null, nextRunAt: null, lastErrorCode: "source-changed", updatedAt: timestamp });
                     }
