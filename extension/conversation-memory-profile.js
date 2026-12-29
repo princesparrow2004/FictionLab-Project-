@@ -54,11 +54,6 @@ function normalizeGenerationSettings(input = {}) {
     };
 }
 
-function disabled(context) {
-    return Array.isArray(context?.extensionSettings?.disabledExtensions) &&
-        context.extensionSettings.disabledExtensions.includes("connection-manager");
-}
-
 function profileFamily(profile, apiMap) {
     if (apiMap?.selected === "openai") {
         const source = apiMap.source;
@@ -136,7 +131,7 @@ function errorStatus(error, timedOut, externalSignal) {
     if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") return "cancelled";
     if (error?.code === "missing-profile") return "missing-profile";
     if (error?.code === "unsupported-profile") return "unsupported-profile";
-    if (error?.code === "manager-disabled") return "manager-disabled";
+    if (error?.code === "manager-disabled" || /Connection Manager is not available/i.test(error?.message || "")) return "manager-disabled";
     if (error?.code === "unsupported-host-api") return "unsupported-host-api";
     if (error?.code === "invalid-response") return "invalid-response";
     if (error?.code === "profile-unavailable") return "profile-unavailable";
@@ -188,14 +183,6 @@ export function createMemoryProfileAdapter({
         return servicePromise;
     }
 
-    function assertManagerEnabled(context) {
-        if (disabled(context)) throw Object.assign(new Error("SillyTavern Connection Manager is disabled."), { code: "manager-disabled" });
-        if (!context?.extensionSettings?.connectionManager ||
-            !Array.isArray(context.extensionSettings.connectionManager.profiles)) {
-            throw Object.assign(new Error("SillyTavern Connection Manager profiles are unavailable."), { code: "profile-unavailable" });
-        }
-    }
-
     function inspectProfile(profile, service) {
         let apiMap;
         try { apiMap = service.validateProfile(profile); }
@@ -213,15 +200,14 @@ export function createMemoryProfileAdapter({
     }
 
     async function listProfiles() {
-        const context = getContext() || {};
-        assertManagerEnabled(context);
         const service = await getService();
         let profiles;
         try { profiles = service.getSupportedProfiles(); }
         catch (error) {
-            if (disabled(getContext())) throw Object.assign(new Error("SillyTavern Connection Manager is disabled."), { code: "manager-disabled" });
-            throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: "profile-unavailable", cause: error });
+            const status = errorStatus(error, false, null);
+            throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: status, cause: error });
         }
+        if (!Array.isArray(profiles)) throw Object.assign(new Error("Saved profile enumeration returned an invalid result."), { code: "profile-unavailable" });
         return profiles.map(profile => {
             try { return { ...inspectProfile(profile, service), supported: true }; }
             catch (error) { return { id: String(profile?.id || ""), name: String(profile?.name || profile?.id || "Unsupported profile"), supported: false, reason: error.message }; }
@@ -234,12 +220,20 @@ export function createMemoryProfileAdapter({
             saveSettings();
             return { status: "cleared" };
         }
-        const context = getContext() || {};
-        assertManagerEnabled(context);
         const service = await getService();
+        let profiles;
+        try { profiles = service.getSupportedProfiles(); }
+        catch (error) {
+            const status = errorStatus(error, false, null);
+            throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: status, cause: error });
+        }
+        if (!Array.isArray(profiles)) throw Object.assign(new Error("Saved profile enumeration returned an invalid result."), { code: "profile-unavailable" });
         let profile;
         try { profile = service.getProfile(profileId); }
         catch (error) { throw Object.assign(new Error("Selected Memory profile no longer exists."), { code: "missing-profile", cause: error }); }
+        if (!profiles.some(item => item?.id === profileId)) {
+            throw Object.assign(new Error("Selected profile is no longer supported by the host Connection Manager."), { code: "unsupported-profile" });
+        }
         const summary = inspectProfile(profile, service);
         settingsRoot().memoryProfileId = summary.id;
         saveSettings();
@@ -265,9 +259,6 @@ export function createMemoryProfileAdapter({
         if (!identity?.valid || typeof identity.chatId !== "string" || typeof sourceFingerprint !== "string" || !Array.isArray(sources)) {
             return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
         }
-        const managerContext = getContext() || {};
-        try { assertManagerEnabled(managerContext); }
-        catch (error) { return { status: errorStatus(error, false, signal), error: error?.message || String(error) }; }
         const profileId = getSelection();
         if (!profileId) return { status: "missing-profile", error: "Select a saved Memory profile first." };
         if (signal?.aborted) return { status: "cancelled", error: "Memory request was cancelled." };
@@ -287,12 +278,20 @@ export function createMemoryProfileAdapter({
                 }, timeoutMs);
             });
             try {
-                const context = getContext() || {};
-                assertManagerEnabled(context);
                 const service = await getService();
+                let profiles;
+                try { profiles = service.getSupportedProfiles(); }
+                catch (error) {
+                    const status = errorStatus(error, false, signal);
+                    throw Object.assign(new Error(error?.message || "Saved profiles are unavailable."), { code: status, cause: error });
+                }
+                if (!Array.isArray(profiles)) throw Object.assign(new Error("Saved profile enumeration returned an invalid result."), { code: "profile-unavailable" });
                 let profile;
                 try { profile = service.getProfile(profileId); }
                 catch (error) { throw Object.assign(new Error("Selected Memory profile was deleted or is unavailable."), { code: "missing-profile", cause: error }); }
+                if (!profiles.some(item => item?.id === profileId)) {
+                    throw Object.assign(new Error("Selected profile is no longer supported by the host Connection Manager."), { code: "unsupported-profile" });
+                }
                 const family = inspectProfile(profile, service);
                 if (controller.signal.aborted) throw Object.assign(new Error("Memory request was cancelled before provider dispatch."), { name: "AbortError" });
                 const generation = getGenerationSettings();
