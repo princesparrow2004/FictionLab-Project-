@@ -34,8 +34,15 @@ function jsonStringLength(text, start = 0, end = text.length) {
         } else if (unit < 0x20) {
             length += 6;
         } else if (unit >= 0xD800 && unit <= 0xDBFF) {
-            length += 2; // JSON emits both UTF-16 code units of the validated pair
-            i++;
+            const next = i + 1 < end ? text.charCodeAt(i + 1) : 0;
+            if (next >= 0xDC00 && next <= 0xDFFF) {
+                length += 2; // JSON emits both UTF-16 code units of a valid pair
+                i++;
+            } else {
+                length += 6; // JSON.stringify escapes an unpaired high surrogate
+            }
+        } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            length += 6; // JSON.stringify escapes an unpaired low surrogate
         } else {
             length++;
         }
