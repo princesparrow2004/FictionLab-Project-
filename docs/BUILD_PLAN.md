@@ -495,3 +495,66 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 - Future-dated, inter-window-gap, and undated undiscovered hidden entries may enter only the separate concealed consistency section after a direct trigger/cleaned-title match or a one-hop link from an active primary parent, and only when `futureLoreMode` is `concealed`. In `blocked` mode they remain excluded.
 - A future window is before the earliest parsed date; a past window is after the latest parsed date; a gap between parsed windows is neither. Undated `News:` titles and `type: "event"` records retain the fail-closed date guard.
 - Hidden entries never add themselves to `discoveredIds`. Once explicitly discovered, they follow ordinary activation rules. Concealed lore never cascades as a link parent.
+
+
+### R4B — FictionLab-style hierarchical automatic memory architecture (design contract)
+
+**Architectural reference:** reproduce the publicly described user-facing principles of FictionLab.ai Memory 2.0 (continuous capture, structured memory, chapter summaries, hierarchical consolidation, and relevance-based recall). This is an architectural target, not a claim of access to or duplication of FictionLab.ai's proprietary implementation.
+
+#### Data and processing layers
+
+1. **Conversation source ledger:** preserve stable chat/branch/message provenance, source revisions, timestamps/order, and lifecycle status. Raw chat remains the source of truth; derived memory is rebuildable.
+2. **Structured Memory Matrix:** asynchronously extract atomic, typed records such as durable facts, entities/identity, events, scene developments, decisions, promises, goals, relationship changes, unresolved threads, and explicit user corrections. Each claim carries source-message references, source revision/fingerprint, evidence spans, confidence/grounding status, and scope.
+3. **Chapter/scene summaries:** create chronological, bounded summaries for coherent conversation segments. A chapter records its source interval, branch, summary revision, linked structured claims/events, unresolved threads, and continuity state. Chapter boundaries may be explicit user markers or conservative model-proposed scene transitions; model guesses remain proposals until source-grounded.
+4. **Hierarchical consolidation:** consolidate chapters into longer-lived arc summaries and, where scale warrants, volume/campaign summaries. Higher layers reference lower-level records and source ranges; they must not become an untraceable replacement. Consolidation is incremental and versioned.
+5. **Retrieval and prompt assembly:** select relevant structured memories and summary levels for the current chat/branch and scene. Prefer recent chapters for local continuity, retrieve older chapters/arcs by relevance/entity/thread links, and include pinned memories subject to user controls. Inject through a dedicated, bounded memory prompt section without changing ordinary chat generation settings or exposing hidden/private material.
+
+#### Scheduling and incremental work
+
+- Capture message lifecycle changes immediately; enqueue derived work asynchronously after source persistence, never in the normal generation critical path.
+- Use configurable deterministic batching based on unprocessed source ranges, token/size bounds, and existing job state. Do not impose an arbitrary fixed every-N-messages trigger as the only policy.
+- Coalesce rapid message events and deduplicate by chat + branch + source fingerprint + pipeline/schema version.
+- Trigger work when a batch reaches configured bounds, a scene/chapter boundary is confirmed, the chat becomes idle, the user requests rebuild, or recovery finds durable pending work. Idle processing is an optimisation, not the only trigger.
+- Process only new/changed source ranges; use overlap windows for context but mark already-covered messages so overlap does not duplicate claims/events.
+- Reconcile edits, deletions, truncation, swipe changes and branch changes before accepting derived output. Stale jobs are cancelled or invalidated by source fingerprint/revision checks.
+- Persist durable job states: pending, running, retry_wait, completed, failed, cancelled and stale. Store attempts, next eligible retry, source fingerprint, pipeline version and bounded error classification. On restart, reclaim abandoned running jobs safely.
+- Retry transient provider/network/rate-limit failures with bounded exponential backoff and jitter; do not retry permanent configuration, schema, unsupported-profile, or authorization failures indefinitely. Cancellation and timeout release in-flight deduplication state.
+- Keep the last valid structured memory and summary hierarchy readable throughout failures. Commit a new derived generation atomically only after schema, provenance, grounding, source-freshness, and hierarchy-integrity validation.
+
+#### Hierarchy, quality, and retention rules
+
+- Preserve chronology and distinguish confirmed events from hypotheses, plans, promises, character claims, and user corrections.
+- Deduplicate semantically equivalent memories while retaining all independent supporting sources; do not merge contradictions without recording conflict and provenance.
+- Never infer that a character's statement is objectively true merely because it appears in dialogue. Record speaker/attribution and epistemic status.
+- Summaries are lossy navigation aids, not authoritative evidence. Retrieval must be able to drill down to structured claims and original source messages.
+- When sources change, invalidate/rebuild affected claims, chapters, and ancestor summaries only; do not regenerate the entire chat unnecessarily.
+- Erasure tombstones and preservation policy apply through every hierarchy level, cache, backup, export, and regeneration path. External/off-device copies must be identified as outside local revocation guarantees.
+- Enforce per-layer token/size budgets and deterministic truncation priorities. Keep provenance and critical continuity details; report omitted records rather than silently dropping them.
+- User controls support inspect, pin/unpin, edit, merge/split, mark incorrect, delete, permanently erase, rebuild, and inspect source provenance. Manual review remains distinguishable from machine verification.
+
+#### Prompt retrieval policy
+
+- Build a current-scene query from the active chat/branch, recent messages, active characters/entities, location, unresolved threads, and validated playthrough state.
+- Include a compact recent-chapter window by default; retrieve older chapters/arcs when entity, event, promise, relationship, or thread relevance warrants it.
+- Apply a configurable memory token budget independent of lore and playthrough-state budgets. Reserve space before injection; never assume a fixed provider context limit.
+- Resolve conflicts by showing provenance, recency, source status, and explicit user-correction precedence; do not silently select a convenient contradictory claim.
+- Keep branch-specific memory isolated. Shared character/world facts require explicit provenance-preserving promotion rather than accidental cross-branch copying.
+
+#### Required acceptance tests and checklists
+
+- [ ] Continuous capture survives reload/restart and does not block ordinary chat.
+- [ ] Incremental batching processes only new/changed source ranges and deduplicates overlapping windows.
+- [ ] Structured extraction covers facts, events, decisions/promises, relationships, goals and unresolved threads with source attribution.
+- [ ] Chapter boundaries and summaries are deterministic to revise; model-proposed boundaries are not silently treated as facts.
+- [ ] Chapter-to-arc-to-volume consolidation preserves chronology, provenance links, contradictions and unresolved threads.
+- [ ] Semantic deduplication retains multiple supporting sources and does not erase meaningful distinctions.
+- [ ] Source edits/deletions/swipes/truncation invalidate affected claims, chapters and ancestor summaries only.
+- [ ] Restart recovery reclaims abandoned jobs; retry/backoff/cancel/timeout and permanent-failure classification are tested.
+- [ ] Failed, malformed, partial or stale output cannot replace the last valid memory hierarchy.
+- [ ] Retrieval selects recent and older relevant memories, respects branch isolation, pinned items, conflicts and token budgets.
+- [ ] Prompt insertion is isolated from ordinary chat generation and does not leak hidden or erased content.
+- [ ] User review/edit/pin/delete/erase/rebuild controls operate consistently across all hierarchy levels.
+- [ ] Every derived layer, cache, backup and export respects erasure tombstones and documented external-copy limits.
+- [ ] Large-chat performance, provider cost, batching limits and recovery behaviour are measured with deterministic fixtures.
+
+**Implementation sequencing:** complete durable job/retry/recovery primitives first; then structured extraction and incremental chapter summaries; then hierarchical consolidation; then relevance retrieval and prompt injection; finally quality, user-control, cost/performance and end-to-end acceptance. Do not mark R4B complete until all required R4B acceptance criteria pass. Live SillyTavern and Android verification remains deferred until after R6.
