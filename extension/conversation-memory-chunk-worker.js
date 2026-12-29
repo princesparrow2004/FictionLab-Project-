@@ -204,6 +204,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
             await chunkStore.fenceGeneration(session.identity, session.generationId,
                 code === "cancelled" ? "cancelled" : "failed", code);
         } catch { /* parent lease remains the publication fence */ }
+        try { await chunkStore.cleanupGeneration(session.identity, session.generationId); }
+        catch (error) { report(error?.code || "storage-error", session.identity); }
         try {
             await jobs.fail(session.identity, session.job.jobId, session.job.leaseToken, code, { retryable });
         } catch (error) { report(error?.code || "storage-error", session.identity); }
@@ -437,6 +439,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         try {
             await jobs.cancel(identity, jobId, "cancelled");
             await chunkStore.fenceGeneration(identity, session.generationId, "cancelled", "cancelled");
+            await chunkStore.cleanupGeneration(identity, session.generationId);
         } catch (error) { report(error?.code || "storage-error", identity); }
         closeSession(session);
         return true;
