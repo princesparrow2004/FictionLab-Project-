@@ -215,3 +215,37 @@ Every future audit or implementation prompt must require the following:
 - **Diagnostics and controls:** expose AI prompt composition, source ranges, summary coverage, token budgets, omissions and fallback reasons. Configuration affects prompt context only; it is not a chat-history visibility control.
 - **Status:** design/checklist only. No implementation or runtime compatibility is claimed by this documentation change. R4C depends on R4B durable capture, validated summaries and retrieval; it must pass automated failure/race/privacy tests before completion.
 - **Verification boundary:** no live SillyTavern/provider/Android testing during this stage. Consolidated live verification remains deferred until the entire R1–R6 implementation is complete.
+
+## R4B durable generation-job foundation — 2026-12-30
+
+### Implementation baseline and scope
+
+- **Verified starting main SHA:** 607ff35d14c0f73f6685a5971afa1bc420871a64. This was the live main observed before the current increment; the previously reported R4B implementation SHA 6fdbde1b21f07a013633fb5f8c8aa5c10e2375bb was an ancestor, not the then-current head.
+- **Schema v4:** added the separate conversationMemoryJobs IndexedDB store through the shared schema upgrader. Existing stores and records are preserved.
+- **Durable queue:** added extension/conversation-memory-jobs.js with idempotent enqueue, per-chat/branch isolation, exclusive worker leases, bounded exponential retry with deterministic jitter, terminal failure, explicit requeue, cancellation, stale-source invalidation and expired-lease recovery.
+- **Privacy:** job records contain no prompts, source text, provider response, credentials, endpoint URLs or raw provider error messages. Error persistence is classification-only.
+- **Atomic publication fence:** added conversationMemoryStore.writeFromJob(). The memory write and job-completed transition are committed in one IndexedDB transaction after validating identity, source fingerprint, lease token/expiry, memory revision and erasure-ledger revision. Future worker code must use this API; calling ordinary write() and then jobs.complete() would leave a stale-publication race.
+- **Regression coverage:** durable enqueue/dedup, retry timing, permanent failures, retry exhaustion/requeue, cancellation, lease expiry/recovery, late-worker rejection, source invalidation, chat/branch isolation, atomic job+memory commit, cancellation-before-commit and memory CAS conflict.
+- **Relevant commits:** schema v4 15cefaf2d5b040227b4bc8184b53868b555eb9f8; job store 798e227dad8bf55ca9d5c5034bb7d1a9c89b1d15; atomic memory publication 0804aca6ee126586b0eb3118b0cd8acdfc23cf92 and 87804cee2bbf57fd61b85042c2e5e31b59979c45; regression tests d17008f2d94b9d09fdb7a4c5778527e5c3af53f7.
+
+### Exact-SHA CI
+
+- GitHub Actions run [#547](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52600061089) targeted exact SHA d17008f2d94b9d09fdb7a4c5778527e5c3af53f7 and passed.
+- Focused R3 suites: 16/16, 1/1, 32/32 and 8/8.
+- Focused Conversation Memory: 78/78.
+- Focused R4 integration: 142/142.
+- Full extension suite: 400/400; 0 failed, 0 cancelled, 0 skipped.
+- Configured JavaScript syntax checks passed.
+- CI only; no local execution, live SillyTavern, provider or Android verification is claimed.
+- Two intermediate CI failures were inspected and corrected: the schema-v4 change initially left an old test expecting version 3; a subsequent over-escaped worker-ID newline regex rejected the default worker name. The corrected test/schema and regex passed the exact-SHA run above.
+
+### Remaining R4B work
+
+- **Not implemented:** lifecycle-triggered durable enqueue and startup recovery integration; provider worker loop; extraction prompt construction; provider request execution through the selected Memory profile; in-flight provider abort on cancellation; claim merge and atomic job-fenced publication from the worker; scene/chapter summary generation; hierarchical consolidation; relevance retrieval/prompt injection.
+- The queue's durable cancellation invalidates the lease and blocks atomic publication, but cannot itself abort an in-flight network request. The future worker must connect cancellation to an AbortController.
+- Worker code must recollect/revalidate the source snapshot after provider completion and use writeFromJob() with the exact claimed lease. Do not publish through ordinary memory writes.
+- Semantic entailment beyond exact evidence presence, preservation-policy settings UI, off-device backup revocation and remaining R4B acceptance criteria remain open.
+- R4B remains in progress. R5 has not started.
+- Live SillyTavern and Android verification remains deferred until the full R1–R6 implementation is complete.
+
+**Next task:** integrate durable job scheduling/recovery with the lifecycle runtime, then implement the bounded extraction worker around the independent Memory profile adapter. Preserve branch/source fencing and atomic publication. Do not begin R5.
