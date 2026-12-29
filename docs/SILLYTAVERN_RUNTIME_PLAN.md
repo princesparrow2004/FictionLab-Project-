@@ -334,3 +334,27 @@ The runtime implementation must follow the hierarchical memory contract in BUILD
 - [ ] Ensure pin/edit/merge/split/delete/erase/rebuild operations propagate through claims, summaries, indexes, caches, backups and exports.
 - [ ] Add deterministic tests for overlapping batches, contradictory claims, attribution, stale jobs, hierarchy regeneration, restart recovery, token-budget truncation and prompt isolation.
 - [ ] Defer live SillyTavern and Android checks to the consolidated post-R6 milestone.
+
+
+### R4C AI-only context compaction — required runtime checklist
+
+This feature changes only the prompt sent to the model. It must not visually hide, collapse, delete, rewrite or remove messages from the user's SillyTavern chat, and must not mutate canonical transcript storage.
+
+- [ ] Keep all original messages stored and visible in the normal chat UI; maintain a separate derived prompt-context view.
+- [ ] Retain a configurable recent raw-message window and fixed system/scenario instructions.
+- [ ] Omit older raw turns only when their exact contiguous source range is durably captured and covered by a validated, current published summary/memory generation.
+- [ ] Track exact source IDs/ranges, branch identity, transcript revision/fingerprint, memory generation and coverage status; never infer coverage from approximate counts or timestamps.
+- [ ] Fail closed: pending, partial, failed, cancelled, stale, missing, unvalidated or uncovered ranges remain raw in the prompt.
+- [ ] Re-check source revision, branch and memory generation immediately before prompt assembly; stale source must revoke compaction eligibility.
+- [ ] On edits, deletes, truncation, swipe/regeneration, reorder or branch changes, invalidate affected coverage, descendant summaries and prompt caches.
+- [ ] Keep sibling branches isolated; no cross-branch prompt, cache or memory leakage without explicit provenance-preserving promotion.
+- [ ] Retrieve lower-level summaries or original source turns for direct references, ambiguity, contradictions and provenance-sensitive details.
+- [ ] Preserve attribution, uncertainty, user corrections, pinned context, unresolved threads and competing claims during compaction.
+- [ ] Apply deterministic separate token budgets and ordering for instructions, recent raw turns, structured memory, hierarchical summaries and retrieved source evidence.
+- [ ] Report included/summarized/omitted ranges, token usage and fallback reasons in prompt diagnostics; never silently drop context.
+- [ ] Bind prompt-cache keys to chat, branch, transcript revision/fingerprint, memory generation, settings and pipeline version.
+- [ ] Fence concurrent jobs and prompt builds so stale jobs cannot publish or advance compactable watermarks over newer revisions.
+- [ ] Cancellation, timeout, restart and provider failures preserve raw context and the last valid memory generation; generation must not wait for background extraction.
+- [ ] Add deterministic regressions for coverage gaps, failed jobs, source mutations, branch races, simultaneous prompt builds, cache invalidation, restart and token truncation.
+- [ ] Explicitly verify no code path mutates transcript storage or changes user-visible message rendering.
+- [ ] Keep live SillyTavern, provider and Android UI checks deferred to the consolidated post-R6 milestone.
