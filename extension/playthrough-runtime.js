@@ -12,6 +12,10 @@ const ROOT_STATE_KEYS = new Set([
     "storyDate", "discoveredIds", "stateOverlay", "activeVariants", "currentScene",
     "currentLocation", "activeCharacterIds", "progressionFlags", "snapshots"
 ]);
+const ROOT_STATE_PAYLOAD_KEYS = new Set([
+    "currentStoryDate", "storyDate", "discoveredIds", "stateOverlay", "activeVariants",
+    "currentScene", "currentLocation", "activeCharacterIds", "progressionFlags", "snapshots"
+]);
 
 function chatIdOf(context) {
     const value = context?.chatId ?? context?.chatMetadata?.chatId;
@@ -29,7 +33,7 @@ function metadataCandidates(metadata) {
             candidates.push({ key, priority: i, raw: structuredClone(raw), originalRaw: structuredClone(wrapper), revision: Number(wrapper?.revision ?? raw?.revision) || 0, generation: Number(wrapper?.generation ?? raw?.generation) || 0 });
         }
     }
-    if ([...ROOT_STATE_KEYS].some(key => Object.hasOwn(metadata, key))) {
+    if ([...ROOT_STATE_PAYLOAD_KEYS].some(key => Object.hasOwn(metadata, key))) {
         const rawState = {};
         for (const key of ROOT_STATE_KEYS) if (Object.hasOwn(metadata, key)) rawState[key] = structuredClone(metadata[key]);
         candidates.push({ key: "$root", priority: 2, raw: rawState, originalRaw: structuredClone(metadata), revision: Number(metadata.revision) || 0, generation: Number(metadata.generation) || 0 });
@@ -265,7 +269,11 @@ export function buildDynamicPlaythroughPromptSource(blueprint, state) {
     const checked = validatePlaythroughState(state, blueprint, state?.chatId);
     if (!checked.valid) throw new Error("Cannot build prompt state from invalid playthrough data: " + checked.errors.join("; "));
     const current = checked.state;
-    const activeCharacters = (current.activeCharacterIds || []).map(id =>
+    const discovered = new Set(current.discoveredIds || []);
+    const visibleIds = new Set((blueprint.lorePieces || [])
+        .filter(piece => piece?.hidden !== true || discovered.has(String(piece?.id)))
+        .map(piece => String(piece?.id)));
+    const activeCharacters = (current.activeCharacterIds || []).filter(id => visibleIds.has(String(id))).map(id =>
         blueprint.lorePieces.find(piece => String(piece?.id) === String(id) &&
             String(piece?.type || "").toLowerCase() === "character")
     ).filter(Boolean).map(piece => structuredClone(piece));
@@ -285,9 +293,9 @@ export function buildDynamicPlaythroughPromptSource(blueprint, state) {
             currentStoryDate: current.currentStoryDate,
             currentScene: current.currentScene,
             currentLocation: current.currentLocation,
-            activeCharacterIds: current.activeCharacterIds,
+            activeCharacterIds: activeCharacters.map(piece => String(piece.id)),
             discoveredIds: current.discoveredIds,
-            activeVariantIds: current.stateOverlay?.activeVariantIds || [],
+            activeVariantIds: (current.stateOverlay?.activeVariantIds || []).filter(id => visibleIds.has(String(id))),
             progressionFlags: current.progressionFlags
         }, null, 2)
     }];

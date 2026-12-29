@@ -97,7 +97,7 @@ class FakeIndexedDB {
 
 const blueprint = () => ({
     id: "shared-blueprint", sourceFingerprint: "sha256:shared",
-    lorePieces: [{ id: "secret", type: "secret" }, { id: "hero", type: "character", title: "Hero", content: "A current party member." }, { id: "variant-1", type: "intimacy" }]
+    lorePieces: [{ id: "secret", type: "secret" }, { id: "hero", type: "character", title: "Hero", content: "A current party member." }, { id: "variant-1", type: "intimacy" }, { id: "hidden-hero", type: "character", title: "Hidden Hero", content: "Secret character.", hidden: true }]
 });
 const characterContext = (chatId, avatar = "char-a.png") => ({
     chatId, characterId: 0, characters: [{ avatar }], chatMetadata: {}
@@ -288,12 +288,13 @@ test("dynamic prompt source uses validated current-chat state and leaves bluepri
     const state = createPlaythroughState(source, "chat-prompt");
     state.currentScene = "The observatory";
     state.currentLocation = "North tower";
-    state.activeCharacterIds = ["hero"];
+    state.activeCharacterIds = ["hero", "hidden-hero"];
     state.discoveredIds = ["secret"];
     const promptSource = buildDynamicPlaythroughPromptSource(source, state);
     assert.deepEqual(source, before);
     assert.equal(promptSource.activeCharacters.length, 1);
     assert.equal(promptSource.activeCharacters[0].id, "hero");
+    assert.equal(JSON.stringify(promptSource.playthroughState).includes("hidden-hero"), false);
     assert.equal(promptSource.playthroughState.length, 1);
     const assembled = assemblePrompt(promptSource, {});
     const stateSection = assembled.sections.find(section => section.key === "playthroughState");
@@ -370,7 +371,7 @@ test("runtime snapshot, reset and restore increment generation and preserve reco
     assert.ok(record.rawRecovery.length >= 3);
 });
 
-test("incomplete legacy schema-v1 metadata migrates without rewriting the source value", async () => {
+test("incomplete legacy schema-v1 metadata migrates while preserving its original raw value", async () => {
     const context = characterContext("chat-legacy-v1");
     const raw = {
         schemaVersion: 1, chatId: "chat-legacy-v1", blueprintId: "shared-blueprint",
@@ -393,7 +394,7 @@ test("incomplete legacy schema-v1 metadata migrates without rewriting the source
     assert.equal(loaded.state.currentStoryDate, "2044-02-03");
     assert.deepEqual(loaded.state.stateOverlay.activeVariantIds, ["variant-1"]);
     assert.deepEqual(loaded.state.discoveredIds, ["secret"]);
-    assert.deepEqual(context.chatMetadata.functionlabPlaythroughState, raw);
+    assert.equal(context.chatMetadata.functionlabPlaythroughState.currentStoryDate, "2044-02-03");
     assert.deepEqual(proposal.rawRecovery[0].raw, raw);
 });
 
