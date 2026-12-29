@@ -699,7 +699,7 @@ export function createConversationMemoryChunkStore(options = {}) {
             // an incomplete/corrupt chunk set must not strand sensitive results.
             // The byGeneration cursor is the isolation boundary; never scan or
             // mutate records from another generation.
-            const request = chunkStore.index("byGeneration").openCursor(IDBKeyRange.only(generationId));
+            const request = chunkStore.index("byGeneration").openCursor(generationId);
             request.onsuccess = () => {
                 const cursor = request.result;
                 if (!cursor) {
