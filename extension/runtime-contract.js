@@ -1,40 +1,24 @@
 import { createInitialState } from "./lore-engine.js";
+import { getBlueprintIdentity } from "./playthrough-state.js";
+import { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState } from "./playthrough-runtime.js";
 
 const BLUEPRINT_PREFIX = "functionlab.blueprints.v2:";
 
 export function getChatKey(context = {}) {
-    return String(context.chatId ?? context.chatMetadata?.chatId ?? context.groupId ?? context.characterId ?? "active-chat");
-}
-
-export function readChatState(context = {}) {
-    const chatId = getChatKey(context);
-    const metadata = context.chatMetadata || (context.chatMetadata = {});
-    const stored = metadata.functionlabPlaythroughState;
-    if (stored?.schemaVersion === 1 && stored.chatId === chatId) return stored;
-    const fresh = createInitialState(chatId);
-    metadata.functionlabPlaythroughState = fresh;
-    return fresh;
-}
-
-export function migrateChatState(context = {}) {
-    const chatId = getChatKey(context);
-    const metadata = context.chatMetadata || (context.chatMetadata = {});
-    const binding = metadata.functionlabScenarioBinding;
-    const stored = metadata.functionlabPlaythroughState;
-    if (!binding?.blueprintId || !binding?.contentHash || !binding.chatId || binding.chatId === chatId) return false;
-    if (stored?.schemaVersion === 1 && stored.chatId === binding.chatId) {
-        metadata.functionlabPlaythroughState = { ...structuredClone(stored), chatId };
-    } else {
-        metadata.functionlabPlaythroughState = createInitialState(chatId);
+    let value = context.chatId ?? context.chatMetadata?.chatId;
+    if ((value === null || value === undefined || String(value).trim() === "") && typeof context.getCurrentChatId === "function") {
+        try { value = context.getCurrentChatId(); } catch { /* identity remains unavailable */ }
     }
-    binding.chatId = chatId;
-    if (context.characterId !== undefined) binding.characterId = context.characterId;
-    return true;
+    return value === null || value === undefined ? "" : String(value);
 }
 
-export async function persistChatState(context = {}) {
-    if (typeof context.saveMetadata === "function") await context.saveMetadata();
+export function migrateChatState() {
+    // Chat-ID changes are not proof of a branch/duplicate relationship. Migration is
+    // performed only by loadChatState after validating the current host identity.
+    return false;
 }
+
+export { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState };
 
 function createMemoryAdapter() {
     const values = new Map();
@@ -49,12 +33,34 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
     if (!indexedDb) return null;
     let databasePromise;
     const open = () => databasePromise ||= new Promise((resolve, reject) => {
-        const request = indexedDb.open("FictionLabBlueprints", 1);
+        let wasBlocked = false;
+        const request = indexedDb.open("FictionLabBlueprints", 2);
         request.onupgradeneeded = () => {
-            if (!request.result.objectStoreNames.contains("blueprints")) request.result.createObjectStore("blueprints");
+            const db = request.result;
+            if (!db.objectStoreNames.contains("blueprints")) db.createObjectStore("blueprints");
+            if (!db.objectStoreNames.contains("playthroughStates")) {
+                const states = db.createObjectStore("playthroughStates", { keyPath: "storageKey" });
+                states.createIndex("byScope", "scopeKey", { unique: false });
+                states.createIndex("byBlueprint", "blueprintId", { unique: false });
+                states.createIndex("byUpdatedAt", "updatedAt", { unique: false });
+            } else {
+                const states = request.transaction.objectStore("playthroughStates");
+                if (!states.indexNames.contains("byScope")) states.createIndex("byScope", "scopeKey", { unique: false });
+                if (!states.indexNames.contains("byBlueprint")) states.createIndex("byBlueprint", "blueprintId", { unique: false });
+                if (!states.indexNames.contains("byUpdatedAt")) states.createIndex("byUpdatedAt", "updatedAt", { unique: false });
+            }
         };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error || new Error("IndexedDB open failed"));
+        request.onsuccess = () => {
+            const db = request.result;
+            if (wasBlocked) { db.close(); return; }
+            db.onversionchange = () => { db.close(); databasePromise = null; };
+            resolve(db);
+        };
+        request.onerror = () => { databasePromise = null; reject(request.error || new Error("IndexedDB open failed")); };
+        request.onblocked = () => {
+            wasBlocked = true; databasePromise = null;
+            reject(Object.assign(new Error("IndexedDB upgrade is blocked."), { code: "blocked" }));
+        };
     });
     const transact = async (mode, operation) => {
         const db = await open();
@@ -238,6 +244,12 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     const currentChatId = getChatKey(context);
     const nextState = structuredClone(backup.playthroughState);
     if (!nextState || nextState.schemaVersion !== 1 || !Array.isArray(nextState.discoveredIds) || !nextState.stateOverlay) throw new Error("Backup playthrough state is invalid.");
+    const stateIdentity = getBlueprintIdentity(source);
+    if (nextState.blueprintId != null && String(nextState.blueprintId) !== stateIdentity.blueprintId) throw new Error("Backup playthrough state belongs to a different blueprint.");
+    if (nextState.sourceFingerprint != null && String(nextState.sourceFingerprint) !== stateIdentity.sourceFingerprint) throw new Error("Backup playthrough state belongs to a different source fingerprint.");
+    nextState.blueprintId = stateIdentity.blueprintId;
+    nextState.sourceFingerprint = stateIdentity.sourceFingerprint;
+    if (nextState.currentStoryDate === "" || nextState.currentStoryDate === undefined) nextState.currentStoryDate = null;
     nextState.chatId = currentChatId;
     const nextBinding = { ...structuredClone(backup.binding), chatId: currentChatId,
         characterId: context.characterId ?? null, characterAvatar: context.characters?.[context.characterId]?.avatar ?? null,
@@ -257,7 +269,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         metadata.functionlabScenarioBinding = nextBinding;
         delete metadata.functionlabScenarioDetached;
         metadata.functionlabPlaythroughState = nextState;
-        if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        await replaceChatState(context, source, nextState, { store: options.stateStore, rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
         return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
@@ -265,7 +277,6 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         try { if (wroteRaw) { if (previousRaw !== null && previousRaw !== undefined) await storage.setItem(key + ":raw-source:" + backup.rawSourceHash, previousRaw); else await storage.removeItem?.(key + ":raw-source:" + backup.rawSourceHash); } } catch {}
         try { if (wroteBlueprint) await storage.removeItem?.(key); } catch {}
-        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
         throw new Error("Restore failed atomically; the current chat binding and playthrough state were preserved: " + (error?.message || error));
     }
 }
@@ -283,7 +294,7 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
         const cardBlueprintId = card?.blueprintId ?? card?.scenarioId;
         if (cardBlueprintId && card?.contentHash) {
             binding = metadata.functionlabScenarioBinding = {
-                chatId: metadata.functionlabPlaythroughState?.chatId || getChatKey(context),
+                chatId: getChatKey(context),
                 characterId: characterId ?? null,
                 characterAvatar: context.characters?.[characterId]?.avatar ?? null,
                 blueprintId: String(cardBlueprintId), contentHash: String(card.contentHash),

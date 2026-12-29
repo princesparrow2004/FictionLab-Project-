@@ -184,16 +184,16 @@ GitHub Actions run #428 (`52548406359`) tested runtime/test commit `222f0ac5fdd2
 The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable playthrough state, stored in chat metadata (or a verified durable extension store linked to that chat).
 
 ### Checklist
-- [ ] Define a versioned playthrough-state schema.
-- [ ] Store active state separately from the imported blueprint.
-- [ ] Track discovered/unlocked lore where supported.
-- [ ] Track current location, scene, and active characters where supported.
-- [ ] Track conditional progression (for example, relationship/intimacy stages) only when the source data defines such states or the user configures them.
-- [ ] Support manual state edits and reset with confirmation.
+- [x] Define a versioned playthrough-state schema.
+- [x] Store active state separately from the imported blueprint.
+- [x] Track discovered/unlocked lore where supported.
+- [x] Track current location, scene, and active characters where supported.
+- [x] Track conditional progression (for example, relationship/intimacy stages) only when the source data defines such states or the user configures them.
+- [x] Support manual state edits for the exposed date/discovery/variant controls and reset with confirmation.
 - [ ] Support optional model-assisted state proposals, requiring validation before applying changes.
-- [ ] Keep state isolated across chats, branches, duplicated chats, and new playthroughs.
-- [ ] Add migration/version handling and recovery from malformed metadata.
-- [ ] Provide state diff/history or a recoverable snapshot before destructive reset.
+- [x] Keep state isolated across chats, branches, duplicated chats, and new playthroughs; branch/duplicate policy is explicit clean-start unless a trusted source relationship is available.
+- [x] Add migration/version handling and recovery from malformed metadata.
+- [x] Provide state diff/history or a recoverable snapshot before destructive reset.
 
 ### Acceptance criteria
 - Two chats using the same blueprint never share mutable playthrough state accidentally.
@@ -202,12 +202,58 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 - State updates are validated and recoverable.
 
 ### Required tests
-- [ ] Two chats, one shared blueprint, independent state.
-- [ ] Branch and duplicate semantics.
-- [ ] New chat starts clean.
-- [ ] State migration and malformed metadata recovery.
-- [ ] Reset and restore.
-- [ ] Invalid model-proposed state changes.
+- [x] Two chats, one shared blueprint, independent state.
+- [x] Branch and duplicate semantics (foreign state is not copied; clean-start policy is tested).
+- [x] New chat starts clean.
+- [x] State migration and malformed metadata recovery.
+- [x] Reset and restore.
+- [x] Invalid model-proposed state changes (proposal validation tests; runtime auto-application remains disabled).
+
+### R4 Stage 2 runtime storage and lifecycle decision (2026-12-29)
+
+**Implementation status: runtime integration is implemented on `r4-stage2-playthrough-runtime` and passed exact-SHA GitHub Actions run [#445](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52572479191) at `23e7724b91ac72b0d897c2207ad2ba343e49bcb7`: focused R3 16/16, focused R4 72/72, full extension suite 315/315, and all configured syntax checks. PR-to-main and live SillyTavern/Android verification remain pending. Model-assisted state proposals remain validation-only and are not automatically applied.
+
+#### IndexedDB schema
+
+- Preserve database `FictionLabBlueprints`; upgrade schema version 1 to version 2 additively.
+- Preserve the existing `blueprints` object store, key path, indexes, and all records. Both the blueprint adapter and playthrough adapter open version 2 and create missing stores/indexes idempotently.
+- Add `playthroughStates`, key path `storageKey`, with non-unique indexes `byScope` (`scopeKey`), `byBlueprint` (`blueprintId`), and `byUpdatedAt` (`updatedAt`).
+- A state record contains `storageKey`, `scopeKey`, `scopeKind`, `scopeId`, `chatId`, `blueprintId`, `schemaVersion: 1`, `revision`, `generation`, normalized `state`, opaque `rawRecovery`, and `updatedAt`.
+- Upgrade code only creates absent stores/indexes. It does not clear or rewrite blueprint records, and metadata migration is deliberately outside the schema-upgrade transaction.
+
+#### Per-chat key and write protocol
+
+- Key format: `ptstate:v1:<scope-kind>:<base64url(UTF-8 scope-id)>:<base64url(UTF-8 chat-id)>`.
+- Scope kind is `character` or `group`; character scope uses the host character avatar filename, group scope uses `groupId`, and both require a distinct host chat ID.
+- Missing/unstable identity fails closed. There is no `active-chat`, character-index-only, blueprint-only, or group-only fallback.
+- Writes are serialized per storage key. Each read-write transaction re-reads the committed record and compares expected revision and generation before writing. Revision increments on every commit; reset/restore increments generation. A stale proposal is rejected, not merged or last-write-wins.
+- A transaction is successful only on transaction completion. Quota/abort failures preserve the prior committed record.
+
+#### Authority, migration, and recovery
+
+- IndexedDB is authoritative after a successful per-chat migration. Metadata wrappers `functionlabPlaythroughState`, `playthroughState`, and recognized legacy raw shapes are independently examined.
+- A valid IndexedDB record always wins over stale metadata. If no record exists, valid metadata candidates are ranked deterministically by revision/generation and wrapper priority. Equal-rank conflicting candidates require recovery rather than first-wrapper wins.
+- Incomplete legacy schema-v1 records are migrated only after checking that any existing chat/blueprint/fingerprint bindings match. Original wrapper/raw values are retained in `rawRecovery`; the source metadata is not deleted or rewritten during migration.
+- Foreign-chat metadata on a newly created/duplicated chat is not copied. If every candidate is clearly bound to another chat, the new chat starts clean and the original values are retained as recovery data. Corrupt or same-chat incompatible values require recovery; they are never replaced by a blank state automatically.
+- If IndexedDB is unavailable, a validated metadata candidate may be displayed read-only. It is not treated as durable; generation and state mutations are blocked. Blocked, corrupt, quota, and transaction failures are explicit errors. Corrupt records remain untouched rather than being destructively replaced.
+- Backup restore and snapshot restore are explicit replacement operations that increment generation and retain the previous state in recovery history. Reset requires confirmation and creates a pre-reset snapshot first.
+
+#### Chat lifecycle and host limitations
+
+- New chats receive clean per-chat state. Chats sharing one blueprint remain isolated by distinct chat IDs.
+- SillyTavern's inspected public context does not expose a verified immutable source-chat ID for duplicate/branch relationships. Branch metadata such as `main_chat` is not sufficient to identify an immutable source record. Therefore automatic branch/duplicate state copying is intentionally disabled; foreign metadata is preserved and the destination starts clean.
+- SillyTavern 1.19.1 `saveMetadata()` can wait on a global save lock and later save whichever chat is active. The playthrough adapter therefore does not call it for state writes. IndexedDB is authoritative; the metadata mirror is updated in memory for compatibility, but durable metadata mirroring is not guaranteed.
+- Character avatar filenames are the available stable character-scope identifier in the inspected context. If a user changes the avatar or renames a chat such that the host chat ID changes, the old record remains preserved under its old key; automatic re-keying is not attempted without a verified identity mapping.
+- Node tests can verify adapter logic but cannot establish real SillyTavern chat-switch timing, browser quota behaviour, or Android persistence. Those remain deferred live-host/device checks.
+
+#### R4 Stage 2 regression coverage
+
+- Database v1→v2 upgrade with blueprint-store preservation and idempotent index creation.
+- Identity isolation for character/group scopes and missing identity.
+- Same-chat write ordering, revision conflicts, generation invalidation, quota/failed writes.
+- Stale metadata precedence, malformed-first-wrapper handling, equal-rank conflict recovery, legacy schema-v1 migration, foreign-chat clean-start.
+- Two chats sharing one blueprint, dynamic prompt state/active-character projection, snapshot/reset/restore generation changes.
+- IndexedDB unavailable/blocked/corrupt failure states and read-only metadata fallback.
 
 ## Phase 4B — Conversation memory and message-deletion integrity
 

@@ -1,6 +1,7 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation, getResolvedEvaluationIndex } from "./lore-engine.js";
 import { assemblePrompt } from "./prompt-assembler.js";
-import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
+import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
+import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
@@ -66,6 +67,8 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     const context = getContext();
     assertUniqueLoreIds(source);
     const binding = await bindScenarioBlueprintAtomically(context, source, getBlueprintStorage(), { rawSourceText, normalizedIndex: suppliedIndex });
+    const stateLoad = await loadChatState(context, source, { allowBlueprintReplacement: true });
+    if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") throw new Error("Scenario was imported, but its per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
     activeRawSourceHash = binding.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
@@ -73,11 +76,13 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     renderStatus();
     renderAdapterControls();
     renderBlueprintViewer();
+    renderPlaythroughSnapshots();
 }
 
 async function setStoryDate(value) {
     const context = getContext();
     const state = readChatState(context);
+    if (!state) throw new Error("Playthrough state is not loaded for this chat.");
     if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("Use YYYY-MM-DD for currentStoryDate.");
     state.currentStoryDate = value;
     state.currentStoryDateSource = value ? "manual" : "";
@@ -87,6 +92,7 @@ async function setStoryDate(value) {
 async function setActiveVariants(ids) {
     const context = getContext();
     const state = readChatState(context);
+    if (!state) throw new Error("Playthrough state is not loaded for this chat.");
     state.stateOverlay ||= { disabledIds: [], activeVariantIds: [], values: {} };
     const selected = (ids || []).map(value => String(value).trim()).filter(Boolean);
     state.stateOverlay.activeVariantIds = selected;
@@ -99,6 +105,7 @@ async function resetVariantFilter() { return setActiveVariants([]); }
 async function discoverId(id, discovered) {
     const context = getContext();
     const state = readChatState(context);
+    if (!state) throw new Error("Playthrough state is not loaded for this chat.");
     const set = new Set(state.discoveredIds || []);
     if (discovered) set.add(String(id)); else set.delete(String(id));
     state.discoveredIds = [...set];
@@ -152,12 +159,12 @@ export function formatInspectTrace(evaluation, promptAssembly = null, source = n
     return ["FictionLab activation trace", ...rows].join("\n");
 }
 function inspectText() {
-    const state = blueprint ? readChatState(getContext()) : {};
+    const state = blueprint ? (readChatState(getContext()) || {}) : {};
     return formatInspectTrace(lastEvaluation, lastEvaluation?.prompt, blueprint, state.discoveredIds || []);
 }
 function previewText() {
     if (!lastEvaluation?.prompt || !blueprint || getChatKey(getContext()) !== activeChatKey) return "FictionLab prompt preview: no current-chat prompt is available.";
-    const state = readChatState(getContext());
+    const state = readChatState(getContext()) || {};
     const safe = redactPromptAssembly(lastEvaluation.prompt, blueprint, lastEvaluation, state.discoveredIds || []);
     return buildPromptPreviewReport(safe, { contextLimitTokens: lastEvaluation.contextLimitTokens, reservedTokens: lastEvaluation.reservedTokens, userCap: settings.cap, userCapUnit: settings.capUnit });
 }
@@ -201,13 +208,28 @@ function renderStatus() {
          : (blueprintLoadError || "No scenario bound to this chat.");
 }
 
+
+function renderPlaythroughSnapshots(drawer = document) {
+    const select = drawer.querySelector("#fl-snapshot-select");
+    if (!select) return;
+    const state = readChatState(getContext());
+    const selected = select.value;
+    const snapshots = state?.snapshots || [];
+    select.replaceChildren(new Option("No snapshot selected", ""),
+        ...snapshots.map(snapshot => new Option(
+            String(snapshot.label || "Snapshot") + " · " + String(snapshot.createdAt || ""),
+            String(snapshot.id)
+        )));
+    select.value = snapshots.some(snapshot => snapshot.id === selected) ? selected : "";
+}
+
 function renderBlueprintViewer(drawer=document) {
     const root=drawer.querySelector("#fl-viewer-records"),typeSelect=drawer.querySelector("#fl-viewer-type");
     if(!root)return;
     root.replaceChildren();
     if(!blueprint){const empty=document.createElement("p");empty.textContent=blueprintLoadError?"Scenario unavailable. Please re-import this scenario.":"No scenario is bound to this chat.";root.append(empty);return;}
     if(!typeSelect)return;
-    const state=readChatState(getContext()),discovered=new Set(state.discoveredIds||[]);
+    const state=readChatState(getContext())||{},discovered=new Set(state.discoveredIds||[]);
     const records=getVisibleBlueprintRecords(blueprint,state);
     const types=[...new Set([...FICTIONLAB_RECORD_TYPES,...records.map(piece=>String(piece.type||"unknown"))])].sort();
     const selected=typeSelect.value||"all";
@@ -345,6 +367,10 @@ function mountDrawer() {
             <label>Active variant IDs (comma-separated) <input id="fl-variants" type="text" placeholder="variant-id-1, variant-id-2" /></label>
             <button id="fl-variants-button" class="menu_button" type="button">Apply Explicit Variant Selection</button>
             <button id="fl-variants-reset" class="menu_button" type="button">Reset Variant Filter</button>
+            <button id="fl-snapshot-create" class="menu_button" type="button">Create Recovery Snapshot</button>
+            <label>Recovery snapshot <select id="fl-snapshot-select"><option value="">No snapshot selected</option></select></label>
+            <button id="fl-snapshot-restore" class="menu_button" type="button">Restore Selected Snapshot</button>
+            <button id="fl-playthrough-reset" class="menu_button" type="button">Reset Entire Playthrough</button>
           </div>
         </details>
       </div>`;
@@ -424,6 +450,8 @@ function mountDrawer() {
     drawer.querySelector("#fl-backup-export").addEventListener("click", async () => {
         try {
             const context=getContext(),binding=context.chatMetadata?.functionlabScenarioBinding;
+            const stateLoad = await loadChatState(context, blueprint);
+            if (!stateLoad.state) throw new Error("Playthrough state is unavailable: " + (stateLoad.error || stateLoad.status));
             if(!binding)throw new Error("No scenario is bound to this chat.");
             if(!binding.rawSourceHash)throw new Error("This scenario binding has no preserved raw-source hash; re-import the scenario before exporting a backup.");
             const key="functionlab.blueprints.v2:"+encodeURIComponent(binding.blueprintId)+":"+binding.contentHash;
@@ -457,7 +485,7 @@ function mountDrawer() {
             const restored=await restoreScenarioBackup(getContext(),backup,getBlueprintStorage(),{confirmed:true});
             blueprint=deepFreeze(restored.source);activeRawSourceHash=restored.binding.rawSourceHash;blueprintChatKey=restored.chatId;
             activeChatKey=getChatKey(getContext());lastEvaluation=null;
-            renderStatus();renderAdapterControls();renderScenarioCard();renderBlueprintViewer(drawer);
+            renderStatus();renderAdapterControls();renderScenarioCard();renderBlueprintViewer(drawer);renderPlaythroughSnapshots(drawer);
             const dateControl=drawer.querySelector("#fl-story-date");if(dateControl)dateControl.value=readChatState(getContext()).currentStoryDate||"";
             globalThis.toastr?.success?.("FictionLab backup restored into this chat.","FictionLab");
         }catch(error){showImportError(error);}finally{event.target.value="";}
@@ -485,6 +513,38 @@ function mountDrawer() {
     drawer.querySelector("#fl-scan-depth").addEventListener("change", () => { settings.scanDepth=Math.max(1,Math.min(200,Number(drawer.querySelector("#fl-scan-depth").value)||12));persistSettings();saveDrawerAdapterConfig(); });
     drawer.querySelector("#fl-variants-button").addEventListener("click", () => { void setActiveVariants(drawer.querySelector("#fl-variants").value.split(",")); });
     drawer.querySelector("#fl-variants-reset").addEventListener("click", () => { drawer.querySelector("#fl-variants").value = ""; void resetVariantFilter(); });
+    drawer.querySelector("#fl-snapshot-create").addEventListener("click", async () => {
+        try {
+            const label = globalThis.prompt("Snapshot label", "Manual recovery snapshot");
+            if (label === null) return;
+            await createChatSnapshot(getContext(), label);
+            renderPlaythroughSnapshots(drawer);
+            globalThis.toastr?.success?.("Recovery snapshot saved.", "FictionLab");
+        } catch (error) { showImportError(error); }
+    });
+    drawer.querySelector("#fl-snapshot-restore").addEventListener("click", async () => {
+        try {
+            const snapshotId = drawer.querySelector("#fl-snapshot-select").value;
+            if (!snapshotId) throw new Error("Select a recovery snapshot first.");
+            if (!globalThis.confirm("Restore this snapshot? Current state will be retained in recovery history.")) return;
+            await restoreChatSnapshot(getContext(), snapshotId);
+            renderPlaythroughSnapshots(drawer);
+            const date = drawer.querySelector("#fl-story-date");
+            if (date) date.value = readChatState(getContext())?.currentStoryDate || "";
+            globalThis.toastr?.success?.("Playthrough snapshot restored.", "FictionLab");
+        } catch (error) { showImportError(error); }
+    });
+    drawer.querySelector("#fl-playthrough-reset").addEventListener("click", async () => {
+        try {
+            if (!globalThis.confirm("Reset the entire playthrough for this chat? A recovery snapshot will be created first. Other chats and the imported blueprint will not be changed.")) return;
+            await resetChatState(getContext(), { confirm: true, label: "Automatic pre-reset recovery" });
+            renderPlaythroughSnapshots(drawer);
+            const date = drawer.querySelector("#fl-story-date");
+            if (date) date.value = "";
+            renderBlueprintViewer(drawer);
+            globalThis.toastr?.success?.("Playthrough reset. The pre-reset snapshot is available for restoration.", "FictionLab");
+        } catch (error) { showImportError(error); }
+    });
     drawer.querySelector("#fl-discover-button").addEventListener("click", () => {
         const id = drawer.querySelector("#fl-discover-id").value.trim();
         if (id) void discoverId(id, true);
@@ -512,6 +572,7 @@ function mountDrawer() {
     renderStatus();
     renderScenarioCard();
     renderBlueprintViewer(drawer);
+    renderPlaythroughSnapshots(drawer);
 }
 
 export function registerInspectCommand(context) {
@@ -560,7 +621,15 @@ if (typeof globalThis.jQuery === "function") {
             blueprintLoadError = "";
             blueprintChatKey = thisChat;
             renderStatus();
-            const state = readChatState(context);
+            const stateLoad = await loadChatState(context, blueprint);
+            if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") {
+                blueprintLoadError = "Playthrough state unavailable for generation: " + (stateLoad.error || stateLoad.status);
+                clearFictionLabPrompts(context);
+                console.error("[FictionLab] " + blueprintLoadError);
+                renderStatus();
+                return;
+            }
+            const state = stateLoad.state;
             const adapterConfig = getScenarioAdapterConfig(blueprint);
             const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
             const result = evaluateScenario(blueprint, chat || [], state, {
@@ -571,15 +640,17 @@ if (typeof globalThis.jQuery === "function") {
             if (state.currentStoryDate !== result.currentStoryDate || state.currentStoryDateSource !== result.currentStoryDateSource) {
                 state.currentStoryDate = result.currentStoryDate;
                 state.currentStoryDateSource = result.currentStoryDateSource;
-                await persistChatState(context);
+                try { await persistChatState(context); }
+                catch (error) { console.warn("[FictionLab] Automatic story-date state update was not persisted:", error); }
             }
             const providerLimit = Number.isFinite(Number(contextSize)) && Number(contextSize) > 0 ? Math.floor(Number(contextSize))
                 : (Number.isFinite(Number(context?.contextSize)) && Number(context.contextSize) > 0 ? Math.floor(Number(context.contextSize)) : 0);
             const reservedTokens = [context?.maxResponseLength, context?.maxResponseTokens, context?.amount_gen]
                 .map(Number).find(value => Number.isFinite(value) && value > 0) || 0;
             const assembleOptions = { cap: settings.cap, capUnit: settings.capUnit, contextLimitTokens: providerLimit, reservedTokens };
+            const promptSource = buildDynamicPlaythroughPromptSource(blueprint, state);
             const sections = await applyProviderTokenBudget({
-                source: blueprint, result, options: assembleOptions, context, assemble: assemblePrompt,
+                source: promptSource, result, options: assembleOptions, context, assemble: assemblePrompt,
                 isCurrent: () => requestIsCurrent() && requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
             if (!sections || !requestIsCurrent() || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
@@ -623,16 +694,21 @@ if (typeof globalThis.jQuery === "function") {
             const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
             activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
             if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
-            blueprint = resolution.source ? deepFreeze(resolution.source) : null;
-            blueprintLoadError = resolution.error || "";
+            let stateLoad = null;
+            if (resolution.source) stateLoad = await loadChatState(nextContext, resolution.source);
+            if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
+            blueprint = resolution.source && stateLoad?.state ? deepFreeze(resolution.source) : null;
+            blueprintLoadError = resolution.error || (resolution.source && !stateLoad?.state
+                ? "Playthrough state unavailable: " + (stateLoad.error || stateLoad.status) : "");
             blueprintChatKey = activeChatKey;
             const storyDateControl = document.getElementById("fl-story-date");
-            if (storyDateControl) storyDateControl.value = readChatState(nextContext).currentStoryDate || "";
+            if (storyDateControl) storyDateControl.value = (readChatState(nextContext) || {}).currentStoryDate || "";
             if (blueprintLoadError) console.error("[FictionLab] " + blueprintLoadError);
             renderStatus();
             renderAdapterControls();
             renderScenarioCard();
             renderBlueprintViewer();
+            renderPlaythroughSnapshots();
         };
         for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_ID_CHANGED"]) {
             const eventName = types[name] || name;
@@ -649,7 +725,8 @@ if (typeof globalThis.jQuery === "function") {
             if (state.currentStoryDate === result.date && state.currentStoryDateSource === result.source) return;
             state.currentStoryDate = result.date;
             state.currentStoryDateSource = result.source;
-            await persistChatState(current);
+            try { await persistChatState(current); }
+            catch (error) { console.warn("[FictionLab] Story-date refresh was not persisted:", error); return; }
             if (lastEvaluation) {
                 lastEvaluation.currentStoryDate = result.date;
                 lastEvaluation.currentStoryDateSource = result.source;
@@ -674,8 +751,10 @@ if (typeof globalThis.jQuery === "function") {
         try {
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
             activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
-            blueprint = resolution.source ? deepFreeze(resolution.source) : null;
-            blueprintLoadError = resolution.error || "";
+            const stateLoad = resolution.source ? await loadChatState(context, resolution.source) : null;
+            blueprint = resolution.source && stateLoad?.state ? deepFreeze(resolution.source) : null;
+            blueprintLoadError = resolution.error || (resolution.source && !stateLoad?.state
+                ? "Playthrough state unavailable: " + (stateLoad.error || stateLoad.status) : "");
             blueprintChatKey = activeChatKey;
             if (blueprintLoadError) {
                 console.error("[FictionLab] " + blueprintLoadError);
@@ -691,6 +770,7 @@ if (typeof globalThis.jQuery === "function") {
             renderAdapterControls();
             renderScenarioCard();
             renderBlueprintViewer();
+            renderPlaythroughSnapshots();
         } catch (error) {
             blueprintLoadError = error?.message || String(error);
             console.error("[FictionLab] Scenario storage/load failed:", error);
@@ -706,7 +786,7 @@ if (typeof globalThis.jQuery === "function") {
             }
         }
         const initialDateControl = document.getElementById("fl-story-date");
-        if (initialDateControl) initialDateControl.value = readChatState(context).currentStoryDate || "";
+        if (initialDateControl) initialDateControl.value = (readChatState(context) || {}).currentStoryDate || "";
     });
     
 }
