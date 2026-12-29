@@ -175,7 +175,7 @@ export function createConversationMemoryJobStore(options = {}) {
 
     async function claimNext(identity, { owner = "worker", leaseMs = 120000 } = {}) {
         if (!validIdentity(identity)) return { status: "identity-unavailable", job: null };
-        if (typeof owner !== "string" || !owner.trim() || owner.length > 80 || /[\\r\\n]/.test(owner) ||
+        if (typeof owner !== "string" || !owner.trim() || owner.length > 80 || /[\r\n]/.test(owner) ||
             !Number.isFinite(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) {
             throw Object.assign(new Error("Invalid memory job lease parameters."), { code: "invalid-lease" });
         }
