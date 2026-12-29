@@ -350,7 +350,7 @@ export function createMemoryProfileAdapter({
                 return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted };
             } catch (error) {
                 const status = errorStatus(error, timedOut, signal);
-                return { status, error: error?.message || String(error), code: error?.code || null };
+                return { status, error: "Memory provider request failed.", code: status };
             } finally {
                 if (timer !== null) clearTimer(timer);
                 if (abortListener) controller.signal.removeEventListener("abort", abortListener);
