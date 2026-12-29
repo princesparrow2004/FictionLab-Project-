@@ -1,6 +1,8 @@
 import { collectConversationSources, resolveConversationMemoryIdentity } from "./conversation-memory.js";
 import { planConversationMemoryChunks } from "./conversation-memory-chunk-planner.js";
 
+export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-1";
+
 const DEFAULT_LEASE_MS = 90000;
 const DEFAULT_TIMEOUT_MS = 60000;
 const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api"]);
@@ -59,7 +61,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     if (typeof getContext !== "function" || !memoryStore?.read || !memoryStore?.readLedger ||
         !jobs?.list || !jobs?.claimNext || !jobs?.recoverExpired || !jobs?.ownsLease || !jobs?.renew ||
-        !jobs?.fail || !jobs?.cancel || !jobs?.invalidate || !jobs?.requeue ||
+        !jobs?.fail || !jobs?.cancel || !jobs?.invalidate || !jobs?.invalidateObsoletePipelines || !jobs?.requeue ||
         !chunkStore?.createGeneration || !chunkStore?.claimChunk || !chunkStore?.writeChunkResult ||
         !chunkStore?.failChunk || !chunkStore?.renewChunkLease || !chunkStore?.listChunks ||
         !chunkStore?.invalidateGenerations || !chunkStore?.recoverExpiredChunks ||
@@ -109,10 +111,17 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const resolved = resolveConversationMemoryIdentity(context || {});
         if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return null;
         const captured = await collectConversationSources(context.chat, identity);
+        const obsolete = await jobs.invalidateObsoletePipelines(identity, MEMORY_CHUNK_PIPELINE_VERSION, "extract");
+        if (obsolete.invalidated > 0) {
+            await chunkStore.recoverExpiredChunks(identity);
+            await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+                pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
+        }
         const listed = await jobs.list(identity);
         if (listed?.status === "valid" && listed.jobs.some(job =>
-            job.status === "ready_to_publish" && job.sourceFingerprint === captured.sourceFingerprint)) return null;
-        const claimed = await jobs.claimNext(identity, { owner, leaseMs });
+            job.status === "ready_to_publish" && job.kind === "extract" &&
+            job.pipelineVersion === MEMORY_CHUNK_PIPELINE_VERSION && job.sourceFingerprint === captured.sourceFingerprint)) return null;
+        const claimed = await jobs.claimNext(identity, { owner, leaseMs, kind: "extract", pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
         if (claimed.status === "exhausted") {
             await chunkStore.recoverExpiredChunks(identity);
             return null;
