@@ -1,0 +1,283 @@
+import {
+    buildMemorySummaryText, collectConversationSources, createEmptyConversationMemory,
+    markMemoryClaimManuallyReviewed, resolveConversationMemoryIdentity, validateConversationMemory
+} from "./conversation-memory.js";
+
+const CLAIM_KINDS = ["fact", "event", "promise", "decision", "relationship"];
+const KIND_LABELS = { fact: "Facts", event: "Events", promise: "Promises", decision: "Decisions", relationship: "Relationship changes" };
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+})[char]);
+
+export function buildConversationMemoryView(memory, identity, sources = []) {
+    const validation = validateConversationMemory(memory, identity);
+    if (!validation.valid) return { valid: false, errors: validation.errors };
+    const sourceMap = new Map(sources.map(source => [source.messageId, source]));
+    const claims = memory.claims.map(claim => {
+        const sourceStates = claim.supportGroups.flat().map(ref => {
+            const source = sourceMap.get(ref.messageId);
+            if (!source) return { ref, status: claim.preserved ? "deleted-preserved" : "deleted" };
+            if (source.sourceHash !== ref.sourceHash || (ref.evidenceQuote && !source.text.includes(ref.evidenceQuote))) return { ref, status: "edited" };
+            return { ref, status: "current" };
+        });
+        return {
+            ...claim, sourceStates,
+            groundingLabel: claim.groundingStatus === "verified" ? "Verified evidence span" :
+                claim.groundingStatus === "manual" ? "Manually reviewed" : "Unverified",
+            sourceLabel: sourceStates.some(x => x.status === "edited") ? "Source edited — evidence stale" :
+                sourceStates.some(x => x.status === "deleted") ? "Source deleted — claim no longer grounded" :
+                sourceStates.some(x => x.status === "deleted-preserved") ? "Source deleted — preserved by policy" :
+                "Source messages currently match"
+        };
+    });
+    return {
+        valid: true,
+        groups: Object.fromEntries(CLAIM_KINDS.map(kind => [kind, claims.filter(claim => claim.kind === kind)])),
+        unsupported: claims.filter(claim => !CLAIM_KINDS.includes(claim.kind)),
+        summaries: memory.summaries.map(summary => ({ ...summary, text: buildMemorySummaryText(memory, summary.id) }))
+    };
+}
+
+export function renderConversationMemoryMarkup(state) {
+    if (state.status === "loading") return '<p role="status">Loading current chat memory…</p>';
+    if (state.status === "identity-unavailable") return '<p class="fl-memory-error" role="alert">A stable chat and branch identity is unavailable. Memory editing is disabled.</p>';
+    if (state.status === "corrupt" || state.status === "error") return '<p class="fl-memory-error" role="alert">' +
+        escapeHtml(state.error || "Stored memory is unavailable. No replacement was created.") + "</p>";
+    const view = buildConversationMemoryView(state.memory, state.identity, state.sources || []);
+    if (!view.valid) return '<p class="fl-memory-error" role="alert">' + escapeHtml(view.errors.join("; ")) + "</p>";
+    let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' claims · ' +
+        state.memory.summaries.length + ' summaries</span><span role="status" aria-live="polite">' + escapeHtml(state.notice || "") + '</span></div>';
+    html += '<p class="fl-memory-explanation">Manual memory management only. Exact quotes confirm source presence, not semantic entailment. Edited claims become unverified until explicitly reviewed.</p>';
+    html += '<section class="fl-memory-api" aria-label="Memory API status"><strong>Automatic memory generation: unavailable</strong><p>Independent saved-profile invocation is blocked pending a supported SillyTavern API. FictionLab will not switch your active connection or use private Connection Manager services.</p></section>';
+    for (const kind of CLAIM_KINDS) {
+        const group = view.groups[kind];
+        html += '<section class="fl-memory-kind"><h4>' + KIND_LABELS[kind] + ' (' + group.length + ')</h4>';
+        if (!group.length) html += '<p class="fl-memory-empty">No ' + KIND_LABELS[kind].toLowerCase() + ' saved.</p>';
+        for (const claim of group) {
+            const statusClass = claim.groundingStatus === "verified" ? "verified" : claim.groundingStatus === "manual" ? "manual" : "unverified";
+            const provenance = claim.sourceStates.map(item => {
+                const ref = item.ref;
+                return '<li><strong>' + escapeHtml(item.status.replaceAll("-", " ")) + '</strong> · message ' +
+                    escapeHtml(ref.messageId) + ' · revision ' + escapeHtml(ref.sourceHash) +
+                    (ref.evidenceQuote ? '<blockquote>' + escapeHtml(ref.evidenceQuote) + '</blockquote>' : "") + '</li>';
+            }).join("");
+            html += '<article class="fl-memory-claim" data-claim-id="' + escapeHtml(claim.id) + '">' +
+                '<div class="fl-memory-claim-head"><strong>' + escapeHtml(claim.text) + '</strong>' +
+                '<span class="fl-memory-status ' + statusClass + '">' + claim.groundingLabel + '</span>' +
+                '<small>' + escapeHtml(claim.sourceLabel) + '</small></div>' +
+                '<details><summary>Source provenance and evidence (' + claim.sourceStates.length + ')</summary><ul>' + provenance + '</ul></details>' +
+                '<label>Claim text<textarea data-memory-text="' + escapeHtml(claim.id) + '">' + escapeHtml(claim.text) + '</textarea></label>' +
+                '<label>Claim category<select data-memory-kind="' + escapeHtml(claim.id) + '">' +
+                CLAIM_KINDS.map(value => '<option value="' + value + '"' + (claim.kind === value ? " selected" : "") + '>' + escapeHtml(KIND_LABELS[value]) + '</option>').join("") +
+                '</select></label><div class="fl-memory-actions">' +
+                '<button type="button" data-memory-action="save" data-claim-id="' + escapeHtml(claim.id) + '">Save changes</button>' +
+                '<button type="button" data-memory-action="review" data-claim-id="' + escapeHtml(claim.id) + '">Manually review / approve</button>' +
+                '<button type="button" data-memory-action="delete" data-claim-id="' + escapeHtml(claim.id) + '">Delete claim</button>' +
+                '<button type="button" class="danger" data-memory-action="erase" data-claim-id="' + escapeHtml(claim.id) + '">Erase claim permanently</button></div></article>';
+        }
+        html += "</section>";
+    }
+    if (view.unsupported.length) {
+        html += '<details class="fl-memory-kind"><summary>Other schema categories (' + view.unsupported.length + ')</summary>';
+        for (const claim of view.unsupported) html += '<p>' + escapeHtml(claim.kind) + ': ' + escapeHtml(claim.text) + '</p>';
+        html += "</details>";
+    }
+    html += '<section class="fl-memory-summaries"><h4>Scene and chapter summaries</h4>';
+    if (!view.summaries.length) html += '<p class="fl-memory-empty">No scene or chapter summaries saved.</p>';
+    for (const summary of view.summaries) html += '<article><strong>' + escapeHtml(summary.kind === "scene" ? "Scene" : "Chapter") +
+        ' · ' + escapeHtml(summary.id) + '</strong><p>' + escapeHtml(summary.text || "No verified or manually reviewed claims in this summary.") + '</p></article>';
+    html += '<button type="button" data-memory-action="rebuild">Rebuild summary projections from eligible claims</button></section>';
+    html += '<p class="fl-memory-error" role="alert" data-memory-error>' + escapeHtml(state.error || "") + '</p>';
+    return html;
+}
+
+export function createConversationMemoryController({ getContext, store, onStatus = () => {} } = {}) {
+    if (typeof getContext !== "function" || !store) throw new Error("Conversation Memory UI requires the existing context and persistent store.");
+    let state = { status: "loading", identity: null, memory: null, sources: [], error: "", notice: "" };
+    let busy = false, render = () => {}, refreshEpoch = 0, operationEpoch = 0;
+    const identityNow = () => resolveConversationMemoryIdentity(getContext() || {});
+    const isCurrent = identity => {
+        const current = identityNow();
+        return current.valid && identity?.valid && current.storageKey === identity.storageKey;
+    };
+    const publish = next => {
+        state = next; render(state);
+        try { onStatus(state); } catch { /* observers cannot affect storage */ }
+        return state;
+    };
+    // collectConversationSources assigns missing IDs; use a clone so UI reads
+    // cannot race the runtime's durable provenance save.
+    async function collectReadOnlySources(identity) {
+        return collectConversationSources(structuredClone(getContext().chat || []), identity);
+    }
+    async function readCurrent(identity) {
+        const result = await store.read(identity);
+        if (!isCurrent(identity)) return { status: "stale-chat" };
+        if (result.status === "corrupt" || result.status === "corrupt-ledger") return { status: "corrupt", error: result.error || "Stored memory or erasure ledger is corrupt." };
+        if (result.status === "missing") return { status: "valid", memory: createEmptyConversationMemory(identity), revision: 0, empty: true };
+        if (result.status !== "valid") return { status: "error", error: result.error || "Memory storage unavailable: " + result.status };
+        return { status: "valid", memory: result.record.memory, revision: result.record.revision, empty: false };
+    }
+    async function load() {
+        const epoch = ++refreshEpoch, identity = identityNow();
+        if (!identity.valid) return publish({ status: "identity-unavailable", identity, error: identity.error });
+        publish({ status: "loading", identity, memory: null, sources: [], error: "", notice: "" });
+        try {
+            const [loaded, collected] = await Promise.all([readCurrent(identity), collectReadOnlySources(identity)]);
+            if (epoch !== refreshEpoch || !isCurrent(identity)) return { status: "stale-chat" };
+            if (loaded.status !== "valid") return publish({ ...loaded, identity, sources: [], memory: null });
+            return publish({ status: "ready", identity, memory: loaded.memory, revision: loaded.revision,
+                sources: collected.sources, error: "", notice: "" });
+        } catch (error) {
+            if (epoch !== refreshEpoch || !isCurrent(identity)) return { status: "stale-chat" };
+            return publish({ status: "error", identity, memory: null, sources: [], error: error?.message || String(error) });
+        }
+    }
+    async function mutate(mutator, notice) {
+        if (busy) throw new Error("Another Conversation Memory operation is already in progress.");
+        busy = true;
+        const epoch = ++operationEpoch, identity = identityNow();
+        try {
+            if (!identity.valid) throw new Error(identity.error);
+            const loaded = await readCurrent(identity);
+            if (loaded.status !== "valid") throw new Error(loaded.error || "Memory cannot be safely modified.");
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            const memory = structuredClone(loaded.memory);
+            const collected = await collectReadOnlySources(identity);
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            await mutator(memory, identity, collected.sources);
+            const validation = validateConversationMemory(memory, identity);
+            if (!validation.valid) throw new Error("Memory edit rejected: " + validation.errors.join("; "));
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            const saved = await store.write(identity, memory, loaded.revision);
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            const refreshed = await readCurrent(identity);
+            if (refreshed.status !== "valid") throw new Error(refreshed.error || "Saved memory could not be reloaded.");
+            const latestSources = await collectReadOnlySources(identity);
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            publish({ status: "ready", identity, memory: refreshed.memory, revision: refreshed.revision,
+                sources: latestSources.sources, error: "", notice });
+            return { status: "saved", revision: saved.revision };
+        } catch (error) {
+            if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) publish({ ...state, error: error?.message || String(error), notice: "" });
+            throw error;
+        } finally { busy = false; }
+    }
+    async function editClaim(claimId, text, kind) {
+        const replacement = String(text ?? "").trim();
+        if (!replacement) throw new Error("Claim text cannot be empty.");
+        if (!CLAIM_KINDS.includes(kind)) throw new Error("Unsupported claim category.");
+        return mutate((memory, identity, sources) => {
+            const claim = memory.claims.find(item => item.id === claimId);
+            if (!claim) throw new Error("Claim no longer exists in this chat.");
+            const sourceMap = new Map(sources.map(source => [source.messageId, source]));
+            for (const ref of claim.supportGroups.flat()) {
+                if (ref.chatId !== identity.chatId || ref.branchId !== identity.branchId) throw new Error("Foreign-chat or foreign-branch provenance rejected.");
+                const source = sourceMap.get(ref.messageId);
+                if (!source && !claim.preserved) throw new Error("A source message was deleted. Review provenance before editing this claim.");
+                if (source && (source.sourceHash !== ref.sourceHash || (ref.evidenceQuote && !source.text.includes(ref.evidenceQuote)))) {
+                    throw new Error("Source message was edited; original evidence is stale. The claim was not changed.");
+                }
+            }
+            const changed = replacement !== claim.text || kind !== claim.kind;
+            claim.text = replacement; claim.kind = kind;
+            if (changed) {
+                // Exact quote presence is not semantic entailment; changed claims
+                // lose machine-verified status until the user explicitly reviews.
+                claim.groundingStatus = "legacy-unverified";
+                delete claim.reviewedAt;
+            }
+        }, "Changes saved to this chat's memory.");
+    }
+    async function reviewClaim(claimId) {
+        return mutate(memory => {
+            const index = memory.claims.findIndex(item => item.id === claimId);
+            if (index < 0) throw new Error("Claim no longer exists in this chat.");
+            memory.claims[index] = markMemoryClaimManuallyReviewed(memory.claims[index]);
+        }, "Claim marked as manually reviewed.");
+    }
+    async function deleteClaim(claimId) {
+        return mutate(memory => {
+            const count = memory.claims.length;
+            memory.claims = memory.claims.filter(item => item.id !== claimId);
+            if (count === memory.claims.length) throw new Error("Claim no longer exists in this chat.");
+            const ids = new Set(memory.claims.map(item => item.id));
+            memory.summaries = memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
+        }, "Claim deleted from current memory. This was not permanent erasure.");
+    }
+    async function eraseClaim(claimId, confirmed) {
+        if (confirmed !== true) throw new Error("Permanent erasure requires explicit confirmation.");
+        if (busy) throw new Error("Another Conversation Memory operation is already in progress.");
+        busy = true;
+        const epoch = ++operationEpoch, identity = identityNow();
+        try {
+            if (!identity.valid) throw new Error(identity.error);
+            const current = await readCurrent(identity);
+            if (current.status !== "valid") throw new Error(current.error || "Memory cannot be safely erased.");
+            if (!current.memory.claims.some(claim => claim.id === claimId)) throw new Error("Claim no longer exists in this chat.");
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            const result = await store.eraseClaims(identity, [claimId]);
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            if (result.status !== "erased") throw new Error("Persistent erasure did not complete: " + result.status);
+            const refreshed = await readCurrent(identity);
+            if (refreshed.status !== "valid") throw new Error(refreshed.error || "Erasure committed but memory reload failed.");
+            const collected = await collectReadOnlySources(identity);
+            if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            publish({ status: "ready", identity, memory: refreshed.memory, revision: refreshed.revision,
+                sources: collected.sources, error: "", notice: "Permanent erasure committed; " + result.backupsScrubbed + " extension-managed backup(s) scrubbed." });
+            return result;
+        } catch (error) {
+            if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) publish({ ...state, error: error?.message || String(error), notice: "" });
+            throw error;
+        } finally { busy = false; }
+    }
+    async function rebuildSummaries() {
+        return mutate(memory => {
+            const eligible = new Set(memory.claims.filter(claim => claim.groundingStatus === "verified" || claim.groundingStatus === "manual").map(claim => claim.id));
+            memory.summaries = memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => eligible.has(id)) })).filter(summary => summary.claimIds.length);
+        }, "Summary projections rebuilt from eligible claims. No model generation was performed.");
+    }
+    function bind(root) {
+        render = next => {
+            const content = root.querySelector("#fl-memory-content");
+            if (content) content.innerHTML = renderConversationMemoryMarkup(next);
+            root.querySelectorAll("[data-memory-action], [data-memory-text], [data-memory-kind]").forEach(control => { control.disabled = busy || next.status !== "ready"; });
+        };
+        root.addEventListener("click", async event => {
+            const button = event.target.closest?.("[data-memory-action]");
+            if (!button) return;
+            const action = button.dataset.memoryAction, id = button.dataset.claimId;
+            try {
+                if (action === "save") {
+                    const text = root.querySelector('[data-memory-text="' + CSS.escape(id) + '"]')?.value;
+                    const kind = root.querySelector('[data-memory-kind="' + CSS.escape(id) + '"]')?.value;
+                    await editClaim(id, text, kind);
+                } else if (action === "review") {
+                    if (globalThis.confirm("Manually approve this claim based on your own review? This is not automatic evidence validation.")) await reviewClaim(id);
+                } else if (action === "delete") {
+                    if (globalThis.confirm("Delete this claim from current memory and update summaries? This does not create a permanent erasure tombstone.")) await deleteClaim(id);
+                } else if (action === "erase") {
+                    if (globalThis.confirm("PERMANENTLY ERASE this claim? The persistent erasure ledger will be updated and extension-managed backups scrubbed. This cannot be undone by restore.")) await eraseClaim(id, true);
+                } else if (action === "rebuild") await rebuildSummaries();
+            } catch (error) {
+                if (state.status === "ready" && state.identity?.valid && isCurrent(state.identity)) publish({ ...state, error: error?.message || String(error), notice: "" });
+            }
+        });
+    }
+    return Object.freeze({
+        bind, load, editClaim, reviewClaim, deleteClaim, eraseClaim, rebuildSummaries,
+        getState: () => state,
+        onChatChange: () => { refreshEpoch++; operationEpoch++; void load(); }
+    });
+}
+
+export function mountConversationMemoryUI(options) {
+    const controller = createConversationMemoryController(options);
+    controller.bind(options.root);
+    const context = options.getContext(), events = context.eventSource, types = context.event_types || context.eventTypes || {};
+    for (const name of ["CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED"]) {
+        try { events?.on?.(types[name] || name, controller.onChatChange); } catch { /* host event APIs vary */ }
+    }
+    void controller.load();
+    return controller;
+}
