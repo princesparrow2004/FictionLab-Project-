@@ -143,14 +143,18 @@ test("worker rejects provider completion after source edits", async () => {
     assert.ok(h.failed.some(item => item.code === "source-changed"));
 });
 
-test("worker aborts the in-flight provider request when cancellation is signalled", async () => {
-    let observedSignal;
+test("worker aborts an actual in-flight provider request when cancellation is signalled", async () => {
+    let observedSignal, markStarted;
+    const started = new Promise(resolve => { markStarted = resolve; });
     const h = makeHarness({ provider: ({ signal }) => new Promise((resolve, reject) => {
         observedSignal = signal;
-        signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+        markStarted();
+        const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        if (signal.aborted) abort();
+        else signal.addEventListener("abort", abort, { once: true });
     }) });
     await h.worker.wake(h.identity);
-    await new Promise(resolve => setImmediate(resolve));
+    await started;
     assert.equal(observedSignal?.aborted, false);
     await h.worker.cancel(h.identity, "worker-job-1");
     await h.worker.flush();
