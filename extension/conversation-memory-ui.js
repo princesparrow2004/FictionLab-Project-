@@ -113,7 +113,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
     async function readCurrent(identity) {
         const result = await store.read(identity);
         if (!isCurrent(identity)) return { status: "stale-chat" };
-        if (result.status === "corrupt" || result.status === "corrupt-ledger") return { status: "corrupt", error: result.error || "Stored memory or erasure ledger is corrupt." };
+        if (result.status === "corrupt" || result.status === "corrupt-ledger") return { status: "corrupt", error: "Corrupt stored memory or erasure ledger: " + (result.error || "validation failed.") };
         if (result.status === "missing") return { status: "valid", memory: createEmptyConversationMemory(identity), revision: 0, empty: true };
         if (result.status !== "valid") return { status: "error", error: result.error || "Memory storage unavailable: " + result.status };
         return { status: "valid", memory: result.record.memory, revision: result.record.revision, empty: false };
