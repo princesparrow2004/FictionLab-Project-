@@ -6,11 +6,13 @@ on:
       - "manifest.json"
       - "extension/**"
       - "schema/**"
+      - "docs/PROJECT_CHECKPOINT.md"
       - ".github/workflows/extension-tests.yml"
   pull_request:
     paths:
       - "extension/**"
       - "schema/**"
+      - "docs/PROJECT_CHECKPOINT.md"
       - ".github/workflows/extension-tests.yml"
 
 jobs:
