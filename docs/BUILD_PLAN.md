@@ -184,16 +184,16 @@ GitHub Actions run #428 (`52548406359`) tested runtime/test commit `222f0ac5fdd2
 The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable playthrough state, stored in chat metadata (or a verified durable extension store linked to that chat).
 
 ### Checklist
-- [ ] Define a versioned playthrough-state schema.
-- [ ] Store active state separately from the imported blueprint.
-- [ ] Track discovered/unlocked lore where supported.
-- [ ] Track current location, scene, and active characters where supported.
-- [ ] Track conditional progression (for example, relationship/intimacy stages) only when the source data defines such states or the user configures them.
-- [ ] Support manual state edits and reset with confirmation.
+- [x] Define a versioned playthrough-state schema.
+- [x] Store active state separately from the imported blueprint.
+- [x] Track discovered/unlocked lore where supported.
+- [x] Track current location, scene, and active characters where supported.
+- [x] Track conditional progression (for example, relationship/intimacy stages) only when the source data defines such states or the user configures them.
+- [x] Support manual state edits for the exposed date/discovery/variant controls and reset with confirmation.
 - [ ] Support optional model-assisted state proposals, requiring validation before applying changes.
-- [ ] Keep state isolated across chats, branches, duplicated chats, and new playthroughs.
-- [ ] Add migration/version handling and recovery from malformed metadata.
-- [ ] Provide state diff/history or a recoverable snapshot before destructive reset.
+- [x] Keep state isolated across chats, branches, duplicated chats, and new playthroughs; branch/duplicate policy is explicit clean-start unless a trusted source relationship is available.
+- [x] Add migration/version handling and recovery from malformed metadata.
+- [x] Provide state diff/history or a recoverable snapshot before destructive reset.
 
 ### Acceptance criteria
 - Two chats using the same blueprint never share mutable playthrough state accidentally.
@@ -202,16 +202,16 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 - State updates are validated and recoverable.
 
 ### Required tests
-- [ ] Two chats, one shared blueprint, independent state.
-- [ ] Branch and duplicate semantics.
-- [ ] New chat starts clean.
-- [ ] State migration and malformed metadata recovery.
-- [ ] Reset and restore.
-- [ ] Invalid model-proposed state changes.
+- [x] Two chats, one shared blueprint, independent state.
+- [x] Branch and duplicate semantics (foreign state is not copied; clean-start policy is tested).
+- [x] New chat starts clean.
+- [x] State migration and malformed metadata recovery.
+- [x] Reset and restore.
+- [x] Invalid model-proposed state changes (proposal validation tests; runtime auto-application remains disabled).
 
 ### R4 Stage 2 runtime storage and lifecycle decision (2026-12-29)
 
-**Implementation status: code is being integrated on `r4-stage2-playthrough-runtime`; exact-SHA automated verification is pending. Do not mark Phase 4 complete until the runtime and CI acceptance evidence is reviewed.**
+**Implementation status: runtime integration is implemented on `r4-stage2-playthrough-runtime` and passed exact-SHA GitHub Actions run [#445](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52572479191) at `23e7724b91ac72b0d897c2207ad2ba343e49bcb7`: focused R3 16/16, focused R4 72/72, full extension suite 315/315, and all configured syntax checks. PR-to-main and live SillyTavern/Android verification remain pending. Model-assisted state proposals remain validation-only and are not automatically applied.
 
 #### IndexedDB schema
 
