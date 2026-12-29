@@ -99,6 +99,11 @@ const blueprint = () => ({
     id: "shared-blueprint", sourceFingerprint: "sha256:shared",
     lorePieces: [{ id: "secret", type: "secret" }, { id: "hero", type: "character", title: "Hero", content: "A current party member." }, { id: "variant-1", type: "intimacy" }, { id: "hidden-hero", type: "character", title: "Hidden Hero", content: "Secret character.", hidden: true }]
 });
+const makeState = (chatId, currentScene) => {
+    const state = createPlaythroughState(blueprint(), chatId);
+    state.currentScene = currentScene;
+    return state;
+};
 const characterContext = (chatId, avatar = "char-a.png") => ({
     chatId, characterId: 0, characters: [{ avatar }], chatMetadata: {}
 });
@@ -137,8 +142,8 @@ test("per-chat write queue serializes revisions and rejects stale writes", async
     const indexedDB = new FakeIndexedDB();
     const store = createPlaythroughStateStore({ indexedDB, now: () => "2026-12-29T00:00:00.000Z" });
     const identity = resolvePlaythroughIdentity(characterContext("chat-queue"));
-    const firstState = { value: 1 };
-    const secondState = { value: 2 };
+    const firstState = makeState(identity.chatId, "first");
+    const secondState = makeState(identity.chatId, "second");
     const first = store.write(identity, { blueprintId: "shared-blueprint", state: firstState, expectedRevision: 0, expectedGeneration: 0 });
     const second = store.write(identity, { blueprintId: "shared-blueprint", state: secondState, expectedRevision: 1, expectedGeneration: 0 });
     const [one, two] = await Promise.all([first, second]);
@@ -155,14 +160,14 @@ test("failed quota write leaves the last committed state intact", async () => {
     const indexedDB = new FakeIndexedDB();
     const store = createPlaythroughStateStore({ indexedDB });
     const identity = resolvePlaythroughIdentity(characterContext("chat-quota"));
-    await store.write(identity, { blueprintId: "shared-blueprint", state: { value: "committed" }, expectedRevision: 0, expectedGeneration: 0 });
+    await store.write(identity, { blueprintId: "shared-blueprint", state: makeState(identity.chatId, "committed"), expectedRevision: 0, expectedGeneration: 0 });
     indexedDB.db.failNextWrite = true;
     await assert.rejects(store.write(identity, {
-        blueprintId: "shared-blueprint", state: { value: "uncommitted" }, expectedRevision: 1, expectedGeneration: 0
+        blueprintId: "shared-blueprint", state: makeState(identity.chatId, "uncommitted"), expectedRevision: 1, expectedGeneration: 0
     }));
     const read = await store.read(identity);
     assert.equal(read.record.revision, 1);
-    assert.deepEqual(read.record.state, { value: "committed" });
+    assert.equal(read.record.state.currentScene, "committed");
 });
 
 test("two chats sharing one blueprint persist independent state records", async () => {
@@ -170,8 +175,8 @@ test("two chats sharing one blueprint persist independent state records", async 
     const store = createPlaythroughStateStore({ indexedDB });
     const a = resolvePlaythroughIdentity(characterContext("chat-one"));
     const b = resolvePlaythroughIdentity(characterContext("chat-two"));
-    await store.write(a, { blueprintId: "shared-blueprint", state: { currentScene: "A" }, expectedRevision: 0, expectedGeneration: 0 });
-    await store.write(b, { blueprintId: "shared-blueprint", state: { currentScene: "B" }, expectedRevision: 0, expectedGeneration: 0 });
+    await store.write(a, { blueprintId: "shared-blueprint", state: makeState(a.chatId, "A"), expectedRevision: 0, expectedGeneration: 0 });
+    await store.write(b, { blueprintId: "shared-blueprint", state: makeState(b.chatId, "B"), expectedRevision: 0, expectedGeneration: 0 });
     assert.equal((await store.read(a)).record.state.currentScene, "A");
     assert.equal((await store.read(b)).record.state.currentScene, "B");
 });
@@ -201,17 +206,17 @@ test("generation bump prevents an older pending revision from restoring pre-rese
     const indexedDB = new FakeIndexedDB();
     const store = createPlaythroughStateStore({ indexedDB });
     const identity = resolvePlaythroughIdentity(characterContext("chat-generation"));
-    await store.write(identity, { blueprintId: "shared-blueprint", state: { value: "before" }, expectedRevision: 0, expectedGeneration: 0 });
+    await store.write(identity, { blueprintId: "shared-blueprint", state: makeState(identity.chatId, "before"), expectedRevision: 0, expectedGeneration: 0 });
     const reset = await store.write(identity, {
-        blueprintId: "shared-blueprint", state: { value: "reset" },
+        blueprintId: "shared-blueprint", state: makeState(identity.chatId, "reset"),
         expectedRevision: 1, expectedGeneration: 0, incrementGeneration: true
     });
     assert.equal(reset.generation, 1);
     await assert.rejects(store.write(identity, {
-        blueprintId: "shared-blueprint", state: { value: "stale" },
+        blueprintId: "shared-blueprint", state: makeState(identity.chatId, "stale"),
         expectedRevision: 1, expectedGeneration: 0
     }), error => error.code === "revision-conflict");
-    assert.deepEqual((await store.read(identity)).record.state, { value: "reset" });
+    assert.equal((await store.read(identity)).record.state.currentScene, "reset");
 });
 
 test("malformed first metadata wrapper does not hide a valid later wrapper and raw values survive migration", async () => {
@@ -336,6 +341,12 @@ test("blocked, unavailable and corrupt storage return explicit failure states", 
         storageKey: identity.storageKey, scopeKey: "character:wrong", scopeKind: "character",
         scopeId: "wrong", chatId: identity.chatId, blueprintId: "shared-blueprint", state: {}
     });
+    const corrupt = await corruptStore.read(identity);
+    assert.equal(corrupt.status, "corrupt");
+    await assert.rejects(corruptStore.write(identity, {
+        blueprintId: "shared-blueprint", state: createPlaythroughState(blueprint(), identity.chatId),
+        expectedRevision: 0, expectedGeneration: 0
+    }), error => error.code === "corrupt-record");
     assert.equal((await corruptStore.read(identity)).status, "corrupt");
 });
 
@@ -408,4 +419,30 @@ test("valid metadata remains read-only when IndexedDB is unavailable", async () 
     });
     assert.equal(loaded.status, "storage-unavailable-readonly");
     assert.equal(loaded.state.currentScene, "metadata fallback");
+});
+
+test("higher generation metadata supersedes a stale wrapper with a larger revision", async () => {
+    const context = characterContext("chat-generation-priority");
+    const older = createPlaythroughState(blueprint(), "chat-generation-priority");
+    older.currentScene = "pre-reset";
+    older.revision = 10;
+    older.generation = 0;
+    const newer = createPlaythroughState(blueprint(), "chat-generation-priority");
+    newer.currentScene = "post-reset";
+    const identity = resolvePlaythroughIdentity(context);
+    let written;
+    const fakeStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write(_identity, proposal) {
+            written = proposal;
+            return { ...identity, schemaVersion: 1, blueprintId: proposal.blueprintId,
+                revision: 1, generation: 1, state: structuredClone(proposal.state),
+                rawRecovery: proposal.rawRecovery, updatedAt: "now" };
+        }
+    };
+    context.chatMetadata.functionlabPlaythroughState = older;
+    context.chatMetadata.playthroughState = { revision: 2, generation: 1, state: newer };
+    const loaded = await loadChatState(context, blueprint(), { store: fakeStore });
+    assert.equal(loaded.state.currentScene, "post-reset");
+    assert.equal(written.state.currentScene, "post-reset");
 });

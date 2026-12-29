@@ -102,8 +102,7 @@ export async function loadChatState(context = {}, blueprint, options = {}) {
         ...candidate, normalized: normalizeCandidate(candidate, blueprint, identity.chatId)
     }));
     const valid = candidates.filter(item => item.normalized.ok)
-        .sort((a, b) => b.normalized.state.revision - a.normalized.state.revision ||
-            b.revision - a.revision || b.generation - a.generation || a.priority - b.priority);
+        .sort((a, b) => b.generation - a.generation || b.revision - a.revision || a.priority - b.priority);
 
     if (stored.status === "valid") {
         const checked = validatePlaythroughState(stored.record.state, blueprint, identity.chatId);

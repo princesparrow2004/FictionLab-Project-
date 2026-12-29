@@ -241,7 +241,7 @@ test("backup restore clears detached state only after successful restore", async
     const contentHash = await sha256Hex(raw);
     const binding = { blueprintId: source.id, contentHash, chatId: "restore-chat" };
     const backup = await createScenarioBackup(raw, binding, createInitialState("restore-chat"));
-    const context = { chatId: "restore-chat", characterId: null, characters: [], chatMetadata: { functionlabScenarioDetached: true } };
+    const context = { chatId: "restore-chat", characterId: 0, characters: [{ avatar: "restore-chat.png" }], chatMetadata: { functionlabScenarioDetached: true } };
     await restoreScenarioBackup(context, backup, createBlueprintStorage({ memoryOnly: true }), { confirmed: true });
     assert.equal(context.chatMetadata.functionlabScenarioDetached, undefined);
     assert.equal(context.chatMetadata.functionlabScenarioBinding.contentHash, contentHash);

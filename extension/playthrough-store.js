@@ -40,6 +40,21 @@ export function resolvePlaythroughIdentity(context = {}) {
     };
 }
 
+
+function isValidRecordEnvelope(record, identity) {
+    return Boolean(record && typeof record === "object" && !Array.isArray(record) &&
+        record.storageKey === identity.storageKey && record.scopeKey === identity.scopeKey &&
+        record.scopeKind === identity.scopeKind && record.scopeId === identity.scopeId &&
+        record.chatId === identity.chatId && record.schemaVersion === 1 &&
+        typeof record.blueprintId === "string" && record.blueprintId.length > 0 &&
+        Number.isSafeInteger(record.revision) && record.revision > 0 &&
+        Number.isSafeInteger(record.generation) && record.generation >= 0 &&
+        record.state && typeof record.state === "object" && !Array.isArray(record.state) &&
+        record.state.schemaVersion === 1 && record.state.chatId === identity.chatId &&
+        record.state.blueprintId === record.blueprintId &&
+        Array.isArray(record.rawRecovery) && typeof record.updatedAt === "string");
+}
+
 function requestResult(request) {
     return new Promise((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -103,9 +118,8 @@ export function createPlaythroughStateStore(options = {}) {
             const resultPromise = requestResult(tx.objectStore(STATE_STORE).get(identity.storageKey));
             const [result] = await Promise.all([resultPromise, completed]);
             if (!result) return { status: "missing", record: null };
-            if (result.storageKey !== identity.storageKey || result.scopeKey !== identity.scopeKey ||
-                result.scopeKind !== identity.scopeKind || result.scopeId !== identity.scopeId || result.chatId !== identity.chatId) {
-                return { status: "corrupt", record: null, raw: result, error: "Stored chat identity does not match its storage key." };
+            if (!isValidRecordEnvelope(result, identity)) {
+                return { status: "corrupt", record: null, raw: result, error: "Stored playthrough record failed identity or envelope validation." };
             }
             return { status: "valid", record: result };
         } catch (error) {
@@ -123,6 +137,13 @@ export function createPlaythroughStateStore(options = {}) {
 
     async function write(identity, proposal) {
         if (!identity?.valid) throw Object.assign(new Error(identity?.error || "Chat identity unavailable."), { code: "identity-unavailable" });
+        if (!proposal || !proposal.state || typeof proposal.state !== "object" || Array.isArray(proposal.state) ||
+            proposal.state.schemaVersion !== 1 || String(proposal.state.chatId) !== identity.chatId ||
+            String(proposal.state.blueprintId) !== String(proposal.blueprintId) ||
+            !Number.isSafeInteger(proposal.expectedRevision) || proposal.expectedRevision < 0 ||
+            !Number.isSafeInteger(proposal.expectedGeneration) || proposal.expectedGeneration < 0) {
+            throw Object.assign(new Error("Refusing to write an invalid schema-v1 state proposal or revision token."), { code: "invalid-proposal" });
+        }
         return enqueue(identity.storageKey, async () => {
             const db = await openDatabase();
             return new Promise((resolve, reject) => {
@@ -132,6 +153,11 @@ export function createPlaythroughStateStore(options = {}) {
                 const getRequest = store.get(identity.storageKey);
                 getRequest.onsuccess = () => {
                     const current = getRequest.result || null;
+                    if (current && !isValidRecordEnvelope(current, identity)) {
+                        conflict = Object.assign(new Error("Existing playthrough record is corrupt and will not be overwritten."), { code: "corrupt-record" });
+                        tx.abort();
+                        return;
+                    }
                     const revision = current?.revision || 0;
                     const generation = current?.generation || 0;
                     if (revision !== proposal.expectedRevision || generation !== proposal.expectedGeneration) {

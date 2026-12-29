@@ -545,13 +545,15 @@ test("rawSourceHash persists through new chat creation and Host Card binding cal
  assert.equal(JSON.parse(await storage.getItem(indexKey)).resolvedImages[0].label,"kept-image");
 });
 
-test("branch and rename recovery preserves rawSourceHash and legacy bindings remain loadable",async()=>{
+test("chat rename does not silently migrate state and legacy bindings remain loadable",async()=>{
  const storage=createBlueprintStorage({memoryOnly:true}),source={id:"branch-hash",lorePieces:[]};
  const context={chatId:"old-name",chatMetadata:{},saveMetadata(){}};
  await bindScenarioBlueprint(context,source,storage,{rawSourceText:"{ raw export }"});
  const expected=context.chatMetadata.functionlabScenarioBinding.rawSourceHash;
  context.chatId="renamed-chat";context.chatMetadata.functionlabPlaythroughState={schemaVersion:1,chatId:"old-name"};
- assert.equal(migrateChatState(context),true);
+ assert.equal(migrateChatState(context),false);
+ assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId,"old-name");
+ assert.equal(context.chatMetadata.functionlabPlaythroughState.chatId,"old-name");
  assert.equal(context.chatMetadata.functionlabScenarioBinding.rawSourceHash,expected);
  const legacy={chatId:"legacy",chatMetadata:{functionlabScenarioBinding:{chatId:"legacy",blueprintId:source.id,contentHash:context.chatMetadata.functionlabScenarioBinding.contentHash}}};
  const resolved=await resolveScenarioBlueprint(legacy,storage);
@@ -689,7 +691,7 @@ test("backup preserves raw source exactly, warns about homepage packet, and rest
  const state={schemaVersion:1,chatId:"old-chat",currentStoryDate:"1912-09-03",discoveredIds:["secret-one"],stateOverlay:{disabledIds:["x"],activeVariantIds:["v"],variantSelectionEnabled:true,values:{mood:"calm"}}};
  const backup=await createScenarioBackup(raw,binding,state);
  assert.equal(backup.rawSourceText,raw);assert.match(backup.warnings.join(" "),/homepage packets/i);
- const target={chatId:"new-device-chat",characterId:3,characters:[{avatar:"a.png"}],chatMetadata:{functionlabPlaythroughState:{schemaVersion:1,chatId:"new-device-chat",discoveredIds:["existing"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}}};
+ const target={chatId:"new-device-chat",characterId:0,characters:[{avatar:"a.png"}],chatMetadata:{functionlabPlaythroughState:{schemaVersion:1,chatId:"new-device-chat",discoveredIds:["existing"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}}};
  const restored=await restoreScenarioBackup(target,backup,storage,{confirmed:true});
  assert.equal(restored.binding.chatId,"new-device-chat");assert.equal(target.chatMetadata.functionlabPlaythroughState.chatId,"new-device-chat");
  assert.deepEqual(target.chatMetadata.functionlabPlaythroughState.discoveredIds,["secret-one"]);
@@ -860,7 +862,7 @@ test("pinned budget warning includes backStory and retains all pinned content", 
     assert.equal(result.budget.pinnedExceedsCap, true);
 });
 
-test("resolveScenarioBlueprint persists chat-state migration metadata", async () => {
+test("resolveScenarioBlueprint does not rebind a renamed chat from foreign state metadata", async () => {
     const storage = createBlueprintStorage({ memoryOnly: true });
     const source = { id: "migration-persist", lorePieces: [] };
     const oldContext = { chatId: "before-rename", chatMetadata: {} };
@@ -869,10 +871,10 @@ test("resolveScenarioBlueprint persists chat-state migration metadata", async ()
         async saveMetadata() { this.saveCount++; } };
     context.chatMetadata.functionlabPlaythroughState = { schemaVersion: 1, chatId: "before-rename", currentStoryDate: "1912-09-02", discoveredIds: [], stateOverlay: {} };
     const resolved = await resolveScenarioBlueprint(context, storage);
-    assert.equal(resolved.source.id, source.id);
-    assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId, "after-rename");
-    assert.equal(context.chatMetadata.functionlabPlaythroughState.chatId, "after-rename");
-    assert.equal(context.saveCount, 1);
+    assert.equal(resolved.source, null);
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId, "before-rename");
+    assert.equal(context.chatMetadata.functionlabPlaythroughState.chatId, "before-rename");
+    assert.equal(context.saveCount, 0);
 });
 
 test("canonical package requires exact core paths and safely normalizes encoded asset paths", async () => {
@@ -974,8 +976,9 @@ test("runtime UI keeps date controls and file inputs synchronized on lifecycle p
 
     assert.match(chat, /lastEvaluation = null/);
     assert.match(chat, /nextContext\.chatMetadata\?\.functionlabPlaythroughState\?\.currentStoryDate/);
-    assert.ok(source.indexOf("resolveScenarioBlueprint(context, getBlueprintStorage())") < source.indexOf("initialDateControl.value = readChatState(context).currentStoryDate"), "startup date sync must follow chat-state migration");
-    assert.match(source, /initialDateControl\.value = readChatState\(context\)\.currentStoryDate/);
+    const startup = source.slice(source.indexOf("jQuery(async () =>"));
+    assert.ok(startup.indexOf("await loadChatState(context, resolution.source)") < startup.indexOf("initialDateControl.value = (readChatState(context) || {}).currentStoryDate"), "startup date sync must follow durable chat-state hydration");
+    assert.match(source, /initialDateControl\.value = \(readChatState\(context\) \|\| \{\}\)\.currentStoryDate/);
     assert.ok(source.includes("dateExtractor: mergeDateExtractorConfig(existing, pattern)"), "saveDrawerAdapterConfig must use the tested preservation merge helper");
     const restoreStart = source.indexOf("const restored=await restoreScenarioBackup");
     const restoreSnippet = source.slice(restoreStart, restoreStart + 500);
