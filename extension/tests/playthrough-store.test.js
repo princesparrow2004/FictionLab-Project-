@@ -567,12 +567,15 @@ test("runtime reset supersedes a pending ordinary save and commits a newer gener
     const pendingSave = persistChatState(context, { store: controlled.store });
     await gate.started.promise;
 
+    live.currentScene = "queued stale mutation";
+    const queuedSave = persistChatState(context, { store: controlled.store });
     const resetPromise = resetChatState(context, { confirm: true, store: controlled.store });
     gate.release.resolve();
-    const [saveResult, resetResult] = await Promise.all([pendingSave, resetPromise]);
+    const [saveResult, queuedResult, resetResult] = await Promise.all([pendingSave, queuedSave, resetPromise]);
 
     const stored = await controlled.durableStore.read(identity);
     assert.equal(saveResult.revision, 2);
+    assert.equal(queuedResult.superseded, true);
     assert.equal(resetResult.revision, 3);
     assert.equal(resetResult.generation, 1);
     assert.equal(stored.record.revision, 3);
@@ -675,5 +678,32 @@ test("failed runtime persistence restores only the last committed state", async 
     assert.equal(after.record.state.currentScene, "committed scene");
     assert.equal(readChatState(context).currentScene, "committed scene");
     assert.equal(getPlaythroughSessionStatus(context).revision, 2);
+});
+
+test("a failed earlier save cannot roll back a newer queued runtime mutation", async () => {
+    const context = characterContext("runtime-failed-before-newer");
+    const source = blueprint();
+    const identity = resolvePlaythroughIdentity(context);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(context, source, { store: controlled.store });
+
+    const live = readChatState(context);
+    live.currentScene = "first failing mutation";
+    const gate = controlled.delayNext(identity);
+    const first = persistChatState(context, { store: controlled.store });
+    await gate.started.promise;
+
+    live.currentScene = "newer queued mutation";
+    const second = persistChatState(context, { store: controlled.store });
+    gate.release.reject(new Error("controlled first-write failure"));
+    await assert.rejects(first, /controlled first-write failure/);
+    const secondResult = await second;
+
+    const stored = await controlled.durableStore.read(identity);
+    assert.equal(secondResult.revision, 2);
+    assert.equal(stored.record.revision, 2);
+    assert.equal(stored.record.generation, 0);
+    assert.equal(stored.record.state.currentScene, "newer queued mutation");
+    assert.equal(readChatState(context).currentScene, "newer queued mutation");
 });
 
