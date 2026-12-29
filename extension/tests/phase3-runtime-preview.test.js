@@ -183,16 +183,23 @@ test("atomic injection reports missing host APIs without changing the prior snap
     assert.equal(state.sections[0].content, "kept");
 });
 
-test("atomic injection attempts restoration for every affected key when rollback itself fails", () => {
+test("atomic injection attempts restoration for every affected key and reports failed restoration honestly", () => {
     const state = { sections: [{ key: "old", content: "old-body" }] };
-    const calls = [];
+    const calls = [], errors = [], warnings = [];
+    const originalError = console.error, originalWarn = console.warn;
     const setter = (key, content) => {
         calls.push([key, content]);
         if (key === "FictionLab:new") throw new Error("host unavailable");
     };
-    assert.equal(injectStructuredPromptSectionsAtomic(setter, [{ key: "new", content: "new-body" }], "FictionLab", state), false);
+    try {
+        console.error = (...args) => errors.push(args);
+        console.warn = (...args) => warnings.push(args);
+        assert.equal(injectStructuredPromptSectionsAtomic(setter, [{ key: "new", content: "new-body" }], "FictionLab", state), false);
+    } finally { console.error = originalError; console.warn = originalWarn; }
     assert.deepEqual(calls.map(row => row[0]), ["FictionLab:old", "FictionLab:new", "FictionLab:old", "FictionLab:new"]);
     assert.equal(state.sections[0].content, "old-body");
+    assert.ok(errors.some(args => String(args[0]).includes("Prompt rollback failed for section new")));
+    assert.ok(warnings.some(args => String(args[0]).includes("host state may be partially changed")));
 });
 
 test("successful retry after a one-shot host failure updates the injected snapshot", () => {
