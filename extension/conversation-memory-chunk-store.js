@@ -397,7 +397,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         const chunks = tx.objectStore("conversationMemoryChunks");
         const chunkRequest = chunks.index("byGeneration").getAll(generationId);
         let parent, generation, records, received = 0, result = { status: "empty", chunk: null }, failure = null;
-        const abort = error => { failure = error; try { tx.abort(); } catch {} };
+        const abort = error => { console.error("[FictionLab chunk-store] claimChunk requested abort", error?.name, error?.code, error?.message); failure = error; try { tx.abort(); } catch {} };
         const check = () => {
             if (++received !== 3 || failure) return;
             const currentTime = timestampMs(now());
@@ -457,7 +457,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         const generationRequest = tx.objectStore("conversationMemoryGenerations").get(generationId);
         const chunkRequest = tx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generationId);
         let parent, generation, records, received = 0, result = { status: "missing-or-stale", chunk: null }, failure = null;
-        const abort = error => { failure = error; try { tx.abort(); } catch {} };
+        const abort = error => { console.error("[FictionLab chunk-store] updateOwnedChunk requested abort", error?.name, error?.code, error?.message); failure = error; try { tx.abort(); } catch {} };
         const check = () => {
             if (++received !== 3 || failure) return;
             const currentTime = timestampMs(now());
