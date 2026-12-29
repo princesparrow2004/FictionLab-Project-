@@ -63,7 +63,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
         !chunkStore?.createGeneration || !chunkStore?.claimChunk || !chunkStore?.writeChunkResult ||
         !chunkStore?.failChunk || !chunkStore?.renewChunkLease || !chunkStore?.listChunks ||
         !chunkStore?.invalidateGenerations || !chunkStore?.recoverExpiredChunks ||
-        !chunkStore?.fenceGeneration || !chunkStore?.markReadyToPublish || !chunkStore?.cleanupGeneration ||
+        !chunkStore?.fenceGeneration || !chunkStore?.fenceParentGenerations ||
+        !chunkStore?.markReadyToPublish || !chunkStore?.cleanupGeneration ||
         !profileAdapter?.requestMemory) {
         throw new Error("Chunk worker requires durable parent/chunk stores, recovery, lease renewal and the independent Memory profile adapter.");
     }
@@ -457,17 +458,24 @@ export function createConversationMemoryChunkWorker(options = {}) {
     }
 
     async function cancel(identity, jobId) {
-        const session = sessions.get(identity?.storageKey);
-        if (!session || session.job.jobId !== jobId) return false;
-        session.lost = true;
-        abortSession(session, "cancelled");
+        if (!identity?.valid || typeof jobId !== "string") return false;
+        const current = sessions.get(identity.storageKey);
+        const session = current?.job.jobId === jobId ? current : null;
+        if (session) {
+            session.lost = true;
+            abortSession(session, "cancelled");
+        }
         try {
-            await jobs.cancel(identity, jobId, "cancelled");
-            await chunkStore.fenceGeneration(identity, session.generationId, "cancelled", "cancelled");
-            await chunkStore.cleanupGeneration(identity, session.generationId);
+            const cancelled = await jobs.cancel(identity, jobId, "cancelled");
+            if (cancelled?.status === "cancelled" ||
+                (cancelled?.status === "already-terminal" && cancelled.job?.status === "cancelled")) {
+                await chunkStore.fenceParentGenerations(identity, jobId, "cancelled", "cancelled");
+                if (session) closeSession(session);
+                return true;
+            }
         } catch (error) { report(error?.code || "storage-error", identity); }
-        closeSession(session);
-        return true;
+        if (session) closeSession(session);
+        return false;
     }
 
     async function cancelObsolete(identity, fingerprint) {
