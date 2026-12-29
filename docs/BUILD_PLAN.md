@@ -2,7 +2,7 @@
 
 > This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
- > Status at `4d18ead00bff751daa4381589cb4e73dc535cb29`: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (253/253 tests passing). Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
+> Status at `4d18ead00bff751daa4381589cb4e73dc535cb29`: Phase 0 discovery evidence and the Phase 1–2 runtime thin-slice capabilities listed below are implemented and verified by automated CI (253/253 tests passing). Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
 
 ## Product goal
 
