@@ -44,14 +44,17 @@ function metadataCandidates(metadata) {
 function normalizeCandidate(candidate, blueprint, chatId) {
     const raw = candidate.raw;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, raw: candidate.raw, error: "Metadata candidate is not an object." };
-    if (raw.chatId != null && String(raw.chatId) !== String(chatId)) {
+    const sourceChatId = raw.chatId ?? candidate.originalRaw?.chatId;
+    if (sourceChatId != null && String(sourceChatId) !== String(chatId)) {
         return { ok: false, foreignChat: true, raw: candidate.raw, error: "Metadata belongs to a different chat; it will not be copied implicitly." };
     }
     let result;
     if (raw.schemaVersion === 1) {
         const identity = getBlueprintIdentity(blueprint);
-        if ((raw.blueprintId != null && String(raw.blueprintId) !== identity.blueprintId) ||
-            (raw.sourceFingerprint != null && String(raw.sourceFingerprint) !== identity.sourceFingerprint)) {
+        const sourceBlueprintId = raw.blueprintId ?? candidate.originalRaw?.blueprintId;
+        const sourceFingerprint = raw.sourceFingerprint ?? candidate.originalRaw?.sourceFingerprint;
+        if ((sourceBlueprintId != null && String(sourceBlueprintId) !== identity.blueprintId) ||
+            (sourceFingerprint != null && String(sourceFingerprint) !== identity.sourceFingerprint)) {
             return { ok: false, raw: candidate.raw, error: "Playthrough state identity does not match this blueprint." };
         }
         const legacyShape = Object.hasOwn(raw, "storyDate") || Object.hasOwn(raw, "activeVariants");

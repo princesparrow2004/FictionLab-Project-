@@ -1,5 +1,20 @@
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
+
+function createMemoryPlaythroughStateStore() {
+    let record = null;
+    return {
+        async read() { return record ? { status: "valid", record: structuredClone(record) } : { status: "missing", record: null }; },
+        async write(identity, proposal) {
+            record = { ...identity, schemaVersion: 1, blueprintId: proposal.blueprintId,
+                revision: (record?.revision || 0) + 1,
+                generation: proposal.incrementGeneration ? (record?.generation || 0) + 1 : (record?.generation || 0),
+                state: structuredClone(proposal.state), rawRecovery: structuredClone(proposal.rawRecovery || []),
+                updatedAt: "2026-12-29T00:00:00.000Z" };
+            return structuredClone(record);
+        }
+    };
+}
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, extractAutoHeaderStoryDate, evaluateScenario, createInitialState, isDateLikeTrigger } from "../lore-engine.js";
@@ -684,7 +699,7 @@ test("failure injected midway through re-import preserves previous binding and p
 });
 
 test("backup preserves raw source exactly, warns about homepage packet, and restores state across chat IDs",async()=>{
- const source={id:"cross-device",lorePieces:[{id:"secret-one",type:"secret",hidden:true}]};
+ const source={id:"cross-device",lorePieces:[{id:"secret-one",type:"secret",hidden:true},{id:"x",type:"lore"},{id:"v",type:"intimacy"}]};
  const raw=JSON.stringify({apiPackets:[{url:"homepage",data:{featured:[{id:"unrelated"}]}},{url:"scenario",data:source}],exportMeta:{captured:true}});
  const storage=createBlueprintStorage({memoryOnly:true}),origin={chatId:"old-chat",chatMetadata:{}};
  const binding=await bindScenarioBlueprint(origin,source,storage,{rawSourceText:raw});
@@ -692,7 +707,7 @@ test("backup preserves raw source exactly, warns about homepage packet, and rest
  const backup=await createScenarioBackup(raw,binding,state);
  assert.equal(backup.rawSourceText,raw);assert.match(backup.warnings.join(" "),/homepage packets/i);
  const target={chatId:"new-device-chat",characterId:0,characters:[{avatar:"a.png"}],chatMetadata:{functionlabPlaythroughState:{schemaVersion:1,chatId:"new-device-chat",discoveredIds:["existing"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}}};
- const restored=await restoreScenarioBackup(target,backup,storage,{confirmed:true});
+ const restored=await restoreScenarioBackup(target,backup,storage,{confirmed:true,stateStore:createMemoryPlaythroughStateStore()});
  assert.equal(restored.binding.chatId,"new-device-chat");assert.equal(target.chatMetadata.functionlabPlaythroughState.chatId,"new-device-chat");
  assert.deepEqual(target.chatMetadata.functionlabPlaythroughState.discoveredIds,["secret-one"]);
  assert.equal(target.chatMetadata.functionlabScenarioBinding.rawSourceHash,backup.rawSourceHash);
@@ -981,7 +996,7 @@ test("runtime UI keeps date controls and file inputs synchronized on lifecycle p
     assert.match(source, /initialDateControl\.value = \(readChatState\(context\) \|\| \{\}\)\.currentStoryDate/);
     assert.ok(source.includes("dateExtractor: mergeDateExtractorConfig(existing, pattern)"), "saveDrawerAdapterConfig must use the tested preservation merge helper");
     const restoreStart = source.indexOf("const restored=await restoreScenarioBackup");
-    const restoreSnippet = source.slice(restoreStart, restoreStart + 500);
+    const restoreSnippet = source.slice(restoreStart, restoreStart + 1200);
     assert.ok(restoreSnippet.includes("lastEvaluation=null"));
     assert.ok(restoreSnippet.includes("activeChatKey=getChatKey(getContext())"));
     assert.ok(restoreSnippet.includes("renderAdapterControls()"));

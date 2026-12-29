@@ -265,7 +265,8 @@ test("conflicting equal-rank metadata candidates require recovery instead of fir
 test("new/duplicated chat with foreign chat metadata starts clean without copying state", async () => {
     const context = characterContext("chat-copy-target");
     context.chatMetadata.functionlabPlaythroughState = {
-        ...createPlaythroughState(blueprint(), "chat-original"), currentScene: "must not copy"
+        chatId: "chat-original", revision: 1,
+        state: { ...createPlaythroughState(blueprint(), "chat-original"), currentScene: "must not copy" }
     };
     let writeProposal;
     const identity = resolvePlaythroughIdentity(context);
@@ -284,7 +285,7 @@ test("new/duplicated chat with foreign chat metadata starts clean without copyin
     assert.equal(loaded.status, "initialized");
     assert.equal(loaded.state.currentScene, null);
     assert.equal(writeProposal.rawRecovery.length, 1);
-    assert.equal(writeProposal.rawRecovery[0].raw.currentScene, "must not copy");
+    assert.equal(writeProposal.rawRecovery[0].raw.state.currentScene, "must not copy");
 });
 
 test("dynamic prompt source uses validated current-chat state and leaves blueprint immutable", () => {

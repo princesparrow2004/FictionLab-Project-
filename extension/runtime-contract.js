@@ -1,4 +1,5 @@
 import { createInitialState } from "./lore-engine.js";
+import { getBlueprintIdentity } from "./playthrough-state.js";
 import { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState } from "./playthrough-runtime.js";
 
 const BLUEPRINT_PREFIX = "functionlab.blueprints.v2:";
@@ -243,6 +244,11 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     const currentChatId = getChatKey(context);
     const nextState = structuredClone(backup.playthroughState);
     if (!nextState || nextState.schemaVersion !== 1 || !Array.isArray(nextState.discoveredIds) || !nextState.stateOverlay) throw new Error("Backup playthrough state is invalid.");
+    const stateIdentity = getBlueprintIdentity(source);
+    if (nextState.blueprintId != null && String(nextState.blueprintId) !== stateIdentity.blueprintId) throw new Error("Backup playthrough state belongs to a different blueprint.");
+    if (nextState.sourceFingerprint != null && String(nextState.sourceFingerprint) !== stateIdentity.sourceFingerprint) throw new Error("Backup playthrough state belongs to a different source fingerprint.");
+    nextState.blueprintId = stateIdentity.blueprintId;
+    nextState.sourceFingerprint = stateIdentity.sourceFingerprint;
     nextState.chatId = currentChatId;
     const nextBinding = { ...structuredClone(backup.binding), chatId: currentChatId,
         characterId: context.characterId ?? null, characterAvatar: context.characters?.[context.characterId]?.avatar ?? null,
@@ -262,7 +268,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         metadata.functionlabScenarioBinding = nextBinding;
         delete metadata.functionlabScenarioDetached;
         metadata.functionlabPlaythroughState = nextState;
-        await replaceChatState(context, source, nextState, { rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
+        await replaceChatState(context, source, nextState, { store: options.stateStore, rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
         return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
