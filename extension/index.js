@@ -106,6 +106,12 @@ async function discoverId(id, discovered) {
     renderBlueprintViewer();
 }
 
+export function injectPromptAndCommit(setExtensionPrompt, sections, state, commit, extensionName = EXTENSION_NAME) {
+    if (!injectStructuredPromptSectionsAtomic(setExtensionPrompt, sections, extensionName, state)) return false;
+    if (typeof commit === "function") commit();
+    return true;
+}
+
 export function formatInspectTrace(evaluation, promptAssembly = null, source = null, discoveredIds = []) {
     if (!evaluation) return "FictionLab: no generation has been evaluated yet.";
     const prompt = promptAssembly ?? evaluation.prompt ?? null;
@@ -576,16 +582,18 @@ if (typeof globalThis.jQuery === "function") {
             });
             if (!sections || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
             const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-            if (!injectStructuredPromptSectionsAtomic(setPrompt, sections.sections, EXTENSION_NAME, lastInjectedPromptState)) {
+            const injected = injectPromptAndCommit(setPrompt, sections.sections, lastInjectedPromptState, () => {
+                const resolvedIndex = getResolvedEvaluationIndex(result);
+                lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
+                    schemaVersion: resolvedIndex.schemaVersion,
+                    sourceFingerprint: resolvedIndex.sourceFingerprint,
+                    recordCount: resolvedIndex.recordCount
+                } : null, prompt: sections, type, contextSize, contextLimitTokens: providerLimit, reservedTokens, characterBridge: characterBridge(blueprint, adapterConfig) };
+            });
+            if (!injected) {
                 console.warn("[FictionLab] Prompt injection failed; previous successfully injected prompt was restored where host API permitted.");
                 return;
             }
-            const resolvedIndex = getResolvedEvaluationIndex(result);
-            lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
-                schemaVersion: resolvedIndex.schemaVersion,
-                sourceFingerprint: resolvedIndex.sourceFingerprint,
-                recordCount: resolvedIndex.recordCount
-            } : null, prompt: sections, type, contextSize, contextLimitTokens: providerLimit, reservedTokens, characterBridge: characterBridge(blueprint, adapterConfig) };
             notifyPromptOverflow(sections);
             renderStatus();
         }

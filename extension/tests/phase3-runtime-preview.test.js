@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport, getPromptOverflowNotice } from "../inspect-ui.js";
-import { formatInspectTrace, registerInspectCommand } from "../index.js";
+import { formatInspectTrace, registerInspectCommand, injectPromptAndCommit } from "../index.js";
 
 test("structured sections map in stable order with SillyTavern enums and preserved metadata", () => {
     const calls = [];
@@ -294,4 +294,48 @@ test("both legacy slash commands remain registered", () => {
     assert.equal(typeof registered[0].callback, "function");
     assert.equal(typeof registered[1].callback, "function");
     assert.deepEqual(registered[0].aliases, ["functionlab-inspect"]);
+});
+
+
+test("lastEvaluation remains unchanged when prompt injection fails", () => {
+    const previous = { id: "last-good-evaluation" };
+    let lastEvaluation = previous;
+    const state = { sections: [{ key: "old", content: "old-body" }] };
+    const setter = (key, content) => {
+        if (key === "FictionLab:new") throw new Error("host injection failed");
+    };
+    const injected = injectPromptAndCommit(setter, [{ key: "new", content: "new-body" }], state, () => {
+        lastEvaluation = { id: "should-not-commit" };
+    });
+    assert.equal(injected, false);
+    assert.equal(lastEvaluation, previous);
+    assert.equal(state.sections[0].key, "old");
+});
+
+test("preview accounting is based on the prompt snapshot committed after successful injection", () => {
+    const state = { sections: [] };
+    const values = new Map();
+    let lastEvaluation = null;
+    const sections = [{
+        key: "activatedLore", order: 0, content: "body-final",
+        entries: [{ id: "final-entry" }],
+        tokenAccounting: { tokens: 7, isEstimate: false }
+    }];
+    const assembly = {
+        sections,
+        overflowReport: {
+            actual: { chars: 10, tokens: 7, isTokenEstimate: false },
+            hasOverflow: false, droppedEntries: [],
+            limits: { effectivePromptTokenLimit: 20 }
+        },
+        budget: { approximateTokens: 7, tokenCountIsEstimate: false }
+    };
+    const injected = injectPromptAndCommit((key, content) => values.set(key, content), sections, state, () => {
+        lastEvaluation = { prompt: assembly };
+    });
+    assert.equal(injected, true);
+    assert.equal(values.get("FictionLab:activatedLore"), "body-final");
+    const report = buildPromptPreviewReport(lastEvaluation.prompt, { contextLimitTokens: 25, reservedTokens: 5 });
+    assert.match(report, /Total tokens: 7 \(provider-counted\)/);
+    assert.match(report, /body-final/);
 });
