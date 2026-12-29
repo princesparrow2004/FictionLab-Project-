@@ -73,7 +73,7 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 ## Phase R3 — Prompt assembly and lore modes
 
-**Automated status:** R3 automated development and regression coverage are complete. The focused suites passed 57/57 and the complete extension suite passed 269/269 on runtime/test commit `544e4314fc18aaac53735310390d8d75c4ac8b18`. This covers deterministic Node-level assembly, provider-budgeting failure paths, simulated generation lifecycle, prompt-prefix stability, injection safety, and hidden-lore privacy. It does not claim live SillyTavern, provider-adapter, browser, or Android verification.
+**Automated status:** R3 automated development and regression coverage are complete. The focused suites passed 57/57 and the complete extension suite passed 269/269 on runtime/test commit `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`. This covers deterministic Node-level assembly, provider-budgeting failure paths, simulated generation lifecycle, prompt-prefix stability, injection safety, and hidden-lore privacy. It does not claim live SillyTavern, provider-adapter, browser, or Android verification.
 
 ### Section ownership and population contract
 
@@ -118,10 +118,10 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 - [x] Run `node --test tests/generation-guard.test.js` — 8 passed.
 - [x] Run the complete `npm test` suite — 269 passed, 0 failed.
 - [x] Run configured JavaScript syntax checks — passed.
-- [x] Confirm GitHub Actions tested the exact final runtime/test commit — run #427 passed against `544e4314fc18aaac53735310390d8d75c4ac8b18`.
+- [x] Confirm GitHub Actions tested the exact final runtime/test commit — run #428 passed against `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`.
 
 
-GitHub Actions run #427 (`52548141939`) tested runtime/test commit `544e4314fc18aaac53735310390d8d75c4ac8b18`: 57 focused tests passed (16 prompt-assembler, 1 scheduled-prompt, 32 runtime-preview, 8 generation-guard), the full suite passed 269/269, and all configured syntax checks passed. [View run](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52548141939).
+GitHub Actions run #428 (`52548406359`) tested runtime/test commit `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`: 57 focused tests passed (16 prompt-assembler, 1 scheduled-prompt, 32 runtime-preview, 8 generation-guard), the full suite passed 269/269, and all configured syntax checks passed. [View run](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52548406359).
 ### Deferred final live-host and Android verification
 
 **Deferred until after R6; not part of the automated R3 gate.** Do not mark these verified from Node tests:
