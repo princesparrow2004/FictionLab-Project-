@@ -260,3 +260,17 @@ Every future audit or implementation prompt must require the following:
 - **Cross-system limitation:** SillyTavern transcript storage and FictionLab IndexedDB cannot share one atomic transaction. Final publication must re-snapshot source immediately before its IndexedDB transaction; do not claim a host-side lock.
 - **Sequence:** schema/planner → chunk store and leases → worker orchestration/recovery → completion barrier/atomic publication → integrated audit. No stage advances without focused and full exact-SHA automated checks.
 - **Next task:** Builder implements only Stage 2 Gate 1 (schema-v5 migration and pure deterministic planner) after the user authorizes production implementation. Do not start R5. Live SillyTavern/provider/Android testing remains deferred until all R1–R6 implementation is complete.
+
+
+## R4B Stage 2 — Gate 2 chunk store and lease fencing (2026-12-30)
+
+- **Starting main SHA:** `67256e89c2834d3377265cc51ba0c8b115bf9fd1`; Gate 1 implementation ancestor: `171965f7d86b7f1e9930157b17507678abbd54ad`.
+- **Backup preserved:** `backup/pre-r3-prompt-assembler` remained at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
+- **Gate 1 reused unchanged:** schema-v5 shared upgrader, deterministic planner and ordered manifest validator were not modified.
+- **Gate 2 implementation:** added `extension/conversation-memory-chunk-store.js`. Generation creation atomically writes a complete immutable manifest and its expected chunk records in the same IndexedDB transaction after re-reading and validating the parent-job lease. Generation supersession fences prior active generations and all their nonterminal chunks in that transaction.
+- **Store APIs:** `createGeneration`, `getGeneration`, `listChunks`, `claimChunk`, `writeChunkResult`, `renewChunkLease`, `failChunk`, `invalidateGenerations`, `recoverExpiredChunks`, `fenceGeneration`, and `cleanupGeneration`.
+- **Lease invariants:** every claim, result write, renewal and chunk failure transition re-reads parent job, generation and chunk inside one readwrite transaction; validates identity, parent token/status/expiry, generation ownership/lifecycle and current chunk token/status/expiry; chunk tokens are independently generated with Web Crypto random bytes. An expired/replaced chunk token or revoked parent/generation cannot write.
+- **Privacy and cleanup:** only immutable manifest metadata/ranges and normalized claim/evidence records are persisted. The API does not accept prompt text, raw source messages, provider envelopes, credentials, endpoint URLs or raw provider errors. Terminal cleanup idempotently nulls intermediate result claims and revokes lease fields while retaining bounded lifecycle metadata.
+- **Boundaries:** no worker orchestration, provider requests, completion barrier, final memory publication or workflow changes. No R5 work. Auditor-owned test files were not modified.
+- **Verification limitation:** local test execution was unavailable because the environment could not resolve GitHub for repository checkout. Exact-SHA GitHub Actions verification must be inspected before marking this gate test-verified. Live SillyTavern/provider/Android verification remains deferred until the full R1–R6 implementation is complete.
+- **Next step:** independent Gate 2 audit only. Do not proceed to Gate 3 until explicitly authorized.
