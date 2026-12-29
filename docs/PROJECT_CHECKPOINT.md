@@ -13,7 +13,7 @@
 - **Latest baseline CI:** GitHub Actions run [#437](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52553278892), exact baseline SHA `236473a48e044c6b499a63bbc8fb60c2394cedf5`, successful; 296 tests passed and configured syntax checks passed.
 - **Previously reported automated result:** 296 tests passed, 0 failed, 0 skipped; configured syntax checks passed.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
-- **Checkpoint status:** R4 Stage 1.1 remains complete. R4 Stage 2 implementation is in progress on `r4-stage2-playthrough-runtime`; implementation commit `2404c552ed87e3fc56e2b117173a7b174720f81f` is on the branch. Exact-SHA CI run #438 failed before job creation; no Stage 2 test jobs ran. The local environment still cannot resolve github.com, so exact-SHA CI is required after the implementation commit.
+- **Checkpoint status:** R4 Stage 1.1 remains complete. R4 Stage 2 implementation is in progress on `r4-stage2-playthrough-runtime`; implementation commit `2404c552ed87e3fc56e2b117173a7b174720f81f` and workflow correction commit `2252f66ba65cd70f28df7f8d93960eebc33de31c` are on the branch. CI run #439 reached the focused R4 suites but failed 14 tests because the base64url regex in the new key encoder was malformed; 55 focused tests passed. The full suite and syntax step were skipped. The local environment still cannot resolve github.com, so exact-SHA CI is required after the implementation commit.
 
 ## Mandatory test execution rule
 
@@ -37,7 +37,7 @@
 | R3 | Automated development complete | Build plan records focused suites and full 269/269 on runtime/test commit `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`; later full suite was reported 296/296 at code commit `678104d...`. |
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
-| R4 Stage 2 | Implementation in progress; verification pending | IndexedDB v2 state store, per-chat identity/revision adapter, metadata reconciliation, prompt-state projection, reset/snapshot/restore wiring, and regression tests are committed on `r4-stage2-playthrough-runtime` at `2404c552ed87e3fc56e2b117173a7b174720f81f`; CI verification is pending. |
+| R4 Stage 2 | Implementation in progress; verification pending | IndexedDB v2 state store, per-chat identity/revision adapter, metadata reconciliation, prompt-state projection, reset/snapshot/restore wiring, and regression tests are committed on `r4-stage2-playthrough-runtime` at `2404c552ed87e3fc56e2b117173a7b174720f81f` plus workflow correction `2252f66ba65cd70f28df7f8d93960eebc33de31c`; CI verification is pending. |
 | R4B | Not started | Conversation memory, dedicated API configuration, and message-deletion integrity remain planned. |
 | R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
@@ -76,7 +76,7 @@ Do not perform or mark these as verified before R6 is complete:
 
 ## R4 Stage 2 implementation checkpoint — 2026-12-29
 
-**Verified starting point:** live `main` was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation branch `r4-stage2-playthrough-runtime` was created from that exact SHA. Implementation commit `2404c552ed87e3fc56e2b117173a7b174720f81f` is pushed to the feature branch.
+**Verified starting point:** live `main` was rechecked at `236473a48e044c6b499a63bbc8fb60c2394cedf5`. The implementation branch `r4-stage2-playthrough-runtime` was created from that exact SHA. Implementation commit `2404c552ed87e3fc56e2b117173a7b174720f81f` and workflow correction commit `2252f66ba65cd70f28df7f8d93960eebc33de31c` are pushed to the feature branch.
 
 ### Implemented in commit `2404c552ed87e3fc56e2b117173a7b174720f81f` (verification pending)
 
@@ -92,7 +92,7 @@ Do not perform or mark these as verified before R6 is complete:
 
 ### Remaining verification and known limitations
 
-- No Stage 2 test has executed yet. GitHub Actions run [#438](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52568970905) targets the exact implementation SHA but failed before creating any jobs; inspection found a duplicate `working-directory` key in the updated workflow. The workflow correction is prepared for the next commit. The environment's `git ls-remote` attempt also failed because `github.com` could not be resolved.
+- GitHub Actions run [#439](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52569185679) targeted exact SHA `2252f66ba65cd70f28df7f8d93960eebc33de31c`. Focused R3 suites passed; the focused R4 suites reported 55 passed and 14 failed, all failing at `encodeKeyPart` with `ReferenceError: g is not defined` due to the base64url regex escaping. The workflow correction itself is now valid; the key encoder is being corrected to use literal string replacements. Full suite and syntax steps were skipped after the focused failure. The environment's `git ls-remote` attempt also failed because `github.com` could not be resolved.
 - The new fake IndexedDB tests and existing runtime-blocker tests must be run first; then run the complete `npm test` suite and every configured syntax check. Inspect every CI job and log and verify `head_sha`.
 - The host's `saveMetadata()` can save whichever chat is active after waiting on a global save lock. State persistence therefore uses IndexedDB as authoritative and does not invoke delayed metadata saves.
 - No verified stable source-chat ID exists for SillyTavern branch/duplicate chats. Automatic state copying is intentionally disabled. Foreign-chat metadata is retained as recovery data and the destination starts clean.
@@ -100,7 +100,7 @@ Do not perform or mark these as verified before R6 is complete:
 - Live SillyTavern chat-switch, browser quota, Android storage, and provider prompt-hook checks remain deferred; Node/CI tests cannot prove those behaviours.
 - R4B, R5, R6, and all unrelated redesign work remain out of scope.
 
-**Next action:** commit the workflow correction, trigger a fresh exact-SHA CI run, inspect focused R4 logs, full-suite counts, syntax checks, and every job, then fix and rerun any code failures. Do not merge or mark R4 Stage 2 complete until all checks pass.
+**Next action:** commit the base64url encoder correction and checkpoint update, trigger fresh exact-SHA CI, then inspect focused R4 logs, full-suite counts, syntax checks, and every job. Fix and rerun all failures before considering merge. Do not merge or mark R4 Stage 2 complete until all checks pass.
 
 ## Mandatory handoff protocol
 
