@@ -152,9 +152,24 @@ export function readPlaythroughState(rawState, blueprint, chatId) {
 export function reconcilePlaythroughStateForChat(rawMetadata, context) {
     const blueprint = context?.blueprint;
     const chatId = context?.chatId;
-    if (!isObject(rawMetadata)) return { state: createPlaythroughState(blueprint, chatId), status: "initialized", errors: [] };
-    const raw = rawMetadata.playthroughState ?? rawMetadata.functionlabPlaythroughState ?? rawMetadata;
-    if (raw == null) return { state: createPlaythroughState(blueprint, chatId), status: "initialized", errors: [] };
+    const wrapperKeys = ["playthroughState", "functionlabPlaythroughState"];
+    let raw = null;
+    let hasStoredState = false;
+    if (isObject(rawMetadata)) {
+        for (const key of wrapperKeys) {
+            if (Object.hasOwn(rawMetadata, key)) {
+                raw = rawMetadata[key];
+                hasStoredState = raw != null;
+                break;
+            }
+        }
+        if (!hasStoredState) {
+            const stateKeys = ["schemaVersion", "blueprintId", "sourceFingerprint", "chatId", "currentStoryDate", "storyDate", "discoveredIds", "stateOverlay", "activeVariants", "currentScene", "currentLocation", "activeCharacterIds", "progressionFlags", "snapshots"];
+            hasStoredState = stateKeys.some(key => Object.hasOwn(rawMetadata, key));
+            if (hasStoredState) raw = rawMetadata;
+        }
+    }
+    if (!hasStoredState) return { state: createPlaythroughState(blueprint, chatId), status: "initialized", errors: [] };
     try { return { state: normalizeState(raw, blueprint, chatId), status: "valid", errors: [] }; }
     catch (error) { return { state: null, status: "recovery-required", errors: [error.message], recoverableRaw: clone(raw) }; }
 }
@@ -237,7 +252,10 @@ export function migratePlaythroughState(rawState, blueprint, chatId = rawState?.
         if (String(rawBlueprintId) !== identity.blueprintId || String(rawFingerprint) !== identity.sourceFingerprint) throw new Error("Legacy playthrough metadata is bound to a different blueprint.");
         const migrated = {
             schemaVersion: SCHEMA_VERSION, ...identity, chatId: String(chatId ?? rawState.chatId ?? ""),
-            currentStoryDate: rawState.currentStoryDate ?? rawState.storyDate ?? null,
+            currentStoryDate: (() => {
+                const value = Object.hasOwn(rawState, "currentStoryDate") ? rawState.currentStoryDate : rawState.storyDate;
+                return value == null || value === "" ? null : value;
+            })(),
             discoveredIds: rawState.discoveredIds ?? [],
             stateOverlay: rawState.stateOverlay ?? { disabledIds: [], activeVariantIds: rawState.activeVariants ?? [], values: {}, variantSelectionEnabled: (rawState.activeVariants ?? []).length > 0 },
             currentScene: rawState.currentScene ?? null, currentLocation: rawState.currentLocation ?? null,

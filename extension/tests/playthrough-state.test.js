@@ -144,3 +144,77 @@ test("proposal approval cannot be bypassed by requireApproval false without trus
     assert.equal(result.requiresApproval, true);
     assert.equal(result.approved, false);
 });
+
+test("legacy empty storyDate migrates to a null currentStoryDate", () => {
+    const result = migratePlaythroughState({ storyDate: "" }, fixture(), "chat-1");
+    assert.equal(result.ok, true);
+    assert.equal(result.state.currentStoryDate, null);
+});
+test("legacy empty currentStoryDate migrates to null and takes precedence over storyDate", () => {
+    const result = migratePlaythroughState({ currentStoryDate: "", storyDate: "2040-01-02" }, fixture(), "chat-1");
+    assert.equal(result.ok, true);
+    assert.equal(result.state.currentStoryDate, null);
+});
+test("legacy missing and null dates remain null while valid dates are preserved", () => {
+    for (const raw of [{}, { storyDate: null }, { currentStoryDate: null }, { storyDate: "2042-08-09" }]) {
+        const result = migratePlaythroughState(raw, fixture(), "chat-1");
+        assert.equal(result.ok, true);
+        assert.equal(result.state.currentStoryDate, raw.storyDate === "2042-08-09" ? "2042-08-09" : null);
+    }
+});
+test("legacy malformed non-empty dates remain migration errors", () => {
+    for (const value of ["not-a-date", "2040-02-30", "2040-1-2"]) {
+        const result = migratePlaythroughState({ storyDate: value, discoveredIds: ["secret"] }, fixture(), "chat-1");
+        assert.equal(result.ok, false);
+        assert.deepEqual(result.recoverableRaw.discoveredIds, ["secret"]);
+    }
+});
+test("legacy migration preserves other recoverable state and extension fields", () => {
+    const result = migratePlaythroughState({
+        storyDate: "", discoveredIds: ["secret"], activeVariants: ["variant-1"],
+        activeCharacterIds: ["hero"], currentScene: "Arrival", currentLocation: "Gate",
+        progressionFlags: { metGuide: true }, customLegacyField: { keep: 1 }
+    }, fixture(), "chat-1");
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.state.discoveredIds, ["secret"]);
+    assert.deepEqual(result.state.stateOverlay.activeVariantIds, ["variant-1"]);
+    assert.deepEqual(result.state.activeCharacterIds, ["hero"]);
+    assert.equal(result.state.currentScene, "Arrival");
+    assert.equal(result.state.currentLocation, "Gate");
+    assert.deepEqual(result.state.progressionFlags, { metGuide: true });
+    assert.deepEqual(result.state.customLegacyField, { keep: 1 });
+});
+test("empty and ordinary chat metadata initialize without recovery", () => {
+    for (const metadata of [null, undefined, {}, { title: "Chat", tags: ["roleplay"] }, { unrelated: { value: 3 } }]) {
+        const result = reconcilePlaythroughStateForChat(metadata, { blueprint: fixture(), chatId: "chat-1" });
+        assert.equal(result.status, "initialized");
+        assert.equal(result.state.chatId, "chat-1");
+        assert.equal(result.state.currentStoryDate, null);
+    }
+});
+test("reconciliation accepts both supported wrapped metadata property names", () => {
+    const state = make();
+    for (const key of ["playthroughState", "functionlabPlaythroughState"]) {
+        const result = reconcilePlaythroughStateForChat({ title: "Chat", [key]: state }, { blueprint: fixture(), chatId: "chat-1" });
+        assert.equal(result.status, "valid");
+        assert.equal(result.state.chatId, "chat-1");
+    }
+});
+test("reconciliation accepts a valid raw playthrough state", () => {
+    const result = reconcilePlaythroughStateForChat(make(), { blueprint: fixture(), chatId: "chat-1" });
+    assert.equal(result.status, "valid");
+});
+test("reconciliation preserves corrupt wrapped state for recovery", () => {
+    const corrupt = { ...make(), discoveredIds: ["invented"] };
+    const result = reconcilePlaythroughStateForChat({ playthroughState: corrupt, title: "Chat" }, { blueprint: fixture(), chatId: "chat-1" });
+    assert.equal(result.status, "recovery-required");
+    assert.deepEqual(result.recoverableRaw, corrupt);
+});
+test("reconciliation requires recovery for mismatched chat and blueprint bindings", () => {
+    const state = make("other-chat");
+    const wrongChat = reconcilePlaythroughStateForChat({ playthroughState: state }, { blueprint: fixture(), chatId: "chat-1" });
+    assert.equal(wrongChat.status, "recovery-required");
+    const otherBlueprint = { ...fixture(), sourceFingerprint: "sha256:different" };
+    const wrongBlueprint = reconcilePlaythroughStateForChat(state, { blueprint: otherBlueprint, chatId: "other-chat" });
+    assert.equal(wrongBlueprint.status, "recovery-required");
+});
