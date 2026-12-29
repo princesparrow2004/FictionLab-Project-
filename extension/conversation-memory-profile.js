@@ -34,8 +34,6 @@ const TEXT_COMPLETION_SAMPLERS = Object.freeze({
     vllm: ["temperature", "top_p", "top_k", "min_p", "repetition_penalty"]
 });
 
-const own = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
-
 function normalizeGenerationSettings(input = {}) {
     const source = { ...DEFAULT_MEMORY_GENERATION_SETTINGS, ...(input && typeof input === "object" ? input : {}) };
     const number = (key, fallback, min, max, integer = false) => {
