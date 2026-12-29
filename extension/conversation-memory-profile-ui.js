@@ -1,0 +1,105 @@
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+})[char]);
+
+const FIELDS = [
+    ["temperature", "Temperature", 0, 2, 0.05],
+    ["topP", "Top-p", 0, 1, 0.05],
+    ["topK", "Top-k", 0, 1000, 1],
+    ["minP", "Min-p", 0, 1, 0.01],
+    ["repetitionPenalty", "Repetition penalty", 0, 3, 0.05],
+    ["frequencyPenalty", "Frequency penalty", -2, 2, 0.05],
+    ["presencePenalty", "Presence penalty", -2, 2, 0.05],
+    ["maxTokens", "Maximum response tokens", 16, 8192, 16]
+];
+
+export function mountMemoryProfileUI(root, adapter) {
+    if (!root || !adapter) throw new Error("Memory profile UI requires a root element and adapter.");
+    root.innerHTML = `
+        <section class="fl-memory-profile" aria-label="Independent Memory generation profile">
+            <h4>Independent Memory connection</h4>
+            <p>Uses a saved SillyTavern profile without changing the active chat connection. Only the profile ID is stored by FictionLab; credentials remain in SillyTavern.</p>
+            <label>Memory profile <select data-memory-profile><option value="">Loading saved profiles…</option></select></label>
+            <p data-memory-profile-status role="status" aria-live="polite"></p>
+            <details>
+                <summary>Memory-only generation settings</summary>
+                <div class="fl-memory-sampler-grid">
+                    ${FIELDS.map(([key, label, min, max, step]) => `<label>${escapeHtml(label)} <input type="number" data-memory-sampler="${key}" min="${min}" max="${max}" step="${step}" /></label>`).join("")}
+                </div>
+                <p>These settings do not inherit chat presets or chat sampler values. Unsupported fields are omitted for the selected provider.</p>
+            </details>
+        </section>`;
+    const select = root.querySelector("[data-memory-profile]");
+    const status = root.querySelector("[data-memory-profile-status]");
+    const controls = [...root.querySelectorAll("[data-memory-sampler]")];
+
+    function showStatus(message) { status.textContent = String(message || ""); }
+
+    function renderProfiles(profiles) {
+        const selected = adapter.getSelection();
+        select.replaceChildren(new Option("Select a saved Memory profile", ""));
+        for (const profile of profiles) {
+            const label = profile.supported
+                ? `${profile.name} · ${profile.provider} · ${profile.model || "model not specified"}`
+                : `${profile.name} · unsupported: ${profile.reason}`;
+            const option = new Option(label, profile.id);
+            option.disabled = !profile.supported;
+            select.add(option);
+        }
+        if (selected && !profiles.some(profile => profile.id === selected && profile.supported)) {
+            select.add(new Option("Previously selected profile is missing or unsupported", selected));
+        }
+        select.value = selected;
+    }
+
+    function renderSettings() {
+        const values = adapter.getGenerationSettings();
+        for (const control of controls) control.value = String(values[control.dataset.memorySampler]);
+    }
+
+    async function refresh() {
+        try {
+            const profiles = await adapter.listProfiles();
+            renderProfiles(profiles);
+            renderSettings();
+            const selected = profiles.find(profile => profile.id === adapter.getSelection());
+            showStatus(selected?.supported
+                ? "Memory profile selected. Automatic extraction and summarisation are not yet connected."
+                : adapter.getSelection() ? "Selected Memory profile is missing or unsupported." : "Select a saved profile for Memory generation.");
+            return profiles;
+        } catch (error) {
+            renderProfiles([]);
+            renderSettings();
+            showStatus(error?.message || String(error));
+            return [];
+        }
+    }
+
+    select.addEventListener("change", async () => {
+        try {
+            if (!select.value) {
+                await adapter.selectProfile("");
+                showStatus("Memory profile selection cleared.");
+            } else {
+                const result = await adapter.selectProfile(select.value);
+                showStatus("Selected " + result.profile.name + ". The active chat connection was not changed.");
+            }
+        } catch (error) {
+            showStatus(error?.message || String(error));
+            await refresh();
+        }
+    });
+
+    for (const control of controls) {
+        control.addEventListener("change", () => {
+            const value = Number(control.value);
+            if (!Number.isFinite(value)) return;
+            const settings = adapter.updateGenerationSettings({ [control.dataset.memorySampler]: value });
+            control.value = String(settings[control.dataset.memorySampler]);
+            showStatus("Memory-only generation settings saved.");
+        });
+    }
+
+    void refresh();
+    return Object.freeze({ refresh });
+}
