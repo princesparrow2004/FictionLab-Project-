@@ -22,6 +22,58 @@ function safeEnd(text, start, candidate) {
     }
     return end;
 }
+
+// Exact JSON.stringify string length without creating an escaped copy or substring.
+function jsonStringLength(text, start = 0, end = text.length) {
+    let length = 2; // opening and closing quotes
+    for (let i = start; i < end; i++) {
+        const unit = text.charCodeAt(i);
+        if (unit === 0x22 || unit === 0x5C || unit === 0x08 || unit === 0x0C ||
+            unit === 0x0A || unit === 0x0D || unit === 0x09) {
+            length += 2;
+        } else if (unit < 0x20) {
+            length += 6;
+        } else {
+            length++;
+            if (unit >= 0xD800 && unit <= 0xDBFF) i++; // validated surrogate pair; JSON emits both code units
+        }
+    }
+    return length;
+}
+
+function rangePromptLength(range, source) {
+    const role = source.role ?? "";
+    const speaker = source.speaker ?? "";
+    return '{"messageId":'.length + jsonStringLength(source.messageId) +
+        ',"sourceHash":'.length + jsonStringLength(source.sourceHash) +
+        ',"chatId":'.length + jsonStringLength(source.chatId) +
+        ',"branchId":'.length + jsonStringLength(source.branchId) +
+        ',"role":'.length + jsonStringLength(role) +
+        ',"speaker":'.length + jsonStringLength(speaker) +
+        ',"text":'.length + jsonStringLength(source.text, range.start, range.end) +
+        ',"ownedStart":'.length + String(range.start).length +
+        ',"ownedEnd":'.length + String(range.end).length + 1;
+}
+
+// Measures the exact serialized prompt size. It scans source text in place and
+// never creates candidate slices, escaped strings, or oversized prompt objects.
+function serializedPromptLength(ranges, sourcesById, identity, fingerprint) {
+    let length = PROMPT_PREFIX.length +
+        '{"identity":{"chatId":'.length + jsonStringLength(identity.chatId) +
+        ',"branchId":'.length + jsonStringLength(identity.branchId) +
+        '},"sourceFingerprint":'.length + jsonStringLength(fingerprint) +
+        ',"sources":['.length + ']}'.length + PROMPT_SUFFIX.length;
+    for (let i = 0; i < ranges.length; i++) {
+        const range = ranges[i];
+        const source = sourcesById.get(range.messageId);
+        if (!source) return Number.POSITIVE_INFINITY;
+        if (i) length++; // comma between source records
+        length += rangePromptLength(range, source);
+        if (length > Number.MAX_SAFE_INTEGER) return Number.POSITIVE_INFINITY;
+    }
+    return length;
+}
+
 function promptFor(ranges, sources, identity, fingerprint) {
     const byId = new Map(sources.map(source => [source.messageId, source]));
     const records = ranges.map(range => {
@@ -39,7 +91,9 @@ function validateSources(sources, identity) {
     for (const source of sources) {
         if (!source || typeof source.messageId !== "string" || !source.messageId ||
             typeof source.sourceHash !== "string" || !source.sourceHash || typeof source.text !== "string" ||
-            typeof source.chatId !== "string" || typeof source.branchId !== "string" || ids.has(source.messageId)) {
+            typeof source.chatId !== "string" || typeof source.branchId !== "string" ||
+            (source.role != null && typeof source.role !== "string") ||
+            (source.speaker != null && typeof source.speaker !== "string") || ids.has(source.messageId)) {
             fail("invalid-source", "Every source requires unique identity, hash, and string text.");
         }
         if (identity && (source.chatId !== identity.chatId || source.branchId !== identity.branchId)) {
@@ -69,9 +123,10 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     }
     const plannerVersion = options.plannerVersion ?? PLANNER_VERSION;
     if (typeof plannerVersion !== "string" || !plannerVersion) fail("invalid-version", "Planner version is required.");
+    const sourcesById = new Map(sources.map(source => [source.messageId, source]));
     const chunks = [];
     let owned = [];
-    const fits = ranges => promptFor(ranges, sources, identity, sourceFingerprint).length <= maxPromptCharacters;
+    const fits = ranges => serializedPromptLength(ranges, sourcesById, identity, sourceFingerprint) <= maxPromptCharacters;
     const flush = () => { if (owned.length) { chunks.push(owned); owned = []; } };
     for (const source of sources) {
         if (!source.text.length) continue;
@@ -101,6 +156,7 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     for (let ordinal = 0; ordinal < chunks.length; ordinal++) {
         const ownedRanges = chunks[ordinal].map(range => ({ ...range }));
         const prompt = promptFor(ownedRanges, sources, identity, sourceFingerprint);
+        if (prompt.length > maxPromptCharacters) fail("planner-size-invariant", "Final serialized prompt exceeded the configured bound.");
         const chunkDigest = await sha256(canonical({ plannerVersion, ordinal, ownedRanges }));
         const chunkId = "cmc-" + String(ordinal).padStart(6, "0") + "-" + chunkDigest.slice(0, 16);
         manifestChunks.push({ chunkId, ordinal, ownedRanges, contextRanges: [], promptCharacters: prompt.length });
@@ -136,11 +192,23 @@ export async function validateConversationMemoryManifest(manifest) {
         }
         const { manifestHash, ...body } = manifest;
         if (await sha256(canonical(body)) !== manifestHash) return false;
-        const coverage = new Map(manifest.sources.map(source => [source.messageId, []]));
+
+        // Walk the manifest's original source order and the actual chunk/range order
+        // together. Sorting coverage would conceal reordered but complete partitions.
+        let sourceIndex = 0;
+        let cursor = 0;
+        const advanceEmptySources = () => {
+            while (sourceIndex < manifest.sources.length && manifest.sources[sourceIndex].length === 0) {
+                sourceIndex++;
+                cursor = 0;
+            }
+        };
+        advanceEmptySources();
         for (let i = 0; i < manifest.chunks.length; i++) {
             const chunk = manifest.chunks[i];
             if (!chunk || chunk.ordinal !== i || typeof chunk.chunkId !== "string" ||
-                !Array.isArray(chunk.ownedRanges) || !Array.isArray(chunk.contextRanges) || chunk.contextRanges.length ||
+                !Array.isArray(chunk.ownedRanges) || !chunk.ownedRanges.length ||
+                !Array.isArray(chunk.contextRanges) || chunk.contextRanges.length ||
                 !Number.isSafeInteger(chunk.promptCharacters) ||
                 chunk.promptCharacters < PROMPT_PREFIX.length + PROMPT_SUFFIX.length + 2 ||
                 chunk.promptCharacters > manifest.limits.maxPromptCharacters) return false;
@@ -149,21 +217,23 @@ export async function validateConversationMemoryManifest(manifest) {
             const expectedId = "cmc-" + String(chunk.ordinal).padStart(6, "0") + "-" + expectedDigest.slice(0, 16);
             if (chunk.chunkId !== expectedId) return false;
             for (const range of chunk.ownedRanges) {
-                const source = manifest.sources.find(item => item.messageId === range.messageId);
-                if (!source || source.sourceHash !== range.sourceHash || source.chatId !== range.chatId ||
+                advanceEmptySources();
+                const source = manifest.sources[sourceIndex];
+                if (!source || range.messageId !== source.messageId ||
+                    source.sourceHash !== range.sourceHash || source.chatId !== range.chatId ||
                     source.branchId !== range.branchId || !Number.isSafeInteger(range.start) ||
-                    !Number.isSafeInteger(range.end) || range.start < 0 || range.end <= range.start ||
-                    range.end > source.length) return false;
-                coverage.get(range.messageId).push([range.start, range.end]);
+                    !Number.isSafeInteger(range.end) || range.start !== cursor ||
+                    range.end <= range.start || range.end > source.length) return false;
+                cursor = range.end;
+                if (cursor === source.length) {
+                    sourceIndex++;
+                    cursor = 0;
+                    advanceEmptySources();
+                }
             }
         }
-        for (const source of manifest.sources) {
-            const ranges = coverage.get(source.messageId).sort((a, b) => a[0] - b[0]);
-            let cursor = 0;
-            for (const [start, end] of ranges) { if (start !== cursor) return false; cursor = end; }
-            if (cursor !== source.length) return false;
-        }
-        return true;
+        advanceEmptySources();
+        return sourceIndex === manifest.sources.length && cursor === 0;
     } catch {
         return false;
     }
