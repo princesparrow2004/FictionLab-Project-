@@ -8,6 +8,12 @@ on:
       - "schema/**"
       - "docs/PROJECT_CHECKPOINT.md"
       - ".github/workflows/extension-tests.yml"
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Exact commit SHA to test (40-character commit SHA)"
+        required: true
+        type: string
   pull_request:
     paths:
       - "extension/**"
@@ -20,6 +26,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact checked-out commit
+        env:
+          EXPECTED_SHA: ${{ inputs.target_sha || github.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "Expected $EXPECTED_SHA but checked out $actual" >&2
+            exit 1
+          fi
+          echo "Verified checkout SHA: $actual"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
