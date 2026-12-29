@@ -112,11 +112,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return null;
         const captured = await collectConversationSources(context.chat, identity);
         const obsolete = await jobs.invalidateObsoletePipelines(identity, MEMORY_CHUNK_PIPELINE_VERSION, "extract");
-        if (obsolete.invalidated > 0) {
-            await chunkStore.recoverExpiredChunks(identity);
-            await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: captured.sourceFingerprint,
-                pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
-        }
+        if (obsolete.invalidated > 0) await chunkStore.recoverExpiredChunks(identity);
         const listed = await jobs.list(identity);
         if (listed?.status === "valid" && listed.jobs.some(job =>
             job.status === "ready_to_publish" && job.kind === "extract" &&
