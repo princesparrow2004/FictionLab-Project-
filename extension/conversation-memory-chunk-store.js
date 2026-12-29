@@ -435,9 +435,10 @@ export function createConversationMemoryChunkStore(options = {}) {
             });
             result = { status: "claimed", chunk: structuredClone(claimed) };
         };
-        parentRequest.onsuccess = () => { parent = parentRequest.result; check(); };
-        generationRequest.onsuccess = () => { generation = generationRequest.result; check(); };
-        chunkRequest.onsuccess = () => { records = chunkRequest.result || []; check(); };
+        const runCheck = () => { try { check(); } catch (error) { console.error("[FictionLab chunk-store] claim validation exception", error); abort(error); } };
+        parentRequest.onsuccess = () => { parent = parentRequest.result; runCheck(); };
+        generationRequest.onsuccess = () => { generation = generationRequest.result; runCheck(); };
+        chunkRequest.onsuccess = () => { records = chunkRequest.result || []; runCheck(); };
         parentRequest.onerror = generationRequest.onerror = chunkRequest.onerror =
             () => abort(Object.assign(new Error("Chunk claim read failed."), { code: "storage-error" }));
         try { await done; } catch (error) { if (!failure) throw error; }
@@ -480,9 +481,10 @@ export function createConversationMemoryChunkStore(options = {}) {
             tx.objectStore("conversationMemoryChunks").put(next);
             result = { status: "updated", chunk: structuredClone(next) };
         };
-        parentRequest.onsuccess = () => { parent = parentRequest.result; check(); };
-        generationRequest.onsuccess = () => { generation = generationRequest.result; check(); };
-        chunkRequest.onsuccess = () => { records = chunkRequest.result || []; check(); };
+        const runCheck = () => { try { check(); } catch (error) { console.error("[FictionLab chunk-store] update validation exception", error); abort(error); } };
+        parentRequest.onsuccess = () => { parent = parentRequest.result; runCheck(); };
+        generationRequest.onsuccess = () => { generation = generationRequest.result; runCheck(); };
+        chunkRequest.onsuccess = () => { records = chunkRequest.result || []; runCheck(); };
         parentRequest.onerror = generationRequest.onerror = chunkRequest.onerror =
             () => abort(Object.assign(new Error("Chunk lease validation read failed."), { code: "storage-error" }));
         try { await done; } catch (error) { if (!failure) throw error; }
