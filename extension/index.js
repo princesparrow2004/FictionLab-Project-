@@ -4,7 +4,10 @@ import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
 import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { createConversationMemoryStore } from "./conversation-memory-store.js";
+import { resolveConversationMemoryIdentity } from "./conversation-memory.js";
 import { createConversationMemoryRuntime } from "./conversation-memory-runtime.js";
+import { createConversationMemoryJobStore } from "./conversation-memory-jobs.js";
+import { createConversationMemoryWorker } from "./conversation-memory-worker.js";
 import { mountConversationMemoryUI } from "./conversation-memory-ui.js";
 import { createMemoryProfileAdapter } from "./conversation-memory-profile.js";
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
@@ -758,16 +761,27 @@ if (typeof globalThis.jQuery === "function") {
         registerInspectCommand(context);
         bindChatGuards(context);
         const memoryStore = createConversationMemoryStore();
-        const memoryRuntime = createConversationMemoryRuntime({
+        const memoryJobs = createConversationMemoryJobStore();
+        const memoryProfileAdapter = createMemoryProfileAdapter({
             getContext,
-            store: memoryStore,
+            onSelectionChanged: () => {
+                const identity = resolveConversationMemoryIdentity(getContext());
+                if (identity.valid) void memoryWorker.wake(identity);
+            }
+        });
+        const memoryWorker = createConversationMemoryWorker({
+            getContext, store: memoryStore, jobs: memoryJobs, profileAdapter: memoryProfileAdapter,
+            concurrency: 2, leaseMs: 90000, timeoutMs: 60000,
+            onError: (_error, detail) => console.warn("[FictionLab] Memory extraction worker:", detail?.code || "worker-error")
+        });
+        const memoryRuntime = createConversationMemoryRuntime({
+            getContext, store: memoryStore, jobs: memoryJobs, worker: memoryWorker,
             getPreserveDeleted: () => getExtensionSettings().memory?.preserveDeleted === true,
-            onError: (error, detail) => console.warn("[FictionLab] Conversation-memory reconciliation failed:", detail, error)
+            onError: (_error, detail) => console.warn("[FictionLab] Conversation-memory reconciliation failed:", detail?.reason || detail?.code || "reconciliation-error")
         });
         memoryRuntime.start();
         const memoryPanel = document.getElementById("fl-memory-panel");
         if (memoryPanel) {
-            const memoryProfileAdapter = createMemoryProfileAdapter({ getContext });
             mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), memoryProfileAdapter);
             mountConversationMemoryUI({ root: memoryPanel, getContext, store: memoryStore });
         }

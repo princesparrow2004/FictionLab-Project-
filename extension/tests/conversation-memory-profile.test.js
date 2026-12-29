@@ -180,6 +180,20 @@ test("timeout, cancellation, and provider failures are classified", async () => 
     assert.equal(provider.status, "provider-error");
 });
 
+test("caller cancellation settles even when the host provider ignores its abort signal", async () => {
+    const h = harness({ sendRequest: () => new Promise(() => {}), timeoutMs: 1000 });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const abort = new AbortController();
+    const pending = h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint, signal: abort.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    abort.abort();
+    const result = await pending;
+    assert.equal(result.status, "cancelled");
+    assert.equal(h.calls[0][3].signal.aborted, true);
+});
+
 test("duplicate requests for the same chat/source fingerprint share one provider request", async () => {
     const gate = {};
     gate.promise = new Promise(resolve => { gate.resolve = resolve; });

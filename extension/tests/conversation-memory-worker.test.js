@@ -1,0 +1,254 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createConversationMemoryWorker } from "../conversation-memory-worker.js";
+import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
+
+function makeHarness(options = {}) {
+    const context = {
+        chatId: "worker-chat", characterId: 0, characters: [{ avatar: "worker.png" }],
+        chatMetadata: { integrity: "worker-branch" },
+        chat: [{ mes: "Mira promised to return the silver key tomorrow.", is_user: true,
+            extra: { fictionlabMemorySourceId: "worker-message-1" } }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const sourcePromise = collectConversationSources(context.chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    let revision = 1, ledgerRevision = 0, writes = 0, maximumActive = 0, providerActive = 0;
+    const record = { revision, memory: { ...memory, pendingGeneration: {
+        status: "pending", sourceFingerprint: "", reason: "message", updatedAt: "now"
+    } } };
+    const jobRecords = Array.from({ length: options.jobsCount || 1 }, (_, index) => ({
+        jobId: "worker-job-" + (index + 1), leaseToken: "lease-" + (index + 1),
+        sourceFingerprint: "", status: "running", attempts: 1, maxAttempts: 5
+    }));
+    const job = jobRecords[0];
+    let nextClaim = 0, owns = true;
+    const failed = [];
+    const jobs = {
+        async recoverExpired() { return { status: "recovered", recovered: 1 }; },
+        async claimNext() {
+            if (nextClaim >= jobRecords.length) return { status: "empty", job: null };
+            const claimedJob = jobRecords[nextClaim++];
+            const sources = await sourcePromise;
+            claimedJob.sourceFingerprint = sources.sourceFingerprint;
+            record.memory.sourceFingerprint = sources.sourceFingerprint;
+            return { status: "claimed", job: { ...claimedJob } };
+        },
+        async ownsLease(_identity, jobId, token) {
+            const claimedJob = jobRecords.find(item => item.jobId === jobId);
+            return owns && claimedJob?.leaseToken === token;
+        },
+        async fail(_identity, _jobId, _token, code, policy) { failed.push({ code, retryable: policy.retryable }); return { status: "updated" }; },
+        async list() { return { status: "valid", jobs: [] }; }
+    };
+    const store = {
+        async read() { return { status: "valid", record: { revision, memory: structuredClone(record.memory) } }; },
+        async readLedger() { return { status: "valid", record: { revision: ledgerRevision, tombstones: [] } }; },
+        async writeFromJob(_identity, next, expectedRevision, lease) {
+            if (!owns || lease.leaseToken !== job.leaseToken || expectedRevision !== revision) {
+                throw Object.assign(new Error("stale publication"), { code: "stale-job-lease" });
+            }
+            record.memory = structuredClone(next);
+            revision++; writes++;
+            owns = false;
+            return { revision };
+        }
+    };
+    const provider = options.provider || (async ({ sources }) => ({
+        status: "success",
+        claims: [{
+            id: "claim-1", kind: "promise", text: "Mira promised to return the silver key tomorrow.",
+            supportGroups: [[{
+                messageId: sources[0].messageId, sourceHash: sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId,
+                evidenceQuote: "promised to return the silver key tomorrow"
+            }]], groundingStatus: "verified"
+        }]
+    }));
+    const profileAdapter = {
+        async requestMemory(args) {
+            providerActive++;
+            maximumActive = Math.max(maximumActive, providerActive);
+            try { return await provider({ ...args, context, identity, setOwns: value => { owns = value; },
+                setLedgerRevision: value => { ledgerRevision = value; }, setRevision: value => { revision = value; } }); }
+            finally { providerActive--; }
+        }
+    };
+    const worker = createConversationMemoryWorker({
+        getContext: () => context, store, jobs, profileAdapter,
+        concurrency: options.concurrency || 2, leaseMs: 90000, timeoutMs: 60000,
+        now: () => new Date().toISOString()
+    });
+    return { context, identity, worker, jobs, store, record, job, failed, sourcePromise,
+        get writes() { return writes; }, get maximumActive() { return maximumActive; },
+        get revision() { return revision; }, get ledgerRevision() { return ledgerRevision; },
+        setOwns(value) { owns = value; } };
+}
+
+test("worker publishes grounded claims through the atomic job-fenced store path", async () => {
+    const h = makeHarness();
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.writes, 1);
+    assert.equal(h.record.memory.claims.length, 1);
+    assert.equal(h.record.memory.claims[0].groundingStatus, "verified");
+    assert.equal(h.record.memory.claims[0].supportGroups[0][0].chatId, h.identity.chatId);
+    assert.equal(h.record.memory.claims[0].supportGroups[0][0].branchId, h.identity.branchId);
+    assert.equal(h.record.memory.claims[0].supportGroups[0][0].evidenceQuote, "promised to return the silver key tomorrow");
+    assert.equal(h.record.memory.pendingGeneration, null);
+});
+
+test("worker preserves manually reviewed claims and keeps contradictory evidence as separate claims", async () => {
+    const h = makeHarness();
+    const source = (await h.sourcePromise).sources[0];
+    const manual = {
+        id: "manual-claim", kind: "fact", text: "Mira said she will return the key next week.",
+        groundingStatus: "manual",
+        supportGroups: [[{ messageId: source.messageId, sourceHash: source.sourceHash,
+            chatId: h.identity.chatId, branchId: h.identity.branchId }]]
+    };
+    h.record.memory.claims.push(manual);
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    const saved = h.record.memory.claims;
+    assert.deepEqual(saved.find(claim => claim.id === "manual-claim"), manual);
+    assert.equal(saved.some(claim => claim.text === "Mira promised to return the silver key tomorrow."), true);
+});
+
+test("worker rejects provider completion after source edits", async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({ provider: async ({ sources, identity }) => {
+        await gate;
+        return { status: "success", claims: [{
+            id: "changed", kind: "fact", text: "Mira refused to return the key.",
+            supportGroups: [[{ messageId: sources[0].messageId, sourceHash: sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: "Mira refused to return the key" }]]
+        }] };
+    } });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    h.context.chat[0].mes = "Mira refused to return the key.";
+    release();
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+    assert.ok(h.failed.some(item => item.code === "source-changed"));
+});
+
+test("worker aborts the in-flight provider request when cancellation is signalled", async () => {
+    let observedSignal;
+    const h = makeHarness({ provider: ({ signal }) => new Promise((resolve, reject) => {
+        observedSignal = signal;
+        signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    }) });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(observedSignal?.aborted, false);
+    h.worker.cancel(h.identity, "worker-job-1");
+    await h.worker.flush();
+    assert.equal(observedSignal.aborted, true);
+    assert.equal(h.writes, 0);
+});
+
+test("worker rejects output after its claimed lease has been replaced", async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({ provider: async ({ sources, identity }) => {
+        await gate;
+        return { status: "success", claims: [{
+            id: "x", kind: "fact", text: "The silver key is expected tomorrow.",
+            supportGroups: [[{ messageId: sources[0].messageId, sourceHash: sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: "silver key tomorrow" }]]
+        }] };
+    } });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    h.setOwns(false);
+    release();
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+});
+
+test("empty extraction completes safely while preserving the previous valid generation", async () => {
+    const h = makeHarness({ provider: async () => ({ status: "success", claims: [] }) });
+    h.record.memory.claims.push({
+        id: "previous-generation", kind: "fact", text: "A previously published memory remains.",
+        groundingStatus: "manual",
+        supportGroups: [[{ messageId: "worker-message-1", sourceHash: (await h.sourcePromise).sources[0].sourceHash,
+            chatId: h.identity.chatId, branchId: h.identity.branchId }]]
+    });
+    const previousClaim = structuredClone(h.record.memory.claims[0]);
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.writes, 1);
+    assert.deepEqual(h.record.memory.claims, [previousClaim]);
+    assert.equal(h.record.memory.pendingGeneration, null);
+});
+
+test("worker revalidates memory revision and erasure ledger revision before publication", async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({ provider: async ({ setRevision, setLedgerRevision, sources, identity }) => {
+        await gate;
+        setRevision(2);
+        setLedgerRevision(1);
+        return { status: "success", claims: [{
+            id: "x", kind: "fact", text: "The silver key is expected tomorrow.",
+            supportGroups: [[{ messageId: sources[0].messageId, sourceHash: sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: "silver key tomorrow" }]]
+        }] };
+    } });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+    assert.ok(h.failed.some(item => item.code === "revision-conflict" || item.code === "erasure-ledger-conflict"));
+});
+
+test("worker bounds concurrent provider requests and a failed job does not block unrelated jobs", async () => {
+    const h = makeHarness({
+        concurrency: 2, jobsCount: 4,
+        provider: async () => {
+            await new Promise(resolve => setTimeout(resolve, 15));
+            return { status: "provider-error" };
+        }
+    });
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.maximumActive, 2);
+    assert.equal(h.failed.filter(item => item.code === "provider-error").length, 4);
+    assert.equal(h.writes, 0);
+});
+
+test("source ordering contributes to the captured fingerprint", async () => {
+    const context = {
+        chatId: "order-chat", characterId: 0, characters: [{ avatar: "order.png" }],
+        chatMetadata: { integrity: "order-branch" },
+        chat: [
+            { mes: "First.", is_user: true, extra: { fictionlabMemorySourceId: "first" } },
+            { mes: "Second.", is_user: true, extra: { fictionlabMemorySourceId: "second" } }
+        ]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const before = await collectConversationSources(context.chat, identity);
+    context.chat.reverse();
+    const after = await collectConversationSources(context.chat, identity);
+    assert.notEqual(before.sourceFingerprint, after.sourceFingerprint);
+});
+
+test("job records and diagnostics contain no prompt, source text or provider error details", async () => {
+    const details = [];
+    const h = makeHarness({ provider: async () => ({ status: "provider-error", error: "PRIVATE PROVIDER BODY" }) });
+    const worker = createConversationMemoryWorker({
+        getContext: () => h.context, store: h.store, jobs: h.jobs, profileAdapter: {
+            requestMemory: async args => { assert.ok(args.prompt.includes("silver key")); return { status: "provider-error", error: "PRIVATE PROVIDER BODY" }; }
+        },
+        onError: (_error, detail) => details.push(detail)
+    });
+    await worker.wake(h.identity);
+    await worker.flush();
+    assert.equal(JSON.stringify(h.job).includes("silver key"), false);
+    assert.equal(JSON.stringify(details).includes("PRIVATE PROVIDER BODY"), false);
+    assert.equal(JSON.stringify(details).includes("silver key"), false);
+});

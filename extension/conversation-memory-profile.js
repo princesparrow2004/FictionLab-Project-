@@ -156,7 +156,8 @@ export function createMemoryProfileAdapter({
     loadService = () => import("../../../shared.js"),
     timeoutMs = 60000,
     setTimer = setTimeout,
-    clearTimer = clearTimeout
+    clearTimer = clearTimeout,
+    onSelectionChanged = () => {}
 } = {}) {
     let servicePromise = null;
     const inFlight = new Map();
@@ -226,6 +227,7 @@ export function createMemoryProfileAdapter({
         if (typeof profileId !== "string" || !profileId.trim()) {
             settingsRoot().memoryProfileId = "";
             saveSettings();
+            try { onSelectionChanged(null); } catch { /* profile UI must remain usable */ }
             return { status: "cleared" };
         }
         const service = await getService();
@@ -245,6 +247,7 @@ export function createMemoryProfileAdapter({
         const summary = inspectProfile(profile, service);
         settingsRoot().memoryProfileId = summary.id;
         saveSettings();
+        try { onSelectionChanged(summary); } catch { /* selection persistence must remain independent */ }
         return { status: "selected", profile: summary };
     }
 
@@ -278,6 +281,14 @@ export function createMemoryProfileAdapter({
             const controller = new AbortController();
             const abortFromCaller = () => controller.abort(signal?.reason || "cancelled");
             signal?.addEventListener?.("abort", abortFromCaller, { once: true });
+            let abortListener = null;
+            const aborted = new Promise((_, reject) => {
+                abortListener = () => reject(Object.assign(new Error("Memory provider request was cancelled."), {
+                    name: "AbortError", code: "cancelled"
+                }));
+                if (controller.signal.aborted) abortListener();
+                else controller.signal.addEventListener("abort", abortListener, { once: true });
+            });
             const timeout = new Promise((_, reject) => {
                 timer = setTimer(() => {
                     timedOut = true;
@@ -313,7 +324,8 @@ export function createMemoryProfileAdapter({
                         includeInstruct: false,
                         instructSettings: {}
                     }, payload),
-                    timeout
+                    timeout,
+                    aborted
                 ]);
                 const parsed = parseStructuredResponse(response);
                 const grounded = await validateGroundedMemoryClaims(parsed.claims, sources, identity);
@@ -326,6 +338,7 @@ export function createMemoryProfileAdapter({
                 return { status, error: error?.message || String(error), code: error?.code || null };
             } finally {
                 if (timer !== null) clearTimer(timer);
+                if (abortListener) controller.signal.removeEventListener("abort", abortListener);
                 signal?.removeEventListener?.("abort", abortFromCaller);
             }
         })();

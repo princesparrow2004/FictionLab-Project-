@@ -315,3 +315,48 @@ test("failed host chat save prevents memory provenance from being committed", as
     assert.equal(store.records.has(identity.storageKey), false);
     assert.equal(errors.length, 1);
 });
+
+test("lifecycle persists source provenance before durable extraction enqueue and deduplicates event storms", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "A durable promise was made.", is_user: true }];
+    const context = makeContext("runtime-job-schedule", chat, { eventSource: hub });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createMemoryStore();
+    const queued = new Map();
+    const recoveryCalls = [];
+    const jobs = {
+        async invalidate(_identity, fingerprint) {
+            for (const [key, job] of queued) if (job.sourceFingerprint !== fingerprint) queued.delete(key);
+            return { status: "invalidated", invalidated: 0 };
+        },
+        async enqueue(_identity, job) {
+            assert.equal(context.saveCount, 1, "source provenance must be saved before enqueue");
+            assert.ok(chat[0].extra.fictionlabMemorySourceId, "stable message provenance must exist before enqueue");
+            const committed = store.records.get(identity.storageKey);
+            assert.ok(committed, "memory reconciliation must be durably written before enqueue");
+            assert.equal(committed.memory.sourceFingerprint, job.sourceFingerprint);
+            const key = JSON.stringify([identity.storageKey, job.kind, job.pipelineVersion, job.sourceFingerprint]);
+            if (queued.has(key)) return { status: "deduplicated", job: queued.get(key) };
+            const record = { ...job, status: "pending" };
+            queued.set(key, record);
+            return { status: "queued", job: record };
+        }
+    };
+    const worker = {
+        activate: current => { recoveryCalls.push(current.storageKey); },
+        cancelObsolete() {},
+        wake: current => { recoveryCalls.push("wake:" + current.storageKey); }
+    };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker });
+    runtime.start();
+    await runtime.flush();
+    assert.equal(queued.size, 1);
+    assert.equal([...queued.values()][0].status, "pending");
+    hub.emit("MESSAGE_SENT");
+    hub.emit("MESSAGE_UPDATED");
+    hub.emit("MESSAGE_RECEIVED");
+    await runtime.flush();
+    assert.equal(queued.size, 1, "repeated lifecycle events must deduplicate the durable job");
+    assert.ok(recoveryCalls.some(value => value === "wake:" + identity.storageKey));
+});
+

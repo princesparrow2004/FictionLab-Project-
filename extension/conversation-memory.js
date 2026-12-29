@@ -122,7 +122,7 @@ export async function collectConversationSources(chat, identity, options = {}) {
     }
     const sourceFingerprint = await sha256Hex(sources.map(source =>
         source.messageId + ":" + source.sourceHash
-    ).sort().join("\n"));
+    ).join("\n"));
     return { sources, sourceFingerprint, provenanceChanged: provenance.changed };
 }
 

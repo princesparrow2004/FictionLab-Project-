@@ -17,6 +17,8 @@ const MEMORY_EVENTS = [
 export function createConversationMemoryRuntime(options = {}) {
     const getContext = options.getContext;
     const store = options.store;
+    const jobs = options.jobs || null;
+    const worker = options.worker || null;
     const now = options.now || (() => new Date().toISOString());
     const getPreserveDeleted = options.getPreserveDeleted || (() => false);
     const onError = options.onError || (() => {});
@@ -71,7 +73,16 @@ export function createConversationMemoryRuntime(options = {}) {
         const result = reconcileConversationMemory(memory, collected.sources, {
             identity, preserveDeleted, sourceFingerprint: collected.sourceFingerprint, now
         });
-        if (!result.needsRegeneration && loaded.status === "valid") return { status: "unchanged" };
+        if (!result.needsRegeneration && loaded.status === "valid") {
+            const pending = loaded.record.memory.pendingGeneration;
+            if (pending?.status === "pending" && pending.sourceFingerprint === collected.sourceFingerprint && jobs) {
+                await jobs.invalidate(identity, collected.sourceFingerprint);
+                await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: "r4b-extract-1" });
+                worker?.cancelObsolete?.(identity, collected.sourceFingerprint);
+                void worker?.wake?.(identity);
+            }
+            return { status: "unchanged" };
+        }
 
         if (result.needsRegeneration && collected.sources.length > 0) {
             result.memory.pendingGeneration = {
@@ -86,6 +97,14 @@ export function createConversationMemoryRuntime(options = {}) {
         if (!latestIdentity.valid || latestIdentity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
         const expectedRevision = loaded.status === "valid" ? loaded.record.revision : 0;
         const saved = await store.write(identity, result.memory, expectedRevision);
+        if (jobs) {
+            await jobs.invalidate(identity, collected.sourceFingerprint);
+            if (result.memory.pendingGeneration?.status === "pending" && collected.sources.length > 0) {
+                await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: "r4b-extract-1" });
+            }
+            worker?.cancelObsolete?.(identity, collected.sourceFingerprint);
+            if (result.memory.pendingGeneration?.status === "pending") void worker?.wake?.(identity);
+        }
         return {
             status: "saved", revision: saved.revision,
             removedClaimIds: result.removedClaimIds, changedClaimIds: result.changedClaimIds,
@@ -109,6 +128,7 @@ export function createConversationMemoryRuntime(options = {}) {
         const context = getContext();
         const identity = currentIdentity(context);
         if (!identity.valid) return Promise.resolve({ status: "identity-unavailable", error: identity.error });
+        worker?.activate?.(identity);
         return enqueue(identity.storageKey, reason);
     }
 

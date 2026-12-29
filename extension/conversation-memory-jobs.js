@@ -243,6 +243,19 @@ export function createConversationMemoryJobStore(options = {}) {
         return result;
     }
 
+    async function ownsLease(identity, jobId, leaseToken) {
+        if (!validIdentity(identity) || typeof jobId !== "string" || typeof leaseToken !== "string" || !leaseToken) return false;
+        try {
+            const db = await openDatabase();
+            const tx = db.transaction("conversationMemoryJobs", "readonly");
+            const done = transactionDone(tx);
+            const request = tx.objectStore("conversationMemoryJobs").get(jobId);
+            const [current] = await Promise.all([requestResult(request), done]);
+            return Boolean(current && validJob(current, identity) && current.status === "running" &&
+                current.leaseToken === leaseToken && Date.parse(current.leaseUntil) > Date.parse(now()));
+        } catch { return false; }
+    }
+
     async function complete(identity, jobId, leaseToken) {
         return updateOwned(identity, jobId, leaseToken, job => ({
             ...job, status: "completed", leaseToken: null, leaseUntil: null, leaseOwner: null,
@@ -369,5 +382,5 @@ export function createConversationMemoryJobStore(options = {}) {
         return result;
     }
 
-    return Object.freeze({ enqueue, list, claimNext, complete, fail, cancel, invalidate, recoverExpired, requeue });
+    return Object.freeze({ enqueue, list, claimNext, ownsLease, complete, fail, cancel, invalidate, recoverExpired, requeue });
 }
