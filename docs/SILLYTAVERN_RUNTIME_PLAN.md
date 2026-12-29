@@ -108,6 +108,33 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 Conversation memory is distinct from lore retrieval and the mechanical playthrough state in R4. Lore describes the scenario; playthrough state tracks structured progression; conversation memory records what actually happened in this chat. This is a planned workstream and is not implemented by the current thin-slice runtime.
 
+### Dedicated Memory API configuration
+
+Conversation memory must use an independent generation configuration rather than inheriting ordinary SillyTavern chat-generation settings.
+
+- [ ] Enumerate SillyTavern saved connection profiles and expose a dedicated dropdown to select the memory/summarisation profile, after verifying a supported extension-facing API for doing so.
+- [ ] Persist the selected memory profile independently from the active chat connection; changing one must not change the other.
+- [ ] Use dedicated memory-only sampler and generation settings. Do not inherit chat presets, preset sampler values, or ordinary chat-generation settings.
+- [ ] Provide a separate Memory API settings panel and ensure its controls affect only memory summarisation/extraction.
+- [ ] Support provider-specific options. For Gemini, request OFF / BLOCK_NONE safety thresholds for supported categories when the selected model and endpoint accept them; clearly report unsupported or rejected settings.
+- [ ] Do not send Gemini-only or other provider-specific parameters to incompatible providers. Disable or omit unnecessary generation features that are not needed for faithful memory extraction, subject to provider/API capabilities and applicable platform restrictions.
+- [ ] Keep credentials managed by SillyTavern connection profiles; never duplicate API keys in extension storage, chat metadata, logs, or memory records.
+- [ ] Keep memory generation asynchronous and isolated from normal chat generation. A failed, pending, or unavailable memory request must not block chat generation or replace the last valid memory.
+- [ ] Validate model output against the versioned memory schema and require source-message provenance for extracted claims; reject unsupported/invented claims.
+- [ ] Implement bounded retry/backoff, cancellation, job deduplication, and source-fingerprint checks to avoid redundant requests.
+
+**Required regression tests**
+- [ ] Saved-profile discovery, profile selection/persistence, and deleted/unavailable profile behaviour.
+- [ ] Memory profile and active chat connection remain independent in both directions.
+- [ ] Requests use dedicated sampler settings and do not inherit chat presets or sampler settings.
+- [ ] Gemini safety parameters are sent only to compatible Gemini endpoints/models; unsupported settings are surfaced.
+- [ ] Provider-specific options are isolated and never sent to incompatible providers.
+- [ ] API credentials do not appear in extension state, chat metadata, logs, or memory records.
+- [ ] Provider unavailable, timeout, malformed/schema-invalid output, retries, cancellation, and recovery preserve the last valid memory.
+- [ ] Duplicate jobs and unchanged source messages do not generate duplicate work or memory records.
+- [ ] Ordinary chat generation continues while memory generation is pending or failing.
+
+
 - [ ] Define a versioned per-chat memory schema for scene/chapter summaries, events, decisions/promises, relationship changes, and durable conversational facts.
 - [ ] Keep conversation memory separate from immutable blueprint data and structured playthrough state.
 - [ ] Attach stable source message IDs (plus branch identity and source ranges when needed) to every derived memory record and summary.
