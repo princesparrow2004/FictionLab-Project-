@@ -170,7 +170,7 @@ R3 automated development is complete: focused CI suites passed 57/57 and the ful
 - [x] Run `node --test tests/generation-guard.test.js` — 8 passed.
 - [x] Run the complete `npm test` suite — 269 passed, 0 failed.
 - [x] Run configured JavaScript syntax checks — passed.
-- [ ] Confirm GitHub Actions tested the exact final runtime/test commit.
+- [x] Confirm GitHub Actions tested the exact final runtime/test commit — run #427 passed against `544e4314fc18aaac53735310390d8d75c4ac8b18`.
 
 
 GitHub Actions run #427 (`52548141939`) tested runtime/test commit `544e4314fc18aaac53735310390d8d75c4ac8b18`: 57 focused tests passed (16 prompt-assembler, 1 scheduled-prompt, 32 runtime-preview, 8 generation-guard), the full suite passed 269/269, and all configured syntax checks passed. [View run](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52548141939).
