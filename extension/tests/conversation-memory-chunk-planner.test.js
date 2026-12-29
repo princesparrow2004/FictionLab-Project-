@@ -142,7 +142,7 @@ test("validator rejects duplicate or inconsistent chunk identities and uncovered
 
 test("rehash cannot legitimize swapped chunks that preserve complete per-message coverage", async () => {
     const planned = await planConversationMemoryChunks([source("m1", "0123456789".repeat(120))],
-        identity, "fp", { maxPromptCharacters: 260 });
+        identity, "fp", { maxPromptCharacters: 500 });
     assert.ok(planned.manifest.chunks.length > 2);
     const malformed = structuredClone(planned.manifest);
     [malformed.chunks[0].ownedRanges, malformed.chunks[1].ownedRanges] =
@@ -154,7 +154,7 @@ test("rehash cannot legitimize swapped chunks that preserve complete per-message
 
 test("rehash cannot legitimize ranges reordered across source messages", async () => {
     const planned = await planConversationMemoryChunks([source("m1", "first"), source("m2", "second")],
-        identity, "fp", { maxPromptCharacters: 500 });
+        identity, "fp", { maxPromptCharacters: 1000 });
     assert.equal(planned.manifest.chunks.length, 1);
     assert.equal(planned.manifest.chunks[0].ownedRanges.length, 2);
     const malformed = structuredClone(planned.manifest);
