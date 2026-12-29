@@ -8,9 +8,9 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Verified live HEAD:** `0c62c58c88b6201d77a87919dac79287cd0f67d9` (verified against live `main`).
+- **Verified live HEAD:** `ddb077d4792348b188b7c24cf9beb359a509117a` (checkpoint refreshed after source audit; verified against live `main`).
 - **Latest code commit:** `fix(state): handle empty legacy dates and metadata reconciliation` (`678104d808480b0bdfa10250eaa0d74fe7ff81be`)
-- **Latest existing CI:** GitHub Actions run [#435](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52552481236), exact `main` HEAD `0c62c58c88b6201d77a87919dac79287cd0f67d9`, successful; all steps in the single `extension-tests` job completed.
+- **Latest code/audit CI:** GitHub Actions run [#435](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52552481236), exact prior code/audit HEAD `0c62c58c88b6201d77a87919dac79287cd0f67d9`, successful; checkpoint refresh commit `ddb077d...` requires its own exact-SHA CI verification.
 - **Previously reported automated result:** 296 tests passed, 0 failed, 0 skipped; configured syntax checks passed.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
 - **Checkpoint status:** R4 Stage 1.1 source-audited; code commit `678104d...` passed CI. Current HEAD `0c62c58...` is a checkpoint/audit-only commit with fresh exact-SHA successful Actions run #435. Independent local execution remains unavailable in this environment.
@@ -52,14 +52,14 @@
 
 ## Latest verification
 
-- Latest `main` HEAD `0c62c58c88b6201d77a87919dac79287cd0f67d9` was independently checked against GitHub branch metadata.
+- Prior source-audit baseline `0c62c58c88b6201d77a87919dac79287cd0f67d9` was independently checked against GitHub branch metadata. Checkpoint refresh HEAD is `ddb077d...`; its exact-SHA CI is pending verification.
 - GitHub Actions run #435 (`52552481236`) targets that exact SHA and completed successfully. Node v22.24.0 / npm 10.9.9; focused R3 suites: 16 + 1 + 32 + 8 tests passed; complete suite: **296 passed, 0 failed, 0 skipped**; configured syntax checks passed. This is CI execution, not local execution.
 
 - Code commit `678104d808480b0bdfa10250eaa0d74fe7ff81be` changes only `extension/playthrough-state.js` and `extension/tests/playthrough-state.test.js`.
 - Existing CI run #432 tested that exact code commit and reported: **296 passed, 0 failed, 0 skipped**.
 - Configured syntax checks in that CI run passed.
 - The assistant did **not** independently execute `npm test` or the syntax checks locally; the local environment could not resolve GitHub to obtain the repository.
-- Current HEAD `0c62c58...` is a documentation-only checkpoint/audit commit; its exact-SHA CI run #435 passed. The workflow includes `docs/PROJECT_CHECKPOINT.md` in its path filter.
+- The source-audit baseline `0c62c58...` has successful exact-SHA CI run #435. The checkpoint refresh commit `ddb077d...` is documentation-only and must receive its own CI run. The workflow includes `docs/PROJECT_CHECKPOINT.md` in its path filter.
 - Do not overstate the above as a fresh local test run.
 - Automated Node/CI evidence does not establish live SillyTavern host, real provider, or Android behaviour.
 
