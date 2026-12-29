@@ -14,14 +14,6 @@ async function sha256(value) {
     const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
     return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
-function safeEnd(text, start, candidate) {
-    let end = Math.min(candidate, text.length);
-    if (end > start && end < text.length) {
-        const unit = text.charCodeAt(end);
-        if (unit >= 0xDC00 && unit <= 0xDFFF) end--;
-    }
-    return end;
-}
 
 // Exact JSON.stringify string length without creating an escaped copy or substring.
 function jsonStringLength(text, start = 0, end = text.length) {
@@ -81,6 +73,34 @@ function serializedPromptLength(ranges, sourcesById, identity, fingerprint) {
         if (length > Number.MAX_SAFE_INTEGER) return Number.POSITIVE_INFINITY;
     }
     return length;
+}
+
+// Finds the largest Unicode-safe end offset in one pass, without candidate strings.
+function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint) {
+    const emptyRange = { messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: source.chatId, branchId: source.branchId, start, end: start };
+    const available = maxPromptCharacters -
+        serializedPromptLength([emptyRange], sourcesById, identity, fingerprint);
+    let used = 0;
+    let end = start;
+    while (end < source.text.length) {
+        const unit = source.text.charCodeAt(end);
+        let cost = 1;
+        let width = 1;
+        if (unit === 0x22 || unit === 0x5C || unit === 0x08 || unit === 0x0C ||
+            unit === 0x0A || unit === 0x0D || unit === 0x09) {
+            cost = 2;
+        } else if (unit < 0x20) {
+            cost = 6;
+        } else if (unit >= 0xD800 && unit <= 0xDBFF) {
+            cost = 2;
+            width = 2;
+        }
+        if (used + cost > available) break;
+        used += cost;
+        end += width;
+    }
+    return end;
 }
 
 function promptFor(ranges, sources, identity, fingerprint) {
@@ -145,17 +165,10 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
                 branchId: source.branchId, start: offset, end: source.text.length };
             if (fits([...owned, whole])) { owned.push(whole); offset = source.text.length; continue; }
             if (owned.length) { flush(); continue; }
-            let low = offset + 1, high = source.text.length, best = -1;
-            while (low <= high) {
-                const mid = Math.floor((low + high) / 2);
-                const end = safeEnd(source.text, offset, mid);
-                if (end <= offset) { low = mid + 1; continue; }
-                const candidate = { ...whole, end };
-                if (fits([candidate])) { best = end; low = mid + 1; } else high = mid - 1;
-            }
-            if (best < 0) fail("message-too-large", "A single Unicode code point cannot fit within the serialized prompt bound.");
-            owned.push({ ...whole, end: best });
-            offset = best;
+            const end = largestFittingEnd(source, offset, maxPromptCharacters, sourcesById, identity, sourceFingerprint);
+            if (end <= offset) fail("message-too-large", "A single Unicode code point cannot fit within the serialized prompt bound.");
+            owned.push({ ...whole, end });
+            offset = end;
             flush();
         }
     }
