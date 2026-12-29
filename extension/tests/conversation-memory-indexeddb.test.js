@@ -80,3 +80,208 @@ test("two workers share real job and memory stores and publish one atomic genera
     workerA.stop();
     workerB.stop();
 });
+
+
+function makeHarness() {
+    const indexedDB = new IDBFactory();
+    let clock = Date.parse("2026-12-30T00:00:00.000Z");
+    const now = () => new Date(clock).toISOString();
+    const context = makeContext();
+    const identity = resolveConversationMemoryIdentity(context);
+    const memory = createConversationMemoryStore({ indexedDB, now });
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    return { indexedDB, context, identity, memory, jobs, now, advance: ms => { clock += ms; } };
+}
+
+async function seedMemory(h, text = "Previous valid generation.") {
+    const captured = await collectConversationSources(h.context.chat, h.identity);
+    const memory = createEmptyConversationMemory(h.identity);
+    memory.sourceFingerprint = captured.sourceFingerprint;
+    memory.claims = [{
+        id: "prior-valid-claim", kind: "fact", text,
+        groundingStatus: "verified",
+        supportGroups: [[{
+            messageId: captured.sources[0].messageId,
+            sourceHash: captured.sources[0].sourceHash,
+            chatId: h.identity.chatId, branchId: h.identity.branchId,
+            evidenceQuote: "Mira promised to return the silver key tomorrow.",
+            evidenceHash: "evidence-hash-prior"
+        }]]
+    }];
+    await h.memory.write(h.identity, memory, 0);
+    return { captured, revision: 1 };
+}
+
+async function queueAndClaim(h, pipelineVersion = "race-v1", leaseMs = 1000, owner = "worker-a") {
+    const { captured } = await seedMemory(h);
+    const queued = await h.jobs.enqueue(h.identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion
+    });
+    const claimed = await h.jobs.claimNext(h.identity, { owner, leaseMs });
+    assert.equal(claimed.status, "claimed");
+    return { captured, job: claimed.job, queued: queued.job };
+}
+
+function proposedClaim(h, captured, id = "race-proposal", text = "New extracted claim.") {
+    return [{
+        id, kind: "fact", text,
+        groundingStatus: "verified",
+        supportGroups: [[{
+            messageId: captured.sources[0].messageId,
+            sourceHash: captured.sources[0].sourceHash,
+            chatId: h.identity.chatId, branchId: h.identity.branchId,
+            evidenceQuote: "Mira promised to return the silver key tomorrow.",
+            evidenceHash: "evidence-hash-new"
+        }]]
+    }];
+}
+
+test("cancellation racing with publication leaves the prior memory and cancelled job persisted", async () => {
+    const h = makeHarness();
+    const { captured, job } = await queueAndClaim(h, "cancel-race");
+    const memoryRead = await h.memory.read(h.identity);
+    const next = { ...memoryRead.record.memory, claims: [
+        ...memoryRead.record.memory.claims, ...proposedClaim(h, captured)
+    ] };
+    const cancelled = await h.jobs.cancel(h.identity, job.jobId);
+    assert.equal(cancelled.status, "cancelled");
+    await assert.rejects(
+        h.memory.writeFromJob(h.identity, next, memoryRead.record.revision, {
+            jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint
+        }),
+        error => error.code === "stale-job-lease"
+    );
+    const saved = await h.memory.read(h.identity);
+    const persistedJob = (await h.jobs.list(h.identity)).jobs.find(item => item.jobId === job.jobId);
+    assert.equal(saved.record.revision, memoryRead.record.revision);
+    assert.deepEqual(saved.record.memory.claims.map(item => item.id), ["prior-valid-claim"]);
+    assert.equal(persistedJob.status, "cancelled");
+    assert.equal(persistedJob.leaseToken, null);
+});
+
+test("expired lease is reclaimed by another worker and original worker cannot publish", async () => {
+    const h = makeHarness();
+    const { captured, job } = await queueAndClaim(h, "lease-replacement");
+    h.advance(1001);
+    const replacement = await h.jobs.claimNext(h.identity, { owner: "worker-b", leaseMs: 5000 });
+    assert.equal(replacement.status, "claimed");
+    assert.notEqual(replacement.job.leaseToken, job.leaseToken);
+    const before = await h.memory.read(h.identity);
+    const next = { ...before.record.memory, claims: [
+        ...before.record.memory.claims, ...proposedClaim(h, captured)
+    ] };
+    await assert.rejects(
+        h.memory.writeFromJob(h.identity, next, before.record.revision, {
+            jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint
+        }),
+        error => error.code === "stale-job-lease"
+    );
+    const saved = await h.memory.read(h.identity);
+    const persistedJob = (await h.jobs.list(h.identity)).jobs[0];
+    assert.equal(saved.record.revision, before.record.revision);
+    assert.deepEqual(saved.record.memory.claims.map(item => item.id), ["prior-valid-claim"]);
+    assert.equal(persistedJob.status, "running");
+    assert.equal(persistedJob.leaseToken, replacement.job.leaseToken);
+    assert.equal(persistedJob.leaseOwner, "worker-b");
+});
+
+test("memory revision change during extraction rejects publication and preserves newer generation", async () => {
+    const h = makeHarness();
+    const { captured, job } = await queueAndClaim(h, "memory-revision");
+    const before = await h.memory.read(h.identity);
+    const externallyUpdated = { ...before.record.memory, claims: [
+        ...before.record.memory.claims, ...proposedClaim(h, captured, "concurrent-valid", "Concurrent valid generation.")
+    ] };
+    await h.memory.write(h.identity, externallyUpdated, before.record.revision);
+    const staleProposal = { ...externallyUpdated, claims: [
+        ...externallyUpdated.claims, ...proposedClaim(h, captured, "stale-proposal")
+    ] };
+    await assert.rejects(
+        h.memory.writeFromJob(h.identity, staleProposal, before.record.revision, {
+            jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint
+        }),
+        error => error.code === "revision-conflict"
+    );
+    const saved = await h.memory.read(h.identity);
+    assert.equal(saved.record.revision, before.record.revision + 1);
+    assert.deepEqual(saved.record.memory.claims.map(item => item.id), ["prior-valid-claim", "concurrent-valid"]);
+    assert.equal((await h.jobs.list(h.identity)).jobs[0].status, "running");
+});
+
+test("erasure-ledger revision change during extraction rejects publication", async () => {
+    const h = makeHarness();
+    const { captured, job } = await queueAndClaim(h, "ledger-revision");
+    const before = await h.memory.read(h.identity);
+    const db = await h.memory.openDatabase();
+    const tx = db.transaction("memoryErasureLedger", "readwrite");
+    const store = tx.objectStore("memoryErasureLedger");
+    const current = await new Promise((resolve, reject) => {
+        const request = store.get(h.identity.storageKey);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    store.put({
+        ...(current || {
+            storageKey: h.identity.storageKey, scopeKey: h.identity.scopeKey,
+            scopeKind: h.identity.scopeKind, scopeId: h.identity.scopeId,
+            chatId: h.identity.chatId, branchId: h.identity.branchId,
+            schemaVersion: 1, tombstones: [], updatedAt: h.now()
+        }),
+        revision: (current?.revision || 0) + 1, updatedAt: h.now()
+    });
+    await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+    const next = { ...before.record.memory, claims: [
+        ...before.record.memory.claims, ...proposedClaim(h, captured)
+    ] };
+    await assert.rejects(
+        h.memory.writeFromJob(h.identity, next, before.record.revision, {
+            jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint
+        }),
+        error => error.code === "erasure-ledger-conflict"
+    );
+    const saved = await h.memory.read(h.identity);
+    const ledger = await h.memory.readLedger(h.identity);
+    assert.equal(saved.record.revision, before.record.revision);
+    assert.deepEqual(saved.record.memory.claims.map(item => item.id), ["prior-valid-claim"]);
+    assert.equal(ledger.record.revision, 1);
+    assert.equal((await h.jobs.list(h.identity)).jobs[0].status, "running");
+});
+
+test("competing workers publish memory and complete only the winning job atomically", async () => {
+    const h = makeHarness();
+    const { captured } = await seedMemory(h);
+    await h.jobs.enqueue(h.identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "competitor-a"
+    });
+    await h.jobs.enqueue(h.identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "competitor-b"
+    });
+    const [a, b] = await Promise.all([
+        h.jobs.claimNext(h.identity, { owner: "worker-a", leaseMs: 10000 }),
+        h.jobs.claimNext(h.identity, { owner: "worker-b", leaseMs: 10000 })
+    ]);
+    assert.equal(a.status, "claimed");
+    assert.equal(b.status, "claimed");
+    const initial = await h.memory.read(h.identity);
+    const attempt = (job, id) => h.memory.writeFromJob(h.identity, {
+        ...initial.record.memory,
+        claims: [...initial.record.memory.claims, ...proposedClaim(h, captured, id, id)]
+    }, initial.record.revision, {
+        jobId: job.jobId, leaseToken: job.leaseToken, sourceFingerprint: job.sourceFingerprint
+    });
+    const results = await Promise.allSettled([attempt(a.job, "winner-a"), attempt(b.job, "winner-b")]);
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+    const saved = await h.memory.read(h.identity);
+    const listed = await h.jobs.list(h.identity);
+    const completed = listed.jobs.filter(item => item.status === "completed");
+    const running = listed.jobs.filter(item => item.status === "running");
+    assert.equal(saved.record.revision, initial.record.revision + 1);
+    assert.equal(saved.record.memory.claims.filter(item => ["winner-a", "winner-b"].includes(item.id)).length, 1);
+    assert.equal(completed.length, 1);
+    assert.equal(running.length, 1);
+    assert.equal(completed[0].leaseToken, null);
+    assert.equal(running[0].leaseToken !== null, true);
+});
