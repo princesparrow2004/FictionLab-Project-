@@ -6,6 +6,7 @@ import {
     eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims, markMemoryClaimManuallyReviewed
 } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
+import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
 class Names {
     constructor(values = []) { this.values = new Set(values); }
@@ -468,4 +469,93 @@ test("memory store refuses to overwrite a corrupt persisted record", async () =>
     const result = await store.read(identity);
     assert.equal(result.status, "corrupt");
     await assert.rejects(store.write(identity, createEmptyConversationMemory(identity), 1), error => error.code === "corrupt-record");
+});
+
+test("manual memory UI renders empty/populated states, grounding labels, summaries and escaped claim text", () => {
+    const identity = resolveConversationMemoryIdentity(context("ui-render"));
+    const empty = createEmptyConversationMemory(identity);
+    assert.match(renderConversationMemoryMarkup({ status: "ready", identity, memory: empty, sources: [] }), /No facts saved/);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "verified", kind: "fact", text: "<img src=x onerror=alert(1)>", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m1", "h1", identity), evidenceQuote: "safe quote", evidenceHash: "hash" }]] },
+        { id: "manual", kind: "event", text: "Manually checked.", groundingStatus: "manual", supportGroups: [[sourceRef("m2", "h2", identity)]] },
+        { id: "unknown", kind: "promise", text: "Not verified.", groundingStatus: "legacy-unverified", supportGroups: [[sourceRef("m3", "h3", identity)]] }
+    );
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["verified", "manual", "unknown"] });
+    const html = renderConversationMemoryMarkup({ status: "ready", identity, memory, sources: [] });
+    assert.match(html, /Verified evidence span/); assert.match(html, /Manually reviewed/); assert.match(html, /Unverified/);
+    assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /Scene · scene/);
+    assert.equal(buildConversationMemoryView(memory, identity, []).groups.fact[0].sourceLabel, "Source deleted — claim no longer grounded");
+});
+
+test("manual UI edits, explicit review, ordinary deletion and permanent erasure persist correctly", async () => {
+    const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("ui-persist"));
+    const chat = [
+        { mes: "Alice lives in Oslo.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } },
+        { mes: "They met yesterday.", is_user: false, extra: { fictionlabMemorySourceId: "m2" } },
+        { mes: "A promise was made.", is_user: false, extra: { fictionlabMemorySourceId: "m3" } }
+    ];
+    const ctx = { ...context("ui-persist"), chat }, sources = await collectConversationSources(chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "edit", kind: "fact", text: "Alice lives in Oslo.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m1", sources.sources[0].sourceHash, identity), evidenceQuote: "Alice lives in Oslo.", evidenceHash: "q1" }]] },
+        { id: "delete", kind: "event", text: "They met yesterday.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m2", sources.sources[1].sourceHash, identity), evidenceQuote: "They met yesterday.", evidenceHash: "q2" }]] },
+        { id: "erase", kind: "promise", text: "A promise was made.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m3", sources.sources[2].sourceHash, identity), evidenceQuote: "A promise was made.", evidenceHash: "q3" }]] }
+    );
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["edit", "delete", "erase"] });
+    await store.write(identity, memory, 0); await store.createBackup(identity);
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load(); await controller.editClaim("edit", "Alice moved to Oslo.", "fact");
+    let persisted = await store.read(identity);
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "legacy-unverified");
+    await controller.reviewClaim("edit"); persisted = await store.read(identity);
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "manual");
+    await controller.deleteClaim("delete"); persisted = await store.read(identity);
+    assert.deepEqual(persisted.record.memory.summaries[0].claimIds, ["edit", "erase"]);
+    assert.equal((await store.readLedger(identity)).record.tombstones.length, 0);
+    await assert.rejects(controller.eraseClaim("erase", false), /confirmation/);
+    assert.equal((await controller.eraseClaim("erase", true)).status, "erased");
+    persisted = await store.read(identity);
+    assert.deepEqual(persisted.record.memory.claims.map(x => x.id), ["edit"]);
+    assert.equal((await store.readLedger(identity)).record.tombstones.length, 1);
+    assert.equal((await store.listBackups(identity)).backups[0].memory.claims.some(x => x.id === "erase"), false);
+    assert.match(controller.getState().notice, /Permanent erasure committed/);
+});
+
+test("manual UI rejects cross-chat and stale-source edits without changing persisted claims", async () => {
+    const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
+    const a = { ...context("ui-chat-a"), chat: [{ mes: "The original evidence.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } }] };
+    const b = { ...context("ui-chat-b"), chat: [] };
+    const identity = resolveConversationMemoryIdentity(a), source = (await collectConversationSources(a.chat, identity)).sources[0];
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-a", kind: "fact", text: "Original evidence.", groundingStatus: "verified",
+        supportGroups: [[{ ...sourceRef("m1", source.sourceHash, identity), evidenceQuote: "original evidence", evidenceHash: "e" }]] });
+    await store.write(identity, memory, 0);
+    let current = a; const controller = createConversationMemoryController({ getContext: () => current, store });
+    await controller.load(); current = b;
+    await assert.rejects(controller.editClaim("claim-a", "Foreign edit.", "fact"), /no longer exists/);
+    assert.equal((await store.read(identity)).record.memory.claims[0].text, "Original evidence.");
+    current = a; a.chat[0].mes = "Changed source content.";
+    await assert.rejects(controller.editClaim("claim-a", "Changed claim.", "fact"), /edited|stale/i);
+    assert.equal((await store.read(identity)).record.memory.claims[0].text, "Original evidence.");
+});
+
+test("manual UI displays corrupt persisted records instead of replacing them with empty memory", async () => {
+    const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("ui-corrupt"));
+    await store.openDatabase();
+    indexedDB.db.stores.get("conversationMemories").values.set(identity.storageKey, {
+        storageKey: identity.storageKey, scopeKey: identity.scopeKey, scopeKind: identity.scopeKind,
+        scopeId: identity.scopeId, chatId: identity.chatId, branchId: "foreign",
+        schemaVersion: 1, revision: 9, memory: {}, updatedAt: "bad"
+    });
+    const controller = createConversationMemoryController({ getContext: () => ({ ...context("ui-corrupt"), chat: [] }), store });
+    await controller.load();
+    assert.equal(controller.getState().status, "corrupt");
+    assert.match(renderConversationMemoryMarkup(controller.getState()), /corrupt|unavailable/i);
 });
