@@ -6,6 +6,7 @@ import {
     eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims, markMemoryClaimManuallyReviewed
 } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
+import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
@@ -352,7 +353,7 @@ test("database v2 to v3 upgrade preserves blueprint and playthrough stores and c
     const indexedDB = new FakeIndexedDB(db);
     const store = createConversationMemoryStore({ indexedDB });
     await store.openDatabase();
-    assert.equal(db.version, 3);
+    assert.equal(db.version, 4);
     assert.equal(db.stores.get("blueprints").values.get("scenario-key"), "original-blueprint");
     assert.equal(db.stores.get("playthroughStates").values.get("ptstate-key").revision, 7);
     for (const name of ["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups"]) {
@@ -968,4 +969,124 @@ test("invalid profile-adapter output leaves the last valid persisted memory reco
     const after = await store.read(identity);
     assert.equal(after.record.revision, before.record.revision);
     assert.deepEqual(after.record.memory, before.record.memory);
+});
+
+
+function memoryJobIdentity(chatId = "memory-job-chat") {
+    return resolveConversationMemoryIdentity(context(chatId, "memory-job-branch"));
+}
+
+test("durable memory jobs enqueue idempotently without persisting prompts or provider data", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const jobs = createConversationMemoryJobStore({ indexedDB, now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity();
+    const input = { kind: "extract", sourceFingerprint: "source-sha-1", pipelineVersion: "extract-v1" };
+    const first = await jobs.enqueue(identity, input);
+    const duplicate = await jobs.enqueue(identity, input);
+    assert.equal(first.status, "queued");
+    assert.equal(duplicate.status, "deduplicated");
+    assert.equal(duplicate.job.jobId, first.job.jobId);
+    assert.equal(first.job.status, "pending");
+    assert.equal(first.job.attempts, 0);
+    assert.equal(Object.hasOwn(first.job, "prompt"), false);
+    assert.equal(Object.hasOwn(first.job, "providerResponse"), false);
+    assert.equal(Object.hasOwn(first.job, "apiKey"), false);
+    assert.equal((await jobs.list(identity)).jobs.length, 1);
+});
+
+test("memory job claims are leased and a second worker cannot claim an active job", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const jobs = createConversationMemoryJobStore({ indexedDB, now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-lease");
+    await jobs.enqueue(identity, { sourceFingerprint: "source-lease", pipelineVersion: "v1" });
+    const first = await jobs.claimNext(identity, { owner: "tab-a", leaseMs: 5000 });
+    const second = await jobs.claimNext(identity, { owner: "tab-b", leaseMs: 5000 });
+    assert.equal(first.status, "claimed");
+    assert.equal(first.job.leaseOwner, "tab-a");
+    assert.equal(first.job.attempts, 1);
+    assert.equal(second.status, "empty");
+});
+
+test("transient memory job failures use bounded exponential retry with deterministic jitter", async () => {
+    let clock = "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => clock });
+    const identity = memoryJobIdentity("memory-job-retry");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "retry-source", pipelineVersion: "v1", maxAttempts: 3 });
+    const claimed = await jobs.claimNext(identity);
+    const failed = await jobs.fail(identity, queued.job.jobId, claimed.job.leaseToken, "rate-limited", {
+        baseDelayMs: 1000, maxDelayMs: 5000, jitterRatio: 0.1
+    });
+    assert.equal(failed.job.status, "retry_wait");
+    assert.equal(failed.job.lastErrorCode, "rate-limited");
+    const delay = Date.parse(failed.job.nextRunAt) - Date.parse(clock);
+    assert.ok(delay >= 900 && delay <= 1100);
+    assert.equal(Object.hasOwn(failed.job, "lastErrorMessage"), false);
+    assert.equal((await jobs.claimNext(identity)).status, "empty");
+    clock = failed.job.nextRunAt;
+    const retry = await jobs.claimNext(identity);
+    assert.equal(retry.status, "claimed");
+    assert.equal(retry.job.attempts, 2);
+});
+
+test("permanent failures and exhausted retries become terminal without exposing raw provider errors", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-terminal");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "terminal-source", pipelineVersion: "v1", maxAttempts: 1 });
+    const claimed = await jobs.claimNext(identity);
+    const failed = await jobs.fail(identity, queued.job.jobId, claimed.job.leaseToken,
+        "provider-error: https://user:secret@example.invalid/key?token=abc", { retryable: false });
+    assert.equal(failed.job.status, "failed");
+    assert.equal(failed.job.lastErrorCode, "unknown");
+    assert.equal(JSON.stringify(failed.job).includes("secret"), false);
+    assert.equal((await jobs.claimNext(identity)).status, "empty");
+});
+
+test("cancellation invalidates an in-flight lease so a late worker cannot complete", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-cancel");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "cancel-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    const cancelled = await jobs.cancel(identity, queued.job.jobId);
+    assert.equal(cancelled.status, "cancelled");
+    assert.equal(cancelled.job.leaseToken, null);
+    assert.equal((await jobs.complete(identity, queued.job.jobId, claimed.job.leaseToken)).status, "missing-or-stale");
+});
+
+test("expired running jobs recover and stale lease tokens cannot publish after reclamation", async () => {
+    let clock = "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => clock });
+    const identity = memoryJobIdentity("memory-job-recovery");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "recovery-source", pipelineVersion: "v1" });
+    const first = await jobs.claimNext(identity, { owner: "crashed-tab", leaseMs: 1000 });
+    clock = "2026-12-30T00:00:02.000Z";
+    assert.equal((await jobs.recoverExpired(identity)).recovered, 1);
+    const second = await jobs.claimNext(identity, { owner: "recovery-tab", leaseMs: 1000 });
+    assert.equal(second.status, "claimed");
+    assert.notEqual(second.job.leaseToken, first.job.leaseToken);
+    assert.equal((await jobs.complete(identity, queued.job.jobId, first.job.leaseToken)).status, "missing-or-stale");
+    assert.equal((await jobs.complete(identity, queued.job.jobId, second.job.leaseToken)).job.status, "completed");
+});
+
+test("source fingerprint changes stale active jobs and revoke their worker leases", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-invalidate");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "old-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    const result = await jobs.invalidate(identity, "new-source");
+    assert.equal(result.invalidated, 1);
+    const stored = (await jobs.list(identity)).jobs[0];
+    assert.equal(stored.status, "stale");
+    assert.equal(stored.leaseToken, null);
+    assert.equal((await jobs.complete(identity, queued.job.jobId, claimed.job.leaseToken)).status, "missing-or-stale");
+});
+
+test("memory jobs remain isolated by chat and branch identity", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const a = memoryJobIdentity("memory-job-isolation");
+    const b = resolveConversationMemoryIdentity({ ...context("memory-job-isolation", "branch-b") });
+    await jobs.enqueue(a, { sourceFingerprint: "same-source", pipelineVersion: "v1" });
+    await jobs.enqueue(b, { sourceFingerprint: "same-source", pipelineVersion: "v1" });
+    assert.equal((await jobs.list(a)).jobs.length, 1);
+    assert.equal((await jobs.list(b)).jobs.length, 1);
+    assert.notEqual((await jobs.list(a)).jobs[0].jobId, (await jobs.list(b)).jobs[0].jobId);
 });
