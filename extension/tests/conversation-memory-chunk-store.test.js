@@ -138,6 +138,19 @@ test("expired chunk lease is replaced and the old token cannot write", async () 
     assert.equal(saved.status, "running");
 });
 
+test("renewed chunk lease uses the injected clock and preserves its fencing token", async () => {
+    const h = harness();
+    const { generation, parent } = await createFixture(h);
+    const lease = { jobId: parent.jobId, leaseToken: parent.leaseToken };
+    const claimed = await h.chunks.claimChunk(h.identity, lease, generation.generationId, { leaseMs: 5000 });
+    h.advance(1000);
+    const renewed = await h.chunks.renewChunkLease(h.identity, lease, generation.generationId,
+        claimed.chunk.chunkId, claimed.chunk.leaseToken, 7000);
+    assert.equal(renewed.status, "updated");
+    assert.equal(Date.parse(renewed.chunk.leaseUntil), Date.parse(h.now()) + 7000);
+    assert.equal(renewed.chunk.leaseToken, claimed.chunk.leaseToken);
+});
+
 test("expired parent lease fences child recovery and result writes", async () => {
     const h = harness();
     const { generation, parent } = await createFixture(h, { parentLeaseMs: 1000 });
