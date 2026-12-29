@@ -104,6 +104,40 @@ Run authorized, exported scenario packages inside SillyTavern while preserving t
 
 **Exit criteria:** two chats sharing one blueprint maintain independent state; reset never changes the blueprint or another chat.
 
+## Phase R4B — Per-chat conversation memory and deletion integrity
+
+Conversation memory is distinct from lore retrieval and the mechanical playthrough state in R4. Lore describes the scenario; playthrough state tracks structured progression; conversation memory records what actually happened in this chat. This is a planned workstream and is not implemented by the current thin-slice runtime.
+
+- [ ] Define a versioned per-chat memory schema for scene/chapter summaries, events, decisions/promises, relationship changes, and durable conversational facts.
+- [ ] Keep conversation memory separate from immutable blueprint data and structured playthrough state.
+- [ ] Attach stable source message IDs (plus branch identity and source ranges when needed) to every derived memory record and summary.
+- [ ] Reconcile derived memories when source messages are deleted, edited, truncated, or moved through chat branching.
+- [ ] Make memory-aware deletion the default: deleting a source message invalidates or regenerates all memories that depend on it.
+- [ ] Add an explicit opt-in preserve-memory policy for users who want a deleted/hidden chat message's remembered information to remain.
+- [ ] Add an explicit erase-memory operation that removes the selected information from all dependent summaries, event/fact/relationship records, indexes, and caches.
+- [ ] When a memory has multiple source messages, remove only unsupported claims and retain claims independently supported by surviving sources.
+- [ ] Regenerate affected summaries from remaining valid source messages; never silently keep stale details.
+- [ ] Provide manual review, edit, delete, and regeneration controls with source provenance.
+- [ ] Isolate memory across chats, branches, duplicates, and playthroughs; define explicit copy semantics.
+- [ ] Define backup/restore and migration rules that cannot resurrect deleted or explicitly erased information.
+
+**Acceptance criteria**
+- Under the default policy, deleting a message cannot leave a memory supported only by that message.
+- Multi-source memories retain only details supported by surviving messages.
+- Preserve-memory is explicit and opt-in; it is not confused with full erasure.
+- Explicit erasure removes the information from every derived layer and prevents later regeneration from restoring it.
+- Memory is isolated per chat/branch and survives supported lifecycle operations without stale or resurrected content.
+
+**Required regression tests**
+- [ ] Sole-source message deletion invalidates its dependent fact/event/relationship memory.
+- [ ] Partial-source deletion preserves still-supported claims and removes unsupported claims.
+- [ ] Scene/chapter summaries regenerate after source deletion.
+- [ ] Preserve-memory opt-in retains the intended memory while documenting the distinction from erase.
+- [ ] Explicit erase removes content from summaries, records, indexes, caches, and subsequent regeneration.
+- [ ] Message edits/truncation reconcile dependent memories.
+- [ ] Branch/duplicate isolation and provenance remain correct.
+- [ ] Backup/restore/migration do not resurrect deleted or erased information.
+
 ## Phase R5 — Runtime UI, portraits, assets, and standalone ICA integration
 
 ### Scenario UI and assets
