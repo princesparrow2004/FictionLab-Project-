@@ -1,8 +1,8 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation, getResolvedEvaluationIndex } from "./lore-engine.js";
-import { assemblePrompt, injectPromptSections } from "./prompt-assembler.js";
+import { assemblePrompt } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
-import { formatBudgetUsage, showInspectPopup } from "./inspect-ui.js";
+import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
@@ -13,6 +13,7 @@ let blueprintStorage = null;
 let activeRawSourceHash = null;
 let blueprintChatKey = "";
 let lastEvaluation = null;
+let lastOverflowNotice = "";
 let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
@@ -28,11 +29,9 @@ function getBlueprintStorage() {
 
 function clearFictionLabPrompts(context = getContext()) {
     const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-    if (typeof setPrompt === "function") {
-        setPrompt(`${EXTENSION_NAME}:custom-instructions`, "", 1, 1, true, 0);
-        setPrompt(`${EXTENSION_NAME}:lore`, "", 1, 2, true, 0);
-        setPrompt(`${EXTENSION_NAME}:backstory`, "", 1, 3, true, 0);
-        setPrompt(`${EXTENSION_NAME}:concealed-lore`, "", 1, 1, false, 0);
+    if (typeof setPrompt !== "function") return;
+    for (const key of ["scenarioRules", "backStory", "staticLore", "playthroughState", "activeCharacters", "activatedLore", "concealedNotes"]) {
+        setPrompt(`${EXTENSION_NAME}:${key}`, "", 1, 1, key !== "concealedNotes", 0);
     }
 }
 
@@ -144,6 +143,42 @@ export function formatInspectTrace(evaluation, promptAssembly = null) {
 }
 function inspectText() {
     return formatInspectTrace(lastEvaluation, lastEvaluation?.prompt);
+}
+function previewText() {
+    if (!lastEvaluation?.prompt || !blueprint || getChatKey(getContext()) !== activeChatKey) return "FictionLab prompt preview: no current-chat prompt is available.";
+    const state = readChatState(getContext());
+    const safe = redactPromptAssembly(lastEvaluation.prompt, blueprint, lastEvaluation, state.discoveredIds || []);
+    return buildPromptPreviewReport(safe, { contextLimitTokens: lastEvaluation.contextLimitTokens, reservedTokens: lastEvaluation.reservedTokens, userCap: settings.cap, userCapUnit: settings.capUnit });
+}
+async function accountProviderTokens(assembly, context) {
+    const counter = context?.getTokenCountAsync || globalThis.getTokenCountAsync;
+    if (typeof counter !== "function") return assembly;
+    try {
+        const values = await Promise.all(assembly.sections.map(async section => {
+            const count = await counter.call(context, section.content || "");
+            return Number.isFinite(count) && count >= 0 ? Math.ceil(count) : null;
+        }));
+        if (values.some(value => value === null)) return assembly;
+        const fullText = assembly.sections.filter(section => section.content).map(section => section.content).join("\n\n");
+        const total = await counter.call(context, fullText);
+        if (!Number.isFinite(total) || total < 0) return assembly;
+        assembly.sections.forEach((section, index) => { section.tokenAccounting = { tokens: values[index], isEstimate: false }; });
+        assembly.overflowReport.actual.tokens = Math.ceil(total);
+        assembly.overflowReport.actual.isTokenEstimate = false;
+        assembly.budget.approximateTokens = Math.ceil(total);
+        assembly.budget.tokenCountIsEstimate = false;
+    } catch (error) {
+        console.warn("[FictionLab] Provider token estimation failed; deterministic estimates remain active.", error);
+    }
+    return assembly;
+}
+function notifyPromptOverflow(assembly) {
+    const report = assembly?.overflowReport;
+    if (!report?.hasOverflow && !assembly?.trimmedCount) { lastOverflowNotice = ""; return; }
+    const signature = JSON.stringify([report?.droppedEntries?.map(row => row.id), report?.hasOverflow, report?.actual?.chars, report?.actual?.tokens]);
+    if (signature === lastOverflowNotice) return;
+    lastOverflowNotice = signature;
+    globalThis.toastr?.warning?.(report?.guidance || "Some prompt content was omitted by the configured budget.", "FictionLab prompt budget");
 }
 
 function renderStatus() {
@@ -280,7 +315,7 @@ function mountDrawer() {
         <label class="fl-primary-field">Mode
           <select id="fl-mode"><option value="full-match">Unlimited / Full-Match</option><option value="full-scenario">Full-Scenario</option></select>
         </label>
-        <button id="fl-inspect-button" class="menu_button" type="button">Inspect Activation Trace</button>
+        <button id="fl-inspect-button" class="menu_button" type="button">Inspect Activation Trace</button>\n        <button id="fl-preview-button" class="menu_button" type="button">Preview Injected Prompt</button>
         <pre id="fl-runtime-trace"></pre>
         <details class="fl-advanced">
           <summary>Advanced &amp; Debug Overrides</summary>
@@ -453,6 +488,12 @@ function mountDrawer() {
     drawer.querySelector("#fl-inspect-button").addEventListener("click", () => {
         drawer.querySelector("#fl-runtime-trace").textContent = inspectText();
     });
+    drawer.querySelector("#fl-preview-button").addEventListener("click", () => {
+        const report = previewText();
+        drawer.querySelector("#fl-runtime-trace").textContent = report;
+        try { showInspectPopup(getContext(), report); }
+        catch (error) { console.warn("[FictionLab] Prompt preview popup unavailable:", error); globalThis.toastr?.info?.(report, "FictionLab Preview"); }
+    });
     drawer.querySelector("#fl-mode").value = settings.mode;
     drawer.querySelector("#fl-cap").value = String(settings.cap);
     drawer.querySelector("#fl-cap-unit").value = settings.capUnit;
@@ -467,13 +508,19 @@ function mountDrawer() {
 function registerInspectCommand(context) {
     const parser = context.SlashCommandParser;
     const command = context.SlashCommand;
-    if (!parser?.addCommandObject || !command?.fromProps || parser.commands?.["fl-inspect"]) return;
-    parser.addCommandObject(command.fromProps({ name: "fl-inspect", callback: () => {
+    if (!parser?.addCommandObject || !command?.fromProps) return;
+    if (!parser.commands?.["fl-inspect"]) parser.addCommandObject(command.fromProps({ name: "fl-inspect", callback: () => {
         const report = inspectText();
         try { showInspectPopup(getContext(), report); }
         catch (error) { console.warn("[FictionLab] Inspect popup unavailable:", error); globalThis.toastr?.info?.(report, "FictionLab Inspect"); }
         return report;
     }, aliases: ["functionlab-inspect"], returns: "FictionLab lore activation trace" }));
+    if (!parser.commands?.["fl-preview"]) parser.addCommandObject(command.fromProps({ name: "fl-preview", callback: () => {
+        const report = previewText();
+        try { showInspectPopup(getContext(), report); }
+        catch (error) { console.warn("[FictionLab] Prompt preview popup unavailable:", error); globalThis.toastr?.info?.(report, "FictionLab Preview"); }
+        return report;
+    }, returns: "FictionLab injected prompt preview" }));
 }
 
 function recentDateFromMessages(messages, adapterConfig) {
@@ -515,16 +562,22 @@ if (typeof globalThis.jQuery === "function") {
                 state.currentStoryDateSource = result.currentStoryDateSource;
                 await persistChatState(context);
             }
-            const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit });
+            const providerLimit = Number.isFinite(Number(contextSize)) && Number(contextSize) > 0 ? Math.floor(Number(contextSize))
+                : (Number.isFinite(Number(context?.contextSize)) && Number(context.contextSize) > 0 ? Math.floor(Number(context.contextSize)) : 0);
+            const reservedTokens = [context?.maxResponseLength, context?.maxResponseTokens, context?.amount_gen]
+                .map(Number).find(value => Number.isFinite(value) && value > 0) || 0;
+            const sections = assemblePrompt(blueprint, result, { cap: settings.cap, capUnit: settings.capUnit, contextLimitTokens: providerLimit, reservedTokens });
+            await accountProviderTokens(sections, context);
             if (requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
             const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-            injectPromptSections(setPrompt, sections, EXTENSION_NAME, { scan: true });
+            injectStructuredPromptSections(setPrompt, sections.sections, EXTENSION_NAME);
             const resolvedIndex = getResolvedEvaluationIndex(result);
             lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
                 schemaVersion: resolvedIndex.schemaVersion,
                 sourceFingerprint: resolvedIndex.sourceFingerprint,
                 recordCount: resolvedIndex.recordCount
-            } : null, prompt: sections, type, contextSize, characterBridge: characterBridge(blueprint, adapterConfig) };
+            } : null, prompt: sections, type, contextSize, contextLimitTokens: providerLimit, reservedTokens, characterBridge: characterBridge(blueprint, adapterConfig) };
+            notifyPromptOverflow(sections);
             renderStatus();
         }
     });
