@@ -1,5 +1,5 @@
 export const FICTIONLAB_DATABASE_NAME = "FictionLabBlueprints";
-export const FICTIONLAB_DATABASE_VERSION = 3;
+export const FICTIONLAB_DATABASE_VERSION = 4;
 
 function ensureIndex(store, name, keyPath) {
     if (!store.indexNames.contains(name)) store.createIndex(name, keyPath, { unique: false });
@@ -36,5 +36,11 @@ export function ensureFictionLabDatabaseSchema(db, transaction) {
     ensureStore(db, transaction, "conversationMemoryBackups", { keyPath: "backupId" }, [
         ["byStorageKey", "storageKey"],
         ["byCreatedAt", "createdAt"]
+    ]);
+    ensureStore(db, transaction, "conversationMemoryJobs", { keyPath: "jobId" }, [
+        ["byStorageKey", "storageKey"],
+        ["byStatus", "status"],
+        ["byNextRunAt", "nextRunAt"],
+        ["byUpdatedAt", "updatedAt"]
     ]);
 }
