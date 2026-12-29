@@ -704,3 +704,63 @@ test("Japanese girl appearance descriptors match while ambiguous generic traits 
         content: "# APPEARANCE\nBlack hair." }));
     assert.deepEqual(descriptiveScenario(candidates, "black hair").activated, []);
 });
+
+
+test("descriptive trait compounds normalize space-separated and hyphenated forms identically", () => {
+    const cases = [
+        { description: "Auburn-haired.", prompts: ["auburn haired", "auburn-haired"] },
+        { description: "Green-eyed.", prompts: ["green eyed", "green-eyed"] },
+        { description: "Dark-skinned.", prompts: ["dark skinned", "dark-skinned"] }
+    ];
+    for (const [index, item] of cases.entries()) {
+        const character = { id: "compound-" + index, type: "character", title: "Person " + index,
+            content: "# Appearance\n" + item.description };
+        for (const prompt of item.prompts) {
+            assert.deepEqual(descriptiveScenario([character], prompt).activated.map(piece => piece.id), [character.id],
+                item.description + " should match " + prompt);
+        }
+    }
+});
+
+test("real Lunmere fixture descriptive matching persists only within scanDepth", async () => {
+    const raw = JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url), "utf8"));
+    const celeste = raw.fullLoreAndCharacters.find(piece => piece.type === "character" && piece.title === "Celeste Rothwell");
+    assert.ok(celeste, "fixture must contain Celeste Rothwell");
+    const source = { lorePieces: raw.fullLoreAndCharacters };
+    const state = createInitialState("fixture-descriptive-window");
+    const user = mes => ({ mes, is_user: true });
+    const assistant = mes => ({ mes, is_user: false });
+    const evaluate = messages => evaluateScenario(source, messages, state, { scanDepth: 3 });
+    const first = evaluate([user("the auburn haired girl")]);
+    const hyphenated = evaluate([user("the auburn-haired girl")]);
+    assert.ok(first.activated.some(piece => piece.id === celeste.id), JSON.stringify(first.trace.find(row => row.id === celeste.id)));
+    assert.ok(hyphenated.activated.some(piece => piece.id === celeste.id));
+    assert.equal(first.trace.find(row => row.id === celeste.id).activationSource.type, "descriptive");
+    const followUp = evaluate([user("the auburn haired girl"), assistant("A quiet pause."), user("I ask her name")]);
+    assert.ok(followUp.activated.some(piece => piece.id === celeste.id), "description remains inside the three-message window");
+    const outside = evaluate([user("the auburn haired girl"), assistant("A quiet pause."), user("I ask her name"), user("We continue walking.")]);
+    assert.equal(outside.activated.some(piece => piece.id === celeste.id), false, "description at index zero is outside the three-message window");
+});
+
+test("real fixture descriptive evidence stacks independently and rechecks eligibility", async () => {
+    const raw = JSON.parse(await readFile(new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url), "utf8"));
+    const characters = raw.fullLoreAndCharacters.filter(piece => piece.type === "character");
+    const celeste = characters.find(piece => piece.title === "Celeste Rothwell");
+    const hana = characters.find(piece => piece.title === "Hana Kumagai");
+    assert.ok(celeste && hana, "fixture must contain both character records");
+    const source = { lorePieces: raw.fullLoreAndCharacters };
+    const messages = [
+        { mes: "the auburn haired girl", is_user: true },
+        { mes: "I ask her name", is_user: true },
+        { mes: "the small Japanese girl", is_user: true },
+        { mes: "I turn toward the newcomer", is_user: true }
+    ];
+    const result = evaluateScenario(source, messages, createInitialState("fixture-descriptive-stack"), { scanDepth: 4 });
+    const activeIds = result.activated.map(piece => piece.id);
+    assert.ok(activeIds.includes(celeste.id), "older Celeste evidence must survive a newer description");
+    assert.ok(activeIds.includes(hana.id), "newer Hana description must independently activate Hana");
+    const disabledState = { ...createInitialState("fixture-descriptive-disabled"), stateOverlay: { disabledIds: [celeste.id] } };
+    const disabled = evaluateScenario(source, messages, disabledState, { scanDepth: 4 });
+    assert.equal(disabled.activated.some(piece => piece.id === celeste.id), false, "disabled IDs are rechecked on every evaluation");
+    assert.ok(disabled.activated.some(piece => piece.id === hana.id), "other eligible character evidence remains active");
+});

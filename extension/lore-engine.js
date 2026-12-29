@@ -516,9 +516,9 @@ const DESCRIPTIVE_STOP_WORDS = new Set([
 
 function normalizeDescriptiveTokens(value) {
     return String(value ?? "").normalize("NFKC").toLowerCase()
-        .replace(/-haired\b/gu, " hair").replace(/-eyed\b/gu, " eye").replace(/-skinned\b/gu, " skin")
+        .replace(/[-\s]+haired\b/gu, " hair").replace(/[-\s]+eyed\b/gu, " eye").replace(/[-\s]+skinned\b/gu, " skin")
         .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/u).filter(Boolean)
-        .map(token => token === "gray" ? "grey" : token === "eyes" ? "eye" : token === "hairs" ? "hair" : token)
+        .map(token => token === "gray" ? "grey" : token === "eyes" ? "eye" : token === "hairs" || token === "haired" ? "hair" : token === "eyed" ? "eye" : token === "skinned" ? "skin" : token)
         .filter(token => !DESCRIPTIVE_STOP_WORDS.has(token));
 }
 
@@ -607,32 +607,39 @@ function runDescriptiveCharacterMatching(pieces,messages,state,options,dateGatin
         for (const phrase of candidate.pairs) phraseCardFreq.set(phrase,(phraseCardFreq.get(phrase)||0)+1);
         for (const token of candidate.tokens) tokenCardFreq.set(token,(tokenCardFreq.get(token)||0)+1);
     }
-    const latestUserMessage = [...messages].filter(message => message.isUser === true).at(-1);
-    if (!latestUserMessage) return;
-    const userClauses=descriptivePairOccurrences(latestUserMessage.text,excludedTokens);
-    const strengths=[];
-    for (const candidate of eligible) {
-        const qualifying=new Set();
-        for (const occurrences of userClauses) {
-            const matches=occurrences.filter(item=>candidate.pairs.has(item.key));
-            for (const match of matches) {
-                const words=match.key.split(" ");
-                const pathA=(phraseCardFreq.get(match.key)||0)<=2 && (eligibleCount>3 || words.some(word=>(tokenCardFreq.get(word)||0)<=2));
-                if (pathA) qualifying.add(match.key);
+    const userMessages = messages.filter(message => message.isUser === true);
+    if (!userMessages.length) return;
+    const matchedCandidates = new Map();
+    for (const userMessage of userMessages) {
+        const userClauses=descriptivePairOccurrences(userMessage.text,excludedTokens);
+        const strengths=[];
+        for (const candidate of eligible) {
+            const qualifying=new Set();
+            for (const occurrences of userClauses) {
+                const matches=occurrences.filter(item=>candidate.pairs.has(item.key));
+                for (const match of matches) {
+                    const words=match.key.split(" ");
+                    const pathA=(phraseCardFreq.get(match.key)||0)<=2 && (eligibleCount>3 || words.some(word=>(tokenCardFreq.get(word)||0)<=2));
+                    if (pathA) qualifying.add(match.key);
+                }
+                for (let i=0;i<matches.length;i++) for (let j=i+1;j<matches.length;j++) {
+                    const left=matches[i],right=matches[j];
+                    if (left.key!==right.key && (left.end<right.start || right.end<left.start)) { qualifying.add(left.key); qualifying.add(right.key); }
+                }
             }
-            for (let i=0;i<matches.length;i++) for (let j=i+1;j<matches.length;j++) {
-                const left=matches[i],right=matches[j];
-                if (left.key!==right.key && (left.end<right.start || right.end<left.start)) { qualifying.add(left.key); qualifying.add(right.key); }
-            }
+            if (qualifying.size) strengths.push({candidate,strength:qualifying.size});
         }
-        if (qualifying.size) strengths.push({candidate,strength:qualifying.size});
+        const maxStrength=strengths.reduce((max,item)=>Math.max(max,item.strength),0);
+        if (!maxStrength) continue;
+        const highest=strengths.filter(item=>item.strength===maxStrength);
+        if (highest.length>2) continue;
+        for (const item of highest) {
+            const id=asId(item.candidate.piece.id);
+            const previous=matchedCandidates.get(id);
+            if (!previous || item.strength>previous.strength) matchedCandidates.set(id,item);
+        }
     }
-    const maxStrength=strengths.reduce((max,item)=>Math.max(max,item.strength),0);
-    if (!maxStrength) return;
-    const highest = strengths.filter(item => item.strength === maxStrength);
-    if (highest.length > 2) return;
-    for (const {candidate,strength} of highest) {
-        if (strength!==maxStrength) continue;
+    for (const {candidate,strength} of matchedCandidates.values()) {
         const piece=candidate.piece,id=asId(piece.id);
         const path={tag:"descriptive",strength,reason:"descriptive character match: "+strength+" distinct qualifying physical phrase(s)",activationSource:{type:"descriptive",strength}};
         const paths=[...(pathsById.get(id)||[]),path];
