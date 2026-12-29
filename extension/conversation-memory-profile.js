@@ -212,6 +212,7 @@ export function createMemoryProfileAdapter({
             model: String(profile.model || ""),
             family: family.family,
             provider: family.source,
+            allowed: family.allowed,
             allowedSamplers: [...family.allowed]
         };
     }
@@ -269,6 +270,8 @@ export function createMemoryProfileAdapter({
         if (!identity?.valid || typeof identity.chatId !== "string" || typeof sourceFingerprint !== "string" || !Array.isArray(sources)) {
             return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
         }
+        const managerContext = getContext() || {};
+        if (disabled(managerContext)) return { status: "manager-disabled", error: "SillyTavern Connection Manager is disabled." };
         const profileId = getSelection();
         if (!profileId) return { status: "missing-profile", error: "Select a saved Memory profile first." };
         if (signal?.aborted) return { status: "cancelled", error: "Memory request was cancelled." };
