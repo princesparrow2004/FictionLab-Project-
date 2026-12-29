@@ -689,8 +689,12 @@ export function createConversationMemoryChunkStore(options = {}) {
         generationRequest.onsuccess = () => {
             const generation = generationRequest.result;
             if (!generation) return;
-            if (!validGeneration(generation, identity)) {
-                failure = Object.assign(new Error("Generation identity or manifest integrity validation failed."), { code: "corrupt-generation" });
+            // Cleanup authority is deliberately narrower than generation validity:
+            // only the requested terminal record with the exact stored identity may
+            // be scrubbed. A corrupt manifest must never authorize execution or
+            // publication, but it must not strand sensitive terminal chunk payloads.
+            if (!sameIdentity(generation, identity) || generation.generationId !== generationId) {
+                failure = Object.assign(new Error("Generation identity validation failed."), { code: "corrupt-generation" });
                 try { tx.abort(); } catch {} return;
             }
             if (!TERMINAL_GENERATIONS.has(generation.status)) {
@@ -742,11 +746,11 @@ export function createConversationMemoryChunkStore(options = {}) {
                         contextRanges: Array.isArray(chunk.contextRanges) ? structuredClone(chunk.contextRanges) : [],
                         status: ["pending", "running", "retry_wait", "completed", "failed", "cancelled", "stale"].includes(chunk.status)
                             ? chunk.status : "failed",
-                        attempts: Number.isSafeInteger(chunk.attempts) && chunk.attempts >= 0 ? chunk.attempts : 0,
+                        attempts: 0,
                         maxAttempts: Number.isSafeInteger(chunk.maxAttempts) && chunk.maxAttempts >= 1 ? chunk.maxAttempts : 1,
                         leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
                         resultClaims: null,
-                        lastErrorCode: safeFailureCode(chunk.lastErrorCode),
+                        lastErrorCode: null,
                         createdAt: typeof chunk.createdAt === "string" ? chunk.createdAt : now(),
                         updatedAt: now()
                     });
