@@ -8,12 +8,12 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Verified live HEAD:** `3cc8511deca29b6433128ff91635bd5223fd45e3` (checkpoint refresh; verified against live `main`).
+- **Verified live HEAD:** `0c62c58c88b6201d77a87919dac79287cd0f67d9` (verified against live `main`).
 - **Latest code commit:** `fix(state): handle empty legacy dates and metadata reconciliation` (`678104d808480b0bdfa10250eaa0d74fe7ff81be`)
-- **Latest existing CI:** GitHub Actions run [#434](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52552256687), exact `main` HEAD `3cc8511deca29b6433128ff91635bd5223fd45e3`, successful; all steps in the `extension-tests` job completed.
+- **Latest existing CI:** GitHub Actions run [#435](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52552481236), exact `main` HEAD `0c62c58c88b6201d77a87919dac79287cd0f67d9`, successful; all steps in the single `extension-tests` job completed.
 - **Previously reported automated result:** 296 tests passed, 0 failed, 0 skipped; configured syntax checks passed.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
-- **Checkpoint status:** R4 Stage 1.1 source-audited; code commit `678104d...` passed CI. The latest checkpoint HEAD `3cc8511...` also has a fresh exact-SHA successful Actions run (#434). Independent local execution remains unavailable in this environment.
+- **Checkpoint status:** R4 Stage 1.1 source-audited; code commit `678104d...` passed CI. Current HEAD `0c62c58...` is a checkpoint/audit-only commit with fresh exact-SHA successful Actions run #435. Independent local execution remains unavailable in this environment.
 
 ## Mandatory test execution rule
 
@@ -36,7 +36,7 @@
 | R2 | Automated work recorded complete in build plan | See `docs/BUILD_PLAN.md`; preserve its detailed evidence and acceptance criteria. |
 | R3 | Automated development complete | Build plan records focused suites and full 269/269 on runtime/test commit `222f0ac5fdd292f51ee69557ca1a35ebdb162dbe`; later full suite was reported 296/296 at code commit `678104d...`. |
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
-| R4 Stage 1.1 | Source-audited; existing CI passed; fresh CI pending | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; 10 added regression cases; previous run #432 passed. |
+| R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
 | R4 Stage 2 | Not started / next implementation stage | Recheck the detailed Phase 4 requirements and current code before defining the exact scope. |
 | R4B | Not started | Conversation memory, dedicated API configuration, and message-deletion integrity remain planned. |
 | R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
@@ -47,23 +47,19 @@
 
 | Finding | Status | Resolution / evidence |
 |---|---|---|
-| Metadata reconciliation stops at the first present wrapper key, even if its value is null, potentially overlooking a valid secondary `functionlabPlaythroughState` wrapper | Open; requires focused regression and compatibility decision | Observed in `reconcilePlaythroughStateForChat()` at live HEAD `3cc8511...`; Stage 2 source audit must determine safe precedence/recovery behaviour without silently discarding either payload. |
-
-| Finding | Status | Resolution / evidence |
-|---|---|---|
 | Empty legacy `storyDate` / `currentStoryDate` rejected instead of normalizing to null | Fixed; source audited | Current migration maps absent, null, or empty dates to null; malformed non-empty dates remain errors. |
 | Ordinary chat metadata without playthrough state incorrectly treated as raw state | Fixed; source audited | Reconciliation initializes clean state when no recognized state property/field exists; recognized corrupt or mismatched state remains recoverable. |
 
 ## Latest verification
 
-- Latest `main` HEAD `3cc8511deca29b6433128ff91635bd5223fd45e3` was independently checked against GitHub branch metadata.
-- GitHub Actions run #434 (`52552256687`) targets that exact SHA and completed successfully. Its `extension-tests` job completed focused R3 regression suites, the complete extension suite, and configured syntax checks. This is CI execution, not local execution.
+- Latest `main` HEAD `0c62c58c88b6201d77a87919dac79287cd0f67d9` was independently checked against GitHub branch metadata.
+- GitHub Actions run #435 (`52552481236`) targets that exact SHA and completed successfully. Node v22.24.0 / npm 10.9.9; focused R3 suites: 16 + 1 + 32 + 8 tests passed; complete suite: **296 passed, 0 failed, 0 skipped**; configured syntax checks passed. This is CI execution, not local execution.
 
 - Code commit `678104d808480b0bdfa10250eaa0d74fe7ff81be` changes only `extension/playthrough-state.js` and `extension/tests/playthrough-state.test.js`.
 - Existing CI run #432 tested that exact code commit and reported: **296 passed, 0 failed, 0 skipped**.
 - Configured syntax checks in that CI run passed.
 - The assistant did **not** independently execute `npm test` or the syntax checks locally; the local environment could not resolve GitHub to obtain the repository.
-- Commit `14eb639...` updates the checkpoint and ensures checkpoint changes are included in the CI workflow path filter. No fresh run for that SHA is visible in Actions yet; exact-SHA CI is still pending.
+- Current HEAD `0c62c58...` is a documentation-only checkpoint/audit commit; its exact-SHA CI run #435 passed. The workflow includes `docs/PROJECT_CHECKPOINT.md` in its path filter.
 - Do not overstate the above as a fresh local test run.
 - Automated Node/CI evidence does not establish live SillyTavern host, real provider, or Android behaviour.
 
@@ -78,9 +74,18 @@ Do not perform or mark these as verified before R6 is complete:
 - Record supported SillyTavern versions, provider adapters, device/browser details, and observed limitations.
 - Fix any integration defects, rerun automated tests/CI, and update this checkpoint with evidence.
 
-## Next recommended task
+## Latest Stage 2 source audit and next task
 
-**R4 Stage 2 planning/implementation.** Before issuing a Stage 2 prompt, re-read the Phase 4 requirements in `docs/BUILD_PLAN.md`, inspect the current state module and integration points at the live HEAD, identify which acceptance items are already implemented versus missing, and choose a narrow scope. Do not assume Stage 1's existence means the full Phase 4 checklist is complete.
+At live HEAD `0c62c58...`:
+
+- `extension/playthrough-state.js` implements a standalone schema-v1 state model, validation, patch helpers, migration, snapshots/reset, branch-copy helpers, proposal validation, and metadata reconciliation. Its tests exercise these helpers in isolation.
+- **Critical integration gap:** `extension/index.js` does not import or call `playthrough-state.js`. The runtime instead imports `readChatState`, `persistChatState`, and related legacy helpers from `runtime-contract.js`.
+- `runtime-contract.js` stores `functionlabPlaythroughState` using the older `createInitialState()` shape, checks only a schema/chat ID pair, and has no integration with the new schema-v1 validator/reconciler.
+- `index.js` calls the legacy state functions for manual edits, prompt evaluation, date extraction, backup/restore, and chat-change handling. The chat-change listener updates active chat tracking/UI but does not reconcile the new playthrough-state schema or implement branch/duplicate copy policy.
+- No runtime integration tests currently exercise the new playthrough-state module through the extension's actual host boundary. Existing helper tests do not prove runtime persistence, stale-save protection, branch/duplicate semantics, or reset integration.
+- `docs/BUILD_PLAN.md` Phase 4 checklist and required acceptance tests remain unchecked. Phase 4B must remain out of scope.
+
+**Next task: R4 Stage 2 — integrate the existing schema-v1 playthrough-state engine into the actual runtime.** Start with the narrow runtime adapter and metadata reconciliation, then implement verified chat lifecycle isolation and explicit branch/duplicate policy. Do not replace working import/blueprint storage or rewrite unrelated runtime code.
 
 ## Mandatory handoff protocol
 
