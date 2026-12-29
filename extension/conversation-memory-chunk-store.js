@@ -42,7 +42,14 @@ function requestResult(request) {
 function transactionDone(tx) {
     return new Promise((resolve, reject) => {
         tx.oncomplete = () => resolve();
-        tx.onabort = tx.onerror = () => reject(tx.error || new Error("Chunk-store transaction failed."));
+        tx.onabort = () => {
+            console.error("[FictionLab chunk-store] transaction abort", tx.error?.name, tx.error?.message);
+            reject(tx.error || new Error("Chunk-store transaction failed."));
+        };
+        tx.onerror = () => {
+            console.error("[FictionLab chunk-store] transaction error", tx.error?.name, tx.error?.message);
+            reject(tx.error || new Error("Chunk-store transaction failed."));
+        };
     });
 }
 function randomToken(prefix) {
