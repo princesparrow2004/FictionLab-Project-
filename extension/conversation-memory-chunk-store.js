@@ -289,6 +289,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         const parentRequest = jobs.get(parentLease.jobId);
         const generationsRequest = generations.index("byStorageKey").getAll(identity.storageKey);
         let created = null, failure = null, received = 0, parent = null, existing = [];
+        const supersededIds = [];
         const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const finish = () => {
             if (++received !== 2 || failure) return;
@@ -331,6 +332,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const stale = { ...old, status: "stale", terminalReasonCode: "superseded",
                     updatedAt: timestamp, completedAt: timestamp };
                 generations.put(stale);
+                supersededIds.push(old.generationId);
                 const childRequest = chunks.index("byGeneration").getAll(old.generationId);
                 childRequest.onsuccess = () => {
                     if (!validChunkSet(childRequest.result || [], old)) { abort(Object.assign(new Error("Existing chunk set is corrupt."), { code: "corrupt-chunk-set" })); return; }
@@ -361,6 +363,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         parentRequest.onerror = generationsRequest.onerror = () => abort(Object.assign(new Error("Generation initialization read failed."), { code: "storage-error" }));
         await done;
         if (failure) throw failure;
+        for (const generationId of supersededIds) await cleanupGeneration(identity, generationId);
         if (!created) fail("generation-initialization-failed", "Generation initialization did not complete.");
         return created;
     }
