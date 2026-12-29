@@ -220,6 +220,17 @@ test("a changed source fingerprint schedules extraction even when no old claim i
     assert.equal(result.needsRegeneration, true);
 });
 
+test("erasure tombstones normalize whitespace and case to block regenerated duplicates", async () => {
+    const identity = resolveConversationMemoryIdentity(context("erase-normalize"));
+    const original = createEmptyConversationMemory(identity);
+    original.claims.push({ id: "old", kind: "fact", text: "  Secret   Detail ", supportGroups: [[sourceRef("m1", "hash-1", identity)]] });
+    const erased = await eraseMemoryClaims(original, ["old"]);
+    const regenerated = createEmptyConversationMemory(identity);
+    regenerated.claims.push({ id: "new-id", kind: "fact", text: "secret detail", supportGroups: [[sourceRef("m2", "hash-2", identity)]] });
+    const filtered = await applyMemoryErasureLedger(regenerated, { tombstones: erased.tombstones });
+    assert.deepEqual(filtered.claims, []);
+});
+
 test("memory schema rejects foreign chat provenance and dangling summary references", () => {
     const identity = resolveConversationMemoryIdentity(context("validate"));
     const memory = createEmptyConversationMemory(identity);
