@@ -522,6 +522,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         const done = transactionDone(tx);
         const request = tx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
         let invalidated = 0, failure = null, pending = 0;
+        const invalidatedIds = [];
         const abort = error => { failure = error; try { tx.abort(); } catch {} };
         request.onsuccess = () => {
             const generations = tx.objectStore("conversationMemoryGenerations");
@@ -547,6 +548,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                             leaseUntil: null, nextRunAt: null, lastErrorCode: "source-changed", updatedAt: timestamp });
                     }
                     invalidated++;
+                    invalidatedIds.push(generation.generationId);
                     pending--;
                 };
                 childRequest.onerror = () => abort(Object.assign(new Error("Chunk invalidation failed."), { code: "storage-error" }));
@@ -555,6 +557,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         request.onerror = () => abort(Object.assign(new Error("Generation invalidation read failed."), { code: "storage-error" }));
         await done;
         if (failure) throw failure;
+        for (const generationId of invalidatedIds) await cleanupGeneration(identity, generationId);
         return { status: "invalidated", invalidated };
     }
 
