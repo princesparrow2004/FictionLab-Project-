@@ -249,6 +249,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     if (nextState.sourceFingerprint != null && String(nextState.sourceFingerprint) !== stateIdentity.sourceFingerprint) throw new Error("Backup playthrough state belongs to a different source fingerprint.");
     nextState.blueprintId = stateIdentity.blueprintId;
     nextState.sourceFingerprint = stateIdentity.sourceFingerprint;
+    if (nextState.currentStoryDate === "" || nextState.currentStoryDate === undefined) nextState.currentStoryDate = null;
     nextState.chatId = currentChatId;
     const nextBinding = { ...structuredClone(backup.binding), chatId: currentChatId,
         characterId: context.characterId ?? null, characterAvatar: context.characters?.[context.characterId]?.avatar ?? null,

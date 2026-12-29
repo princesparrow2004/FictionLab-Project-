@@ -57,7 +57,7 @@ function normalizeCandidate(candidate, blueprint, chatId) {
             (sourceFingerprint != null && String(sourceFingerprint) !== identity.sourceFingerprint)) {
             return { ok: false, raw: candidate.raw, error: "Playthrough state identity does not match this blueprint." };
         }
-        const legacyShape = Object.hasOwn(raw, "storyDate") || Object.hasOwn(raw, "activeVariants");
+        const legacyShape = Object.hasOwn(raw, "storyDate") || Object.hasOwn(raw, "activeVariants") || raw.currentStoryDate === "";
         result = legacyShape ? { valid: false, errors: ["Recognized legacy schema-v1 fields require migration."] }
             : validatePlaythroughState(raw, blueprint, chatId);
         if (!result.valid) {
