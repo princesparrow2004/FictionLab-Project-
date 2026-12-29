@@ -259,7 +259,7 @@ The scenario blueprint is immutable. Each SillyTavern chat gets its own mutable 
 
 Conversation memory is a separate layer from the immutable scenario blueprint, lore retrieval, and mechanical playthrough state. It records what actually happened in a particular chat and may include scene/chapter summaries, notable events, decisions/promises, relationship changes, and persistent conversational facts. This is a planned capability, not an existing runtime feature.
 
-**R4B preflight audit — 2026-12-29 (no implementation changes yet):**
+**R4B preflight and implementation status — 2026-12-29:**
 
 - Starting repository baseline: `main` at `0ffc4529e31afe743b16c7ded7a7929071db6550`; backup branch `backup/pre-r3-prompt-assembler` verified unchanged at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
 - Baseline exact-SHA CI run [#456](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52577488046): focused R3 16/16, focused R4 79/79, full suite 322/322, configured syntax checks passed. This is GitHub Actions evidence, not a local run or live-host test.
@@ -267,6 +267,10 @@ Conversation memory is a separate layer from the immutable scenario blueprint, l
 - The inspected host `ChatMessage` type has no immutable message ID; message formatter IDs are chat-array indexes. R4B must create namespaced stable provenance IDs in supported message metadata, treat indexes only as transient event locators, and combine provenance with chat/scope/integrity identity. If branch ancestry cannot be established, branch memory copying must fail closed.
 - The existing database is `FictionLabBlueprints` schema version 2 with distinct `blueprints` and `playthroughStates` stores. R4B must add separate memory stores through a non-destructive version upgrade.
 - The current extension only listens to message lifecycle events to refresh story-date state; no memory reconciliation, preserve-memory policy, or explicit erase operation exists. Existing automated tests have no R4B message-deletion/erasure coverage.
+- **First implementation increment merged to `main`:** `e030bd9108e40c81f5f8555bf835cfaa58ef4ec2`. Added a separate schema-v1 conversation-memory document and per-chat IndexedDB store; introduced shared database schema v3 while preserving the existing blueprint and playthrough stores; added namespaced message provenance IDs, source revision fingerprints, evidence-group reconciliation, opt-in deleted-source preservation primitives, and tombstone filtering primitives. These are foundations, not end-to-end runtime integration.
+- **Exact-SHA CI:** run [#460](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52580443434) passed on `e030bd9108e40c81f5f8555bf835cfaa58ef4ec2`: focused R3 16/16, focused R4 92/92, full extension suite 335/335 (0 failed, 0 skipped), all configured JavaScript syntax checks passed. CI only; local execution was unavailable.
+- **Files changed in this increment:** `extension/storage-schema.js`, `extension/conversation-memory.js`, `extension/conversation-memory-store.js`, `extension/playthrough-store.js`, `extension/runtime-contract.js`, `extension/tests/conversation-memory.test.js`, `extension/tests/playthrough-store.test.js`, and `.github/workflows/extension-tests.yml`.
+- **Still not implemented:** lifecycle-event integration and persistence of newly assigned provenance into host chat files; scheduled/manual extraction; grounded model-output validation; persistent atomic erasure-ledger writes; backup/restore filtering; settings and review UI; retries/cancellation/timeouts; and the blocked dedicated saved-profile generation API. Do not mark any of these complete from the current pure-function/store tests.
 - Live SillyTavern and Android testing is not an R4B prerequisite. All host/device verification remains consolidated after R6.
 
 ### Dedicated Memory API configuration
