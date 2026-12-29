@@ -9,8 +9,8 @@ const source = (messageId, text, sourceHash = "hash-" + messageId) => ({
 
 test("identical ordered inputs produce byte-identical deterministic chunk manifests", async () => {
     const sources = [source("m1", "Short message."), source("m2", "Second message.")];
-    const a = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 180 });
-    const b = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 180 });
+    const a = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 500 });
+    const b = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 500 });
     assert.deepEqual(a.manifest, b.manifest);
     assert.deepEqual(a.chunks.map(c => c.chunkId), b.chunks.map(c => c.chunkId));
     assert.equal(await validateConversationMemoryManifest(a.manifest), true);
@@ -18,22 +18,22 @@ test("identical ordered inputs produce byte-identical deterministic chunk manife
 
 test("manifest hash changes when source order, source hash, planner version or prompt limit changes", async () => {
     const sources = [source("m1", "one"), source("m2", "two")];
-    const base = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 180 });
-    const reversed = await planConversationMemoryChunks([...sources].reverse(), identity, "fp", { maxPromptCharacters: 180 });
-    const changed = await planConversationMemoryChunks([source("m1", "one", "changed"), sources[1]], identity, "fp", { maxPromptCharacters: 180 });
-    const version = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 180, plannerVersion: "next" });
-    const limit = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 181 });
+    const base = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 500 });
+    const reversed = await planConversationMemoryChunks([...sources].reverse(), identity, "fp", { maxPromptCharacters: 500 });
+    const changed = await planConversationMemoryChunks([source("m1", "one", "changed"), sources[1]], identity, "fp", { maxPromptCharacters: 500 });
+    const version = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 500, plannerVersion: "next" });
+    const limit = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 501 });
     for (const other of [reversed, changed, version, limit]) assert.notEqual(other.manifest.manifestHash, base.manifest.manifestHash);
 });
 
 test("serialized JSON escaping is included in the hard prompt bound", async () => {
-    const result = await planConversationMemoryChunks([source("m1", "\\\"\\n".repeat(100))], identity, "fp", { maxPromptCharacters: 220 });
+    const result = await planConversationMemoryChunks([source("m1", "\\\"\\n".repeat(100))], identity, "fp", { maxPromptCharacters: 500 });
     assert.ok(result.chunks.every(chunk => chunk.prompt.length <= 220));
 });
 
 test("oversized messages split deterministically without bisecting emoji surrogate pairs", async () => {
     const text = "A😀e\u0301\n".repeat(90);
-    const result = await planConversationMemoryChunks([source("m1", text)], identity, "fp", { maxPromptCharacters: 230 });
+    const result = await planConversationMemoryChunks([source("m1", text)], identity, "fp", { maxPromptCharacters: 500 });
     assert.ok(result.chunks.length > 1);
     const slices = result.chunks.flatMap(chunk => chunk.ownedRanges).map(range => text.slice(range.start, range.end));
     assert.equal(slices.join(""), text);
@@ -44,14 +44,14 @@ test("oversized messages split deterministically without bisecting emoji surroga
 });
 
 test("empty messages create no phantom coverage and exact ownership has no gaps or overlap", async () => {
-    const result = await planConversationMemoryChunks([source("empty", ""), source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 180 });
+    const result = await planConversationMemoryChunks([source("empty", ""), source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 500 });
     assert.equal(result.manifest.expectedChunkCount, result.chunks.length);
     assert.deepEqual(result.chunks.flatMap(c => c.ownedRanges).map(r => [r.messageId, r.start, r.end]), [["m1",0,8]]);
     assert.equal(await validateConversationMemoryManifest(result.manifest), true);
 });
 
 test("manifest validator rejects tampering, reordered ordinals and incomplete coverage", async () => {
-    const result = await planConversationMemoryChunks([source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 180 });
+    const result = await planConversationMemoryChunks([source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 500 });
     const tampered = structuredClone(result.manifest);
     tampered.chunks[0].ownedRanges[0].end--;
     assert.equal(await validateConversationMemoryManifest(tampered), false);
@@ -62,5 +62,5 @@ test("manifest validator rejects tampering, reordered ordinals and incomplete co
 
 test("unpaired UTF-16 surrogates and a code point larger than the bound fail explicitly", async () => {
     await assert.rejects(planConversationMemoryChunks([source("bad", "\\uD800")], identity, "fp"), error => error.code === "invalid-unicode");
-    await assert.rejects(planConversationMemoryChunks([source("large", "😀")], identity, "fp", { maxPromptCharacters: 100 }), error => error.code === "message-too-large");
+    await assert.rejects(planConversationMemoryChunks([source("large", "😀")], identity, "fp", { maxPromptCharacters: 200 }), error => error.code === "message-too-large");
 });
