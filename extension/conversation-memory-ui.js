@@ -47,7 +47,8 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         summaries: memory.summaries.map(summary => {
             const byId = new Map(claims.filter(claim => claim.effectiveGrounding === "verified" || claim.effectiveGrounding === "manual")
                 .map(claim => [claim.id, claim]));
-            return { ...summary, text: summary.claimIds.map(id => byId.get(id)?.text).filter(Boolean).join("\\n") };
+            const claimIds = summary.claimIds.filter(id => byId.has(id));
+            return { ...summary, claimIds, text: claimIds.map(id => byId.get(id).text).filter(Boolean).join("\\n") };
         })
     };
 }
