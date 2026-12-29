@@ -324,7 +324,7 @@ export async function validateGroundedMemoryClaims(proposedClaims, sources, iden
                     continue;
                 }
                 const source = sourceMap.get(ref.messageId);
-                if (!source || ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                if (!source || typeof source.text !== "string" || ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
                     source.chatId !== identity.chatId || source.branchId !== identity.branchId) {
                     groupErrors.push("Evidence refers to a missing or foreign source message.");
                     continue;
