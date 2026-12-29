@@ -339,3 +339,34 @@ test("preview accounting is based on the prompt snapshot committed after success
     assert.match(report, /Total tokens: 7 \(provider-counted\)/);
     assert.match(report, /body-final/);
 });
+
+
+test("provider tokenizer failure after a pruning pass restores the original prompt before estimated fallback", async () => {
+    const source = {};
+    const result = {
+        activated: [
+            { id: "keep-a", title: "Keep A", content: "A".repeat(80), score: 10, sourceIndex: 0 },
+            { id: "drop-b", title: "Drop B", content: "B".repeat(80), score: 1, sourceIndex: 1 }
+        ],
+        concealed: []
+    };
+    let calls = 0;
+    const assembly = await applyProviderTokenBudget({
+        source, result, options: { contextLimitTokens: 10 },
+        context: { getTokenCountAsync: async text => {
+            calls++;
+            if (calls <= 3) return 100;
+            throw new Error("provider tokenizer became unavailable during remeasurement");
+        } },
+        assemble: (input, evaluated, options) => assemblePrompt(input, evaluated, options)
+    });
+    assert.ok(calls > 3, "the test must fail after provider pruning has started");
+    assert.deepEqual(
+        assembly.sections.find(section => section.key === "activatedLore").entries.map(entry => entry.id),
+        ["keep-a", "drop-b"],
+        "fallback must restore every entry from the original assembly"
+    );
+    assert.equal(assembly.overflowReport.actual.isTokenEstimate, true);
+    assert.deepEqual(assembly.overflowReport.droppedEntries, []);
+    assert.deepEqual(assembly.omittedIds, []);
+});
