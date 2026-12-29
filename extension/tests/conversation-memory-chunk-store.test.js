@@ -157,14 +157,15 @@ test("expired parent lease fences child recovery and result writes", async () =>
 test("terminal cleanup is idempotent and scoped to one generation", async () => {
     const h = harness();
     const first = await createFixture(h);
-    const second = await createFixture(harness("Different chat text."));
+    const otherHarness = harness("Different chat text.");
+    const second = await createFixture(otherHarness);
     await h.chunks.fenceGeneration(h.identity, first.generation.generationId, "cancelled", "cancelled");
     const cleaned = await h.chunks.cleanupGeneration(h.identity, first.generation.generationId);
     const repeated = await h.chunks.cleanupGeneration(h.identity, first.generation.generationId);
     assert.equal(cleaned.status, "cleaned");
     assert.equal(repeated.status, "cleaned");
     assert.equal((await h.chunks.getGeneration(h.identity, first.generation.generationId)).status, "valid");
-    assert.equal((await second.chunks.getGeneration(second.identity, second.generation.generationId)).status, "valid");
+    assert.equal((await otherHarness.chunks.getGeneration(otherHarness.identity, second.generation.generationId)).status, "valid");
     const savedChunks = await h.chunks.listChunks(h.identity, first.generation.generationId);
     assert.ok(savedChunks.chunks.every(chunk => chunk.resultClaims === null));
 });
