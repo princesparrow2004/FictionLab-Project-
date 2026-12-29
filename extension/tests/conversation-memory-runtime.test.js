@@ -360,3 +360,22 @@ test("lifecycle persists source provenance before durable extraction enqueue and
     assert.ok(recoveryCalls.some(value => value === "wake:" + identity.storageKey));
 });
 
+
+test("lifecycle reconciliation does not await a stalled extraction worker", async () => {
+    const hub = new EventHub();
+    const context = makeContext("runtime-worker-independent", [{ mes: "A durable promise was made.", is_user: true }], { eventSource: hub });
+    const store = createMemoryStore();
+    const worker = {
+        activate: () => new Promise(() => {}),
+        wake: () => new Promise(() => {}),
+        cancelObsolete() {}
+    };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, worker });
+    runtime.start();
+    await Promise.race([
+        runtime.flush(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("lifecycle waited for worker")), 250))
+    ]);
+    assert.equal(store.records.size, 1);
+});
+

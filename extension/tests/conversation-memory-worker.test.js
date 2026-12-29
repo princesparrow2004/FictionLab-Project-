@@ -7,7 +7,7 @@ function makeHarness(options = {}) {
     const context = {
         chatId: "worker-chat", characterId: 0, characters: [{ avatar: "worker.png" }],
         chatMetadata: { integrity: "worker-branch" },
-        chat: [{ mes: "Mira promised to return the silver key tomorrow.", is_user: true,
+        chat: [{ mes: options.messageText || "Mira promised to return the silver key tomorrow.", is_user: true,
             extra: { fictionlabMemorySourceId: "worker-message-1" } }]
     };
     const identity = resolveConversationMemoryIdentity(context);
@@ -250,6 +250,66 @@ test("worker bounds concurrent provider requests and a failed job does not block
     assert.equal(h.maximumActive, 2);
     assert.equal(h.failed.filter(item => item.code === "provider-error").length, 4);
     assert.equal(h.writes, 0);
+});
+
+
+async function assertMutationInvalidatesWorker(mutate) {
+    let release, markStarted;
+    const gate = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { markStarted = resolve; });
+    const h = makeHarness({ provider: async ({ sources, identity }) => {
+        markStarted();
+        await gate;
+        return { status: "success", claims: [{
+            id: "mutation-claim", kind: "fact", text: "Mira promised to return the silver key tomorrow.",
+            supportGroups: [[{ messageId: sources[0].messageId, sourceHash: sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId,
+                evidenceQuote: "promised to return the silver key tomorrow" }]]
+        }] };
+    } });
+    await h.worker.wake(h.identity);
+    await started;
+    mutate(h.context);
+    release();
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+    assert.ok(h.failed.some(item => item.code === "source-changed"));
+}
+
+test("deleting a source message during extraction invalidates the worker job", async () => {
+    await assertMutationInvalidatesWorker(context => { context.chat.splice(0, 1); });
+});
+
+test("swiping a source message during extraction invalidates the worker job", async () => {
+    await assertMutationInvalidatesWorker(context => { context.chat[0].mes = "Mira changed her mind about the silver key."; });
+});
+
+test("changing the branch during extraction prevents cross-branch publication", async () => {
+    await assertMutationInvalidatesWorker(context => { context.chatMetadata.integrity = "replacement-branch"; });
+});
+
+test("oversized source ranges fail explicitly rather than being silently truncated", async () => {
+    const h = makeHarness({ messageText: "x".repeat(65000) });
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+    assert.ok(h.failed.some(item => item.code === "invalid-response" && !item.retryable));
+});
+
+test("provider failure leaves the previous valid generation untouched", async () => {
+    const h = makeHarness({ provider: async () => ({ status: "provider-error", error: "private provider details" }) });
+    const previous = {
+        id: "last-good", kind: "fact", text: "Last successfully published claim.",
+        groundingStatus: "manual",
+        supportGroups: [[{ messageId: "worker-message-1", sourceHash: (await h.sourcePromise).sources[0].sourceHash,
+            chatId: h.identity.chatId, branchId: h.identity.branchId }]]
+    };
+    h.record.memory.claims.push(previous);
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+    assert.deepEqual(h.record.memory.claims, [previous]);
+    assert.equal(h.record.memory.pendingGeneration.status, "pending");
 });
 
 test("source ordering contributes to the captured fingerprint", async () => {

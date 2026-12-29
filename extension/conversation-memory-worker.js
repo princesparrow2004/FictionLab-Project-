@@ -218,6 +218,17 @@ export function createConversationMemoryWorker(options = {}) {
                 await failClaim(identity, job, "erasure-ledger-conflict");
                 return;
             }
+            const finalContext = getContext();
+            const finalIdentity = resolveConversationMemoryIdentity(finalContext || {});
+            if (!finalIdentity.valid || finalIdentity.storageKey !== identity.storageKey || !Array.isArray(finalContext.chat)) {
+                await failClaim(identity, job, "source-changed");
+                return;
+            }
+            const finalSources = await collectConversationSources(finalContext.chat, identity);
+            if (finalSources.sourceFingerprint !== job.sourceFingerprint) {
+                await jobs.invalidate(identity, finalSources.sourceFingerprint);
+                return;
+            }
             if (!(await jobs.ownsLease(identity, job.jobId, job.leaseToken))) return;
 
             const baseMemory = latestMemory.status === "valid" ? latestMemory.record.memory : {
