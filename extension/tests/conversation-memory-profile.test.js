@@ -217,3 +217,22 @@ test("Text Completion profile maps only backend-allowed Memory sampler fields", 
     assert.equal(payload.rep_pen, 1);
     assert.equal(payload.frequency_penalty, undefined);
 });
+
+
+test("a profile deleted after selection is reported as missing and unavailable manager data is distinct", async () => {
+    const h = harness();
+    await h.adapter.selectProfile("memory-profile");
+    h.context.extensionSettings.connectionManager.profiles.length = 0;
+    const collected = await h.ready;
+    const deleted = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(deleted.status, "missing-profile");
+
+    const unavailable = harness();
+    delete unavailable.context.extensionSettings.connectionManager;
+    const listed = await unavailable.adapter.listProfiles().catch(error => error);
+    assert.equal(listed.code, "profile-unavailable");
+    const request = await unavailable.adapter.requestMemory({ prompt: "x", identity: unavailable.identity,
+        sources: [], sourceFingerprint: "source" });
+    assert.equal(request.status, "profile-unavailable");
+});
