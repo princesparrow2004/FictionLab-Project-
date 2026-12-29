@@ -92,14 +92,7 @@ export function assemblePrompt(source = {}, result = {}, options = {}) {
         if (key === "scenarioRules") return fixed.scenarioRules;
         if (key === "backStory") return fixed.backStory;
         const rows = kept[key] || [];
-        if (key === "concealedNotes") return rows.length ? CONCEALED_DIRECTIVE + "\n\n" + rows.map(r => {
-            const p = r.source;
-            const dateMatched = p.matchedBy?.includes("date") || p.activationSource?.type === "date";
-            const news = /^\s*News\s*:/i.test(String(p.title || ""));
-            const warning = dateMatched && !news && p.pastDated !== true
-                ? "SCHEDULED: until the story reaches its DATE/time, nothing in it has happened. Do not narrate or reveal its outcomes.\n" : "";
-            return warning + r.text;
-        }).join("\n\n") : "";
+        if (key === "concealedNotes") return rows.length ? CONCEALED_DIRECTIVE + "\n\n" + rows.map(r => r.text).join("\n\n") : "";
         return rows.map(r => {
             const p = r.source;
             const dateMatched = key === "activatedLore" && (p.matchedBy?.includes("date") || p.activationSource?.type === "date");
@@ -181,8 +174,22 @@ export function assemblePrompt(source = {}, result = {}, options = {}) {
     const concealedLore = find("concealedNotes");
     const usedCharacters = measured.chars;
     const used = legacyUnit === "tokens" ? measured.tokens : usedCharacters;
-    const pinnedRecords = [...activated, ...concealed].filter(r => r.pinned);
-    const pinnedText = pinnedRecords.map(r => r.text).join("\n\n");
+    const pinnedActiveText = activated.filter(r => r.pinned).map(r => {
+        const p = r.source;
+        const dateMatched = p.matchedBy?.includes("date") || p.activationSource?.type === "date";
+        const news = /^\s*News\s*:/i.test(String(p.title || ""));
+        const warning = dateMatched && !news && p.pastDated !== true
+            ? "SCHEDULED: until the story reaches its DATE/time, nothing in it has happened. Do not narrate or reveal its outcomes.\n" : "";
+        return warning + r.text;
+    }).join("\n\n");
+    const pinnedConcealed = concealed.filter(r => r.pinned);
+    const pinnedConcealedText = pinnedConcealed.length
+        ? CONCEALED_DIRECTIVE + "\n\n" + pinnedConcealed.map(r => r.text).join("\n\n") : "";
+    const pinnedText = [
+        fixed.scenarioRules, fixed.backStory,
+        sectionContent("staticLore"), sectionContent("playthroughState"), sectionContent("activeCharacters"),
+        pinnedActiveText, pinnedConcealedText
+    ].filter(Boolean).join("\n\n");
     const pinnedUsed = legacyUnit === "tokens" ? estimate(pinnedText, options).tokens : pinnedText.length;
     const cap = legacyCap || (legacyUnit === "tokens" ? maxPromptTokens : maxPromptChars);
     const pinnedExceedsCap = cap > 0 && pinnedUsed > cap;
