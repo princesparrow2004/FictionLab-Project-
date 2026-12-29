@@ -353,10 +353,10 @@ test("provider tokenizer failure after a pruning pass restores the original prom
     };
     let calls = 0;
     const assembly = await applyProviderTokenBudget({
-        source, result, options: { contextLimitTokens: 10 },
+        source, result, options: { contextLimitTokens: 100 },
         context: { getTokenCountAsync: async text => {
             calls++;
-            if (calls <= 8) return 100;
+            if (calls <= 8) return 200;
             throw new Error("provider tokenizer became unavailable during remeasurement");
         } },
         assemble: (input, evaluated, options) => assemblePrompt(input, evaluated, options)
