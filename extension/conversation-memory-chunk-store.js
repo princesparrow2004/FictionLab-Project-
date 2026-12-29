@@ -744,6 +744,28 @@ export function createConversationMemoryChunkStore(options = {}) {
         return result;
     }
 
+    async function fenceParentGenerations(identity, parentJobId, status = "cancelled", reasonCode = status) {
+        if (!validIdentity(identity) || typeof parentJobId !== "string" || !["cancelled", "stale", "failed"].includes(status)) {
+            return { status: "invalid-request", fenced: 0 };
+        }
+        const db = await openDatabase();
+        const tx = db.transaction("conversationMemoryGenerations", "readonly");
+        const done = transactionDone(tx);
+        const request = tx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
+        const [records] = await Promise.all([requestResult(request), done]);
+        const targets = (records || []).filter(generation => sameIdentity(generation, identity) &&
+            generation.parentJobId === parentJobId && ACTIVE_GENERATIONS.has(generation.status));
+        let fenced = 0;
+        for (const generation of targets) {
+            const result = await fenceGeneration(identity, generation.generationId, status, reasonCode);
+            if (result.status === "fenced" || result.status === "already-terminal") {
+                await cleanupGeneration(identity, generation.generationId);
+                fenced++;
+            }
+        }
+        return { status: "fenced", fenced };
+    }
+
     async function cleanupGeneration(identity, generationId) {
         if (!validIdentity(identity) || typeof generationId !== "string") return { status: "invalid-request", deletedResults: 0 };
         const db = await openDatabase();
@@ -840,6 +862,6 @@ export function createConversationMemoryChunkStore(options = {}) {
     return Object.freeze({
         openDatabase, createGeneration, getGeneration, listChunks, claimChunk,
         writeChunkResult, renewChunkLease, failChunk, invalidateGenerations,
-        recoverExpiredChunks, fenceGeneration, markReadyToPublish, cleanupGeneration
+        recoverExpiredChunks, fenceGeneration, fenceParentGenerations, markReadyToPublish, cleanupGeneration
     });
 }
