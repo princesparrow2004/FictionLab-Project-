@@ -21,7 +21,9 @@ const CHAT_COMPLETION_SAMPLERS = Object.freeze({
     groq: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
     xai: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
     claude: ["temperature", "top_p", "top_k"],
-    google: ["temperature", "top_p"]
+    makersuite: ["temperature", "top_p"],
+    vertexai: ["temperature", "top_p"],
+    azure_openai: ["temperature", "top_p", "frequency_penalty", "presence_penalty"]
 });
 
 const TEXT_COMPLETION_SAMPLERS = Object.freeze({
@@ -76,8 +78,8 @@ function profileFamily(profile, apiMap) {
         }
         const allowed = CHAT_COMPLETION_SAMPLERS[source];
         if (!allowed) throw Object.assign(new Error("This Chat Completion provider has no verified Memory sampler compatibility map."), { code: "unsupported-profile" });
-        if (source === "google" && !/^gemini-/i.test(String(profile.model || ""))) {
-            throw Object.assign(new Error("Google Memory requests are restricted to Gemini model IDs; other Google model/endpoint combinations are not verified."), { code: "unsupported-profile" });
+        if (["makersuite", "vertexai"].includes(source) && !/^gemini-/i.test(String(profile.model || ""))) {
+            throw Object.assign(new Error("Google/Gemini Memory requests are restricted to Gemini model IDs; other model/endpoint combinations are not verified."), { code: "unsupported-profile" });
         }
         if (source === "claude" && !/^claude-/i.test(String(profile.model || ""))) {
             throw Object.assign(new Error("Anthropic Memory requests require a Claude model ID."), { code: "unsupported-profile" });
