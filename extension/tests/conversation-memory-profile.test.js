@@ -24,7 +24,11 @@ function harness({ profiles = [makeProfile()], disabled = false, sendRequest, ti
     };
     const calls = [];
     const service = {
-        getSupportedProfiles: () => profiles,
+        getSupportedProfiles: () => {
+            if (context.extensionSettings.disabledExtensions.includes("connection-manager")) throw new Error("Connection Manager is not available");
+            if (!context.extensionSettings.connectionManager) throw new Error("Saved profiles unavailable");
+            return profiles;
+        },
         getProfile: id => {
             const profile = profiles.find(item => item.id === id);
             if (!profile) throw new Error("Profile not found");
@@ -137,10 +141,14 @@ test("legacy and versioned Custom profiles are rejected because host settings ca
 });
 
 test("disabled Connection Manager is classified without changing active chat settings", async () => {
-    const h = harness({ disabled: true });
+    const h = harness();
+    await h.adapter.selectProfile("memory-profile");
+    h.context.extensionSettings.disabledExtensions.push("connection-manager");
     const listed = await h.adapter.listProfiles().catch(error => error);
     assert.equal(listed.code, "manager-disabled");
-    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: [], sourceFingerprint: "f" });
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint });
     assert.equal(result.status, "manager-disabled");
     assert.equal(h.context.extensionSettings.connectionManager.selectedProfile, "active-chat-profile");
 });
@@ -229,6 +237,7 @@ test("a profile deleted after selection is reported as missing and unavailable m
     assert.equal(deleted.status, "missing-profile");
 
     const unavailable = harness();
+    await unavailable.adapter.selectProfile("memory-profile");
     delete unavailable.context.extensionSettings.connectionManager;
     const listed = await unavailable.adapter.listProfiles().catch(error => error);
     assert.equal(listed.code, "profile-unavailable");
