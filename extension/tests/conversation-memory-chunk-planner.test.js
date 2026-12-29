@@ -61,6 +61,6 @@ test("manifest validator rejects tampering, reordered ordinals and incomplete co
 });
 
 test("unpaired UTF-16 surrogates and a code point larger than the bound fail explicitly", async () => {
-    await assert.rejects(planConversationMemoryChunks([source("bad", "\\uD800")], identity, "fp"), error => error.code === "invalid-unicode");
+    await assert.rejects(planConversationMemoryChunks([source("bad", "\uD800")], identity, "fp"), error => error.code === "invalid-unicode");
     await assert.rejects(planConversationMemoryChunks([source("large", "😀")], identity, "fp", { maxPromptCharacters: 180 }), error => error.code === "message-too-large");
 });
