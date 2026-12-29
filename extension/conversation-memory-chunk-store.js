@@ -154,8 +154,8 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
     if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
         fail("missing-source-snapshot", "A transient source-text map is required to verify chunk evidence.");
     }
-    const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups"]);
-    const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote"]);
+    const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups", "groundingStatus"]);
+    const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash"]);
     const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
     const ownedByMessage = new Map();
     for (const range of chunk.ownedRanges) {
@@ -169,6 +169,7 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
             typeof claim.id !== "string" || !claim.id || claim.id.length > 160 ||
             typeof claim.kind !== "string" || !claim.kind || claim.kind.length > 80 ||
             typeof claim.text !== "string" || !claim.text.trim() || claim.text.length > 12000 ||
+            (claim.groundingStatus !== undefined && claim.groundingStatus !== "verified") ||
             !Array.isArray(claim.supportGroups) || !claim.supportGroups.length || claim.supportGroups.length > 40) {
             fail("invalid-chunk-result", "Chunk result contains an invalid claim shape.");
         }
@@ -179,7 +180,8 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                     Object.keys(ref).some(key => !allowedRefKeys.has(key)) ||
                     typeof ref.messageId !== "string" || typeof ref.sourceHash !== "string" ||
                     ref.chatId !== generation.chatId || ref.branchId !== generation.branchId ||
-                    typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() || ref.evidenceQuote.length > 12000) {
+                    typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() || ref.evidenceQuote.length > 12000 ||
+                    (ref.evidenceHash !== undefined && (typeof ref.evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(ref.evidenceHash)))) {
                     fail("invalid-chunk-result", "Chunk evidence attribution is invalid.");
                 }
                 const ranges = ownedByMessage.get(ref.messageId) || [];
@@ -206,10 +208,25 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                     return false;
                 });
                 if (!contained) fail("evidence-outside-owned-range", "Evidence quote is not wholly contained in an owned source range.");
+                const normalizedQuote = ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
+                const expectedEvidenceHash = sha256Sync(normalizedQuote);
+                if (ref.evidenceHash !== undefined && ref.evidenceHash !== expectedEvidenceHash) {
+                    fail("evidence-hash-mismatch", "Evidence hash does not match the normalized quote.");
+                }
             }
         }
     }
-    return structuredClone(claims);
+    const normalizedClaims = structuredClone(claims);
+    for (const claim of normalizedClaims) {
+        claim.groundingStatus = "verified";
+        for (const group of claim.supportGroups) {
+            for (const ref of group) {
+                const normalizedQuote = ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
+                ref.evidenceHash = sha256Sync(normalizedQuote);
+            }
+        }
+    }
+    return normalizedClaims;
 }
 
 /**
