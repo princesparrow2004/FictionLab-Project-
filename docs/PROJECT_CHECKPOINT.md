@@ -8,12 +8,12 @@
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
-- **Verified live HEAD:** `14eb6392d9e16cf1c7f0329099a36af5f4528a6a` (checkpoint/test-rule update).
+- **Verified live HEAD:** `3cc8511deca29b6433128ff91635bd5223fd45e3` (checkpoint refresh; verified against live `main`).
 - **Latest code commit:** `fix(state): handle empty legacy dates and metadata reconciliation` (`678104d808480b0bdfa10250eaa0d74fe7ff81be`)
-- **Latest existing CI:** GitHub Actions run [#432](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52550901638), exact code commit above, successful.
+- **Latest existing CI:** GitHub Actions run [#434](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52552256687), exact `main` HEAD `3cc8511deca29b6433128ff91635bd5223fd45e3`, successful; all steps in the `extension-tests` job completed.
 - **Previously reported automated result:** 296 tests passed, 0 failed, 0 skipped; configured syntax checks passed.
 - **Verification limitation:** These results came from GitHub Actions. They were not independently executed in the assistant's local environment. A fresh local test run is currently unavailable because the execution environment cannot resolve github.com.
-- **Checkpoint status:** R4 Stage 1.1 source-audited; code commit `678104d...` passed existing CI. The testing-rule/checkpoint commit `14eb639...` has no matching CI run visible yet; fresh exact-SHA CI remains pending. Independent local execution is unavailable in this environment.
+- **Checkpoint status:** R4 Stage 1.1 source-audited; code commit `678104d...` passed CI. The latest checkpoint HEAD `3cc8511...` also has a fresh exact-SHA successful Actions run (#434). Independent local execution remains unavailable in this environment.
 
 ## Mandatory test execution rule
 
@@ -47,10 +47,17 @@
 
 | Finding | Status | Resolution / evidence |
 |---|---|---|
+| Metadata reconciliation stops at the first present wrapper key, even if its value is null, potentially overlooking a valid secondary `functionlabPlaythroughState` wrapper | Open; requires focused regression and compatibility decision | Observed in `reconcilePlaythroughStateForChat()` at live HEAD `3cc8511...`; Stage 2 source audit must determine safe precedence/recovery behaviour without silently discarding either payload. |
+
+| Finding | Status | Resolution / evidence |
+|---|---|---|
 | Empty legacy `storyDate` / `currentStoryDate` rejected instead of normalizing to null | Fixed; source audited | Current migration maps absent, null, or empty dates to null; malformed non-empty dates remain errors. |
 | Ordinary chat metadata without playthrough state incorrectly treated as raw state | Fixed; source audited | Reconciliation initializes clean state when no recognized state property/field exists; recognized corrupt or mismatched state remains recoverable. |
 
 ## Latest verification
+
+- Latest `main` HEAD `3cc8511deca29b6433128ff91635bd5223fd45e3` was independently checked against GitHub branch metadata.
+- GitHub Actions run #434 (`52552256687`) targets that exact SHA and completed successfully. Its `extension-tests` job completed focused R3 regression suites, the complete extension suite, and configured syntax checks. This is CI execution, not local execution.
 
 - Code commit `678104d808480b0bdfa10250eaa0d74fe7ff81be` changes only `extension/playthrough-state.js` and `extension/tests/playthrough-state.test.js`.
 - Existing CI run #432 tested that exact code commit and reported: **296 passed, 0 failed, 0 skipped**.
