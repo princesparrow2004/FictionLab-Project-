@@ -277,14 +277,15 @@ export function createMemoryProfileAdapter({
         return getGenerationSettings();
     }
 
-    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal } = {}) {
+    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkLeaseToken } = {}) {
         if (!identity?.valid || typeof identity.chatId !== "string" || typeof sourceFingerprint !== "string" || !Array.isArray(sources)) {
             return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
         }
         const profileId = getSelection();
         if (!profileId) return { status: "missing-profile", error: "Select a saved Memory profile first." };
         if (signal?.aborted) return { status: "cancelled", error: "Memory request was cancelled." };
-        const key = identity.storageKey + ":" + sourceFingerprint;
+        const requestScope = chunkId ? [generationId || "", chunkId, chunkLeaseToken || ""].join(":") : "legacy";
+        const key = identity.storageKey + ":" + sourceFingerprint + ":" + requestScope;
         if (inFlight.has(key)) return inFlight.get(key);
 
         const task = (async () => {
