@@ -251,7 +251,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             });
             if (controller.signal.aborted || session.lost) return;
             if (response?.status !== "success" || !Array.isArray(response.claims)) {
-                const rawCode = response?.status || "provider-error";
+                const rawCode = response?.status === "success" ? "invalid-response" : (response?.status || "provider-error");
                 const code = safeCode(rawCode);
                 if (PROFILE_BLOCKERS.has(rawCode)) {
                     await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
@@ -443,10 +443,19 @@ export function createConversationMemoryChunkWorker(options = {}) {
     }
 
     async function cancelObsolete(identity, fingerprint) {
-        const session = sessions.get(identity?.storageKey);
-        if (!session || session.job.sourceFingerprint === fingerprint) return false;
-        await invalidateSession(session, fingerprint);
-        return true;
+        if (!identity?.valid || typeof fingerprint !== "string") return false;
+        const session = sessions.get(identity.storageKey);
+        if (session && session.job.sourceFingerprint !== fingerprint) {
+            await invalidateSession(session, fingerprint);
+            return true;
+        }
+        try {
+            const result = await chunkStore.invalidateGenerations(identity, fingerprint);
+            return result?.invalidated > 0;
+        } catch (error) {
+            report(error?.code || "storage-error", identity);
+            return false;
+        }
     }
 
     async function flush() {
