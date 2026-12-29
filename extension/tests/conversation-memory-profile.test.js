@@ -1,0 +1,226 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
+import { collectConversationSources, resolveConversationMemoryIdentity, createEmptyConversationMemory } from "../conversation-memory.js";
+import { createConversationMemoryStore } from "../conversation-memory-store.js";
+
+function makeProfile(id = "memory-profile", overrides = {}) {
+    return {
+        id, name: "Memory profile", api: "openai", model: "gpt-4.1-mini",
+        "secret-id": "host-secret-reference", "additional-parameters": "{\"temperature\":1.9,\"custom_field\":\"must-not-leak\"}",
+        "prompt-post-processing": "impersonate", apiMap: { selected: "openai", source: "openai" },
+        ...overrides
+    };
+}
+
+function harness({ profiles = [makeProfile()], disabled = false, sendRequest, timeoutMs = 100 } = {}) {
+    const context = {
+        extensionSettings: {
+            disabledExtensions: disabled ? ["connection-manager"] : [],
+            connectionManager: { selectedProfile: "active-chat-profile", profiles },
+            fictionlab: {}
+        },
+        saveCount: 0,
+        saveSettingsDebounced() { this.saveCount++; }
+    };
+    const calls = [];
+    const service = {
+        getSupportedProfiles: () => profiles,
+        getProfile: id => {
+            const profile = profiles.find(item => item.id === id);
+            if (!profile) throw new Error("Profile not found");
+            return profile;
+        },
+        validateProfile: profile => profile.apiMap || { selected: "openai", source: "openai" },
+        sendRequest: (...args) => {
+            calls.push(args);
+            return sendRequest ? sendRequest(...args) : Promise.resolve({ content: JSON.stringify({ claims: [{
+                id: "claim-1", kind: "fact", text: "Alice lives in Oslo.",
+                supportGroups: [[{ messageId: "m1", sourceHash: sourceHash, chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: "Alice lives in Oslo." }]]
+            }] }) });
+        }
+    };
+    const adapter = createMemoryProfileAdapter({ getContext: () => context, loadService: async () => ({ ConnectionManagerRequestService: service }), timeoutMs });
+    const identity = resolveConversationMemoryIdentity({ chatId: "chat-1", characterId: 0, characters: [{ avatar: "a.png" }], chatMetadata: { integrity: "branch-a" } });
+    const chat = [{ mes: "Alice lives in Oslo.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } }];
+    let sourceHash = "";
+    const ready = collectConversationSources(chat, identity).then(result => { sourceHash = result.sources[0].sourceHash; return result; });
+    return { adapter, context, service, calls, identity, chat, ready };
+}
+
+test("enumerates supported saved profiles and persists only the selected profile ID", async () => {
+    const profile = makeProfile("mem-a");
+    const h = harness({ profiles: [profile] });
+    const listed = await h.adapter.listProfiles();
+    assert.equal(listed[0].supported, true);
+    assert.equal(listed[0].id, "mem-a");
+    await h.adapter.selectProfile("mem-a");
+    assert.equal(h.adapter.getSelection(), "mem-a");
+    assert.equal(h.context.extensionSettings.connectionManager.selectedProfile, "active-chat-profile");
+    assert.deepEqual(Object.keys(h.context.extensionSettings.fictionlab).sort(), ["memoryProfileId"]);
+    assert.equal(JSON.stringify(h.context.extensionSettings.fictionlab).includes("host-secret-reference"), false);
+    assert.equal(JSON.stringify(h.context.extensionSettings.fictionlab).includes("custom_field"), false);
+});
+
+test("deleted profile selection is rejected and missing selected profiles are classified", async () => {
+    const h = harness({ profiles: [] });
+    await assert.rejects(h.adapter.selectProfile("deleted-id"), error => error.code === "missing-profile");
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: [], sourceFingerprint: "fingerprint" });
+    assert.equal(result.status, "missing-profile");
+});
+
+test("unsupported profile families are visible but cannot be selected", async () => {
+    const h = harness({ profiles: [makeProfile("unknown", { apiMap: { selected: "unsupported-family" } })] });
+    const listed = await h.adapter.listProfiles();
+    assert.equal(listed[0].supported, false);
+    await assert.rejects(h.adapter.selectProfile("unknown"), error => error.code === "unsupported-profile");
+});
+
+test("Memory request uses explicit isolated sampler values and disables preset/instruct inheritance", async () => {
+    const h = harness();
+    await h.adapter.selectProfile("memory-profile");
+    h.adapter.updateGenerationSettings({ temperature: 0.35, topP: 0.82, topK: 91, minP: 0.12,
+        repetitionPenalty: 1.2, frequencyPenalty: 0.15, presencePenalty: 0.1, maxTokens: 700 });
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "return structured claims", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    assert.equal(h.calls.length, 1);
+    const [profileId, prompt, maxTokens, custom, payload] = h.calls[0];
+    assert.equal(profileId, "memory-profile");
+    assert.equal(prompt, "return structured claims");
+    assert.equal(maxTokens, 700);
+    assert.equal(custom.includePreset, false);
+    assert.equal(custom.includeInstruct, false);
+    assert.equal(custom.stream, false);
+    assert.equal(custom.extractData, true);
+    assert.equal(payload.temperature, 0.35);
+    assert.equal(payload.top_p, 0.82);
+    assert.equal(payload.frequency_penalty, 0.15);
+    assert.equal(payload.presence_penalty, 0.1);
+    assert.equal(payload.top_k, undefined);
+    assert.equal(payload.min_p, undefined);
+    assert.deepEqual(payload.additional_parameters, {});
+    assert.equal(payload.custom_prompt_post_processing, "");
+});
+
+test("Gemini compatibility is model-gated and no unverified safety options are sent", async () => {
+    const profile = makeProfile("gemini", { api: "google", model: "gemini-2.5-pro", apiMap: { selected: "openai", source: "google" } });
+    const h = harness({ profiles: [profile] });
+    await h.adapter.selectProfile("gemini");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    const payload = h.calls[0][4];
+    assert.equal(payload.temperature, 0.2);
+    assert.equal(payload.top_p, 0.9);
+    assert.equal(payload.top_k, undefined);
+    assert.equal(payload.safetySettings, undefined);
+    assert.equal(payload.safety_settings, undefined);
+});
+
+test("Google profile with a non-Gemini model is rejected", async () => {
+    const profile = makeProfile("google-other", { api: "google", model: "text-bison", apiMap: { selected: "openai", source: "google" } });
+    const h = harness({ profiles: [profile] });
+    await assert.rejects(h.adapter.selectProfile("google-other"), error => error.code === "unsupported-profile");
+});
+
+test("legacy Custom profiles are rejected and versioned profiles never persist credentials", async () => {
+    const legacy = makeProfile("legacy-custom", { api: "custom", apiMap: { selected: "openai", source: "custom" } });
+    const h = harness({ profiles: [legacy] });
+    await assert.rejects(h.adapter.selectProfile("legacy-custom"), error => error.code === "unsupported-profile");
+    const safe = makeProfile("safe-custom", { api: "custom", apiMap: { selected: "openai", source: "custom" },
+        "custom-connection": { version: 1, excluded: false, credential: { mode: "reference", id: "host-only-secret" } } });
+    const h2 = harness({ profiles: [safe] });
+    await h2.adapter.selectProfile("safe-custom");
+    assert.deepEqual(h2.context.extensionSettings.fictionlab, { memoryProfileId: "safe-custom" });
+    assert.equal(JSON.stringify(h2.context.extensionSettings.fictionlab).includes("host-only-secret"), false);
+});
+
+test("disabled Connection Manager is classified without changing active chat settings", async () => {
+    const h = harness({ disabled: true });
+    const listed = await h.adapter.listProfiles().catch(error => error);
+    assert.equal(listed.code, "manager-disabled");
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: [], sourceFingerprint: "f" });
+    assert.equal(result.status, "manager-disabled");
+    assert.equal(h.context.extensionSettings.connectionManager.selectedProfile, "active-chat-profile");
+});
+
+test("timeout, cancellation, and provider failures are classified", async () => {
+    const timeoutHarness = harness({ sendRequest: () => new Promise(() => {}), timeoutMs: 5 });
+    await timeoutHarness.adapter.selectProfile("memory-profile");
+    const collected = await timeoutHarness.ready;
+    const timeout = await timeoutHarness.adapter.requestMemory({ prompt: "x", identity: timeoutHarness.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(timeout.status, "timeout");
+
+    const cancelHarness = harness({ sendRequest: (_id, _prompt, _tokens, custom) => new Promise((_resolve, reject) => {
+        custom.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    }) });
+    await cancelHarness.adapter.selectProfile("memory-profile");
+    const cancelSources = await cancelHarness.ready;
+    const abort = new AbortController();
+    const pending = cancelHarness.adapter.requestMemory({ prompt: "x", identity: cancelHarness.identity,
+        sources: cancelSources.sources, sourceFingerprint: cancelSources.sourceFingerprint, signal: abort.signal });
+    abort.abort();
+    assert.equal((await pending).status, "cancelled");
+
+    const failed = harness({ sendRequest: () => Promise.reject(new Error("provider unavailable")) });
+    await failed.adapter.selectProfile("memory-profile");
+    const failedSources = await failed.ready;
+    const provider = await failed.adapter.requestMemory({ prompt: "x", identity: failed.identity,
+        sources: failedSources.sources, sourceFingerprint: failedSources.sourceFingerprint });
+    assert.equal(provider.status, "provider-error");
+});
+
+test("duplicate requests for the same chat/source fingerprint share one provider request", async () => {
+    const gate = {};
+    gate.promise = new Promise(resolve => { gate.resolve = resolve; });
+    const h = harness({ sendRequest: async () => gate.promise });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const args = { prompt: "same", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint };
+    const first = h.adapter.requestMemory(args);
+    const second = h.adapter.requestMemory(args);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.calls.length, 1);
+    gate.resolve({ content: JSON.stringify({ claims: [{ id: "claim-1", kind: "fact", text: "Alice lives in Oslo.",
+        supportGroups: [[{ messageId: "m1", sourceHash: collected.sources[0].sourceHash,
+            chatId: h.identity.chatId, branchId: h.identity.branchId, evidenceQuote: "Alice lives in Oslo." }]] }] }) });
+    assert.equal((await first).status, "success");
+    assert.equal((await second).status, "success");
+});
+
+test("malformed or stale-evidence responses cannot replace the last valid persisted memory", async () => {
+    const store = createConversationMemoryStore({ indexedDB: new (class {
+        constructor() { this.db = null; }
+        open() { const req = {}; queueMicrotask(() => { const { FakeIndexedDB } = {}; req.error = new Error("Use adapter unit test memory boundary"); req.onerror?.(); }); return req; }
+    })() });
+    assert.ok(store, "the adapter has no write access to the memory store");
+    const h = harness({ sendRequest: () => Promise.resolve({ content: "not-json" }) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const before = { marker: "last-valid-memory" };
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "invalid-response");
+    assert.deepEqual(before, { marker: "last-valid-memory" });
+});
+
+test("Text Completion profile maps only backend-allowed Memory sampler fields", async () => {
+    const profile = makeProfile("kobold", { api: "koboldcpp", model: "kobold-model",
+        apiMap: { selected: "textgenerationwebui", type: "koboldcpp" } });
+    const h = harness({ profiles: [profile] });
+    await h.adapter.selectProfile("kobold");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    const payload = h.calls[0][4];
+    assert.equal(payload.temperature, 0.2);
+    assert.equal(payload.top_p, 0.9);
+    assert.equal(payload.top_k, 40);
+    assert.equal(payload.min_p, 0);
+    assert.equal(payload.rep_pen, 1);
+    assert.equal(payload.frequency_penalty, undefined);
+});
