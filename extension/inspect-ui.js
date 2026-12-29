@@ -294,3 +294,16 @@ export function injectStructuredPromptSectionsAtomic(setExtensionPrompt, section
         return false;
     }
 }
+
+
+export function getPromptOverflowNotice(assembly, previousSignature = "") {
+    const report = assembly?.overflowReport;
+    if (!report?.hasOverflow && !assembly?.trimmedCount) return { shouldNotify: false, signature: "" };
+    const signature = JSON.stringify([
+        report?.droppedEntries?.map(row => row.id),
+        report?.hasOverflow,
+        report?.actual?.chars,
+        report?.actual?.tokens
+    ]);
+    return { shouldNotify: signature !== previousSignature, signature };
+}

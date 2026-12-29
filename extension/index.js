@@ -2,7 +2,7 @@ import { createInitialState, evaluateScenario, characterBridge, extractLatestSto
 import { assemblePrompt } from "./prompt-assembler.js";
 import { getChatKey, readChatState, persistChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
-import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic } from "./inspect-ui.js";
+import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 
 const EXTENSION_NAME = "FictionLab";
@@ -178,12 +178,10 @@ async function accountProviderTokens(assembly, context) {
     return assembly;
 }
 function notifyPromptOverflow(assembly) {
-    const report = assembly?.overflowReport;
-    if (!report?.hasOverflow && !assembly?.trimmedCount) { lastOverflowNotice = ""; return; }
-    const signature = JSON.stringify([report?.droppedEntries?.map(row => row.id), report?.hasOverflow, report?.actual?.chars, report?.actual?.tokens]);
-    if (signature === lastOverflowNotice) return;
-    lastOverflowNotice = signature;
-    globalThis.toastr?.warning?.(report?.guidance || "Some prompt content was omitted by the configured budget.", "FictionLab prompt budget");
+    const decision = getPromptOverflowNotice(assembly, lastOverflowNotice);
+    lastOverflowNotice = decision.signature;
+    if (!decision.shouldNotify) return;
+    globalThis.toastr?.warning?.(assembly?.overflowReport?.guidance || "Some prompt content was omitted by the configured budget.", "FictionLab prompt budget");
 }
 
 function renderStatus() {
@@ -510,7 +508,7 @@ function mountDrawer() {
     renderBlueprintViewer(drawer);
 }
 
-function registerInspectCommand(context) {
+export function registerInspectCommand(context) {
     const parser = context.SlashCommandParser;
     const command = context.SlashCommand;
     if (!parser?.addCommandObject || !command?.fromProps) return;

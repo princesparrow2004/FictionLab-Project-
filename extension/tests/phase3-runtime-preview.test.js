@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport } from "../inspect-ui.js";
-import { formatInspectTrace } from "../index.js";
+import { injectStructuredPromptSections, redactPromptAssembly, buildPromptPreviewReport, getPromptOverflowNotice } from "../inspect-ui.js";
+import { formatInspectTrace, registerInspectCommand } from "../index.js";
 
 test("structured sections map in stable order with SillyTavern enums and preserved metadata", () => {
     const calls = [];
@@ -226,4 +226,72 @@ test("inspect diagnostics redact undiscovered hidden lore IDs, titles, and omitt
     const discoveredReport = formatInspectTrace(evaluation, prompt, { lorePieces: [hidden, visible] }, [hidden.id]);
     assert.match(discoveredReport, /hidden-diagnostic-id/);
     assert.match(discoveredReport, /Secret Diagnostic Title/);
+});
+
+
+test("provider-discovered overflow produces a user warning decision", () => {
+    const decision = getPromptOverflowNotice({
+        overflowReport: { hasOverflow: true, droppedEntries: [{ id: "entry-a" }], actual: { chars: 40, tokens: 12 } }
+    });
+    assert.equal(decision.shouldNotify, true);
+    assert.ok(decision.signature);
+});
+
+test("identical overflow state suppresses duplicate warnings", () => {
+    const assembly = { overflowReport: { hasOverflow: true, droppedEntries: [{ id: "entry-a" }], actual: { chars: 40, tokens: 12 } } };
+    const first = getPromptOverflowNotice(assembly);
+    const duplicate = getPromptOverflowNotice(assembly, first.signature);
+    assert.equal(first.shouldNotify, true);
+    assert.equal(duplicate.shouldNotify, false);
+    assert.equal(duplicate.signature, first.signature);
+});
+
+test("overflow warning becomes eligible again after resolution and later reactivation", () => {
+    const overflow = { overflowReport: { hasOverflow: true, droppedEntries: [{ id: "entry-a" }], actual: { chars: 40, tokens: 12 } } };
+    const first = getPromptOverflowNotice(overflow);
+    const cleared = getPromptOverflowNotice({ overflowReport: { hasOverflow: false, droppedEntries: [], actual: { chars: 20, tokens: 5 } } }, first.signature);
+    const reactivated = getPromptOverflowNotice(overflow, cleared.signature);
+    assert.equal(cleared.signature, "");
+    assert.equal(reactivated.shouldNotify, true);
+});
+
+test("concurrent provider requests cannot let an older tokenizer result win", async () => {
+    let resolveOlder, resolveNewer;
+    const olderToken = new Promise(done => { resolveOlder = done; });
+    const newerToken = new Promise(done => { resolveNewer = done; });
+    let epoch = 0;
+    const run = token => {
+        const request = ++epoch;
+        return applyProviderTokenBudget({
+            result: { activated: [rec("a", 1)] },
+            assemble: budgetFixture,
+            options: { contextLimitTokens: 5 },
+            context: { getTokenCountAsync: text => text ? token : Promise.resolve(0) },
+            isCurrent: () => request === epoch
+        });
+    };
+    const older = run(olderToken);
+    const newer = run(newerToken);
+    resolveOlder(4);
+    assert.equal(await older, null);
+    resolveNewer(4);
+    const final = await newer;
+    assert.ok(final);
+    assert.equal(final.overflowReport.actual.tokens, 4);
+});
+
+test("both legacy slash commands remain registered", () => {
+    const registered = [];
+    const parser = {
+        commands: {},
+        addCommandObject(command) {
+            this.commands[command.name] = command;
+            registered.push(command);
+        }
+    };
+    registerInspectCommand({ SlashCommandParser: parser, SlashCommand: { fromProps: props => props } });
+    assert.deepEqual(registered.map(command => command.name), ["fl-inspect", "fl-preview"]);
+    assert.equal(typeof registered[0].callback, "function");
+    assert.equal(typeof registered[1].callback, "function");
+    assert.deepEqual(registered[0].aliases, ["functionlab-inspect"]);
 });
