@@ -152,7 +152,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
         if (busy) throw new Error("Another Conversation Memory operation is already in progress.");
         busy = true;
         const epoch = ++operationEpoch, identity = identityNow();
-        let committed = false;
         try {
             if (!identity.valid) throw new Error(identity.error);
             const loaded = await readCurrent(identity);
@@ -166,7 +165,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
             if (!validation.valid) throw new Error("Memory edit rejected: " + validation.errors.join("; "));
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
             const saved = await store.write(identity, memory, loaded.revision);
-            committed = true;
             const finalRevision = typeof afterCommit === "function" ? await afterCommit(identity, saved) : saved.revision;
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
             const refreshed = await readCurrent(identity);
@@ -177,14 +175,23 @@ export function createConversationMemoryController({ getContext, store, onStatus
                 sources: latestSources.sources, error: "", notice });
             return { status: "saved", revision: finalRevision ?? refreshed.revision };
         } catch (error) {
-            if (committed && isCurrent(identity) && epoch === operationEpoch) {
+            if (isCurrent(identity) && epoch === operationEpoch) {
                 try {
+                    // A failed CAS/write may have raced another successful writer.
+                    // Always reload durable state so the panel never keeps showing
+                    // an older in-memory snapshot as if it were the last commit.
                     const [latest, latestSources] = await Promise.all([readCurrent(identity), collectReadOnlySources(identity)]);
-                    if (latest.status === "valid" && isCurrent(identity)) publish({ status: "ready", identity, memory: latest.memory,
-                        revision: latest.revision, sources: latestSources.sources, error: error?.message || String(error), notice: "" });
-                } catch { /* retain the last published state if recovery reads also fail */ }
-            } else if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) {
-                publish({ ...state, error: error?.message || String(error), notice: "" });
+                    if (latest.status === "valid" && isCurrent(identity)) {
+                        publish({ status: "ready", identity, memory: latest.memory, revision: latest.revision,
+                            sources: latestSources.sources, error: error?.message || String(error), notice: "" });
+                    } else if (state.identity?.storageKey === identity.storageKey) {
+                        publish({ ...state, error: error?.message || String(error), notice: "" });
+                    }
+                } catch {
+                    if (state.identity?.storageKey === identity.storageKey) {
+                        publish({ ...state, error: error?.message || String(error), notice: "" });
+                    }
+                }
             }
             throw error;
         } finally { busy = false; if (state.status === "ready") render(state); }
