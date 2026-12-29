@@ -45,8 +45,17 @@ function validateSources(sources) {
             fail("invalid-source", "Every source requires unique identity, hash, and string text.");
         }
         ids.add(source.messageId);
-        if (source.text.length && /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(source.text)) {
-            fail("invalid-unicode", "Source contains an unpaired UTF-16 surrogate.");
+        for (let i = 0; i < source.text.length; i++) {
+            const unit = source.text.charCodeAt(i);
+            if (unit >= 0xD800 && unit <= 0xDBFF) {
+                const next = source.text.charCodeAt(i + 1);
+                if (!(next >= 0xDC00 && next <= 0xDFFF)) {
+                    fail("invalid-unicode", "Source contains an unpaired UTF-16 surrogate.");
+                }
+                i++;
+            } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+                fail("invalid-unicode", "Source contains an unpaired UTF-16 surrogate.");
+            }
         }
     }
 }

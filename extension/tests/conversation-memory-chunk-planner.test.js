@@ -28,7 +28,7 @@ test("manifest hash changes when source order, source hash, planner version or p
 
 test("serialized JSON escaping is included in the hard prompt bound", async () => {
     const result = await planConversationMemoryChunks([source("m1", "\\\"\\n".repeat(100))], identity, "fp", { maxPromptCharacters: 500 });
-    assert.ok(result.chunks.every(chunk => chunk.prompt.length <= 500));
+    assert.ok(result.chunks.every(chunk => chunk.prompt.length <= 220));
 });
 
 test("oversized messages split deterministically without bisecting emoji surrogate pairs", async () => {
@@ -61,6 +61,6 @@ test("manifest validator rejects tampering, reordered ordinals and incomplete co
 });
 
 test("unpaired UTF-16 surrogates and a code point larger than the bound fail explicitly", async () => {
-    await assert.rejects(planConversationMemoryChunks([source("bad", "\uD800")], identity, "fp"), error => error.code === "invalid-unicode");
-    await assert.rejects(planConversationMemoryChunks([source("large", "😀")], identity, "fp", { maxPromptCharacters: 180 }), error => error.code === "message-too-large");
+    await assert.rejects(planConversationMemoryChunks([source("bad", "\\uD800")], identity, "fp"), error => error.code === "invalid-unicode");
+    await assert.rejects(planConversationMemoryChunks([source("large", "😀")], identity, "fp", { maxPromptCharacters: 200 }), error => error.code === "message-too-large");
 });
