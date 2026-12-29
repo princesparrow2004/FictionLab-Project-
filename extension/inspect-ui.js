@@ -83,9 +83,7 @@ export function redactPromptAssembly(assembly, source = {}, evaluation = {}, dis
                 chars: String(section?.content || "").length,
                 tokens: Math.ceil(String(section?.content || "").length / 4), isTokenEstimate: true };
         });
-        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("
-
-");
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
         const chars = text.length, tokens = Math.ceil(chars / 4);
         safe.overflowReport.actual = { chars, tokens, isTokenEstimate: true };
         const limits = safe.overflowReport.limits || {};
@@ -97,9 +95,7 @@ export function redactPromptAssembly(assembly, source = {}, evaluation = {}, dis
         if (Array.isArray(safe[key])) safe[key] = safe[key].filter(id => !hiddenIds.has(String(id)));
     }
     if (safe.budget) {
-        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("
-
-");
+        const text = (safe.sections || []).filter(section => section.content).map(section => section.content).join("\n\n");
         safe.budget.usedCharacters = text.length;
         safe.budget.approximateTokens = Math.ceil(text.length / 4);
         safe.budget.tokenCountIsEstimate = true;
@@ -133,8 +129,7 @@ export function buildPromptPreviewReport(assembly, options = {}) {
     for (const item of overflow.droppedEntries || []) rows.push(`OMITTED [${item.section}] ${item.title || "Untitled"} (ID: ${item.id}) — ${item.reason}`);
     if (overflow.guidance) rows.push("Warning: " + overflow.guidance);
     rows.push("No prompt strings or entries are partially truncated.");
-    return rows.join("
-");
+    return rows.join("\n");
 }
 \n\n
 
