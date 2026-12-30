@@ -382,7 +382,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
     const chapterArc = new Map();
     for (const [key, items] of chapters) {
         const assignments = [...new Set(items.map(item => item.arcKey).filter(Boolean))].sort();
-        chapterArc.set(key, assignments.length === 1 ? assignments[0] : null);
+        chapterArc.set(key, assignments.length === 1 && items.every(item => item.arcKey === assignments[0]) ? assignments[0] : null);
     }
     const arcClaims = new Map();
     for (const [chapterKey, items] of chapters) {
@@ -395,7 +395,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
     const arcVolume = new Map();
     for (const [key, items] of arcClaims) {
         const assignments = [...new Set(items.map(item => item.volumeKey).filter(Boolean))].sort();
-        arcVolume.set(key, assignments.length === 1 ? assignments[0] : null);
+        arcVolume.set(key, assignments.length === 1 && items.every(item => item.volumeKey === assignments[0]) ? assignments[0] : null);
     }
     const volumeClaims = new Map();
     for (const [arcKey, items] of arcClaims) {

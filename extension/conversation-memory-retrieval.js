@@ -96,6 +96,11 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     for(const group of groups) for(const claim of group) groupById.set(claim.id,group);
     const selected=[], excluded=[], seen=new Set();
     const budget=options.budget || {};
+    if (Number.isSafeInteger(budget.maxTokens) && budget.maxTokens >= 0 && !count) {
+        return { status: "budget-unavailable", reason: "tokenizer-required-for-token-budget", claims: [], summaries: [],
+            excluded: candidates.map(item => ({ claimId: item.claim.id, reason: "token-budget-cannot-be-measured" })),
+            budget: { maxTokens: budget.maxTokens, tokenCountExact: false, unit: "unavailable" } };
+    }
     const maxItems=Number.isSafeInteger(budget.maxItems)&&budget.maxItems>=0?budget.maxItems:Infinity;
     const maxCharacters=Number.isSafeInteger(budget.maxCharacters)&&budget.maxCharacters>=0?budget.maxCharacters:Infinity;
     const count=typeof options.countTokens==="function"?options.countTokens:null;

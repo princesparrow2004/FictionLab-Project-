@@ -321,7 +321,7 @@ export function validateConversationMemory(memory, identity) {
     }
     for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
         let invalid = !summary || typeof summary.id !== "string" || !summary.id ||
-            !["scene", "chapter", "arc", "volume"].includes(summary.kind) || !Array.isArray(summary.claimIds) ||
+            !["scene", "chapter", "arc", "volume"].includes(summary.kind) || !Array.isArray(summary.claimIds) || !summary.claimIds.length ||
             summary.claimIds.some(id => !ids.has(id));
         if (!invalid && summary.modelVersion === MEMORY_MODEL_VERSION) {
             if ((summary.boundaryStatus !== undefined && !["model-proposed", "unassigned"].includes(summary.boundaryStatus)) ||
@@ -332,6 +332,8 @@ export function validateConversationMemory(memory, identity) {
                 (summary.partIndex !== undefined && summary.partIndex !== summary.part) ||
                 !Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length ||
                 !Number.isSafeInteger(summary.revision) || summary.revision < 1 ||
+                typeof summary.createdAt !== "string" || !summary.createdAt ||
+                typeof summary.updatedAt !== "string" || !summary.updatedAt ||
                 typeof summary.contentHash !== "string" ||
                 !([JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges }),
                     JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId: summary.parentId || null }),
@@ -348,13 +350,16 @@ export function validateConversationMemory(memory, identity) {
                         start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal
                     }));
                 });
-                invalid = summary.sourceRanges.some(range =>
-                    !range || typeof range.messageId !== "string" || !range.messageId ||
-                    typeof range.sourceHash !== "string" || !range.sourceHash ||
-                    range.chatId !== identity.chatId || range.branchId !== identity.branchId ||
-                    !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
-                    range.start < 0 || range.end <= range.start || !Number.isSafeInteger(range.sourceOrdinal) ||
-                    !supportedRanges.some(ref => JSON.stringify(ref) === JSON.stringify(range)));
+                const expectedRanges = [...new Map(supportedRanges.map(range => [JSON.stringify(range), range])).values()];
+                const actualRanges = [...new Map(summary.sourceRanges.map(range => [JSON.stringify(range), range])).values()];
+                invalid = actualRanges.length !== summary.sourceRanges.length || expectedRanges.length !== actualRanges.length ||
+                    actualRanges.some(range =>
+                        !range || typeof range.messageId !== "string" || !range.messageId ||
+                        typeof range.sourceHash !== "string" || !range.sourceHash ||
+                        range.chatId !== identity.chatId || range.branchId !== identity.branchId ||
+                        !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+                        range.start < 0 || range.end <= range.start || !Number.isSafeInteger(range.sourceOrdinal) ||
+                        !expectedRanges.some(ref => JSON.stringify(ref) === JSON.stringify(range)));
             }
         }
         if (invalid) errors.push("A memory summary contains invalid, ungrounded or dangling claim/source references.");
