@@ -187,6 +187,7 @@ function validateSupportGroups(groups, identity, sources, owned) {
         refs.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
         normalized.push(refs);
     }
+    normalized.sort((a, b) => supportGroupKey(a).localeCompare(supportGroupKey(b)));
     return { valid: true, groups: normalized, error: null };
 }
 function chronology(groups) {
@@ -297,7 +298,8 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         if (!item || !claim || claim.kind !== "event" || !OBSERVATION_MODES.has(item.mode) ||
             !bounded(item.scope, KNOWLEDGE_LIMITS.maxScopeLength) ||
             (item.limitations !== undefined && (!Array.isArray(item.limitations) ||
-                item.limitations.length > 20 || item.limitations.some(value => !bounded(value, KNOWLEDGE_LIMITS.maxLimitationLength))))) {
+                item.limitations.length > 20 || item.limitations.some(value => !bounded(value, KNOWLEDGE_LIMITS.maxLimitationLength)) ||
+                new Set(item.limitations).size !== item.limitations.length))) {
             reject("observation", index, "observation-shape-or-event-reference-invalid"); continue;
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
@@ -313,7 +315,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         const status = "source-grounded-review-required";
         const record = {
             claimId: claim.id, characterId: character.id, mode: item.mode,
-            scope: item.scope, limitations: [...(item.limitations || [])],
+            scope: item.scope, limitations: [...(item.limitations || [])].sort(),
             supportGroups: checked.groups, chronology: chronology(checked.groups),
             admissionStatus: status,
             reasonCode: character.id ? "model-semantics-review-required" : "identity-unresolved"
@@ -336,7 +338,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
             typeof claim.reportedSpeakerStatus === "string" && claim.reportedSpeakerStatus.startsWith("resolved-from-host-registry")
             ? resolvedProvider : { id: null, status: "unresolved" };
         const recipients = item.recipientCandidates.map(candidate => resolveRecipientCandidate(candidate, checked.groups, sourceMap));
-        const recipientIds = [...new Set(recipients.map(result => result.id).filter(Boolean))];
+        const recipientIds = [...new Set(recipients.map(result => result.id).filter(Boolean))].sort();
         const uniqueRecipients = recipientIds.length === recipients.length && recipientIds.length === item.recipientCandidates.length;
         if (!provider.id || !uniqueRecipients) { reject("disclosure", index, "provider-or-recipient-identity-unresolved"); continue; }
         const hostRecipients = new Set(checked.groups.flat().map(ref => ref.recipientId).filter(Boolean));
