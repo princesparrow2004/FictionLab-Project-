@@ -6,6 +6,8 @@ import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js
 import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
 import { collectConversationSources, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 
+const EMPTY_KNOWLEDGE = { observations: [], disclosures: [], transitions: [] };
+
 function harness(text = "Mira promised to return the silver key tomorrow.") {
     const indexedDB = new IDBFactory();
     let clock = Date.parse("2026-12-30T00:00:00.000Z");
@@ -104,7 +106,7 @@ test("same-length substitute source text is rejected before evidence is persiste
     }, generation.generationId, claimed.chunk.chunkId, claimed.chunk.leaseToken,
     claimFor(h, captured), new Map([[original.messageId, {
         text: substitute, role: original.role, speaker: original.speaker
-    }]])));
+    }]]), EMPTY_KNOWLEDGE));
     const saved = await readRaw(h, "conversationMemoryChunks", claimed.chunk.chunkId);
     assert.equal(saved.status, "running");
     assert.equal(saved.resultClaims, null);
@@ -131,7 +133,7 @@ test("expired chunk lease is replaced and the old token cannot write", async () 
     assert.notEqual(first.chunk.leaseToken, second.chunk.leaseToken);
     const stale = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,
         first.chunk.chunkId, first.chunk.leaseToken, claimFor(h, captured),
-        new Map(captured.sources.map(source => [source.messageId, source])));
+        new Map(captured.sources.map(source => [source.messageId, source])), EMPTY_KNOWLEDGE);
     assert.equal(stale.status, "missing-or-stale");
     const saved = await readRaw(h, "conversationMemoryChunks", second.chunk.chunkId);
     assert.equal(saved.leaseToken, second.chunk.leaseToken);
@@ -160,7 +162,7 @@ test("expired parent lease fences child recovery and result writes", async () =>
     const recovery = await h.chunks.recoverExpiredChunks(h.identity);
     assert.equal(recovery.fenced, 1);
     const stale = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,
-        claimed.chunk.chunkId, claimed.chunk.leaseToken, [], new Map());
+        claimed.chunk.chunkId, claimed.chunk.leaseToken, [], new Map(), EMPTY_KNOWLEDGE);
     assert.equal(stale.status, "parent-lease-lost");
     const saved = await readRaw(h, "conversationMemoryChunks", claimed.chunk.chunkId);
     assert.equal(saved.status, "stale");
@@ -190,7 +192,7 @@ test("valid source snapshot can persist a claim only when its quote is inside th
     const claimed = await h.chunks.claimChunk(h.identity, lease, generation.generationId, { leaseMs: 5000 });
     const result = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,
         claimed.chunk.chunkId, claimed.chunk.leaseToken, claimFor(h, captured),
-        new Map(captured.sources.map(source => [source.messageId, source])));
+        new Map(captured.sources.map(source => [source.messageId, source])), EMPTY_KNOWLEDGE);
     assert.equal(result.status, "updated");
     assert.equal(result.chunk.status, "completed");
     assert.equal(result.chunk.resultClaims.length, 1);
@@ -204,7 +206,7 @@ test("terminal cleanup scrubs sensitive payloads when the generation manifest is
     const claimed = await h.chunks.claimChunk(h.identity, lease, generation.generationId, { leaseMs: 5000 });
     const completed = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,
         claimed.chunk.chunkId, claimed.chunk.leaseToken, claimFor(h, captured),
-        new Map(captured.sources.map(source => [source.messageId, source])));
+        new Map(captured.sources.map(source => [source.messageId, source])), EMPTY_KNOWLEDGE);
     assert.equal(completed.status, "updated");
     await h.chunks.fenceGeneration(h.identity, generation.generationId, "cancelled", "cancelled");
     await mutateRaw(h, "conversationMemoryGenerations", generation.generationId, record => ({
@@ -223,7 +225,7 @@ test("terminal cleanup scrubs sensitive payloads even when the chunk set is inco
     const claimed = await h.chunks.claimChunk(h.identity, lease, generation.generationId, { leaseMs: 5000 });
     const completed = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,
         claimed.chunk.chunkId, claimed.chunk.leaseToken, claimFor(h, captured, "x"),
-        new Map(captured.sources.map(source => [source.messageId, source])));
+        new Map(captured.sources.map(source => [source.messageId, source])), EMPTY_KNOWLEDGE);
     assert.equal(completed.status, "updated");
     await h.chunks.fenceGeneration(h.identity, generation.generationId, "cancelled", "cancelled");
     const db = await h.chunks.openDatabase();
