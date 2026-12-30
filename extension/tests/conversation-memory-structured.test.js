@@ -162,7 +162,8 @@ test("source collection resolves stable speaker IDs only from canonical host cha
             { name: "Unknown", mes: "The door is open.", is_user: false,
                 extra: { fictionlabMemorySourceId: "host-message-unknown" } },
             { name: "Celeste", mes: "I heard Mira.", is_user: false,
-                extra: { character_id: "celeste-avatar.png", fictionlabMemorySourceId: "host-message-explicit" } }
+                extra: { character_id: "celeste-avatar.png", recipient_character_id: "mira-avatar.png",
+                    fictionlabMemorySourceId: "host-message-explicit" } }
         ]
     };
     const resolved = resolveConversationMemoryIdentity(context);
@@ -173,6 +174,7 @@ test("source collection resolves stable speaker IDs only from canonical host cha
     assert.equal(captured.sources[1].speakerStatus, "unresolved-host-identity");
     assert.equal(captured.sources[2].speakerId, "character:celeste-avatar.png");
     assert.equal(captured.sources[2].speakerStatus, "host-message-id");
+    assert.equal(captured.sources[2].recipientId, "character:mira-avatar.png");
 });
 
 test("provider-forged subjects and addressees never become verified host character identities", async () => {
