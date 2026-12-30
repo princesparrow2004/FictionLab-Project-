@@ -607,7 +607,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal(saved.status, "valid");
     assert.equal(saved.record.memory.claims.length, 1);
     const summaryKinds = saved.record.memory.summaries.map(item => item.kind);
-    assert.ok(["scene", "chapter", "arc", "volume"].every(kind => summaryKinds.includes(kind)), "the committed hierarchy must contain every level: " + JSON.stringify(summaryKinds));
+    assert.ok(["scene", "chapter"].every(kind => summaryKinds.includes(kind)), "unassigned arc/volume boundaries must not be promoted: " + JSON.stringify(summaryKinds));
     const plane = saved.record.memory.knowledgePlane;
     assert.equal(plane.observations.length, 1);
     assert.equal(plane.disclosures.length, 1);
