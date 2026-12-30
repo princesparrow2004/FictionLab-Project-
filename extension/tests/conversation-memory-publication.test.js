@@ -693,7 +693,10 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const generationSnapshot = structuredClone(generationRows);
     const completedChunkSnapshot = structuredClone(chunkRows);
 
-    context.chat[0].mes += " The eastern lamps remain lit.";
+    context.chat.push({
+        name: "Mira", mes: "The corridor clock chimed once.", is_user: false,
+        extra: { fictionlabMemorySourceId: "provider-worker-source-fifth" }
+    });
     const changedSources = await collectConversationSources(context.chat, identity, context);
     assert.notEqual(changedSources.sourceFingerprint, captured.sourceFingerprint,
         "the canonical source mutation must require a genuinely new generation");
