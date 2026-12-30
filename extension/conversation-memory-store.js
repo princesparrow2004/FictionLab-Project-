@@ -14,6 +14,13 @@ import {
 let productionConversationMemoryStore = null;
 const PRODUCTION_STORE_INSTANCES = new WeakSet();
 
+/**
+ * Retrieval authority is deliberately not a factory option. This module owns
+ * one lazy store over the platform's global IndexedDB; only that exact
+ * module-created instance is admitted by the private WeakSet. Public factory
+ * instances may use injected IndexedDB for other workflows and tests, but
+ * cannot be passed to retrieval as an authority proof.
+ */
 function getProductionConversationMemoryStore() {
     if (productionConversationMemoryStore && PRODUCTION_STORE_INSTANCES.has(productionConversationMemoryStore)) {
         return productionConversationMemoryStore;
