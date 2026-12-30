@@ -2,6 +2,7 @@ import { validateConversationMemory, applyMemoryErasureLedger } from "./conversa
 import { MEMORY_MODEL_VERSION } from "./conversation-memory-structured.js";
 
 const HASH = /^[a-f0-9]{64}$/i;
+const WORLD_RETRIEVAL_MODES = new Set(["world"]);
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 function normalize(value) {
     return value.normalize("NFKC").toLocaleLowerCase()
@@ -130,19 +131,66 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         !HASH.test(memory.sourceFingerprint) || options.sourceFingerprint !== memory.sourceFingerprint) {
         return empty("invalid-snapshot", "current-source-fingerprint-missing-invalid-or-mismatched");
     }
-    if (query.mode === "character" || query.mode === "group" ||
+    // Omitted mode is the legacy spelling of the single supported world mode.
+    // Every supplied value must match the allow-list exactly; no aliases or
+    // case folding are performed at this security boundary.
+    if ((query.mode !== undefined && !WORLD_RETRIEVAL_MODES.has(query.mode)) ||
         (Array.isArray(query.povCharacterIds) && query.povCharacterIds.length)) {
-        return empty("blocked", "character-knowledge-acquisition-not-authorized");
+        return empty("blocked", "unsupported-retrieval-mode");
     }
-    if (!validLedger(options.erasureLedger, identity)) {
-        return empty("erasure-ledger-unavailable", "authoritative-erasure-ledger-missing-invalid-or-mismatched");
+    const ledgerStore = options.erasureLedgerStore;
+    if (!ledgerStore || typeof ledgerStore.readLedger !== "function") {
+        return empty("erasure-ledger-unavailable", "trusted-current-erasure-ledger-loader-required");
+    }
+    let ledgerRead;
+    try {
+        ledgerRead = await ledgerStore.readLedger(identity);
+    } catch {
+        return empty("erasure-ledger-unavailable", "current-erasure-ledger-read-failed");
+    }
+    if (!ledgerRead || !["valid", "missing"].includes(ledgerRead.status) ||
+        !validLedger(ledgerRead.record, identity)) {
+        return empty("erasure-ledger-unavailable", "authoritative-current-erasure-ledger-missing-invalid-or-mismatched");
+    }
+    // A legacy caller-supplied ledger may only act as a consistency assertion.
+    // It is never used as the source of truth and cannot rescue a failed read.
+    if (own(options, "erasureLedger") &&
+        JSON.stringify(options.erasureLedger) !== JSON.stringify(ledgerRead.record)) {
+        return empty("erasure-ledger-unavailable", "caller-ledger-does-not-match-current-authoritative-ledger");
     }
     let snapshot;
     try {
-        snapshot = await applyMemoryErasureLedger(memory, options.erasureLedger);
+        snapshot = await applyMemoryErasureLedger(memory, ledgerRead.record);
     } catch {
         return empty("erasure-ledger-unavailable", "erasure-ledger-application-failed");
     }
+    // Drop claims whose relation targets were erased, including transitive
+    // dependants. Their summaries are removed as whole units below so stale
+    // text or hierarchy references cannot resurrect erased material.
+    let retainedIds = new Set((snapshot.claims || []).map(claim => claim.id));
+    let claimsChanged = true;
+    while (claimsChanged) {
+        claimsChanged = false;
+        const next = (snapshot.claims || []).filter(claim =>
+            !claim.relation?.targetClaimId || retainedIds.has(claim.relation.targetClaimId));
+        if (next.length !== retainedIds.size) {
+            retainedIds = new Set(next.map(claim => claim.id));
+            snapshot = { ...snapshot, claims: next };
+            claimsChanged = true;
+        }
+    }
+    const summaryCandidates = (snapshot.summaries || []).filter(summary =>
+        Array.isArray(summary.claimIds) && summary.claimIds.length > 0 &&
+        summary.claimIds.every(id => retainedIds.has(id)));
+    const summaryIds = new Set(summaryCandidates.map(summary => summary.id));
+    let keptSummaries = summaryCandidates.filter(summary => !summary.parentId || summaryIds.has(summary.parentId));
+    let previousLength = -1;
+    while (previousLength !== keptSummaries.length) {
+        previousLength = keptSummaries.length;
+        const keptIds = new Set(keptSummaries.map(summary => summary.id));
+        keptSummaries = keptSummaries.filter(summary => !summary.parentId || keptIds.has(summary.parentId));
+    }
+    snapshot = { ...snapshot, summaries: keptSummaries };
     const checked = validateConversationMemory(snapshot, identity);
     if (!checked.valid) return empty("invalid-snapshot", "memory-validation-failed");
 
