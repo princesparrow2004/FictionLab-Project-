@@ -154,7 +154,7 @@ function validChunkSet(records, generation) {
 function hasCharacterMention(quote, alias) {
     if (typeof quote !== "string" || typeof alias !== "string" || !alias) return false;
     const text = quote.toLocaleLowerCase(), needle = alias.toLocaleLowerCase();
-    const word = value => Boolean(value) && /[\\p{L}\\p{N}_]/u.test(value);
+    const word = value => Boolean(value) && /[\p{L}\p{N}_]/u.test(value);
     let offset = text.indexOf(needle);
     while (offset >= 0) {
         const before = offset > 0 ? text[offset - 1] : "";
