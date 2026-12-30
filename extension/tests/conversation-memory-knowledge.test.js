@@ -302,3 +302,25 @@ test("record tombstones and unscoped historical arrays never become broad erasur
     const restored = await applyKnowledgeErasureLedger(plane, { tombstones: [unrelatedRecordTombstone] });
     assert.equal(restored.observations.length, 2);
 });
+
+
+test("explicitly scoped tombstones must bind their scope to the matching content hash", async () => {
+    const src = source("m-scoped-hash-binding", "Mira opened the vault.", 0);
+    const plane = await makeSharedEvidencePlane(src);
+    const wrongSourceHash = await applyKnowledgeErasureLedger(plane, { tombstones: [{
+        claimHash: "knowledge-source:" + "0".repeat(64),
+        knowledgeScope: "source",
+        sourceHashes: [src.sourceHash],
+        evidenceHashes: []
+    }] });
+    const wrongEvidenceHash = await applyKnowledgeErasureLedger(plane, { tombstones: [{
+        claimHash: "knowledge-evidence:" + "0".repeat(64),
+        knowledgeScope: "evidence",
+        sourceHashes: [],
+        evidenceHashes: [await sha256Hex("Mira opened the vault.")]
+    }] });
+    assert.equal(wrongSourceHash.observations.length, 2,
+        "a source scope marker cannot authorize erasure when its digest does not bind the source hash");
+    assert.equal(wrongEvidenceHash.observations.length, 2,
+        "an evidence scope marker cannot authorize erasure when its digest does not bind the evidence hash");
+});
