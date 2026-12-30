@@ -1035,8 +1035,8 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
 
 
 test("cross-chunk acquisition resolves against an earlier validated observation without weakening later chunk claim support", async () => {
-    const earlier = source("cross-acquisition-earlier", "Mira saw the silver key inside the locked room.", 0);
-    const later = source("cross-acquisition-later", "Mira believes the silver key is missing.", 1);
+    const earlier = { ...source("cross-acquisition-earlier", "Mira saw the silver key inside the locked room.", 0), characterRegistryTrusted: true };
+    const later = { ...source("cross-acquisition-later", "Mira believes the silver key is missing.", 1), characterRegistryTrusted: true };
     const claimId = "memory-claim:" + "a".repeat(64);
     const support = item => [[{
         messageId: item.messageId, sourceHash: item.sourceHash,
