@@ -843,7 +843,7 @@ test("a conjunctive support group requires every reference to independently prov
         assert.equal(result.accepted[0].subjectAttributionStatus, "role-not-established", id);
     }
     const independent = source("role-conj-independent", "Mira still took the key.", 3);
-    const valid = proposal(role, { id: "role-conj-valid", supportGroups: [[
+    const valid = proposal(role, { id: "role-conj-valid", text: "Mira took the key.", supportGroups: [[
         { messageId: role.messageId, sourceHash: role.sourceHash, chatId: role.chatId, branchId: role.branchId,
             evidenceQuote: role.text, start: 0, end: role.text.length },
         { messageId: independent.messageId, sourceHash: independent.sourceHash, chatId: independent.chatId, branchId: independent.branchId,
@@ -857,7 +857,7 @@ test("a conjunctive support group requires every reference to independently prov
 test("alternative groups remain independent and conflicting host identities fail closed", async () => {
     const mention = source("role-alt-mention-only", "Mira waited outside.", 0);
     const role = source("role-alt-role-only", "Mira took the key.", 1);
-    const alternative = proposal(mention, { id: "role-alt-independent", supportGroups: [
+    const alternative = proposal(mention, { id: "role-alt-independent", text: "Mira took the key.", supportGroups: [
         [{ messageId: mention.messageId, sourceHash: mention.sourceHash, chatId: mention.chatId, branchId: mention.branchId,
             evidenceQuote: mention.text, start: 0, end: mention.text.length }],
         [{ messageId: role.messageId, sourceHash: role.sourceHash, chatId: role.chatId, branchId: role.branchId,
@@ -869,7 +869,7 @@ test("alternative groups remain independent and conflicting host identities fail
 
     const alternateIdentity = [{ id: "character:mira-other.png", name: "Mira", aliases: ["Mira"] }];
     const other = source("role-alt-conflicting-id", "Mira took the key.", 2, "assistant", "Mira", alternateIdentity);
-    const conflict = proposal(role, { id: "role-alt-conflicting", supportGroups: [
+    const conflict = proposal(role, { id: "role-alt-conflicting", text: "Mira took the key.", supportGroups: [
         [{ messageId: role.messageId, sourceHash: role.sourceHash, chatId: role.chatId, branchId: role.branchId,
             evidenceQuote: role.text, start: 0, end: role.text.length }],
         [{ messageId: other.messageId, sourceHash: other.sourceHash, chatId: other.chatId, branchId: other.branchId,
@@ -884,21 +884,30 @@ test("alternative groups remain independent and conflicting host identities fail
 test("persisted chunk validation rejects a role borrowed from one reference by a mention-only conjunct", async () => {
     const indexedDB = new IDBFactory();
     const now = () => "2026-12-30T00:00:00.000Z";
-    const src = source("persisted-conjunctive-role", "Mira promises to return the silver key tomorrow. Mira waited outside.", 0);
-    const planned = await planConversationMemoryChunks([src], identity, "persisted-conjunctive-fingerprint");
+    const context = {
+        chatId: "persisted-conjunctive-chat", characterId: 0,
+        characters: [{ avatar: "persisted-mira.png", name: "Mira" }],
+        chatMetadata: { integrity: "persisted-conjunctive-branch" },
+        chat: [{ mes: "Mira promises to return the silver key tomorrow. Mira waited outside.",
+            name: "Mira", is_user: false, extra: { fictionlabMemorySourceId: "persisted-conjunctive-message" } }]
+    };
+    const resolved = resolveConversationMemoryIdentity(context);
+    const captured = await collectConversationSources(context.chat, resolved, context);
+    const src = captured.sources[0];
+    const planned = await planConversationMemoryChunks(captured.sources, resolved, captured.sourceFingerprint);
     const memory = createConversationMemoryStore({ indexedDB, now });
     const jobs = createConversationMemoryJobStore({ indexedDB, now });
     const chunks = createConversationMemoryChunkStore({ indexedDB, now });
-    await memory.write(identity, createEmptyConversationMemory(identity), 0);
-    await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: "persisted-conjunctive-fingerprint",
+    await memory.write(resolved, createEmptyConversationMemory(resolved), 0);
+    await jobs.enqueue(resolved, { kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: "r4b-chunk-2" });
-    const parent = await jobs.claimNext(identity, {
+    const parent = await jobs.claimNext(resolved, {
         owner: "persisted-conjunctive-parent", leaseMs: 12000, kind: "extract", pipelineVersion: "r4b-chunk-2"
     });
-    const generation = await chunks.createGeneration(identity, parent.job, planned.manifest, {
+    const generation = await chunks.createGeneration(resolved, parent.job, planned.manifest, {
         baseMemoryRevision: 1, baseErasureLedgerRevision: 0, structuredSchemaVersion: 2
     });
-    const lease = await chunks.claimChunk(identity, parent.job, generation.generation.generationId, {
+    const lease = await chunks.claimChunk(resolved, parent.job, generation.generation.generationId, {
         owner: "persisted-conjunctive-chunk", leaseMs: 12000
     });
     const firstQuote = "Mira promises to return the silver key tomorrow.";
@@ -914,7 +923,7 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
         { messageId: src.messageId, sourceHash: src.sourceHash, chatId: src.chatId, branchId: src.branchId,
             evidenceQuote: secondQuote, start: secondStart, end: secondStart + secondQuote.length }
     ]] });
-    const grounded = await validateStructuredMemoryClaims([proposalValue], [src], identity, lease.chunk.ownedRanges, []);
+    const grounded = await validateStructuredMemoryClaims([proposalValue], [src], resolved, lease.chunk.ownedRanges, []);
     assert.equal(grounded.rejected.length, 0);
     const claim = structuredClone(grounded.accepted[0]);
     assert.equal(claim.subjectCharacterId, null);
@@ -929,7 +938,7 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
     claim.attribution.subjectEvidence = claim.subjectAttributionEvidence;
     await assert.rejects(() => chunks.writeChunkResult(identity, parent.job, generation.generation.generationId,
         lease.chunk.chunkId, lease.chunk.leaseToken, [claim], sourceTexts), /Structured claim attribution mismatch/);
-    const after = await chunks.listChunks(identity, generation.generation.generationId);
+    const after = await chunks.listChunks(resolved, generation.generation.generationId);
     assert.equal(after.chunks[0].status, "running");
     assert.equal(after.chunks[0].resultClaims, null);
 });
