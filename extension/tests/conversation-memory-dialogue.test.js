@@ -1061,7 +1061,7 @@ test("multiple explicitly attributed speakers in one callback message cannot cro
     const tobin=msg(identity,"multi-tobin",1,'[Tobin]: "Meet me behind the station."');
     mara.characterRegistry=registry;tobin.characterRegistry=registry;
     const start=mara.text.indexOf('"'),end=mara.text.lastIndexOf('"')+1;
-    const callback=msg(identity,"multi-callback",2,"Remember when you said 'You can use the blue door,' Mara asked. Tobin said, 'That is not the same code.'");
+    const callback=msg(identity,"multi-callback",2,"Remember when you said 'You can use the blue door,' Mara asked.\n\n[Tobin]: \"I remember the station.\"");
     callback.characterRegistry=registry;
     const result=await callbackCase("multi-speaker-isolation",{candidates:[{...mara,startOffset:start,endOffset:end},tobin],callback,targetIndex:0});
     assertPromoted(result,'"You can use the blue door."',"Mara callback only promotes Mara candidate");
