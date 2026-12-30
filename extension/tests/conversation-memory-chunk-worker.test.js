@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createConversationMemoryChunkWorker } from "../conversation-memory-chunk-worker.js";
 import { collectConversationSources, resolveConversationMemoryIdentity } from "../conversation-memory.js";
+import { IDBFactory } from "fake-indexeddb";
+import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
+import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
 
 function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000, readGate, onReadStarted } = {}) {
     const contexts = new Map();
@@ -303,4 +306,87 @@ test("one busy chat cannot starve another chat and chunk work stays identity-iso
     assert.ok(h.chunks().every(chunk => chunk.status === "completed"));
     assert.ok(h.chunksFor(otherIdentity).every(chunk => chunk.status === "completed"));
     await firstWake;
+});
+
+
+test("a replacement worker resumes persisted chunks without repeating completed provider work", async t => {
+    const indexedDB = new IDBFactory();
+    let clock = Date.parse("2026-12-30T00:00:00.000Z");
+    const now = () => new Date(clock).toISOString();
+    const context = {
+        chatId: "restart-chunk-worker-chat", characterId: 0,
+        characters: [{ avatar: "restart.png" }],
+        chatMetadata: { integrity: "restart-branch" },
+        chat: Array.from({ length: 4 }, (_, index) => ({
+            mes: String(index) + ":" + "r".repeat(40000),
+            is_user: index % 2 === 0,
+            extra: { fictionlabMemorySourceId: "restart-message-" + index }
+        }))
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const chunkStore = createConversationMemoryChunkStore({ indexedDB, now });
+    const captured = await collectConversationSources(context.chat, identity);
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "r4b-chunk-1"
+    });
+    const memoryStore = {
+        async read() { return { status: "missing", record: null }; },
+        async readLedger() { return { status: "missing", record: null }; }
+    };
+    let firstChunkId = null;
+    let secondChunkId = null;
+    let oldRequestRelease;
+    let markOldRequestStarted;
+    const oldRequestStarted = new Promise(resolve => { markOldRequestStarted = resolve; });
+    const oldRequestGate = new Promise(resolve => { oldRequestRelease = resolve; });
+    let providerCallCount = 0;
+    const provider = {
+        getSelection: () => "memory-profile",
+        async requestMemory(args) {
+            providerCallCount++;
+            if (providerCallCount === 1) {
+                firstChunkId = args.chunkId;
+                return { status: "success", claims: [] };
+            }
+            if (providerCallCount === 2) {
+                secondChunkId = args.chunkId;
+                markOldRequestStarted();
+                await oldRequestGate; // Simulate a provider that ignores shutdown abort.
+                return { status: "success", claims: [] };
+            }
+            return { status: "success", claims: [] };
+        }
+    };
+    const createWorker = () => createConversationMemoryChunkWorker({
+        getContext: requested => requested.storageKey === identity.storageKey ? context : null,
+        store: memoryStore, jobs, chunkStore, profileAdapter: provider,
+        concurrency: 1, leaseMs: 3000, timeoutMs: 1000, now
+    });
+    const firstWorker = createWorker();
+    t.after(() => { firstWorker.stop(); });
+    await firstWorker.wake(identity);
+    await oldRequestStarted;
+    firstWorker.stop();
+    assert.ok(firstChunkId);
+    assert.ok(secondChunkId);
+    assert.notEqual(firstChunkId, secondChunkId);
+    clock += 4000;
+
+    const replacementWorker = createWorker();
+    t.after(() => replacementWorker.stop());
+    await replacementWorker.wake(identity);
+    await replacementWorker.flush();
+
+    assert.equal(providerCallCount, 3, "restart should request only the expired incomplete chunk");
+    oldRequestRelease();
+    await firstWorker.flush();
+
+    const resumed = await chunkStore.listChunks(identity,
+        (await jobs.list(identity)).jobs[0].generationId || (await jobs.list(identity)).jobs[0].activeGenerationId);
+    assert.equal(resumed.status, "valid");
+    assert.equal(resumed.chunks.length, 2);
+    assert.ok(resumed.chunks.every(chunk => chunk.status === "completed"));
+    assert.equal(resumed.chunks.find(chunk => chunk.chunkId === firstChunkId).attempts, 1);
+    assert.equal(resumed.chunks.find(chunk => chunk.chunkId === secondChunkId).attempts, 2);
 });
