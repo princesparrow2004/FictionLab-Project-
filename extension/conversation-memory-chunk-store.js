@@ -263,7 +263,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 claim.attribution.subject !== (claim.subject == null ? null : claim.subject) ||
                 (claim.attribution.schemaVersion !== undefined && (claim.attribution.schemaVersion !== 2 ||
-                    !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence", "not-named-in-claim"].includes(claim.subjectAttributionStatus) ||
+                    !["resolved-from-host-registry-and-evidence", "resolved-from-host-registry-and-role-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence", "not-named-in-claim", "role-not-established"].includes(claim.subjectAttributionStatus) ||
                     claim.attribution.subjectCharacterId !== (claim.subjectCharacterId || null) ||
                     !Array.isArray(claim.attribution.speakerCharacterIds) ||
                     claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
