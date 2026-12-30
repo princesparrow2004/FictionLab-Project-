@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createConversationMemoryChunkWorker } from "../conversation-memory-chunk-worker.js";
+import { createConversationMemoryChunkWorker, MEMORY_CHUNK_PIPELINE_VERSION } from "../conversation-memory-chunk-worker.js";
 import { collectConversationSources, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 import { IDBFactory } from "fake-indexeddb";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
@@ -361,7 +361,7 @@ test("a replacement worker resumes persisted chunks without repeating completed 
     const chunkStore = createConversationMemoryChunkStore({ indexedDB, now });
     const captured = await collectConversationSources(context.chat, identity, context);
     await jobs.enqueue(identity, {
-        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "r4b-chunk-2"
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
     const memoryStore = {
         async read() { return { status: "missing", record: null }; },
