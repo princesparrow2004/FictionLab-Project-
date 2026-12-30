@@ -400,8 +400,8 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
             reject("transition", index, "transition-acquisition-descriptor-invalid"); continue;
         }
         const acquiredSupport = validateSupportGroups(acquisition.supportGroups, identity, sourceMap, descriptorOwned);
-        if (!acquiredSupport.valid || !exactClaimSupport(claim, acquiredSupport.groups)) {
-            reject("transition", index, acquiredSupport.error || "acquisition-support-not-linked-to-claim"); continue;
+        if (!acquiredSupport.valid) {
+            reject("transition", index, acquiredSupport.error || "acquisition-support-invalid"); continue;
         }
         const acquiredIdentity = acquisition.kind === "observation"
             ? resolveCandidate(acquisition.characterCandidate, acquiredSupport.groups, sourceMap)
@@ -510,7 +510,7 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
         if (!transitionGroups.valid || !acquisitionGroups.valid ||
             JSON.stringify(transitionGroups.groups) !== JSON.stringify(item.supportGroups) ||
             JSON.stringify(acquisitionGroups.groups) !== JSON.stringify(descriptor.supportGroups) ||
-            !exactClaimSupport(claim, transitionGroups.groups) || !exactClaimSupport(claim, acquisitionGroups.groups)) {
+            !exactClaimSupport(claim, transitionGroups.groups)) {
             errors.push("Chunk transition evidence is invalid or not linked to its accepted claim.");
             continue;
         }
