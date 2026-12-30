@@ -211,13 +211,38 @@ function claimMap(claims) {
     }
     return map;
 }
+function supportReferenceKey(ref) {
+    if (!ref || typeof ref !== "object" || Array.isArray(ref) ||
+        !bounded(ref.messageId, 300) || !bounded(ref.sourceHash, 300) ||
+        typeof ref.chatId !== "string" || typeof ref.branchId !== "string" ||
+        !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+        ref.start < 0 || ref.end <= ref.start || !Number.isSafeInteger(ref.sourceOrdinal) ||
+        ref.sourceOrdinal < 0 || typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.length) return null;
+    return JSON.stringify([
+        ref.messageId, ref.sourceHash, ref.chatId, ref.branchId,
+        ref.sourceOrdinal, ref.start, ref.end, ref.evidenceQuote
+    ]);
+}
+function supportGroupKey(group) {
+    if (!Array.isArray(group) || !group.length || group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup) return null;
+    const keys = group.map(supportReferenceKey);
+    if (keys.some(key => key === null) || new Set(keys).size !== keys.length) return null;
+    return JSON.stringify(keys.sort());
+}
 function exactClaimSupport(claim, groups) {
-    if (!Array.isArray(claim?.supportGroups) || !Array.isArray(groups)) return false;
-    const refs = claim.supportGroups.flat();
-    const known = new Set(refs.filter(Boolean).map(ref =>
-        [ref.messageId, ref.sourceHash, ref.chatId, ref.branchId, ref.start, ref.end, ref.evidenceQuote].join("\u0000")));
-    return groups.flat().every(ref => ref && known.has(
-        [ref.messageId, ref.sourceHash, ref.chatId, ref.branchId, ref.start, ref.end, ref.evidenceQuote].join("\u0000")));
+    if (!Array.isArray(claim?.supportGroups) || !claim.supportGroups.length ||
+        claim.supportGroups.length > KNOWLEDGE_LIMITS.maxSupportGroups ||
+        !Array.isArray(groups) || !groups.length || groups.length > claim.supportGroups.length) return false;
+    const acceptedKeys = claim.supportGroups.map(supportGroupKey);
+    const proposedKeys = groups.map(supportGroupKey);
+    if (acceptedKeys.some(key => key === null) || proposedKeys.some(key => key === null)) return false;
+    // Duplicate or ambiguous alternatives are rejected instead of silently collapsing them.
+    if (new Set(acceptedKeys).size !== acceptedKeys.length ||
+        new Set(proposedKeys).size !== proposedKeys.length) return false;
+    const accepted = new Set(acceptedKeys);
+    // Each proposed alternative must equal one whole accepted AND-group. Selecting
+    // fewer complete alternatives is safe; splitting or merging a group is not.
+    return proposedKeys.every(key => accepted.has(key));
 }
 function validRecordId(id) { return bounded(id, 180) && /^[a-z0-9][a-z0-9:_-]{7,179}$/i.test(id); }
 function recordEvidenceHash(ref) {
@@ -603,8 +628,10 @@ export async function eraseKnowledgeRecords(plane, options = {}) {
     if (!plane || !Array.isArray(plane.observations) || !Array.isArray(plane.disclosures) || !Array.isArray(plane.transitions)) {
         throw new Error("A valid knowledge plane is required.");
     }
-    const claimIds = new Set(options.claimIds || []), recordIds = new Set(options.recordIds || []);
-    const evidenceHashes = new Set(options.evidenceHashes || []), sourceHashes = new Set(options.sourceHashes || []);
+    const claimIds = new Set(Array.isArray(options.claimIds) ? options.claimIds : []);
+    const recordIds = new Set(Array.isArray(options.recordIds) ? options.recordIds : []);
+    const evidenceHashes = new Set(Array.isArray(options.evidenceHashes) ? options.evidenceHashes : []);
+    const sourceHashes = new Set(Array.isArray(options.sourceHashes) ? options.sourceHashes : []);
     const all = [...plane.observations, ...plane.disclosures, ...plane.transitions];
     const shouldErase = async item => {
         if (claimIds.has(item.claimId) || recordIds.has(item.id)) return true;
@@ -618,18 +645,34 @@ export async function eraseKnowledgeRecords(plane, options = {}) {
     let changed = true;
     while (changed) {
         changed = false;
-        for (const item of plane.transitions) if (!erasedIds.has(item.id) && erasedIds.has(item.acquisition?.recordId)) {
-            erasedIds.add(item.id); changed = true;
+        for (const item of plane.transitions) {
+            if (!erasedIds.has(item.id) && erasedIds.has(item.acquisition?.recordId)) {
+                erasedIds.add(item.id);
+                changed = true;
+            }
         }
     }
+    // Record/claim erasure is deliberately record-scoped. Shared source evidence
+    // is not a deletion instruction unless the caller explicitly supplied hashes.
     const tombstones = [];
     for (const item of all) if (erasedIds.has(item.id)) {
-        const refs = item.supportGroups.flat();
         tombstones.push({
             claimHash: "knowledge-record:" + await sha256Hex(item.id),
-            sourceHashes: [...new Set(refs.map(ref => ref.sourceHash))],
-            evidenceHashes: [...new Set(await Promise.all(refs.map(recordEvidenceHash)))]
+            sourceHashes: [],
+            evidenceHashes: []
         });
+    }
+    for (const hash of sourceHashes) {
+        if (typeof hash === "string" && hash.length) {
+            tombstones.push({ claimHash: "knowledge-source:" + await sha256Hex(hash),
+                knowledgeScope: "source", sourceHashes: [hash], evidenceHashes: [] });
+        }
+    }
+    for (const hash of evidenceHashes) {
+        if (typeof hash === "string" && hash.length) {
+            tombstones.push({ claimHash: "knowledge-evidence:" + await sha256Hex(hash),
+                knowledgeScope: "evidence", sourceHashes: [], evidenceHashes: [hash] });
+        }
     }
     const observations = plane.observations.filter(item => !erasedIds.has(item.id));
     const disclosures = plane.disclosures.filter(item => !erasedIds.has(item.id));
@@ -641,20 +684,29 @@ export async function eraseKnowledgeRecords(plane, options = {}) {
         tombstones
     };
 }
-
 /** Applies durable erasure tombstones to a knowledge plane; safe to call on restore and retry. */
 export async function applyKnowledgeErasureLedger(plane, ledger) {
     if (!plane) return plane;
-    const erasedRecordHashes = new Set((ledger?.tombstones || []).map(item => item.claimHash));
-    const erasedSourceHashes = new Set((ledger?.tombstones || []).flatMap(item => item.sourceHashes || []));
-    const erasedEvidenceHashes = new Set((ledger?.tombstones || []).flatMap(item => item.evidenceHashes || []));
+    const tombstones = Array.isArray(ledger?.tombstones) ? ledger.tombstones : [];
+    const erasedRecordHashes = new Set(tombstones
+        .filter(item => typeof item?.claimHash === "string" && item.claimHash.startsWith("knowledge-record:"))
+        .map(item => item.claimHash));
+    // Only explicitly scoped knowledge tombstones may erase shared evidence.
+    // Generic claim/event tombstones and record tombstones never become broad deletes.
+    const erasedSourceHashes = new Set(tombstones
+        .filter(item => item?.knowledgeScope === "source")
+        .flatMap(item => Array.isArray(item.sourceHashes) ? item.sourceHashes : []));
+    const erasedEvidenceHashes = new Set(tombstones
+        .filter(item => item?.knowledgeScope === "evidence")
+        .flatMap(item => Array.isArray(item.evidenceHashes) ? item.evidenceHashes : []));
     const records = [...plane.observations, ...plane.disclosures, ...plane.transitions];
     const erasedIds = new Set();
     for (const item of records) {
         let erased = erasedRecordHashes.has("knowledge-record:" + await sha256Hex(item.id));
-        for (const ref of item.supportGroups.flat()) {
-            if (erased || erasedSourceHashes.has(ref.sourceHash) || erasedEvidenceHashes.has(await recordEvidenceHash(ref))) {
-                erased = true; break;
+        if (!erased) for (const ref of item.supportGroups.flat()) {
+            if (erasedSourceHashes.has(ref.sourceHash) || erasedEvidenceHashes.has(await recordEvidenceHash(ref))) {
+                erased = true;
+                break;
             }
         }
         if (erased) erasedIds.add(item.id);
@@ -663,7 +715,8 @@ export async function applyKnowledgeErasureLedger(plane, ledger) {
     while (changed) {
         changed = false;
         for (const item of plane.transitions) if (!erasedIds.has(item.id) && erasedIds.has(item.acquisition?.recordId)) {
-            erasedIds.add(item.id); changed = true;
+            erasedIds.add(item.id);
+            changed = true;
         }
     }
     const observations = plane.observations.filter(item => !erasedIds.has(item.id));
