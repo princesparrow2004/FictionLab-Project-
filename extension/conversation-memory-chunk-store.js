@@ -960,7 +960,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const chunkClaims = crossChunkMerge.claims;
 
                 const previous = memoryEnvelope?.memory || {
-                    schemaVersion: 1, modelVersion: MEMORY_MODEL_VERSION,
+                    schemaVersion: 1, modelVersion: MEMORY_MODEL_VERSION, extractionCoverage: [],
                     identity: {
                         scopeKind: identity.scopeKind, scopeId: identity.scopeId,
                         chatId: identity.chatId, branchId: identity.branchId
@@ -970,10 +970,35 @@ export function createConversationMemoryChunkStore(options = {}) {
                 // Manual claims survive source revisions. Automatically grounded
                 // claims survive only when they were grounded against this exact
                 // source snapshot. Contradictions remain separate claim records.
-                const retained = (previous.claims || []).filter(claim =>
-                    (previous.sourceFingerprint === sourceFingerprint || claim.groundingStatus === "manual") &&
-                    !isErased(claim)).map(claim => claim.modelVersion === MEMORY_MODEL_VERSION || claim.groundingStatus === "manual"
-                        ? claim : { ...claim, legacyUnstructured: true });
+                const currentSources = new Map(generation.manifest.sources.map((source, index) =>
+                    [source.messageId, { ...source, sourceOrdinal: index }]));
+                const retained = [];
+                for (const claim of previous.claims || []) {
+                    if (isErased(claim)) continue;
+                    if (claim.groundingStatus === "manual") { retained.push(claim); continue; }
+                    if (claim.modelVersion !== MEMORY_MODEL_VERSION) {
+                        if (previous.sourceFingerprint === sourceFingerprint) retained.push({ ...claim, legacyUnstructured: true });
+                        continue;
+                    }
+                    const retainedGroups = [];
+                    for (const group of claim.supportGroups || []) {
+                        const nextGroup = [];
+                        for (const ref of group) {
+                            const source = currentSources.get(ref.messageId);
+                            if (!source || source.sourceHash !== ref.sourceHash ||
+                                ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                                !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+                                ref.start < 0 || ref.end <= ref.start || ref.end > source.length) break;
+                            nextGroup.push({ ...ref, sourceOrdinal: source.sourceOrdinal });
+                        }
+                        if (nextGroup.length === group.length && nextGroup.length) retainedGroups.push(nextGroup);
+                    }
+                    if (!retainedGroups.length) continue;
+                    const ordered = retainedGroups.flat().sort((a, b) =>
+                        a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
+                    retained.push({ ...claim, supportGroups: retainedGroups,
+                        firstSourceOrdinal: ordered[0].sourceOrdinal, firstSourceOffset: ordered[0].start });
+                }
                 const byId = new Map(retained.map(claim => [claim.id, claim]));
                 for (const claim of chunkClaims) {
                     const existing = byId.get(claim.id);
@@ -1001,13 +1026,38 @@ export function createConversationMemoryChunkStore(options = {}) {
                     ...summary, claimIds: summary.claimIds.filter(id => availableClaimIds.has(id))
                 })).filter(summary => summary.claimIds.length);
                 const summaries = [...retainedLegacySummaries, ...summaryBuild.summaries];
+                const coverage = new Map();
+                for (const item of previous.extractionCoverage || []) {
+                    const source = currentSources.get(item.messageId);
+                    if (!source || source.sourceHash !== item.sourceHash || item.chatId !== identity.chatId ||
+                        item.branchId !== identity.branchId || item.end > source.length ||
+                        item.schemaHash !== generation.manifest.schemaHash ||
+                        item.plannerVersion !== generation.manifest.plannerVersion) continue;
+                    const key = [item.messageId, item.sourceHash, item.start, item.end,
+                        item.schemaHash, item.plannerVersion].join(":");
+                    coverage.set(key, { ...item });
+                }
+                const generatedRanges = [
+                    ...(generation.manifest.reusedRanges || []),
+                    ...generation.manifest.chunks.flatMap(item => item.ownedRanges)
+                ];
+                for (const range of generatedRanges) {
+                    const item = { ...range, schemaHash: generation.manifest.schemaHash,
+                        plannerVersion: generation.manifest.plannerVersion };
+                    const key = [item.messageId, item.sourceHash, item.start, item.end,
+                        item.schemaHash, item.plannerVersion].join(":");
+                    coverage.set(key, item);
+                }
+                const extractionCoverage = [...coverage.values()].sort((a, b) =>
+                    currentSources.get(a.messageId).sourceOrdinal - currentSources.get(b.messageId).sourceOrdinal ||
+                    a.start - b.start);
                 const nextMemory = {
                     ...previous, schemaVersion: 1, modelVersion: MEMORY_MODEL_VERSION,
                     identity: {
                         scopeKind: identity.scopeKind, scopeId: identity.scopeId,
                         chatId: identity.chatId, branchId: identity.branchId
                     },
-                    sourceFingerprint, claims, summaries,
+                    sourceFingerprint, claims, summaries, extractionCoverage,
                     pendingGeneration: null, updatedAt: now()
                 };
                 const validation = validateConversationMemory(nextMemory, identity);
