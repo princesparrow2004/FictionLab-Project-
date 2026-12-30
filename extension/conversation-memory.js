@@ -211,7 +211,8 @@ export function validateConversationMemory(memory, identity) {
             !["scene", "chapter"].includes(summary.kind) || !Array.isArray(summary.claimIds) ||
             summary.claimIds.some(id => !ids.has(id));
         if (!invalid && summary.modelVersion === MEMORY_MODEL_VERSION) {
-            if (typeof summary.text !== "string" || summary.text.length > 10000 ||
+            if (summary.boundaryStatus !== "model-proposed" ||
+                typeof summary.text !== "string" || summary.text.length > 10000 ||
                 !Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length ||
                 !Number.isSafeInteger(summary.revision) || summary.revision < 1 ||
                 typeof summary.contentHash !== "string" ||
