@@ -86,7 +86,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
         if (recovery.has(identity.storageKey)) return recovery.get(identity.storageKey);
         const task = (async () => {
             const parent = await jobs.recoverExpired(identity);
+            if (stopped) return { status: "stopped" };
             const chunks = await chunkStore.recoverExpiredChunks(identity);
+            if (stopped) return { status: "stopped" };
             recoveredAt.set(identity.storageKey, Date.parse(now()));
             return { parent, chunks };
         })().catch(error => {
@@ -107,17 +109,25 @@ export function createConversationMemoryChunkWorker(options = {}) {
     }
 
     async function prepareSession(identity) {
+        if (stopped) return null;
         const context = getContext(identity);
         const resolved = resolveConversationMemoryIdentity(context || {});
         if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return null;
         const captured = await collectConversationSources(context.chat, identity);
+        if (stopped) return null;
         const obsolete = await jobs.invalidateObsoletePipelines(identity, MEMORY_CHUNK_PIPELINE_VERSION, "extract");
-        if (obsolete.invalidated > 0) await chunkStore.recoverExpiredChunks(identity);
+        if (stopped) return null;
+        if (obsolete.invalidated > 0) {
+            await chunkStore.recoverExpiredChunks(identity);
+            if (stopped) return null;
+        }
         const listed = await jobs.list(identity);
+        if (stopped) return null;
         if (listed?.status === "valid" && listed.jobs.some(job =>
             job.status === "ready_to_publish" && job.kind === "extract" &&
             job.pipelineVersion === MEMORY_CHUNK_PIPELINE_VERSION && job.sourceFingerprint === captured.sourceFingerprint)) return null;
         const claimed = await jobs.claimNext(identity, { owner, leaseMs, kind: "extract", pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
+        if (stopped) return null;
         if (claimed.status === "exhausted") {
             await chunkStore.recoverExpiredChunks(identity);
             return null;
@@ -129,7 +139,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
             return null;
         }
         const memoryRead = await memoryStore.read(identity);
+        if (stopped) return null;
         const ledgerRead = await memoryStore.readLedger(identity);
+        if (stopped) return null;
         if (!["valid", "missing"].includes(memoryRead.status) ||
             !["valid", "missing"].includes(ledgerRead.status)) {
             await jobs.fail(identity, job.jobId, job.leaseToken, "storage-error", { retryable: true });
@@ -141,12 +153,15 @@ export function createConversationMemoryChunkWorker(options = {}) {
         try {
             planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint);
         } catch (error) {
+            if (stopped) return null;
             const code = error?.code === "crypto-unavailable" ? "storage-error" : "invalid-response";
             await jobs.fail(identity, job.jobId, job.leaseToken, code, { retryable: code === "storage-error" });
             report(code, identity);
             return null;
         }
+        if (stopped) return null;
         const beforeInitialize = await collectConversationSources(context.chat, identity);
+        if (stopped) return null;
         if (beforeInitialize.sourceFingerprint !== job.sourceFingerprint) {
             await jobs.invalidate(identity, beforeInitialize.sourceFingerprint);
             return null;
@@ -157,16 +172,19 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 baseMemoryRevision, baseErasureLedgerRevision
             });
         } catch (error) {
+            if (stopped) return null;
             const retryable = ["storage-error", "unavailable", "blocked"].includes(error?.code);
             await jobs.fail(identity, job.jobId, job.leaseToken, retryable ? "storage-error" : "unknown-provider-error", { retryable });
             report(error?.code || "storage-error", identity);
             return null;
         }
+        if (stopped) return null;
         if (!created.generation) throw Object.assign(new Error("Generation initialization did not return a generation."), { code: "generation-initialization-failed" });
         if (["completed", "cancelled", "stale", "failed"].includes(created.generation.status)) {
             await jobs.fail(identity, job.jobId, job.leaseToken, "unknown-provider-error", { retryable: false });
             return null;
         }
+        if (stopped) return null;
         const session = {
             identity, context, job, generationId: created.generation.generationId,
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
@@ -235,6 +253,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
     }
 
     function scheduleChunkRetry(session, chunks) {
+        if (stopped) return false;
         const due = chunks.filter(chunk => chunk.status === "retry_wait")
             .map(chunk => Date.parse(chunk.nextRunAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
         if (!Number.isFinite(due)) return false;
@@ -258,7 +277,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         active.set(activeKey, entry);
         let renewing = false;
         const renewal = setInterval(async () => {
-            if (renewing || controller.signal.aborted || session.lost) return;
+            if (stopped || renewing || controller.signal.aborted || session.lost) return;
             renewing = true;
             try {
                 const result = await chunkStore.renewChunkLease(identity, parentLease, session.generationId,
@@ -267,7 +286,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
             } catch { controller.abort("lease-lost"); }
             finally { renewing = false; }
         }, Math.max(1000, Math.floor(leaseMs / 3)));
+        entry.renewal = renewal;
         try {
+            if (stopped || session.lost || controller.signal.aborted) return;
             const response = await profileAdapter.requestMemory({
                 prompt: plannedChunk.prompt, identity, sources: chunkSourceSubset(session.sources, chunk),
                 sourceFingerprint: parentLease.sourceFingerprint, signal: controller.signal, timeoutMs,
@@ -338,6 +359,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     async function inspectSession(session) {
         const listed = await chunkStore.listChunks(session.identity, session.generationId);
+        if (stopped) return;
         if (listed.status !== "valid") {
             await failSession(session, "unknown-provider-error", false);
             return;
@@ -371,8 +393,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
     }
 
     async function scheduleParentRetry(identity) {
+        if (stopped) return;
         const listed = await jobs.list(identity);
-        if (listed?.status !== "valid") return;
+        if (stopped || listed?.status !== "valid") return;
         const due = listed.jobs.filter(job => job.status === "retry_wait" || job.status === "running")
             .map(job => Date.parse(job.status === "retry_wait" ? job.nextRunAt : job.leaseUntil))
             .filter(Number.isFinite).sort((a, b) => a - b)[0];
@@ -395,19 +418,27 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 let session = sessions.get(identity.storageKey);
                 if (!session) {
                     await ensureRecovery(identity);
+                    if (stopped) break;
                     if (typeof profileAdapter.getSelection === "function" && !profileAdapter.getSelection()) continue;
                     try { session = await prepareSession(identity); }
-                    catch (error) { report(error?.code || "storage-error", identity); }
+                    catch (error) { if (!stopped) report(error?.code || "storage-error", identity); }
+                    if (stopped) {
+                        if (session) { session.lost = true; closeSession(session); }
+                        break;
+                    }
                     if (!session) {
                         await scheduleParentRetry(identity);
+                        if (stopped) break;
                         continue;
                     }
                 }
+                if (stopped) break;
                 if (session.lost) { closeSession(session); continue; }
                 let claimed;
                 try {
                     claimed = await chunkStore.claimChunk(identity, session.job, session.generationId, { owner, leaseMs });
                 } catch (error) {
+                    if (stopped) break;
                     report(error?.code || "storage-error", identity);
                     if (["parent-lease-lost", "generation-invalid"].includes(error?.code)) {
                         session.lost = true;
@@ -424,6 +455,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     }
                     continue;
                 }
+                if (stopped) break;
                 if (claimed.status === "claimed" && claimed.chunk) {
                     const planned = session.planned[claimed.chunk.ordinal];
                     if (!planned || planned.ordinal !== claimed.chunk.ordinal || claimed.chunk.planHash !== planned.chunkId) {
@@ -449,6 +481,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const resolved = resolveConversationMemoryIdentity(context || {});
         if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return;
         const current = await collectConversationSources(context.chat, identity);
+        if (stopped || session.lost) return;
         if (current.sourceFingerprint !== session.job.sourceFingerprint) {
             await invalidateSession(session, current.sourceFingerprint);
         }
@@ -457,17 +490,21 @@ export function createConversationMemoryChunkWorker(options = {}) {
     async function wake(identity, { profileChanged = false, forceRecovery = false } = {}) {
         if (!identity?.valid || stopped) return { status: "unavailable" };
         await revalidateActiveSession(identity);
+        if (stopped) return { status: "unavailable" };
         if (forceRecovery) recoveredAt.delete(identity.storageKey);
         if (profileChanged && typeof profileAdapter.getSelection === "function" && profileAdapter.getSelection()) {
             const listed = await jobs.list(identity);
+            if (stopped) return { status: "unavailable" };
             if (listed.status === "valid") {
                 for (const job of listed.jobs) {
                     if (job.status === "failed" && PROFILE_BLOCKERS.has(job.lastErrorCode)) {
                         await jobs.requeue(identity, job.jobId);
+                        if (stopped) return { status: "unavailable" };
                     }
                 }
             }
         }
+        if (stopped) return { status: "unavailable" };
         enqueue(identity);
         await pump();
         return { status: "scheduled" };
@@ -534,6 +571,12 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         for (const timer of retryTimers.values()) clearTimeout(timer);
         retryTimers.clear();
+        for (const entry of active.values()) {
+            if (entry.renewal !== undefined) clearInterval(entry.renewal);
+            entry.controller.abort("worker-stopped");
+        }
+        queue.length = 0;
+        queued.clear();
     }
 
     return Object.freeze({
