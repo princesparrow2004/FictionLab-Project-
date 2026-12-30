@@ -138,6 +138,23 @@ function parseStructuredResponse(result) {
     return parsed;
 }
 
+const KNOWLEDGE_RESPONSE_INSTRUCTIONS = `
+Return one JSON object with exactly these top-level arrays: claims, observations, disclosures, knowledgeTransitions. Return all four arrays even when empty. Do not omit an array or return null.
+
+Knowledge proposals are evidence-linked candidates only. Never infer that a character knows, witnessed, read, heard, received or acquired information from presence, role, speaker labels, addressee/recipient metadata, group membership, adjacency, chronology alone or model confidence. Never propose state "knows" or "unaware". Preserve uncertainty.
+
+Observation proposal shape:
+{"claimId":"accepted claim ID","characterCandidate":"name appearing in cited evidence","mode":"saw|heard|overheard|read|participated|explicitly-narrated","scope":"only the exact externally supported content","limitations":["explicitly supported limitation"],"supportGroups":[[{"messageId":"source message ID","start":0,"end":1,"evidenceQuote":"exact source slice"}]]}
+
+Disclosure proposal shape:
+{"claimId":"accepted claim ID","providerCandidate":"speaker name appearing in evidence","recipientCandidates":["one explicit recipient name"],"channel":"spoken|written|observed-action|explicitly-narrated","supportGroups":[[{"messageId":"source message ID","start":0,"end":1,"evidenceQuote":"exact source slice"}]]}
+
+Knowledge transition proposal shape:
+{"claimId":"accepted claim ID","characterCandidate":"character name appearing in cited evidence","state":"believes|suspects|mistaken|unknown","acquisition":{"kind":"observation|disclosure","characterCandidate":"the acquisition character name","supportGroups":[[{"messageId":"source message ID","start":0,"end":1,"evidenceQuote":"exact source slice"}]]},"supportGroups":[[{"messageId":"source message ID","start":0,"end":1,"evidenceQuote":"exact source slice"}]]}
+
+Every claimId must identify a claim in this same response. Support groups are alternatives (OR); references inside each group are conjunctive (AND). Evidence offsets are UTF-16 offsets into the exact source message. Do not invent or normalize quotes. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. The adapter derives all identity and provenance fields.
+`;
+
 function profileAvailabilityStatus(error) {
     return /Connection Manager is not available/i.test(error?.message || "") ? "manager-disabled" : "profile-unavailable";
 }
@@ -340,7 +357,7 @@ export function createMemoryProfileAdapter({
                 const generation = getGenerationSettings();
                 const payload = buildSamplerPayload(family, generation);
                 const response = await Promise.race([
-                    service.sendRequest(profileId, prompt, generation.maxTokens, {
+                    service.sendRequest(profileId, String(prompt || "") + "\\n\\n" + KNOWLEDGE_RESPONSE_INSTRUCTIONS, generation.maxTokens, {
                         stream: false,
                         signal: controller.signal,
                         extractData: true,
