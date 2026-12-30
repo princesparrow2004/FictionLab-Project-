@@ -481,11 +481,40 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     }
     let knowledgePlane = memory.knowledgePlane;
     if (knowledgePlane) {
-        const reconciledKnowledge = reconcileKnowledgePlane(knowledgePlane, nextClaims, currentSources || [], identity);
+        const reconciledKnowledge = reconcileKnowledgePlane(knowledgePlane, memory.claims, currentSources || [], identity);
         if (reconciledKnowledge.invalid) {
             throw new Error("Cannot reconcile invalid character-knowledge plane: " + reconciledKnowledge.errors.join("; "));
         }
-        knowledgePlane = reconciledKnowledge.plane;
+        const survivingClaimIds = new Set(nextClaims.map(claim => claim.id));
+        const basePlane = reconciledKnowledge.plane;
+        const observations = basePlane.observations.filter(item => survivingClaimIds.has(item.claimId) &&
+            validateKnowledgePlane({ ...basePlane, observations: [item], disclosures: [], transitions: [] },
+                nextClaims, identity).valid);
+        const disclosures = basePlane.disclosures.filter(item => survivingClaimIds.has(item.claimId) &&
+            validateKnowledgePlane({ ...basePlane, observations: [], disclosures: [item], transitions: [] },
+                nextClaims, identity).valid);
+        const observationIds = new Set(observations.map(item => item.id));
+        const disclosureIds = new Set(disclosures.map(item => item.id));
+        const transitions = basePlane.transitions.filter(item => {
+            if (!survivingClaimIds.has(item.claimId)) return false;
+            const parent = item.acquisition.kind === "observation"
+                ? observations.find(record => record.id === item.acquisition.recordId)
+                : disclosures.find(record => record.id === item.acquisition.recordId);
+            if (!parent) return false;
+            return validateKnowledgePlane({
+                ...basePlane,
+                observations: item.acquisition.kind === "observation" ? [parent] : [],
+                disclosures: item.acquisition.kind === "disclosure" ? [parent] : [],
+                transitions: [item]
+            }, nextClaims, identity).valid;
+        });
+        knowledgePlane = { ...basePlane,
+            revision: basePlane.revision + (observations.length !== basePlane.observations.length ||
+                disclosures.length !== basePlane.disclosures.length || transitions.length !== basePlane.transitions.length ? 1 : 0),
+            observations, disclosures, transitions };
+        if (!validateKnowledgePlane(knowledgePlane, nextClaims, identity).valid) {
+            throw new Error("Reconciled character-knowledge plane failed referential validation.");
+        }
     }
     const currentSourceMap = new Map((currentSources || []).map(source => [source.messageId, source]));
     const extractionCoverage = (memory.extractionCoverage || []).filter(range => {
