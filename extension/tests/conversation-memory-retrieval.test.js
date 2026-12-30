@@ -110,3 +110,89 @@ test("retrieval module receives an explicit CI syntax check", () => {
     const modulePath = fileURLToPath(new URL("../conversation-memory-retrieval.js", import.meta.url));
     execFileSync(process.execPath, ["--check", modulePath], { stdio: "pipe" });
 });
+
+
+function retrievalClaim(id, identity, text = "The sealed archive contains the map.") {
+    return {
+        id, kind: "fact", text, modelVersion: 2, certainty: "explicit", polarity: "affirmative",
+        sceneKey: "scene-1", chapterKey: "chapter-1", attribution: { sourceSpeakers: [] },
+        subject: null, relation: { type: "none" }, firstSourceOrdinal: 0, firstSourceOffset: 0,
+        groundingStatus: "manual",
+        supportGroups: [[{
+            messageId: "message-" + id, sourceHash: "c".repeat(64),
+            chatId: identity.chatId, branchId: identity.branchId,
+            start: 0, end: text.length, sourceOrdinal: 0, sourceRole: "user", sourceSpeaker: ""
+        }]]
+    };
+}
+
+function retrievalLedger(identity, revision = 0, tombstones = []) {
+    return {
+        storageKey: identity.storageKey, scopeKey: identity.scopeKey, scopeKind: identity.scopeKind,
+        scopeId: identity.scopeId, chatId: identity.chatId, branchId: identity.branchId,
+        schemaVersion: 1, revision, tombstones, updatedAt: revision ? "2026-12-30T00:00:00.000Z" : null
+    };
+}
+
+async function persistRetrievalLedger(record) {
+    const store = createConversationMemoryStore();
+    const db = await store.openDatabase();
+    await new Promise((resolve, reject) => {
+        const tx = db.transaction("memoryErasureLedger", "readwrite");
+        tx.objectStore("memoryErasureLedger").put(record);
+        tx.oncomplete = resolve;
+        tx.onabort = tx.onerror = () => reject(tx.error || new Error("Test ledger write failed."));
+    });
+}
+
+test("non-empty world retrieval returns eligible claims from the authoritative empty ledger", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-positive-chat", characterAvatar: "retrieval-positive.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(retrievalClaim("claim-positive", localIdentity));
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-positive"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint,
+        erasureLedger: retrievalLedger(localIdentity), budget: { maxItems: 4 }
+    });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.claims.map(item => item.claimId), ["claim-positive"]);
+});
+
+test("a persisted claim tombstone removes a real non-empty retrieval candidate", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-tombstone-chat", characterAvatar: "retrieval-tombstone.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(retrievalClaim("claim-erased", localIdentity));
+    const erased = await eraseMemoryClaims(localMemory, ["claim-erased"]);
+    const currentLedger = retrievalLedger(localIdentity, 1, erased.tombstones);
+    await persistRetrievalLedger(currentLedger);
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-erased"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: currentLedger
+    });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.claims, []);
+});
+
+test("an erasure committed during token-budget construction invalidates the retrieval result", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-race-chat", characterAvatar: "retrieval-race.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(retrievalClaim("claim-raced", localIdentity));
+    const initialLedger = retrievalLedger(localIdentity);
+    const erased = await eraseMemoryClaims(localMemory, ["claim-raced"]);
+    const advancedLedger = retrievalLedger(localIdentity, 1, erased.tombstones);
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-raced"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: initialLedger,
+        budget: { maxTokens: 10 },
+        countTokens: async () => {
+            await persistRetrievalLedger(advancedLedger);
+            return 1;
+        }
+    });
+    assert.equal(result.status, "erasure-ledger-changed");
+    assert.deepEqual(result.claims, []);
+    assert.deepEqual(result.summaries, []);
+});
