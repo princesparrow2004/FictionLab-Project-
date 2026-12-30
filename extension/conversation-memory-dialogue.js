@@ -97,9 +97,9 @@ function resolveCanonicalContext(identity, source, contextSources, canonicalSour
  *     common filler phrases recur throughout ordinary conversation and cannot
  *     identify one earlier utterance.
  *  3. The callback must be a later canonical source (higher ordinal) in the
- *     same chat and branch, contain a callback marker outside a double-quoted
- *     passage, and the marker's sentence must not be third-party reported
- *     speech or a hypothetical.
+ *     same chat and branch, contain a callback marker outside any quoted
+ *     passage, the marker must not be governed by a reporting frame (see the
+ *     attribution grammar below), and its sentence must not be hypothetical.
  *  4. After the marker, in the same sentence, the callback must reproduce the
  *     candidate's complete token sequence: either a quoted span whose tokens
  *     equal the candidate exactly, or the entire remainder of the sentence
@@ -116,8 +116,70 @@ const CALLBACK_STOPWORDS = new Set(("a an the and or but if then so to of in on 
     "hello bye hey").split(" "));
 const CALLBACK_MARKER = /\b(?:what you said (?:earlier|before)|your exact words|you promised me|remember when you said|that phrase you used)\b/giu;
 const CALLBACK_CONNECTORS = new Set(["that", "was", "were"]);
-const thirdPartyReportLower = /\b(?:he|she|they|someone|somebody|everyone|people|nobody)\s+(?:said|says|told|tells|claimed|claims|wrote|writes|asked|asks|insisted|reported|whispered|shouted)\b|\baccording to\b/iu;
-const thirdPartyReportNamed = /(?<![\p{L}\p{N}])(?!(?:You|I|We|Remember|And|But|So|Then)\b)\p{Lu}\p{Ll}+\s+(?:said|says|told|tells|claimed|claims|wrote|writes|asked|asks|insisted|reported|whispered|shouted)\b/u;
+/*
+ * Callback attribution grammar (deterministic; normalization is for matching
+ * only and never alters stored source text). Text is read as a token stream of
+ * words, clause punctuation and collapsed quoted passages. Supported reporting
+ * frames:
+ *   F1  SUBJECT [aux/adverb]* VERB [RECIPIENT]       "My sister told me", "The guard whispered",
+ *                                                     "My sister's message said", "I was told"
+ *   F2  VERB SUBJECT (inverted, no preceding subject) "said the guard", "asked my sister"
+ *   F3  SPEECH-NOUN (was|were|is|are|read|reads)      "Her exact words were", "The note read"
+ *   F4  "according to" NP | "in" ... "words" | hearsay adverb (reportedly, allegedly,
+ *       supposedly, apparently) | "rumo(u)r has it"
+ * VERB is a reporting verb in any listed inflection. A frame is DIRECT (does not
+ * report someone else's speech) only when its subject is first person (I, we and
+ * contractions), it is active, its verb is not inherently second-hand (quote,
+ * hear) and its recipient is absent or "you"; or when it is a bare imperative
+ * (say/tell/ask/...) addressed to me/us. Every other frame -- third-person,
+ * common-noun, possessive, role/title, second-person, passive, inverted, unknown
+ * or unparseable subject -- is REPORTED.
+ * A REPORTED frame governs a callback marker when:
+ *   (a) it occurs earlier in the marker's sentence (lines ending in ':', ',', ';',
+ *       a dash or a word continue the sentence) and is not closed by a clause
+ *       reset: ';' or a coordinating conjunction (", but", ", and", ", so", bare
+ *       "but"/"yet"/"however") that follows non-empty complement material and is
+ *       not followed by a complementizer (that/how/whether/if);
+ *   (b) it occurs after the marker in the same sentence, outside quotations,
+ *       without an intervening coordinating conjunction (trailing dialogue tag,
+ *       e.g. "'...', my sister said"); checked when the link is a quoted span,
+ *       because an unquoted link consumes the whole remainder;
+ *   (c) the next sentence is a dialogue tag: it starts in lower case with a
+ *       reporting frame in its first four words ("...? the guard asked"), or it
+ *       is a bare tag clause ("My sister asked me that yesterday.").
+ * A marker inside any quoted passage (straight or curly double quotes, curly
+ * single quotes, paired straight single quotes; an unclosed quote runs to the
+ * end of its line) is never a callback. Conservative failure: anything the
+ * parser cannot classify as DIRECT is treated as REPORTED, so unparseable
+ * attribution can only prevent promotion, never cause it.
+ */
+const REPORT_VERBS = new Set(("say says said saying tell tells told telling claim claims claimed claiming repeat repeats " +
+    "repeated repeating report reports reported reporting whisper whispers whispered whispering write writes wrote " +
+    "written writing ask asks asked asking insist insists insisted insisting shout shouts shouted shouting yell yells " +
+    "yelled mention mentions mentioned state states stated swear swears swore sworn recall recalls recalled remind " +
+    "reminds reminded mutter mutters muttered murmur murmurs murmured add adds added reply replies replied answer " +
+    "answers answered explain explains explained warn warns warned testify testifies testified admit admits admitted " +
+    "confirm confirms confirmed announce announces announced exclaim exclaims exclaimed hiss hissed text texts texted " +
+    "message messaged").split(" "));
+const SECONDHAND_VERBS = new Set(["quote", "quotes", "quoted", "quoting", "hear", "hears", "heard", "hearing"]);
+const SPEECH_NOUN_VERBS = new Set(["was", "were", "is", "are", "read", "reads"]);
+const SPEECH_NOUNS = new Set(("word words message messages note notes letter letters text texts reply answer response " +
+    "statement testimony report quote line lines story version claim rumor rumour account voicemail email emails").split(" "));
+const IMPERATIVE_VERBS = new Set(["say", "tell", "ask", "repeat", "recall", "remind", "write", "whisper", "answer", "explain"]);
+const FIRST_PERSON = new Set(["i", "we", "i'd", "i've", "i'll", "i'm", "we'd", "we've", "we'll", "we're"]);
+const DETERMINERS = new Set(["a", "an", "the", "my", "your", "his", "her", "its", "our", "their"]);
+const PASSIVE_AUX = new Set(["was", "were", "been", "being", "is", "am", "are", "be", "get", "gets", "got", "gotten"]);
+const SUBJECT_SKIP = new Set(("had has have did does do would will could should might may must once then also just already " +
+    "always never even still again really actually literally first later earlier often didn't doesn't don't hasn't " +
+    "haven't hadn't wouldn't won't couldn't not").split(" "));
+const DIRECT_FOLLOW = new Set(("that you ya y'all it this so back aloud again too now then before earlier once already " +
+    "yesterday today tonight").split(" "));
+const RECIPIENTS = new Set(["me", "us", "you", "him", "her", "them"]);
+const HEARSAY = new Set(["reportedly", "allegedly", "supposedly", "apparently"]);
+const RESET_CONJ = new Set(["but", "and", "so", "yet", "though", "although", "however", "still", "anyway", "besides", "meanwhile", "plus"]);
+const BARE_RESET_CONJ = new Set(["but", "yet", "however"]);
+const COMPLEMENTIZERS = new Set(["that", "how", "whether", "if"]);
+const isAdverbLy = word => word.length > 4 && word.endsWith("ly");
 const callbackHypothetical = /\b(?:what if|suppose|supposing|imagine|hypothetically|pretend|if (?:you|i|we|they|he|she) (?:had|ever|were|did|said)|would you|would have|could have|might have)\b/iu;
 function linkTokens(value) {
     return String(value || "").normalize("NFKC").toLowerCase().replace(/[\u2018\u2019\u02BC]/gu, "'")
@@ -129,8 +191,9 @@ export function isDistinctiveCallbackPhrase(value) {
     return tokens.length >= 3 && content.size >= 2;
 }
 function sameTokens(a, b) { return a.length === b.length && a.every((token, index) => token === b[index]); }
-function callbackSentences(text) {
-    const sentences = [];
+/** Sentence spans; a span after a line break that follows ':', ',', ';', a dash or a word continues the previous sentence's governing context. */
+function callbackSentenceSpans(text) {
+    const spans = [];
     let start = 0, inQuote = false;
     for (let index = 0; index < text.length; index++) {
         const ch = text[index];
@@ -138,30 +201,86 @@ function callbackSentences(text) {
         else if (ch === "\u201C") inQuote = true;
         else if (ch === "\u201D") inQuote = false;
         else if (ch === "\n" || ch === "\r") {
-            sentences.push(text.slice(start, index));
+            spans.push({ start, end: index });
             start = index + 1;
             inQuote = false;
         } else if (!inQuote && /[.!?\u2026]/u.test(ch)) {
             let end = index + 1;
             while (end < text.length && /[.!?\u2026'\u2019]/u.test(text[end])) end++;
             if (end >= text.length || /\s/u.test(text[end])) {
-                sentences.push(text.slice(start, end));
+                spans.push({ start, end });
                 start = end;
                 index = end - 1;
             }
         }
     }
-    sentences.push(text.slice(start));
-    return sentences;
-}
-function insideDoubleQuote(text, offset) {
-    let inQuote = false;
-    for (let index = 0; index < offset; index++) {
-        if (text[index] === "\"") inQuote = !inQuote;
-        else if (text[index] === "\u201C") inQuote = true;
-        else if (text[index] === "\u201D") inQuote = false;
+    spans.push({ start, end: text.length });
+    for (let index = 0; index < spans.length; index++) {
+        let back = spans[index].start - 1;
+        while (back >= 0 && /\s/u.test(text[back])) back--;
+        const soft = index > 0 && back >= 0 && /[:,;\u2014\u2013\-\p{L}\p{N}]/u.test(text[back]);
+        spans[index].governStart = soft ? spans[index - 1].governStart : spans[index].start;
     }
-    return inQuote;
+    return spans;
+}
+const isWordChar = ch => ch !== undefined && /[\p{L}\p{N}]/u.test(ch);
+const closesStraightSingle = (text, index) => text[index] === "'" && !isWordChar(text[index + 1]) && !/\s/u.test(text[index - 1] ?? " ");
+function straightSingleHasCloser(text, from) {
+    for (let index = from + 1; index < text.length && text[index] !== "\n" && text[index] !== "\r"; index++) {
+        if (closesStraightSingle(text, index)) return true;
+    }
+    return false;
+}
+/** Quoted passages as [start, end) ranges; an unclosed quote runs to the end of its line. */
+function quoteRanges(text) {
+    const ranges = [];
+    let open = -1, closer = "";
+    for (let index = 0; index < text.length; index++) {
+        const ch = text[index];
+        if (ch === "\n" || ch === "\r") {
+            if (open >= 0) ranges.push([open, index]);
+            open = -1;
+            continue;
+        }
+        if (open >= 0) {
+            const closes = closer === "'" ? closesStraightSingle(text, index)
+                : closer === "\u2019" ? ch === "\u2019" && !(isWordChar(text[index - 1]) && isWordChar(text[index + 1]))
+                    : ch === closer;
+            if (closes) {
+                ranges.push([open, index + 1]);
+                open = -1;
+            }
+            continue;
+        }
+        if (ch === "\"") [open, closer] = [index, "\""];
+        else if (ch === "\u201C") [open, closer] = [index, "\u201D"];
+        else if (ch === "\u2018") [open, closer] = [index, "\u2019"];
+        else if (ch === "'" && !isWordChar(text[index - 1]) && isWordChar(text[index + 1]) && straightSingleHasCloser(text, index)) {
+            [open, closer] = [index, "'"];
+        }
+    }
+    if (open >= 0) ranges.push([open, text.length]);
+    return ranges;
+}
+const inRanges = (ranges, offset) => ranges.some(([start, end]) => offset >= start && offset < end);
+/** Words, clause punctuation and collapsed quoted passages ({t: "q"}) for text[from, to). */
+function attributionTokens(text, from, to, ranges) {
+    const tokens = [];
+    const pushText = (start, end) => {
+        const slice = text.slice(start, end).normalize("NFKC").toLowerCase().replace(/[\u2018\u2019\u02BC]/gu, "'");
+        for (const match of slice.matchAll(/([\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*)|([,;:\u2014\u2013]|-+|[.!?\u2026]+)/gu)) {
+            tokens.push(match[1] ? { t: "w", v: match[1] } : { t: "p", v: match[2] });
+        }
+    };
+    let position = from;
+    for (const [start, end] of ranges) {
+        if (end <= from || start >= to) continue;
+        if (start > position) pushText(position, start);
+        tokens.push({ t: "q" });
+        position = Math.max(position, end);
+    }
+    if (position < to) pushText(position, to);
+    return tokens;
 }
 function quotedSpans(text) {
     const spans = [];
@@ -169,16 +288,142 @@ function quotedSpans(text) {
     for (const match of text.matchAll(pattern)) spans.push(match[1] ?? match[2] ?? match[3] ?? match[4] ?? "");
     return spans;
 }
-function sentenceLinksCandidate(sentence, phraseTokens) {
-    for (const marker of sentence.matchAll(CALLBACK_MARKER)) {
-        if (insideDoubleQuote(sentence, marker.index)) continue;
-        const before = sentence.slice(0, marker.index);
-        if (thirdPartyReportLower.test(before) || thirdPartyReportNamed.test(before) || callbackHypothetical.test(sentence)) continue;
-        const remainder = sentence.slice(marker.index + marker[0].length);
-        if (quotedSpans(remainder).some(span => sameTokens(linkTokens(span), phraseTokens))) return true;
-        const tokens = linkTokens(remainder);
-        while (tokens.length && CALLBACK_CONNECTORS.has(tokens[0])) tokens.shift();
-        if (sameTokens(tokens, phraseTokens)) return true;
+const wordAt = (tokens, index) => tokens[index]?.t === "w" ? tokens[index].v : null;
+function followIsDirect(tokens, index, imperative) {
+    const word = wordAt(tokens, index);
+    if (word === null) return true;
+    if (DIRECT_FOLLOW.has(word) || isAdverbLy(word) || (imperative && (word === "me" || word === "us"))) return true;
+    if (word === "to") {
+        const next = wordAt(tokens, index + 1);
+        return next === "you" || (imperative && (next === "me" || next === "us"));
+    }
+    return false;
+}
+/** Reporting frame starting at word token `index`, or null. See the attribution grammar above. */
+function frameAt(tokens, index) {
+    const word = wordAt(tokens, index);
+    if (!word) return null;
+    if (HEARSAY.has(word)) return { reported: true, inverted: false, headEnd: index };
+    if (word === "according" && wordAt(tokens, index + 1) === "to") {
+        let end = index + 1;
+        while (tokens[end + 1]?.t === "w") end++;
+        return { reported: true, inverted: false, headEnd: end };
+    }
+    if ((word === "rumor" || word === "rumour") && wordAt(tokens, index + 1) === "has" && wordAt(tokens, index + 2) === "it") {
+        return { reported: true, inverted: false, headEnd: index + 2 };
+    }
+    if (word === "in") {
+        for (let k = index + 1; k <= index + 5 && tokens[k]?.t === "w"; k++) {
+            if (tokens[k].v === "words" || tokens[k].v === "word") return { reported: true, inverted: false, headEnd: k };
+        }
+        return null;
+    }
+    const general = REPORT_VERBS.has(word) || SECONDHAND_VERBS.has(word);
+    if (!general && !SPEECH_NOUN_VERBS.has(word)) return null;
+    const prev = wordAt(tokens, index - 1);
+    if (prev && (DETERMINERS.has(prev) || prev.endsWith("'s"))) return null;
+    let subjectIndex = prev === "to" ? index - 3 : index - 1, passive = false;
+    while (subjectIndex >= 0 && tokens[subjectIndex].t === "w" && (SUBJECT_SKIP.has(tokens[subjectIndex].v) ||
+        isAdverbLy(tokens[subjectIndex].v) || PASSIVE_AUX.has(tokens[subjectIndex].v))) {
+        if (PASSIVE_AUX.has(tokens[subjectIndex].v) && prev !== "to" && !word.endsWith("ing")) passive = true;
+        subjectIndex--;
+    }
+    const subject = wordAt(tokens, subjectIndex);
+    if (!general) return subject && SPEECH_NOUNS.has(subject) ? { reported: true, inverted: false, headEnd: index } : null;
+    let headEnd = index;
+    if (RECIPIENTS.has(wordAt(tokens, index + 1))) headEnd = index + 1;
+    else if (wordAt(tokens, index + 1) === "to" && RECIPIENTS.has(wordAt(tokens, index + 2))) headEnd = index + 2;
+    if (SECONDHAND_VERBS.has(word) || passive) return { reported: true, inverted: false, headEnd };
+    if (subject === null) {
+        const imperative = IMPERATIVE_VERBS.has(word) && followIsDirect(tokens, index + 1, true);
+        return { reported: !imperative, inverted: !imperative, headEnd };
+    }
+    if (FIRST_PERSON.has(subject)) return { reported: !followIsDirect(tokens, index + 1, false), inverted: false, headEnd };
+    return { reported: true, inverted: false, headEnd };
+}
+const RESET_PUNCTUATION = /^(?:[,;\u2014\u2013]|-+)$/u;
+/** True when a REPORTED frame before the marker is still open (not closed by a clause reset) at the marker. */
+function prefixGoverned(tokens) {
+    let governed = false, complement = 0;
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        if (token.t === "p") {
+            if (token.v === ";" && governed && complement > 0) [governed, complement] = [false, 0];
+            continue;
+        }
+        if (token.t === "w" && governed && complement > 0 && RESET_CONJ.has(token.v) &&
+            (BARE_RESET_CONJ.has(token.v) || (tokens[index - 1]?.t === "p" && RESET_PUNCTUATION.test(tokens[index - 1].v))) &&
+            !COMPLEMENTIZERS.has(wordAt(tokens, index + 1))) {
+            [governed, complement] = [false, 0];
+            continue;
+        }
+        const frame = token.t === "w" ? frameAt(tokens, index) : null;
+        if (frame) {
+            if (frame.reported) [governed, complement] = [true, 0];
+            index = frame.headEnd;
+            continue;
+        }
+        complement++;
+    }
+    return governed;
+}
+/** True when a REPORTED frame after the marker (outside quotations) is not introduced by a coordinating conjunction. */
+function trailingGoverned(tokens) {
+    let coordinated = false;
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        if (token.t === "q") coordinated = false;
+        if (token.t !== "w") continue;
+        if (RESET_CONJ.has(token.v)) {
+            coordinated = true;
+            continue;
+        }
+        const frame = frameAt(tokens, index);
+        if (!frame) continue;
+        if (frame.reported && !coordinated) return true;
+        index = frame.headEnd;
+    }
+    return false;
+}
+const TAG_TRAIL = new Set([...DIRECT_FOLLOW, ...RECIPIENTS]);
+/** True when the following sentence is a dialogue tag attributing the marker's sentence to someone else. */
+function nextSentenceIsTag(text, span, ranges) {
+    const lead = text.slice(span.start, span.end).match(/^[\s"'\u201C\u201D\u2018\u2019\u2014\u2013*_-]*(\p{L})/u);
+    if (!lead) return false;
+    const tokens = attributionTokens(text, span.start, span.end, ranges);
+    const stop = tokens.findIndex(token => token.t !== "w");
+    const clause = stop < 0 ? tokens : tokens.slice(0, stop);
+    const lower = /\p{Ll}/u.test(lead[1]);
+    for (let index = 0; index < clause.length && index <= 4; index++) {
+        const frame = frameAt(clause, index);
+        if (!frame) continue;
+        if (!frame.reported) return false;
+        if (lower) return true;
+        const rest = clause.slice(frame.headEnd + 1).map(token => token.v);
+        if (frame.inverted) return rest.length <= 3;
+        return index <= 3 && rest.every(word => TAG_TRAIL.has(word) || isAdverbLy(word));
+    }
+    return false;
+}
+function textLinksCandidate(text, phraseTokens) {
+    const spans = callbackSentenceSpans(text);
+    const ranges = quoteRanges(text);
+    for (let spanIndex = 0; spanIndex < spans.length; spanIndex++) {
+        const span = spans[spanIndex], sentence = text.slice(span.start, span.end);
+        if (callbackHypothetical.test(text.slice(span.governStart, span.end))) continue;
+        for (const marker of sentence.matchAll(CALLBACK_MARKER)) {
+            const at = span.start + marker.index, after = at + marker[0].length;
+            if (inRanges(ranges, at)) continue;
+            if (prefixGoverned(attributionTokens(text, span.governStart, at, ranges))) continue;
+            const next = spans.slice(spanIndex + 1).find(item => /\S/u.test(text.slice(item.start, item.end)));
+            if (next && nextSentenceIsTag(text, next, ranges)) continue;
+            const remainder = text.slice(after, span.end);
+            if (quotedSpans(remainder).some(quoted => sameTokens(linkTokens(quoted), phraseTokens)) &&
+                !trailingGoverned(attributionTokens(text, after, span.end, ranges))) return true;
+            const tokens = linkTokens(remainder);
+            while (tokens.length && CALLBACK_CONNECTORS.has(tokens[0])) tokens.shift();
+            if (sameTokens(tokens, phraseTokens)) return true;
+        }
     }
     return false;
 }
@@ -186,7 +431,7 @@ function callbackNamesCandidate(contextSources, exact, candidateOrdinal) {
     if (!isDistinctiveCallbackPhrase(exact) || !Number.isSafeInteger(candidateOrdinal)) return false;
     const phraseTokens = linkTokens(exact);
     return contextSources.some(item => Number.isSafeInteger(item?.sourceOrdinal) && item.sourceOrdinal > candidateOrdinal &&
-        typeof item.text === "string" && callbackSentences(item.text).some(sentence => sentenceLinksCandidate(sentence, phraseTokens)));
+        typeof item.text === "string" && textLinksCandidate(item.text, phraseTokens));
 }
 function candidateMatchesCurrentSource(candidate, sources, identity) {
     const source = sources instanceof Map ? sources.get(candidate?.source?.messageId) :

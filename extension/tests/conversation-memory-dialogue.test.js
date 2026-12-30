@@ -724,7 +724,7 @@ test("minimum meaningful callback phrase boundaries are explicit", () => {
     }
 });
 
-async function callbackCase(label, { candidates, callback, contextSources = null, snapshots = null, storeSources = null, targetIndex = 0 }) {
+async function callbackCase(label, { candidates, callback, contextSources = null, snapshots = null, storeSources = null, targetIndex = 0, modelProposal = null }) {
     const id = freshIdentity("callback-" + label);
     const owned = candidates.map(item => ({ ...item, chatId: id.chatId, branchId: id.branchId }));
     const cb = callback ? { ...callback, chatId: id.chatId, branchId: callback.branchId === "foreign" ? "foreign-branch" : id.branchId } : null;
@@ -744,7 +744,7 @@ async function callbackCase(label, { candidates, callback, contextSources = null
     let call = 0, status;
     try {
         status = (await persistDialogueReclassification(store, id, target.entryId, {
-            contextSources: contextSources || (cb ? [cb] : []),
+            contextSources: contextSources || (cb ? [cb] : []), modelProposal,
             getCurrentSources: async () => reads[Math.min(call++, reads.length - 1)]
         })).status;
     } catch (error) { status = error.code || "error"; }
@@ -823,6 +823,156 @@ test("quoted, reported and hypothetical callback markers do not count as genuine
         const result = await callbackCase(label, { candidates: [cand("c1", 0, "Meet at the dock")], callback: cbk(callbackText) });
         assertNotPromoted(result, label);
     }
+});
+
+// ---------------------------------------------------------------------------
+// R4B Slice 1 callback reported-speech integrity: attribution grammar.
+// ---------------------------------------------------------------------------
+const DOCK = "Meet at the dock";
+async function assertReportedCases(cases) {
+    for (const [label, callbackText] of Object.entries(cases)) {
+        const result = await callbackCase(label, { candidates: [cand("c1", 0, DOCK)], callback: cbk(callbackText) });
+        assertNotPromoted(result, label + ": " + callbackText);
+        assert.equal(result.status, "unchanged", label);
+        assert.ok(!result.entry.classification.matchedRuleIds.includes("high.later-callback"), label);
+    }
+}
+
+test("reported-speech: common-noun, possessive and role/title subjects governing a marker do not promote", async () => {
+    await assertReportedCases({
+        commonNoun: "My sister told me: Remember when you said meet at the dock?",
+        roleWhispered: "The guard whispered: Remember when you said meet at the dock?",
+        roleTeacherComma: "Our teacher said, remember when you said meet at the dock?",
+        repeatedThat: "The witness repeated that you promised me meet at the dock.",
+        accordingTo: "According to my brother, you promised me meet at the dock.",
+        accordingToNoMarker: "According to my brother, you said meet at the dock.",
+        possessiveMessage: "My sister's message said: Remember when you said meet at the dock?",
+        possessiveNoun: "The captain's daughter told everyone that you promised me meet at the dock.",
+        titledName: "Captain Rhee insisted: remember when you said meet at the dock?",
+        everyone: "Everyone says you promised me meet at the dock.",
+        secondPerson: "You told me yourself: remember when you said meet at the dock?",
+        firstPersonToThirdParty: "I told Kael: remember when you said meet at the dock?",
+        passive: "I was told that you promised me meet at the dock.",
+        heard: "I heard you promised me meet at the dock.",
+        inverted: "Said the guard: remember when you said meet at the dock?",
+        andIQuote: "The guard told Kael, and I quote, remember when you said meet at the dock?",
+        unrelatedClauseStillGoverns: "The guard told me the plan, and that you promised me meet at the dock."
+    });
+});
+
+test("reported-speech: every listed reporting verb inflection with a third-party subject is reported", async () => {
+    const verbs = ["said", "says", "told", "tells", "claimed", "claims", "repeated", "repeats", "reported", "reports",
+        "whispered", "whispers", "wrote", "writes", "asked", "asks", "insisted", "insists", "shouted", "mentioned",
+        "reminded", "texted", "muttered", "explained", "admitted", "is saying", "had written", "never said", "quietly said"];
+    await assertReportedCases(Object.fromEntries(verbs.map(verb =>
+        [verb, `The old sailor ${verb}: remember when you said meet at the dock?`])));
+});
+
+test("reported-speech: colon, comma, dash, bare, line-break and nominal attribution variants are reported", async () => {
+    await assertReportedCases({
+        colon: "The guard whispered: remember when you said meet at the dock?",
+        comma: "The guard whispered, remember when you said meet at the dock?",
+        emDash: "The guard whispered \u2014 remember when you said meet at the dock?",
+        enDash: "The guard whispered\u2013remember when you said meet at the dock?",
+        doubleHyphen: "The guard whispered -- remember when you said meet at the dock?",
+        noPunctuation: "The guard whispered remember when you said meet at the dock?",
+        semicolonWithoutComplement: "The guard whispered; remember when you said meet at the dock?",
+        newlineAfterColon: "My sister told me:\nRemember when you said meet at the dock?",
+        blankLineAfterColon: "My sister told me:\r\n\r\nRemember when you said meet at the dock?",
+        accordingNoComma: "According to the guard you promised me meet at the dock.",
+        inHerWords: "In her words, you promised me meet at the dock.",
+        herExactWordsWere: "Her exact words were: remember when you said meet at the dock?",
+        noteRead: "The note read: remember when you said meet at the dock?",
+        reportedly: "Reportedly, you promised me meet at the dock.",
+        apparently: "Apparently you promised me meet at the dock."
+    });
+});
+
+test("reported-speech: a marker inside any quoted passage is never a callback", async () => {
+    await assertReportedCases({
+        straightDouble: "The guard whispered, \"Remember when you said meet at the dock?\"",
+        curlyDouble: "The guard whispered, \u201CRemember when you said meet at the dock?\u201D",
+        curlySingle: "The guard whispered, \u2018Remember when you said meet at the dock?\u2019",
+        straightSingle: "The guard whispered, 'Remember when you said meet at the dock?'",
+        quoteThenTag: "\u201CRemember when you said meet at the dock?\u201D the guard asked.",
+        bareQuoted: "'Remember when you said meet at the dock?'",
+        unclosedQuote: "She wrote \u201CRemember when you said meet at the dock"
+    });
+});
+
+test("reported-speech: attribution after the marker still makes it reported speech", async () => {
+    await assertReportedCases({
+        trailingTag: "Remember when you said 'meet at the dock', my sister said.",
+        trailingInverted: "Remember when you said \u201Cmeet at the dock,\u201D said the guard.",
+        parenthetical: "Remember when you said, the guard told me, 'meet at the dock'?",
+        lowercaseTag: "Remember when you said meet at the dock? the guard asked.",
+        invertedTag: "Remember when you said meet at the dock? asked the guard.",
+        bareCapitalTag: "Remember when you said meet at the dock? My sister asked me that yesterday.",
+        whisperedTag: "Remember when you said meet at the dock? The guard whispered."
+    });
+});
+
+test("reported-speech: direct callbacks still promote despite unrelated reporting verbs elsewhere", async () => {
+    const cases = {
+        firstPersonColon: "I said: remember when you said meet at the dock?",
+        firstPersonToYou: "I told you before: remember when you said meet at the dock?",
+        recollection: "I remember when you said meet at the dock.",
+        directQuestion: "Do you remember when you said \u201Cmeet at the dock\u201D?",
+        imperative: "Tell me, remember when you said meet at the dock?",
+        separateSentence: "The guard said nothing. Remember when you said meet at the dock?",
+        separateLine: "My sister wrote to me yesterday.\nRemember when you said meet at the dock?",
+        resetByBut: "The guard said we could pass, but remember when you said meet at the dock?",
+        secondPersonReset: "You told me to wait, but remember when you said meet at the dock?",
+        laterSentence: "Remember when you said meet at the dock? The guard told me the tide was high.",
+        coordinatedTail: "Remember when you said 'meet at the dock' and the guard said nothing?",
+        firstPersonTail: "Remember when you said 'meet at the dock,' I asked."
+    };
+    for (const [label, callbackText] of Object.entries(cases)) {
+        const result = await callbackCase(label, { candidates: [cand("c1", 0, DOCK)], callback: cbk(callbackText) });
+        assertPromoted(result, DOCK, label + ": " + callbackText);
+        assert.equal(result.entry.classification.contextualFeatures[0].feature, "candidate-specific-later-callback", label);
+    }
+});
+
+test("reported-speech: a direct callback beside an unrelated report promotes only the exact candidate", async () => {
+    const candidates = [cand("a", 0, "Meet at the dock tonight."), cand("b", 1, "Meet at the dock"), cand("c", 2, "Meet at the pier tonight.")];
+    const callback = cbk("The guard said nothing, but remember when you said 'meet at the dock tonight'?", 3);
+    assertPromoted(await callbackCase("exact-a", { candidates, callback, targetIndex: 0 }), "Meet at the dock tonight.", "exact");
+    for (const [targetIndex, label] of [[1, "shorter-b"], [2, "similar-c"]]) {
+        assertNotPromoted(await callbackCase(label, { candidates, callback, targetIndex }), label);
+    }
+    const reported = cbk("My sister said, remember when you said 'meet at the dock tonight'?", 3);
+    for (const targetIndex of [0, 1, 2]) {
+        assertNotPromoted(await callbackCase("reported-" + targetIndex, { candidates, callback: reported, targetIndex }), "reported " + targetIndex);
+    }
+});
+
+test("reported-speech: model proposals cannot bypass linkage and Critical entries are never downgraded", async () => {
+    const reported = "My sister told me: Remember when you said meet at the dock?";
+    const proposed = await callbackCase("model-high", { candidates: [cand("c1", 0, DOCK)], callback: cbk(reported), modelProposal: { tier: "high" } });
+    assert.equal(proposed.tier, "contextual");
+    assert.equal(proposed.verbatim, undefined);
+    assert.equal(proposed.entry.classification.source, "conservative-fallback");
+    assert.ok(!proposed.entry.classification.matchedRuleIds.includes("high.later-callback"));
+    const id = freshIdentity("reported-model-unit");
+    const candidate = msg(id, "c1", 0, DOCK);
+    for (const tier of ["critical", "high"]) {
+        const direct = await unit(id, candidate, { contextSources: [msg(id, "cb", 1, reported)],
+            canonicalSources: [candidate, msg(id, "cb", 1, reported)], modelProposal: { tier } });
+        assert.equal(direct.candidate.tier, "contextual", tier);
+        assert.equal(direct.candidate.verbatimText, undefined, tier);
+    }
+    const criticalText = "I promise I will return the key.";
+    const criticalCallback = "The guard whispered: remember when you said 'I promise I will return the key'?";
+    const critical = await callbackCase("critical-reported", { candidates: [cand("c1", 0, criticalText)],
+        callback: cbk(criticalCallback), modelProposal: { tier: "routine" } });
+    assert.equal(critical.tier, "critical");
+    assert.equal(critical.verbatim, criticalText);
+    assert.ok(!critical.entry.classification.matchedRuleIds.includes("high.later-callback"));
+    const criticalDirect = await callbackCase("critical-direct", { candidates: [cand("c1", 0, criticalText)],
+        callback: cbk("Remember when you said 'I promise I will return the key'?"), modelProposal: { tier: "routine" } });
+    assert.equal(criticalDirect.tier, "critical");
+    assert.ok(criticalDirect.entry.classification.matchedRuleIds.includes("high.later-callback"));
 });
 
 test("callback chronology, branch and canonical snapshot freshness are enforced before promotion", async () => {
