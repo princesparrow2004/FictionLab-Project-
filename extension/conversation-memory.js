@@ -308,6 +308,36 @@ export function validateConversationMemory(memory, identity) {
             errors.push("A scene summary has a dangling, stale or mismatched chapter parent.");
         }
     }
+    if (memory.extractionCoverage !== undefined) {
+        if (!Array.isArray(memory.extractionCoverage)) errors.push("Extraction coverage must be an array.");
+        else {
+            const bySource = new Map();
+            for (const range of memory.extractionCoverage) {
+                if (!range || typeof range.messageId !== "string" || !range.messageId ||
+                    typeof range.sourceHash !== "string" || !range.sourceHash ||
+                    range.chatId !== identity.chatId || range.branchId !== identity.branchId ||
+                    !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+                    range.start < 0 || range.end <= range.start ||
+                    typeof range.schemaHash !== "string" || !/^[a-f0-9]{64}$/.test(range.schemaHash) ||
+                    typeof range.plannerVersion !== "string" || !range.plannerVersion) {
+                    errors.push("Extraction coverage contains invalid source ownership.");
+                    continue;
+                }
+                const list = bySource.get(range.messageId) || [];
+                list.push(range);
+                bySource.set(range.messageId, list);
+            }
+            for (const list of bySource.values()) {
+                list.sort((a, b) => a.start - b.start || a.end - b.end);
+                for (let index = 1; index < list.length; index++) {
+                    if (list[index].start < list[index - 1].end) {
+                        errors.push("Extraction coverage contains overlapping owned ranges.");
+                        break;
+                    }
+                }
+            }
+        }
+    }
     if (typeof memory.sourceFingerprint !== "string") errors.push("Memory source fingerprint must be a string.");
     if (memory.pendingGeneration !== null && memory.pendingGeneration !== undefined &&
         (!memory.pendingGeneration || typeof memory.pendingGeneration !== "object" ||
