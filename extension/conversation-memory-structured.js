@@ -61,7 +61,7 @@ function characterResolution(candidate, refs, sourceMap, requireReportedSpeech =
             const quote = ref.evidenceQuote;
             const aliases = [character.name, ...character.aliases].filter(Boolean);
             return aliases.some(alias => quoteMentions(quote, alias)) &&
-                /\\b(said|says|told|asked|replied|answered|whispered|shouted|wrote|texted|announced|claimed)\\b/i.test(quote);
+                /\b(said|says|told|asked|replied|answered|whispered|shouted|wrote|texted|announced|claimed)\b/i.test(quote);
         });
         if (!reported) return { id: null, name: null, status: "reported-speech-not-established" };
     }
