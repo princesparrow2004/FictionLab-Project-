@@ -692,12 +692,34 @@ export async function applyKnowledgeErasureLedger(plane, ledger) {
         .map(item => item.claimHash));
     // Only explicitly scoped knowledge tombstones may erase shared evidence.
     // Generic claim/event tombstones and record tombstones never become broad deletes.
-    const erasedSourceHashes = new Set(tombstones
-        .filter(item => item?.knowledgeScope === "source")
-        .flatMap(item => Array.isArray(item.sourceHashes) ? item.sourceHashes : []));
-    const erasedEvidenceHashes = new Set(tombstones
-        .filter(item => item?.knowledgeScope === "evidence")
-        .flatMap(item => Array.isArray(item.evidenceHashes) ? item.evidenceHashes : []));
+    const erasedSourceHashes = new Set();
+    const erasedEvidenceHashes = new Set();
+    for (const item of tombstones) {
+        const sourceValues = Array.isArray(item?.sourceHashes) ? item.sourceHashes : [];
+        const evidenceValues = Array.isArray(item?.evidenceHashes) ? item.evidenceHashes : [];
+        if (item?.knowledgeScope === "source") {
+            for (const hash of sourceValues) if (typeof hash === "string") erasedSourceHashes.add(hash);
+        } else if (typeof item?.claimHash === "string" && item.claimHash.startsWith("knowledge-source:")) {
+            // Pre-scope-marker explicit source tombstones used a typed hash prefix.
+            // Verify the digest before honoring that legacy format; never infer scope
+            // from sourceHashes attached to an older knowledge-record tombstone.
+            const digest = item.claimHash.slice("knowledge-source:".length);
+            for (const hash of sourceValues) {
+                if (typeof hash === "string" && "knowledge-source:" + await sha256Hex(hash) === item.claimHash &&
+                    digest.length > 0) erasedSourceHashes.add(hash);
+            }
+        }
+        if (item?.knowledgeScope === "evidence") {
+            for (const hash of evidenceValues) if (typeof hash === "string") erasedEvidenceHashes.add(hash);
+        } else if (typeof item?.claimHash === "string" && item.claimHash.startsWith("knowledge-evidence:")) {
+            // Same compatibility rule for explicitly typed evidence-wide tombstones.
+            const digest = item.claimHash.slice("knowledge-evidence:".length);
+            for (const hash of evidenceValues) {
+                if (typeof hash === "string" && "knowledge-evidence:" + await sha256Hex(hash) === item.claimHash &&
+                    digest.length > 0) erasedEvidenceHashes.add(hash);
+            }
+        }
+    }
     const records = [...plane.observations, ...plane.disclosures, ...plane.transitions];
     const erasedIds = new Set();
     for (const item of records) {
