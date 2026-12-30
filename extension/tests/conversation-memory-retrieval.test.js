@@ -256,7 +256,7 @@ test("retrieval includes the complete summary ancestor chain for a selected desc
     );
     localMemory.summaries.push(
         { id: "summary-grandparent-chain", kind: "chapter", claimIds: ["claim-grandparent-chain"] },
-        { id: "summary-parent-chain", kind: "section", parentId: "summary-grandparent-chain", claimIds: ["claim-parent-chain"] },
+        { id: "summary-parent-chain", kind: "chapter", parentId: "summary-grandparent-chain", claimIds: ["claim-parent-chain"] },
         { id: "summary-child-chain", kind: "scene", parentId: "summary-parent-chain", claimIds: ["claim-child-chain"] }
     );
     const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-child-chain"] }, {
