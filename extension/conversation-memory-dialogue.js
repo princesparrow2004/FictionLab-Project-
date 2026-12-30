@@ -215,3 +215,13 @@ export function reconcileDialoguePlaneSources(plane, currentSources, identity) {
     if (candidates.length === plane.candidates.length && archive.length === plane.archive.length) return plane;
     return { ...plane, candidates, archive, revision: plane.revision + 1 };
 }
+
+/** Permanent dialogue erasure delegates to the store's atomic ledger/backup scrub. */
+export async function eraseDialogueEntries(store, identity, entryIds) {
+    if (!store || typeof store.eraseClaims !== "function" || !Array.isArray(entryIds) || !entryIds.length) {
+        return { status: "invalid-request", erased: 0 };
+    }
+    const selected = [...new Set(entryIds.filter(id => typeof id === "string" && id.length > 0))];
+    if (!selected.length) return { status: "invalid-request", erased: 0 };
+    return store.eraseClaims(identity, selected.map(id => "dialogue:" + id));
+}
