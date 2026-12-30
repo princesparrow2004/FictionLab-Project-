@@ -1135,6 +1135,17 @@ export function createConversationMemoryChunkStore(options = {}) {
                 }
                 const availableAfterMerge = new Set(claims.map(claim => claim.id));
                 const chunkKnowledge = ordered.map(chunk => chunk.resultKnowledge);
+                const chunkTotals = chunkKnowledge.reduce((total, item) => ({
+                    observations: total.observations + item.observations.length,
+                    disclosures: total.disclosures + item.disclosures.length,
+                    transitions: total.transitions + item.transitions.length
+                }), { observations: 0, disclosures: 0, transitions: 0 });
+                if (chunkTotals.observations + reconciledKnowledge.plane.observations.length > KNOWLEDGE_LIMITS.maxObservations ||
+                    chunkTotals.disclosures + reconciledKnowledge.plane.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
+                    chunkTotals.transitions + reconciledKnowledge.plane.transitions.length > KNOWLEDGE_LIMITS.maxTransitions) {
+                    result = { status: "knowledge-generation-bound-exceeded", memory: null };
+                    return;
+                }
                 const rawObservations = [...reconciledKnowledge.plane.observations,
                     ...chunkKnowledge.flatMap(item => item.observations)];
                 const rawDisclosures = [...reconciledKnowledge.plane.disclosures,
