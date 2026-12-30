@@ -260,17 +260,9 @@ export async function validateConversationMemoryManifest(manifest) {
         const { manifestHash, ...body } = manifest;
         if (await sha256(canonical(body)) !== manifestHash) return false;
 
-        // Walk the manifest's original source order and the actual chunk/range order
-        // together. Sorting coverage would conceal reordered but complete partitions.
-        let sourceIndex = 0;
-        let cursor = 0;
-        const advanceEmptySources = () => {
-            while (sourceIndex < manifest.sources.length && manifest.sources[sourceIndex].length === 0) {
-                sourceIndex++;
-                cursor = 0;
-            }
-        };
-        advanceEmptySources();
+        const reusedRanges = manifest.reusedRanges === undefined ? [] : manifest.reusedRanges;
+        if (!Array.isArray(reusedRanges)) return false;
+        const allCoverage = [], ownedSequence = [];
         for (let i = 0; i < manifest.chunks.length; i++) {
             const chunk = manifest.chunks[i];
             if (!chunk || chunk.ordinal !== i || typeof chunk.chunkId !== "string" ||
@@ -284,23 +276,49 @@ export async function validateConversationMemoryManifest(manifest) {
             const expectedId = "cmc-" + String(chunk.ordinal).padStart(6, "0") + "-" + expectedDigest.slice(0, 16);
             if (chunk.chunkId !== expectedId) return false;
             for (const range of chunk.ownedRanges) {
-                advanceEmptySources();
-                const source = manifest.sources[sourceIndex];
-                if (!source || range.messageId !== source.messageId ||
-                    source.sourceHash !== range.sourceHash || source.chatId !== range.chatId ||
-                    source.branchId !== range.branchId || !Number.isSafeInteger(range.start) ||
-                    !Number.isSafeInteger(range.end) || range.start !== cursor ||
-                    range.end <= range.start || range.end > source.length) return false;
-                cursor = range.end;
-                if (cursor === source.length) {
-                    sourceIndex++;
-                    cursor = 0;
-                    advanceEmptySources();
-                }
+                allCoverage.push({ ...range, reused: false });
+                ownedSequence.push({ messageId: range.messageId, start: range.start, end: range.end });
             }
         }
-        advanceEmptySources();
-        return sourceIndex === manifest.sources.length && cursor === 0;
+        for (const range of reusedRanges) {
+            if (!range || typeof range.messageId !== "string" || !range.messageId ||
+                typeof range.sourceHash !== "string" || !range.sourceHash ||
+                range.chatId !== manifest.identity.chatId || range.branchId !== manifest.identity.branchId ||
+                !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+                range.start < 0 || range.end <= range.start) return false;
+            allCoverage.push({ ...range, reused: true });
+        }
+        const sourceOrder = new Map(manifest.sources.map((source, index) => [source.messageId, index]));
+        if (allCoverage.some(range => !sourceOrder.has(range.messageId))) return false;
+        allCoverage.sort((a, b) => sourceOrder.get(a.messageId) - sourceOrder.get(b.messageId) ||
+            a.start - b.start || a.end - b.end);
+        const orderedOwned = allCoverage.filter(range => !range.reused).map(range => ({
+            messageId: range.messageId, start: range.start, end: range.end
+        }));
+        if (JSON.stringify(ownedSequence) !== JSON.stringify(orderedOwned)) return false;
+        let currentSource = 0, cursor = 0;
+        const advanceEmpty = () => {
+            while (currentSource < manifest.sources.length && manifest.sources[currentSource].length === 0) {
+                currentSource++;
+                cursor = 0;
+            }
+        };
+        advanceEmpty();
+        for (const range of allCoverage) {
+            advanceEmpty();
+            const source = manifest.sources[currentSource];
+            if (!source || source.messageId !== range.messageId || source.sourceHash !== range.sourceHash ||
+                source.chatId !== range.chatId || source.branchId !== range.branchId ||
+                range.start !== cursor || range.end > source.length) return false;
+            cursor = range.end;
+            if (cursor === source.length) {
+                currentSource++;
+                cursor = 0;
+                advanceEmpty();
+            }
+        }
+        advanceEmpty();
+        return currentSource === manifest.sources.length && cursor === 0;
     } catch {
         return false;
     }
