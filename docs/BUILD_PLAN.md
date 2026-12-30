@@ -353,6 +353,11 @@ Conversation-memory generation must use its own API configuration, independent o
 The detailed normative design, schema responsibilities, R4B acceptance criteria and deterministic test matrix are in [R4B_NARRATIVE_KNOWLEDGE_PLAN.md](R4B_NARRATIVE_KNOWLEDGE_PLAN.md). This is a required cross-cutting contract, not an optional quality enhancement.
 
 - [ ] Preserve consequential dialogue as exact source-backed excerpts with speaker, addressee when grounded, branch, offsets, chronology and verbatim/paraphrase distinction.
+
+- [ ] Classify dialogue importance independently from character knowledge using four tiers: Critical, High, Contextual and Routine. Use deterministic speech-act/event signals plus bounded multi-message contextual features; model output may propose a tier but cannot be the authority or grant knowledge.
+- [ ] Preserve Critical/High dialogue as exact validated excerpts; retain source-linked context for Contextual dialogue; avoid duplicating Routine dialogue in derived memory while preserving the canonical transcript.
+- [ ] Make classification versioned and auditable (validated tier, source-unit IDs/ranges, rule/feature evidence, threshold and concise rationale). Preserve uncertain plausible-important exchanges for review/re-evaluation and reclassify when later grounded callbacks change their significance.
+- [ ] Test multi-turn context, tier boundaries, false positives, repeated phrases, model-only unsupported promotions, later promotion, deterministic reruns and the invariant that importance never grants witness/disclosure/character knowledge. Specify and calibrate numeric weights/thresholds before production use; do not rely on unspecified scores.
 - [ ] Keep world/event memory separate from per-character knowledge, beliefs, suspicions and mistaken beliefs.
 - [ ] Record explicit witness and disclosure paths; do not infer knowledge from scene presence, group membership, narrator text or a character merely being named.
 - [ ] Require source-backed acquisition channel, recipient, scope and story-time for every character-knowledge transition; no implicit/transitive knowledge propagation.
@@ -395,6 +400,8 @@ The detailed normative design, schema responsibilities, R4B acceptance criteria 
 - [ ] Branch/duplicate chats and verify provenance and memory isolation.
 - [ ] Backup/restore and migration do not resurrect deleted or explicitly erased content.
 - [ ] Exact dialogue excerpts round-trip with punctuation, casing, Unicode, whitespace, speaker, offsets and source revision; altered or fabricated quotes fail validation.
+- [ ] Dialogue classification tests cover all four tiers, deterministic signals, bounded multi-message context, contextual callbacks, uncertainty, false positives, versioned reproducibility and rejection of unsupported model-only promotion.
+- [ ] Reclassification after later narrative developments updates only derived classification metadata/excerpts; canonical messages and character knowledge chronology remain unchanged.
 - [ ] Secret event witnessed by only selected characters remains unavailable to non-witnesses; partial hearing exposes only the heard portion.
 - [ ] Selective disclosure, lies, rumours, suspicions, mistaken beliefs and later corrections preserve recipient scope and chronology.
 - [ ] Narrator-only facts and private group-chat exchanges do not leak into uninformed character POV.
