@@ -267,7 +267,9 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
             const before=text.slice(paragraph.start,q.start), after=text.slice(q.end,paragraph.end);
             const prefix=attrPrefixTag(before), trailing=attrTrailingTag(after), beat=attrActionBeat(before);
             const boundVerb=before.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:said|says|asked|asks|told|replied|whispered|called|shouted|reminded|answered)\s+(?:the\s+)?(?:girl|boy|woman|man|guard|soldier|stranger|child|doctor|teacher|[A-Z][\p{L}'’-]{1,50})[^.!?]*[,;:]\s*$/u);
-            let label=prefix || trailing?.name || beat || boundVerb?.[1] || null;
+            const prefixTags=[...before.matchAll(/\[([^\]]+)\]\s*(?:\([^)]*\))?\s*:/gu)].map(match=>match[1].trim());
+            const conflict=new Set(prefixTags.map(name=>name.toLocaleLowerCase())).size>1 || !q.closed;
+            let label=conflict?null:(prefix || trailing?.name || beat || boundVerb?.[1] || null);
             if(label && /^(she|he|they)$/iu.test(label)){
                 const people=attrPeople(text.slice(0,q.start),characterRegistry);
                 label=people.length===1?people[0]:null;
