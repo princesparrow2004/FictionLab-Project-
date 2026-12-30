@@ -496,3 +496,81 @@ test("retrieval does not resolve knowledgePlane through the ordinary prototype c
         delete Object.prototype.knowledgePlane;
     }
 });
+
+
+test("ranking follows the documented relevance tiers before chronology and stable ID tie-breaks", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-ranking-tiers-chat", characterAvatar: "retrieval-ranking-tiers.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    const explicit = retrievalClaim("claim-explicit-tier", localIdentity, "Explicit reference.");
+    const entity = {
+        ...retrievalClaim("claim-entity-tier", localIdentity, "Entity reference."),
+        subjectCharacterId: "character-entity-tier"
+    };
+    const termOlder = {
+        ...retrievalClaim("claim-term-z", localIdentity, "The needle is archived."),
+        firstSourceOrdinal: 4, firstSourceOffset: 8
+    };
+    const termNewerZ = {
+        ...retrievalClaim("claim-term-z-newer", localIdentity, "The needle is recorded."),
+        firstSourceOrdinal: 9, firstSourceOffset: 2
+    };
+    const termNewerA = {
+        ...retrievalClaim("claim-term-a-newer", localIdentity, "The needle is preserved."),
+        firstSourceOrdinal: 9, firstSourceOffset: 2
+    };
+    const chapter = {
+        ...retrievalClaim("claim-chapter-tier", localIdentity, "Chapter-only reference."),
+        chapterKey: "chapter-current-tier"
+    };
+    const arc = {
+        ...retrievalClaim("claim-arc-tier", localIdentity, "Arc-only reference."),
+        arcKey: "arc-current-tier"
+    };
+    const volume = {
+        ...retrievalClaim("claim-volume-tier", localIdentity, "Volume-only reference."),
+        arcKey: "arc-volume-tier", volumeKey: "volume-current-tier"
+    };
+    localMemory.claims.push(explicit, entity, termOlder, termNewerZ, termNewerA, chapter, arc, volume);
+    const result = await retrieveConversationMemory(localMemory, {
+        claimIds: ["claim-explicit-tier"],
+        entityIds: ["character-entity-tier"],
+        terms: "needle",
+        currentChapterKey: "chapter-current-tier",
+        arcKeys: ["arc-current-tier"],
+        volumeKeys: ["volume-current-tier"]
+    }, {
+        identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: retrievalLedger(localIdentity)
+    });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.claims.map(item => item.claimId), [
+        "claim-explicit-tier",
+        "claim-entity-tier",
+        "claim-term-a-newer",
+        "claim-term-z-newer",
+        "claim-term-z",
+        "claim-chapter-tier",
+        "claim-arc-tier",
+        "claim-volume-tier"
+    ]);
+});
+
+test("corrupt authoritative IndexedDB erasure ledger fails closed without returning claims", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-corrupt-authoritative-ledger-chat",
+        characterAvatar: "retrieval-corrupt-authoritative-ledger.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(retrievalClaim("claim-corrupt-ledger", localIdentity));
+    await persistRetrievalLedger({
+        ...retrievalLedger(localIdentity, 1),
+        tombstones: [null]
+    });
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-corrupt-ledger"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint
+    });
+    assert.equal(result.status, "erasure-ledger-unavailable");
+    assert.deepEqual(result.claims, []);
+    assert.deepEqual(result.summaries, []);
+});
