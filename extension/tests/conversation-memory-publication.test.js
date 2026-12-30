@@ -549,8 +549,25 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const chunkStore = Object.fromEntries(Object.entries(chunks).map(([key, value]) => [key,
         typeof value !== "function" ? value : async (...args) => {
             try {
+                if (key === "writeChunkResult") {
+                    chunkTrace.push({
+                        method: key,
+                        claim: args[5]?.[0] ? {
+                            keys: Object.keys(args[5][0]),
+                            supportGroups: args[5][0].supportGroups,
+                            attribution: args[5][0].attribution,
+                            subject: args[5][0].subject,
+                            subjectCharacterId: args[5][0].subjectCharacterId,
+                            subjectAttributionStatus: args[5][0].subjectAttributionStatus,
+                            sourceContentStatus: args[5][0].sourceContentStatus,
+                            firstSourceOrdinal: args[5][0].firstSourceOrdinal,
+                            firstSourceOffset: args[5][0].firstSourceOffset
+                        } : null,
+                        knowledge: args[7]
+                    });
+                }
                 const result = await value.apply(chunks, args);
-                if (["claimChunk", "writeChunkResult", "listChunks", "publishGeneration", "fenceGeneration"].includes(key)) {
+                if (["claimChunk", "listChunks", "publishGeneration", "fenceGeneration"].includes(key)) {
                     chunkTrace.push({ method: key, status: result?.status });
                 }
                 return result;
