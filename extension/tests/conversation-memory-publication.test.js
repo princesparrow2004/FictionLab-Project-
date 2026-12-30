@@ -539,6 +539,8 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         disclosures: [], knowledgeTransitions: []
     }, grounded.accepted, identity, captured.sources, ownedRanges);
     assert.equal(proposed.rejected.length, 0, "provider knowledge fixture must satisfy knowledge admission: " + JSON.stringify(proposed.rejected));
+    const durableFixture = validateKnowledgeChunkRecords(proposed.accepted, grounded.accepted, identity, captured.sources, ownedRanges);
+    assert.equal(durableFixture.valid, true, "knowledge fixture must pass durable chunk validation: " + JSON.stringify(durableFixture.errors));
     await jobs.enqueue(identity, {
         kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
