@@ -372,7 +372,8 @@ test("chapter parts own deterministic scene parents across splits and boundary c
     memory.sourceFingerprint = "hierarchy-fingerprint";
     memory.claims = changed.slice(0, 5);
     memory.summaries = shortened.summaries;
-    assert.equal(validateConversationMemory(memory, identity).valid, true);
+    const validation = validateConversationMemory(memory, identity);
+    assert.equal(validation.valid, true, validation.errors.join("; "));
 });
 
 test("edited or deleted source revisions invalidate dependent claims and summaries", async () => {
