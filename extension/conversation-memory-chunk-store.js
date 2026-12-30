@@ -1138,11 +1138,13 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const chunkTotals = chunkKnowledge.reduce((total, item) => ({
                     observations: total.observations + item.observations.length,
                     disclosures: total.disclosures + item.disclosures.length,
-                    transitions: total.transitions + item.transitions.length
-                }), { observations: 0, disclosures: 0, transitions: 0 });
+                    transitions: total.transitions + item.transitions.length,
+                    bytes: total.bytes + JSON.stringify(item).length
+                }), { observations: 0, disclosures: 0, transitions: 0, bytes: 0 });
                 if (chunkTotals.observations + reconciledKnowledge.plane.observations.length > KNOWLEDGE_LIMITS.maxObservations ||
                     chunkTotals.disclosures + reconciledKnowledge.plane.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
-                    chunkTotals.transitions + reconciledKnowledge.plane.transitions.length > KNOWLEDGE_LIMITS.maxTransitions) {
+                    chunkTotals.transitions + reconciledKnowledge.plane.transitions.length > KNOWLEDGE_LIMITS.maxTransitions ||
+                    chunkTotals.bytes + JSON.stringify(reconciledKnowledge.plane).length > KNOWLEDGE_LIMITS.maxGenerationBytes) {
                     result = { status: "knowledge-generation-bound-exceeded", memory: null };
                     return;
                 }
