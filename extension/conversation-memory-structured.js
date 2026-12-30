@@ -37,7 +37,7 @@ function uniqueSourceRanges(claims) {
 
 function quoteMentions(quote, alias) {
     if (typeof quote !== "string" || typeof alias !== "string" || !alias.trim()) return false;
-    const normalize = value => " " + value.toLocaleLowerCase().normalize("NFKC").replace(/[^\\p{L}\\p{N}_]+/gu, " ").trim() + " ";
+    const normalize = value => " " + value.toLocaleLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}_]+/gu, " ").trim() + " ";
     return normalize(quote).includes(normalize(alias));
 }
 function resolveAcrossSupportGroups(candidate, groups, sourceMap, role, claimText = null) {
