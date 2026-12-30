@@ -9,6 +9,7 @@ import {
 import { createEmptyConversationMemory, resolveConversationMemoryIdentity, validateConversationMemory, reconcileConversationMemory, applyMemoryErasureLedger } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
+import { parseDialogueAttributions, attributionIdentityAllowsCallback } from "../conversation-memory-attribution.js";
 
 const identity = resolveConversationMemoryIdentity({
     chatId: "dialogue-test-chat", characterId: 0, characters: [{ avatar: "dialogue-test.png" }],
@@ -1093,4 +1094,137 @@ test("erasure racing with restore in either queue order never resurrects the era
         const retry = await persistDialogueCandidate(store, id, result, { getCurrentSources: async () => [m1] });
         assert.equal(allEntries(retry.record.memory).length, 0, order);
     }
+});
+
+
+// All attribution fixtures below are synthetic. No private conversation samples are used.
+const attribution = text => parseDialogueAttributions(text);
+const firstAttribution = text => attribution(text)[0];
+const knownSpeaker = (record,name,mode="direct") => {
+    assert.equal(record?.status,"known");
+    assert.equal(record.speaker,name);
+    assert.equal(record.mode,mode);
+};
+
+test("attribution 01: bracketed mood tag binds the named speaker", () => {
+    knownSpeaker(firstAttribution('[Mara] (Wary): "You are late."'),"Mara");
+});
+test("attribution 02: trailing reporting verb binds the named speaker", () => {
+    knownSpeaker(firstAttribution('"Close the door," Tobin said.'),"Tobin");
+});
+test("attribution 03: interrupted quotation keeps one bound speaker across both spans", () => {
+    const records=attribution('"If you go down there," Mara said, not looking up, "take a lamp."');
+    assert.equal(records.length,2);
+    for(const record of records) knownSpeaker(record,"Mara");
+});
+test("attribution 04: adjacent named action beat and unambiguous pronoun identify the speaker", () => {
+    knownSpeaker(firstAttribution("Ilse set down her cup. \\"I never liked him,\\" she said."),"Ilse");
+});
+test("attribution 05: competing named people make a pronoun dialogue tag unknown", () => {
+    const record=firstAttribution('Mara glanced at Ilse. "It was your idea," she said.');
+    assert.equal(record.status,"unknown");
+    assert.equal(record.speaker,null);
+    assert.equal(record.speakerId,null);
+});
+test("attribution 06: a directly adjacent single-subject action beat identifies the speaker", () => {
+    knownSpeaker(firstAttribution('Tobin shrugged. "Suit yourself."'),"Tobin");
+});
+test("attribution 07: a reporting verb names the speaker, not the person mentioned in the quote", () => {
+    knownSpeaker(firstAttribution('"Tobin took the key," Ilse whispered.'),"Ilse");
+});
+test("attribution 08: explicit reported speech identifies reporter and listener", () => {
+    const record=firstAttribution("Mara told Tobin that the gate would be locked at nine.");
+    knownSpeaker(record,"Mara","reported");
+    assert.equal(record.listener,"Tobin");
+});
+test("attribution 09: nested quotation remains an unverified claim inside the reporter's speech", () => {
+    const records=attribution('"You said you would wait," Tobin reminded her. "You said, \\'I will be right here.\\'"');
+    assert.equal(records.length,3);
+    knownSpeaker(records[0],"Tobin");
+    knownSpeaker(records[1],"Tobin");
+    assert.equal(records[1].listener,null);
+    assert.equal(records[2].status,"unknown");
+    assert.equal(records[2].speaker,null);
+    assert.equal(records[2].unverifiedClaim,true);
+});
+test("attribution 10: negated speech does not become a statement by its named subject", () => {
+    const record=firstAttribution("Ilse never said she would help.");
+    assert.equal(record.mode,"negated");
+    assert.equal(record.status,"unknown");
+    assert.equal(record.speaker,null);
+});
+test("attribution 11: inverted reporting tag attributes hypothetical content to the reporter", () => {
+    const record=firstAttribution('"If Mara says yes, we leave tonight," said Tobin.');
+    knownSpeaker(record,"Tobin","hypothetical");
+    assert.equal(record.unverifiedClaim,true);
+});
+test("attribution 12: a sign's written text is non-speech", () => {
+    const record=firstAttribution('The sign read "No entry after dusk."');
+    assert.equal(record.mode,"non-speech");
+    assert.equal(record.status,"unknown");
+    assert.equal(record.speaker,null);
+});
+test("attribution 13: italicized internal thought is not spoken dialogue", () => {
+    knownSpeaker(firstAttribution("*He is lying,* Ilse thought."),"Ilse","thought");
+});
+test("attribution 14: adjacent action beat changes speaker for the next quote", () => {
+    const records=attribution('"Ready?" Mara asked. Tobin nodded. "No."');
+    assert.equal(records.length,2);
+    knownSpeaker(records[0],"Mara");
+    knownSpeaker(records[1],"Tobin");
+});
+test("attribution 15: an explicit named addressee is retained as listener", () => {
+    const record=firstAttribution('Julian asked the girl by the window, "Is this seat taken?"');
+    knownSpeaker(record,"Julian");
+    assert.equal(record.listener,"the girl by the window");
+});
+test("attribution 16: an unnamed voice does not receive an invented identity", () => {
+    const record=firstAttribution('"Move along," a voice called from the dark.');
+    assert.equal(record.status,"unknown");
+    assert.equal(record.speaker,null);
+});
+test("attribution 17: curly quotation marks and apostrophes preserve both quote attributions", () => {
+    const records=attribution('“I can’t,” Mara said. “It’s my brother’s.”');
+    assert.equal(records.length,2);
+    for(const record of records) knownSpeaker(record,"Mara");
+});
+
+test("attribution rule variants: renamed and reworded synthetic examples retain conservative outcomes", () => {
+    const cases=[
+        ['[Edda] (Calm): "Wait here."',"Edda","direct"],
+        ['"Stay here," Rowan said.',"Rowan","direct"],
+        ['"Come back," Sera said, then, "please."',"Sera","direct"],
+        ['Riven set down the glass. "Enough," he said.',"Riven","direct"],
+        ['Lena looked at Orin. "It was decided," she said.',null,"direct"],
+        ['Dara shrugged. "Fine."',"Dara","direct"],
+        ['"The map is gone," Venn whispered.',"Venn","direct"],
+        ['Sera told Orin that the bridge was closed.',"Sera","reported"],
+        ['"You said you would return," Rowan reminded him. "You said, \\'I will return.\\'"',"Rowan","direct"],
+        ['Orin never told anyone he was leaving.',null,"negated"],
+        ['"If the lights fail, we stop," said Venn.',"Venn","hypothetical"],
+        ['The notice read "Keep out."',null,"non-speech"],
+        ['*I should leave,* Riven thought.',"Riven","thought"],
+        ['"Now?" Lena asked. Orin nodded. "Yes."',"Lena","direct"],
+        ['Venn asked the woman near the stairs, "May I pass?"',"Venn","direct"],
+        ['"Go away," a stranger called.',null,"direct"],
+        ['“I’m ready,” Edda said. “Let’s begin.”',"Edda","direct"]
+    ];
+    for(const [text,name,mode] of cases){
+        const record=firstAttribution(text);
+        assert.equal(record?.mode,mode,text);
+        if(name) knownSpeaker(record,name,mode);
+        else {assert.equal(record?.status,"unknown",text);assert.equal(record?.speaker,null,text);}
+    }
+});
+
+test("attribution identity callback gate rejects unknown or conflicting speakers but accepts a unique registry match", () => {
+    const registry=[{id:"char-1",name:"Mara",aliases:["M"]},{id:"char-2",name:"Tobin",aliases:[]}];
+    const mara=firstAttribution('[Mara]: "Wait."');
+    const maraResolved=parseDialogueAttributions('[Mara]: "Wait."',{characterRegistry:registry})[0];
+    const tobinResolved=parseDialogueAttributions('[Tobin]: "Wait."',{characterRegistry:registry})[0];
+    assert.equal(maraResolved.speakerId,"char-1");
+    assert.equal(attributionIdentityAllowsCallback(maraResolved,maraResolved),true);
+    assert.equal(attributionIdentityAllowsCallback(maraResolved,tobinResolved),false);
+    assert.equal(attributionIdentityAllowsCallback(firstAttribution('"Move along," a voice called.'),maraResolved),false);
+    assert.equal(mara.speakerId,null);
 });
