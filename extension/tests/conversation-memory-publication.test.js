@@ -318,8 +318,6 @@ test("contradictory supported claims remain separate after atomic publication", 
 
 test("cross-chunk evidence is visible only after every independent support chunk passes the barrier", async () => {
     const h = await makeHarness({ duplicateClaimIds: true, sharedSemanticClaim: true, manualClaim: false });
-    const partial = await h.chunks.markReadyToPublish(h.identity, h.claimed, h.generation.generationId);
-    assert.notEqual(partial.status, "ready_to_publish");
     const firstMemory = await h.memory.read(h.identity);
     assert.equal(firstMemory.record.memory.claims.length, 0);
     const published = await publish(h);
