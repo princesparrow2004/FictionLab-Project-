@@ -1,0 +1,258 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { IDBFactory } from "fake-indexeddb";
+import { createConversationMemoryStore } from "../conversation-memory-store.js";
+import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
+import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
+import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
+import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
+
+const PIPELINE = "r4b-chunk-1";
+
+function transactionDone(tx) {
+    return new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = tx.onerror = () => reject(tx.error || new Error("test transaction failed"));
+    });
+}
+
+async function makeHarness(options = {}) {
+    const indexedDB = new IDBFactory();
+    let clock = Date.parse("2026-12-30T00:00:00.000Z");
+    const now = () => new Date(clock).toISOString();
+    const context = {
+        chatId: "publication-chat", characterId: 0,
+        characters: [{ avatar: "publication.png" }],
+        chatMetadata: { integrity: "publication-branch" },
+        chat: [{
+            mes: options.text || ("Mira promised to return the silver key tomorrow. ").repeat(30),
+            is_user: true, extra: { fictionlabMemorySourceId: "publication-source-1" }
+        }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const captured = await collectConversationSources(context.chat, identity);
+    const memory = createConversationMemoryStore({ indexedDB, now });
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const chunks = createConversationMemoryChunkStore({ indexedDB, now });
+    const initial = createEmptyConversationMemory(identity);
+    initial.sourceFingerprint = captured.sourceFingerprint;
+    if (options.manualClaim !== false) {
+        initial.claims.push({
+            id: "manual-claim", kind: "decision", text: "The user manually retained this decision.",
+            groundingStatus: "manual", supportGroups: [[{
+                messageId: captured.sources[0].messageId, sourceHash: captured.sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId
+            }]]
+        });
+    }
+    await memory.write(identity, initial, 0);
+    const memoryRead = await memory.read(identity);
+    const ledgerRead = await memory.readLedger(identity);
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: PIPELINE
+    });
+    const claimed = await jobs.claimNext(identity, { owner: "publication-test", leaseMs: 12000, kind: "extract", pipelineVersion: PIPELINE });
+    assert.equal(claimed.status, "claimed");
+    const planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
+        maxPromptCharacters: options.maxPromptCharacters || 500
+    });
+    const created = await chunks.createGeneration(identity, claimed.job, planned.manifest, {
+        baseMemoryRevision: memoryRead.record.revision,
+        baseErasureLedgerRevision: ledgerRead.record.revision
+    });
+    assert.equal(created.status, "created");
+    const sourceTexts = new Map(captured.sources.map(source => [source.messageId, {
+        text: source.text, role: source.role, speaker: source.speaker
+    }]));
+    for (const plannedChunk of planned.chunks) {
+        const next = await chunks.claimChunk(identity, claimed.job, created.generation.generationId, {
+            owner: "publication-chunk-test", leaseMs: 12000
+        });
+        assert.equal(next.status, "claimed");
+        const range = next.chunk.ownedRanges[0];
+        const source = captured.sources.find(item => item.messageId === range.messageId);
+        const quote = source.text.slice(range.start, Math.min(range.end, range.start + 12));
+        const claim = {
+            id: options.duplicateClaimIds ? "duplicate-claim" : "chunk-claim-" + next.chunk.ordinal,
+            kind: "fact", text: "Extracted fact for chunk " + next.chunk.ordinal,
+            supportGroups: [[{
+                messageId: source.messageId, sourceHash: source.sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: quote
+            }]]
+        };
+        const written = await chunks.writeChunkResult(identity, claimed.job, created.generation.generationId,
+            next.chunk.chunkId, next.chunk.leaseToken, [claim], sourceTexts);
+        assert.equal(written.status, "updated");
+    }
+    return {
+        indexedDB, identity, context, captured, memory, jobs, chunks, claimed: claimed.job,
+        generation: created.generation, planned, sourceTexts, now,
+        advance: ms => { clock += ms; }
+    };
+}
+
+async function publish(h, lease = h.claimed) {
+    return h.chunks.publishGeneration(h.identity, lease, h.generation.generationId, {
+        pipelineVersion: PIPELINE, sourceFingerprint: h.captured.sourceFingerprint,
+        sourceTexts: h.sourceTexts
+    });
+}
+
+async function readRaw(h, storeName, key) {
+    const db = await h.chunks.openDatabase();
+    const tx = db.transaction(storeName, "readonly");
+    const done = transactionDone(tx);
+    const request = tx.objectStore(storeName).get(key);
+    const value = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    await done;
+    return value;
+}
+
+test("completion barrier atomically publishes every chunk and scrubs intermediate claims", async () => {
+    const h = await makeHarness();
+    assert.ok(h.planned.chunks.length > 1);
+    const result = await publish(h);
+    assert.equal(result.status, "published");
+    const saved = await h.memory.read(h.identity);
+    assert.equal(saved.status, "valid");
+    assert.equal(saved.record.revision, 2);
+    assert.ok(saved.record.memory.claims.some(claim => claim.id === "manual-claim"));
+    assert.equal(saved.record.memory.claims.filter(claim => claim.id.startsWith("chunk-claim-")).length, h.planned.chunks.length);
+    const generation = await h.chunks.getGeneration(h.identity, h.generation.generationId);
+    const children = await h.chunks.listChunks(h.identity, h.generation.generationId);
+    const jobs = await h.jobs.list(h.identity);
+    assert.equal(generation.generation.status, "completed");
+    assert.equal(children.chunks.length, h.planned.chunks.length);
+    assert.ok(children.chunks.every(chunk => chunk.status === "completed" && chunk.resultClaims === null));
+    assert.equal(jobs.jobs[0].status, "completed");
+});
+
+test("missing, duplicate-ordinal and unexpected chunks fail the barrier without changing memory", async () => {
+    for (const damage of ["missing", "duplicate-ordinal", "unexpected"]) {
+        const h = await makeHarness();
+        const db = await h.chunks.openDatabase();
+        const tx = db.transaction("conversationMemoryChunks", "readwrite");
+        const store = tx.objectStore("conversationMemoryChunks");
+        const all = await new Promise((resolve, reject) => {
+            const request = store.index("byGeneration").getAll(h.generation.generationId);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        if (damage === "missing") store.delete(all[0].chunkId);
+        if (damage === "duplicate-ordinal") store.put({ ...all[1], ordinal: all[0].ordinal });
+        if (damage === "unexpected") store.put({ ...all[0], chunkId: h.generation.generationId + ":unexpected" });
+        await transactionDone(tx);
+        const result = await publish(h);
+        assert.equal(result.status, "corrupt-chunk-set", damage);
+        assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+        assert.equal((await h.jobs.list(h.identity)).jobs[0].status, "running");
+    }
+});
+
+test("corrupt manifest and corrupt persisted evidence fail closed", async () => {
+    const h = await makeHarness();
+    const db = await h.chunks.openDatabase();
+    const tx = db.transaction("conversationMemoryGenerations", "readwrite");
+    const store = tx.objectStore("conversationMemoryGenerations");
+    const generation = await new Promise((resolve, reject) => {
+        const request = store.get(h.generation.generationId);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    store.put({ ...generation, manifestHash: "0".repeat(64) });
+    await transactionDone(tx);
+    assert.equal((await publish(h)).status, "corrupt");
+    assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+
+    const second = await makeHarness();
+    const db2 = await second.chunks.openDatabase();
+    const tx2 = db2.transaction("conversationMemoryChunks", "readwrite");
+    const first = await new Promise((resolve, reject) => {
+        const request = tx2.objectStore("conversationMemoryChunks").index("byGeneration").getAll(second.generation.generationId);
+        request.onsuccess = () => resolve(request.result[0]);
+        request.onerror = () => reject(request.error);
+    });
+    tx2.objectStore("conversationMemoryChunks").put({ ...first, resultClaims: [{ id: "bad" }] });
+    await transactionDone(tx2);
+    await assert.rejects(() => publish(second));
+    assert.equal((await second.memory.read(second.identity)).record.revision, 1);
+});
+
+test("memory and erasure-ledger revision changes reject stale publication", async () => {
+    const memoryRace = await makeHarness();
+    const current = await memoryRace.memory.read(memoryRace.identity);
+    await memoryRace.memory.write(memoryRace.identity, current.record.memory, current.record.revision);
+    assert.equal((await publish(memoryRace)).status, "memory-revision-conflict");
+    assert.equal((await memoryRace.memory.read(memoryRace.identity)).record.revision, 2);
+
+    const ledgerRace = await makeHarness();
+    const db = await ledgerRace.chunks.openDatabase();
+    const tx = db.transaction("memoryErasureLedger", "readwrite");
+    tx.objectStore("memoryErasureLedger").put({
+        storageKey: ledgerRace.identity.storageKey, scopeKey: ledgerRace.identity.scopeKey,
+        scopeKind: ledgerRace.identity.scopeKind, scopeId: ledgerRace.identity.scopeId,
+        chatId: ledgerRace.identity.chatId, branchId: ledgerRace.identity.branchId,
+        schemaVersion: 1, revision: 1, tombstones: [], updatedAt: ledgerRace.now()
+    });
+    await transactionDone(tx);
+    assert.equal((await publish(ledgerRace)).status, "erasure-ledger-conflict");
+    assert.equal((await ledgerRace.memory.read(ledgerRace.identity)).record.revision, 1);
+});
+
+test("cancellation revokes publication authority even when all chunks completed", async () => {
+    const h = await makeHarness();
+    assert.equal((await h.jobs.cancel(h.identity, h.claimed.jobId)).status, "cancelled");
+    assert.equal((await publish(h)).status, "parent-lease-lost");
+    assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+});
+
+test("an aborted publication transaction preserves the previous memory and retryable chunks", async () => {
+    const h = await makeHarness();
+    const db = await h.chunks.openDatabase();
+    const prototype = Object.getPrototypeOf(db.transaction("conversationMemories", "readonly").objectStore("conversationMemories"));
+    const originalPut = prototype.put;
+    prototype.put = function (...args) {
+        if (this.name === "conversationMemories") throw new DOMException("injected publication failure", "DataError");
+        return originalPut.apply(this, args);
+    };
+    try {
+        await assert.rejects(() => publish(h));
+    } finally {
+        prototype.put = originalPut;
+    }
+    assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+    assert.equal((await h.jobs.list(h.identity)).jobs[0].status, "running");
+    const children = await h.chunks.listChunks(h.identity, h.generation.generationId);
+    assert.ok(children.chunks.every(chunk => Array.isArray(chunk.resultClaims)));
+});
+
+test("concurrent publication attempts commit once and subsequent retry is idempotent", async () => {
+    const h = await makeHarness();
+    const results = await Promise.all([publish(h), publish(h)]);
+    assert.equal(results.filter(item => item.status === "published").length, 1);
+    assert.equal(results.filter(item => item.status === "already-published").length, 1);
+    assert.equal((await h.memory.read(h.identity)).record.revision, 2);
+    assert.ok((await h.chunks.listChunks(h.identity, h.generation.generationId)).chunks.every(chunk => chunk.resultClaims === null));
+});
+
+test("expired parent lease can be reclaimed and completed chunks publish after restart", async () => {
+    const h = await makeHarness();
+    h.advance(13000);
+    assert.equal((await h.jobs.recoverExpired(h.identity)).recovered, 1);
+    const replacement = await h.jobs.claimNext(h.identity, {
+        owner: "replacement-worker", leaseMs: 12000, kind: "extract", pipelineVersion: PIPELINE
+    });
+    assert.equal(replacement.status, "claimed");
+    const result = await publish(h, replacement.job);
+    assert.equal(result.status, "published");
+    assert.equal((await h.memory.read(h.identity)).record.revision, 2);
+});
+
+test("duplicate claim IDs across chunks are rejected without partial publication", async () => {
+    const h = await makeHarness({ duplicateClaimIds: true });
+    assert.equal((await publish(h)).status, "duplicate-claim-id");
+    assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+});
