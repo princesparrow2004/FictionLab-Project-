@@ -203,10 +203,10 @@ test("erasing a relation target removes transitive dependants but preserves unre
         chatId: "retrieval-transitive-chat", characterAvatar: "retrieval-transitive.png"
     });
     const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
-    const root = retrievalClaim("claim-root", localIdentity);
-    const middle = { ...retrievalClaim("claim-middle", localIdentity), relation: { type: "update", targetClaimId: "claim-root" } };
-    const leaf = { ...retrievalClaim("claim-leaf", localIdentity), relation: { type: "correction", targetClaimId: "claim-middle" } };
-    const unrelated = retrievalClaim("claim-unrelated", localIdentity);
+    const root = retrievalClaim("claim-root", localIdentity, "The root claim is erased.");
+    const middle = { ...retrievalClaim("claim-middle", localIdentity, "The middle claim depends on root."), relation: { type: "update", targetClaimId: "claim-root" } };
+    const leaf = { ...retrievalClaim("claim-leaf", localIdentity, "The leaf claim depends on middle."), relation: { type: "correction", targetClaimId: "claim-middle" } };
+    const unrelated = retrievalClaim("claim-unrelated", localIdentity, "The unrelated claim survives.");
     localMemory.claims.push(root, middle, leaf, unrelated);
     const erased = await eraseMemoryClaims(localMemory, ["claim-root"]);
     const currentLedger = retrievalLedger(localIdentity, 1, erased.tombstones);
@@ -224,9 +224,9 @@ test("a missing summary parent removes its child without removing an unrelated s
     });
     const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
     localMemory.claims.push(
-        retrievalClaim("claim-parent", localIdentity),
-        retrievalClaim("claim-child", localIdentity),
-        retrievalClaim("claim-sibling", localIdentity)
+        retrievalClaim("claim-parent", localIdentity, "The parent claim is erased."),
+        retrievalClaim("claim-child", localIdentity, "The child claim remains."),
+        retrievalClaim("claim-sibling", localIdentity, "The sibling claim remains.")
     );
     localMemory.summaries.push(
         { id: "summary-parent", kind: "chapter", claimIds: ["claim-parent"] },
