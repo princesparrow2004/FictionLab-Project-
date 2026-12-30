@@ -8,6 +8,7 @@ import { planConversationMemoryChunks } from "../conversation-memory-chunk-plann
 import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 import { sha256Hex } from "../runtime-contract.js";
 import { validateProposedKnowledgeRecords, validateKnowledgeChunkRecords } from "../conversation-memory-knowledge.js";
+import { validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 import { createConversationMemoryChunkWorker, MEMORY_CHUNK_PIPELINE_VERSION } from "../conversation-memory-chunk-worker.js";
 
@@ -513,6 +514,31 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     });
     await adapter.selectProfile("memory-profile");
     const captured = await collectConversationSources(context.chat, identity, context);
+    const ownedRanges = captured.sources.map(source => ({
+        messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: identity.chatId, branchId: identity.branchId, start: 0, end: source.text.length
+    }));
+    const providerClaim = {
+        id: "provider-claim-1", kind: "event", text: "Mira opened the vault.",
+        subject: "Mira", certainty: "explicit", polarity: "affirmative",
+        eventTime: null, temporalQualifier: null,
+        sceneKey: "scene-one", chapterKey: "chapter-one",
+        relation: { type: "none", targetClaimId: null },
+        supportGroups: [[{
+            messageId: "provider-worker-source", evidenceQuote: "Mira opened the vault."
+        }]]
+    };
+    const grounded = await validateStructuredMemoryClaims([providerClaim], captured.sources, identity, ownedRanges);
+    assert.equal(grounded.rejected.length, 0, "provider claim fixture must satisfy structured extraction: " + JSON.stringify(grounded.rejected));
+    const proposed = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: "provider-claim-1", characterCandidate: "Mira", mode: "saw",
+            scope: "Mira opened the vault", limitations: [],
+            supportGroups: [[{ messageId: "provider-worker-source", evidenceQuote: "Mira opened the vault." }]]
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, grounded.accepted, identity, captured.sources, ownedRanges);
+    assert.equal(proposed.rejected.length, 0, "provider knowledge fixture must satisfy knowledge admission: " + JSON.stringify(proposed.rejected));
     await jobs.enqueue(identity, {
         kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
