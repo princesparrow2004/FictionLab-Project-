@@ -3,7 +3,7 @@ const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
 const PROMPT_PREFIX = "Return JSON only.\\n";
 const PROMPT_SUFFIX = "\\nOnly cite verbatim evidence wholly inside an owned range.";
 const STRUCTURED_SCHEMA = "claims:{id,kind,text,subject,certainty,polarity,eventTime,temporalQualifier,sceneKey,chapterKey,relation:{type,targetClaimId},supportGroups:[[{messageId,sourceHash,chatId,branchId,evidenceQuote,start,end}]]}; kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; certainty=explicit,reported,inferred,uncertain; polarity=affirmative,negative,mixed,unknown; start/end=absolute UTF-16 offsets; identity and speaker attribution are host-derived; preserve chronology, uncertainty, corrections and conflicts.";
-const COMPACT_STRUCTURED_SCHEMA = "claims(id,kind,text,subject,certainty,polarity,sceneKey,chapterKey,relation,supportGroups); refs(messageId,sourceHash,evidenceQuote,start,end); kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; offsets=absolute UTF16.";
+const COMPACT_STRUCTURED_SCHEMA = "claims(id,kind,text,subject,certainty,polarity,sceneKey,chapterKey,relation,supportGroups); refs(messageId,sourceHash,evidenceQuote,start,end); kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; offsets=absUTF16.";
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 function canonical(value) {
