@@ -504,7 +504,7 @@ Every future audit or implementation prompt must require the following:
 ## R4B Slice 1 — integrity correction (2026-12-30)
 
 - **Implementation baseline:** exact main SHA `4e71c909907eeb7bcaf8dda9ea83cea581c84afc`. Remote main was re-fetched and compared before each commit; updates used expected-SHA ref checks. No local checkout was available, so uncommitted changes in any other workspace could not be inspected. The remote baseline was treated as authoritative.
-- **Current verified main:** `7d45c9da07d0e009f01df64b940ae56bfaf544df`.
+- **Verified main at the time of this correction:** `7d45c9da07d0e009f01df64b940ae56bfaf544df` (later superseded by the docs-only commit `ff7910d3d64f38c690e9d5622ed2a1d1407492d5` and by the storage-boundary correction below; it is no longer current main).
 - **Commit sequence:** `7ef65ed48fd61fdd746a2c3ce88f9f8eb3847b29` (implementation and initial adversarial tests); `accddd1afe49436a9b5c5726904da3bb5d626799` (surrogate-boundary fixture correction); `4a3b5c86dfda05b3ae6abbd2e551b5a1605951ff` (canonical callback revalidation, tighter classification and isolated store-test identities); `7d45c9da07d0e009f01df64b940ae56bfaf544df` (dialogue validation fixture correction).
 - **Files changed by the correction:** `extension/conversation-memory-dialogue.js` and `extension/tests/conversation-memory-dialogue.test.js`. This checkpoint update is documentation-only.
 - **Canonical context:** contextual source records must match the supplied canonical snapshot by message ID, source hash, ordinal, chat/branch, text and host attribution metadata. Duplicate IDs/ordinals, cross-branch context, mismatched source snapshots and unbounded context lists fail closed. Context processing is capped at six neighboring sources, each clipped to 1,200 characters.
@@ -517,3 +517,48 @@ Every future audit or implementation prompt must require the following:
 - **Final exact-SHA CI:** GitHub Actions run [#920](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52755254174), run ID `52755254174`, job ID `163282035693`, checked out exact SHA `7d45c9da07d0e009f01df64b940ae56bfaf544df`. Focused R3 suites passed 16/16, 1/1, 32/32 and 8/8; R4B chunk worker 7/7; structured extraction/summaries 49/49; atomic publication 15/15; Conversation Memory including dialogue archive 132/132; R4 integration 144/144; complete extension suite 553/553. Configured JavaScript syntax checks passed. Every reported suite had zero failures, skips and cancellations.
 - **Protected backup:** `backup/pre-r3-prompt-assembler` remains at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
 - **Remaining limitations:** no local test/syntax run, independent external audit, live SillyTavern/provider/browser test, or Android/device test was performed. The source-snapshot check and host transcript cannot share one atomic transaction; this limitation is documented above. R4B Slice 2/3 and R4C remain out of scope.
+
+## R4B Slice 1 — durable storage boundary and candidate-specific callbacks (2026-12-30)
+
+- **Starting SHA:** `ff7910d3d64f38c690e9d5622ed2a1d1407492d5` (verified equal to `origin/main` before work; every push used an expected-SHA lease).
+- **Last implementation/test SHA:** `0f2b435f63d5bddbd65c339bc5c745c55dafbc3e`. Commit sequence: `1898a12afea8c57d6dbdc414933d2ed50de8439c` (boundary, callback linkage, group erasure, production wiring and tests); `0f2b435f63d5bddbd65c339bc5c745c55dafbc3e` (test-fixture isolation: the forgery helper now clones entries so in-test mutations cannot leak into later cases).
+- **Docs-only SHA:** the commit that adds this section. It changes only this file and is verified separately (see below).
+- **Files changed:** `extension/conversation-memory-dialogue.js` (canonical re-derivation verifier, group verifier, publication delta, quarantine helper, group-cascading ledger filter, callback linkage rule, wrong-partition and history validation, removal of the 7-source canonical cap that broke reclassification in chats longer than seven messages, and no Critical downgrade on a linked callback); `extension/conversation-memory-store.js` (dialogue gate in `write`/`writeFromJob`, restore quarantine, erase assertion); `extension/conversation-memory.js` (erasing one group member erases and tombstones the whole group); `extension/index.js` (composition-root wiring of the canonical source provider; outside the originally expected list but required, otherwise production would fail closed on all new dialogue); `extension/tests/conversation-memory-dialogue.test.js`. The workflow was not changed.
+- **Storage boundary:** the store takes a `getCanonicalSources(identity)` provider at construction and keeps it in a closure. Callers of `write`, `writeFromJob` or `restoreBackup` cannot pass evidence or a "verified" flag. Inside the per-chat queue, every dialogue entry that is not byte-identical to an already committed entry is re-derived from the provider snapshot. The check reruns the deterministic classifier on the canonical source range, with the canonical versions of the recorded context sources and the recorded model proposal tier. The result must match exactly on entry ID, full source reference, tier, verbatim flag, exact UTF-16 slice, classification source, rule IDs, context provenance, rationale and proposal. Groups are verified as a unit: contiguous ordinals, member indices, cross-member context, combined budget and a recomputed `groupId`. One bad member rejects the whole group. Missing or throwing providers and malformed snapshots (duplicate IDs or ordinals, foreign chat or branch) fail closed with `dialogue-source-unavailable`. Mismatches fail with `dialogue-source-unverified`. Both are raised before any transaction. The transaction then recomputes the delta against the record it actually read and aborts unless every new entry was verified, so a concurrent commit cannot widen it. Removals and unchanged carried-forward entries need no evidence, so reconciliation, UI and worker claim writes are unaffected and unrelated claims are never dropped. Revision CAS, the erasure-ledger revision check and job-lease fencing are unchanged. `writeFromJob` delegates to the same `write`.
+- **Backup/restore:** `createBackup` snapshots only committed state. `restoreBackup` treats the backup plane as an incoming publication: unverifiable entries, and their whole groups, are quarantined. They are excluded from live memory and stay only in the backup record. Their IDs are returned as `quarantinedDialogueEntryIds`. Claims are restored normally, and the restored document is validated before commit. Erasure tombstones are applied before verification, so erased dialogue is never restored. `eraseClaims` asserts in-transaction that it publishes no new dialogue.
+- **Callback rule:** text is NFKC-normalized, lowercased and split into letter/digit word tokens, so a word never matches inside a longer word. The candidate must have at least 3 tokens, including at least 2 distinct content words (3 or more characters, not a stopword); 1–2 character, one-word and filler phrases never link. The callback source must be later (higher ordinal), in the same chat and branch, and part of the canonical snapshot. Its marker must sit outside a double-quoted passage, in a sentence with no third-party reporting (pronoun or capitalized name plus a reporting verb, or "according to") and no hypothetical. After the marker, the candidate's complete token sequence must equal a quoted span or the whole rest of the sentence (an optional leading that/was/were is allowed). A longer or partial quotation does not link, so similar or shorter candidates are not promoted. Archived text stays exact and is never normalized. Model proposals cannot create linkage.
+- **Tests added (20):**
+  - Direct forged `store.write`, with revision and contents unchanged afterwards.
+  - Forgeries copying identity, hash or offsets: altered verbatim, promoted tier with an exact slice, narrowed offsets, swapped rules, stale hash, foreign message, fabricated callback provenance.
+  - The supported route and a verified direct write.
+  - Provider absent or throwing, with claims and carried-forward dialogue preserved.
+  - A group with a forged member, a forged `groupId`, or a stale member; nothing is published.
+  - `writeFromJob` rejection without consuming the lease, followed by a valid job write.
+  - Restore quarantine of forged and stale entries, and of legacy forged dialogue laundered through a backup.
+  - Erasure dominance across retry, direct write and restore.
+  - Group erasure cascade.
+  - Minimum-phrase boundaries; short and generic candidates; exact, punctuation-varied and alternate-marker callbacks.
+  - Similar and subset candidates; quoted, reported and hypothetical markers.
+  - Earlier, foreign-branch, edited, deleted and store-time-edited callback sources, and an edited candidate.
+  - Model-proposal bypass and no Critical downgrade.
+  - Competing writers, a group racing a newer revision, and erasure versus restore in both queue orders.
+- **Exact-SHA CI (implementation):** run [#923](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52769227346), run ID `52769227346`, job ID `163329412914`, push event. The `head_sha` and checked-out SHA are `0f2b435f63d5bddbd65c339bc5c745c55dafbc3e`, confirmed by the "Verify exact checked-out commit" step. All 16 steps succeeded. Results:
+  - Focused R3: 16/16, 1/1, 32/32 and 8/8.
+  - R4B chunk worker: 7/7.
+  - Structured extraction and summaries: 49/49.
+  - Atomic publication: 15/15.
+  - Conversation Memory including the dialogue archive: 152/152.
+  - R4 integration: 144/144.
+  - Complete extension suite: 573/573.
+  - JavaScript syntax checks: passed.
+
+  Every suite reported 0 failed, 0 skipped, 0 cancelled and 0 todo. The earlier run [#922](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52767834598) on `1898a12a` failed one new test (151/152) because of fixture aliasing between forgery cases. It was fixed in `0f2b435f`, and the later steps of that run were skipped.
+- **Protected backup:** `backup/pre-r3-prompt-assembler` remains at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`. It was not modified, merged or deleted.
+- **Remaining limitations:**
+  - The provider snapshot and the IndexedDB transaction cannot be atomic with the host transcript. A host edit between the snapshot and the commit is caught only by later reconciliation.
+  - Code that builds its own store without a provider can store only carried-forward dialogue. Code with raw IndexedDB access is outside the JavaScript boundary.
+  - Dialogue already committed before this change is treated as carried forward and is not re-verified until it changes or is restored.
+  - The provider re-collects the whole transcript on each dialogue-changing write.
+  - The callback rule is English-centric: markers, stopwords, reporting verbs and hypotheticals are English only.
+  - No local tests, independent audit, live SillyTavern, provider or browser test, or Android or device test was performed.
+- **Status:** Slice 1 is not accepted, R4B is not complete and no audit has passed. Slice 2, Slice 3, R4C and R5 were not started.
