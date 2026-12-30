@@ -2,7 +2,8 @@ const PLANNER_VERSION = "r4b-structured-planner-v2";
 const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
 const PROMPT_PREFIX = "Return JSON only.\\n";
 const PROMPT_SUFFIX = "\\nOnly cite verbatim evidence wholly inside an owned range.";
-const STRUCTURED_SCHEMA = "claims(id,kind,text,subject,certainty,polarity,sceneKey,chapterKey,relation,supportGroups); refs(messageId,sourceHash,evidenceQuote,start,end); kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; offsets=absolute UTF16.";
+const STRUCTURED_SCHEMA = "claims:{id,kind,text,subject,certainty,polarity,eventTime,temporalQualifier,sceneKey,chapterKey,relation:{type,targetClaimId},supportGroups:[[{messageId,sourceHash,chatId,branchId,evidenceQuote,start,end}]]}; kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; certainty=explicit,reported,inferred,uncertain; polarity=affirmative,negative,mixed,unknown; start/end=absolute UTF-16 offsets; identity and speaker attribution are host-derived; preserve chronology, uncertainty, corrections and conflicts.";
+const COMPACT_STRUCTURED_SCHEMA = "claims(id,kind,text,subject,certainty,polarity,sceneKey,chapterKey,relation,supportGroups); refs(messageId,sourceHash,evidenceQuote,start,end); kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; offsets=absolute UTF16.";
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 function canonical(value) {
@@ -53,12 +54,12 @@ function rangePromptLength(range, source) {
 
 // Measures the exact serialized prompt size. It scans source text in place and
 // never creates candidate slices, escaped strings, or oversized prompt objects.
-function serializedPromptLength(ranges, sourcesById, identity, fingerprint, priorClaimsJson) {
+function serializedPromptLength(ranges, sourcesById, identity, fingerprint, priorClaimsJson, schema) {
     let length = PROMPT_PREFIX.length +
         '{"identity":{"chatId":'.length + jsonStringLength(identity.chatId) +
         ',"branchId":'.length + jsonStringLength(identity.branchId) +
         '},"priorClaims":'.length + priorClaimsJson.length +
-        ',"schema":'.length + jsonStringLength(STRUCTURED_SCHEMA) +
+        ',"schema":'.length + jsonStringLength(schema) +
         ',"sources":['.length + ']}'.length + PROMPT_SUFFIX.length;
     for (let i = 0; i < ranges.length; i++) {
         const range = ranges[i];
@@ -72,10 +73,10 @@ function serializedPromptLength(ranges, sourcesById, identity, fingerprint, prio
 }
 
 // Finds the largest Unicode-safe end offset in one pass, without candidate strings.
-function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint, priorClaimsJson) {
+function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint, priorClaimsJson, schema) {
     const emptyRange = { messageId: source.messageId, sourceHash: source.sourceHash,
         chatId: source.chatId, branchId: source.branchId, start, end: start };
-    const baseLength = serializedPromptLength([emptyRange], sourcesById, identity, fingerprint, priorClaimsJson);
+    const baseLength = serializedPromptLength([emptyRange], sourcesById, identity, fingerprint, priorClaimsJson, schema);
     // Reserve the maximum possible digit width for ownedEnd; its final value can
     // have more digits than the empty-range placeholder used for the base length.
     const endDigitAllowance = Math.max(0, String(source.text.length).length - String(start).length);
@@ -102,7 +103,7 @@ function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, iden
     return end;
 }
 
-function promptFor(ranges, sources, identity, fingerprint, priorClaims) {
+function promptFor(ranges, sources, identity, fingerprint, priorClaims, schema) {
     const byId = new Map(sources.map(source => [source.messageId, source]));
     const records = ranges.map(range => {
         const source = byId.get(range.messageId);
@@ -110,7 +111,7 @@ function promptFor(ranges, sources, identity, fingerprint, priorClaims) {
             text: source.text.slice(range.start, range.end), ownedStart: range.start, ownedEnd: range.end };
     });
     return PROMPT_PREFIX + JSON.stringify({ identity: { chatId: identity.chatId, branchId: identity.branchId },
-        priorClaims, schema: STRUCTURED_SCHEMA, sources: records }) + PROMPT_SUFFIX;
+        priorClaims, schema, sources: records }) + PROMPT_SUFFIX;
 }
 function validateSources(sources, identity) {
     if (!Array.isArray(sources)) fail("invalid-sources", "Sources must be an array.");
@@ -157,11 +158,13 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
         chapterKey: String(claim.chapterKey || "").slice(0, 120)
     })).filter(claim => claim.id && claim.text);
     const priorClaimsJson = JSON.stringify(priorClaims);
+    const schema = maxPromptCharacters <= 1200 ? COMPACT_STRUCTURED_SCHEMA : STRUCTURED_SCHEMA;
+    const schemaHash = await sha256(schema);
     const priorClaimsHash = await sha256(canonical(priorClaims));
     const sourcesById = new Map(sources.map(source => [source.messageId, source]));
     const chunks = [];
     let owned = [];
-    const fits = ranges => serializedPromptLength(ranges, sourcesById, identity, sourceFingerprint, priorClaimsJson) <= maxPromptCharacters;
+    const fits = ranges => serializedPromptLength(ranges, sourcesById, identity, sourceFingerprint, priorClaimsJson, schema) <= maxPromptCharacters;
     const flush = () => { if (owned.length) { chunks.push(owned); owned = []; } };
     for (const source of sources) {
         if (!source.text.length) continue;
@@ -171,7 +174,7 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
                 branchId: source.branchId, start: offset, end: source.text.length };
             if (fits([...owned, whole])) { owned.push(whole); offset = source.text.length; continue; }
             if (owned.length) { flush(); continue; }
-            const end = largestFittingEnd(source, offset, maxPromptCharacters, sourcesById, identity, sourceFingerprint, priorClaimsJson);
+            const end = largestFittingEnd(source, offset, maxPromptCharacters, sourcesById, identity, sourceFingerprint, priorClaimsJson, schema);
             if (end <= offset) fail("message-too-large", "A single Unicode code point cannot fit within the serialized prompt bound.");
             owned.push({ ...whole, end });
             offset = end;
@@ -183,14 +186,14 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     const plannedChunks = [];
     for (let ordinal = 0; ordinal < chunks.length; ordinal++) {
         const ownedRanges = chunks[ordinal].map(range => ({ ...range }));
-        const prompt = promptFor(ownedRanges, sources, identity, sourceFingerprint, priorClaims);
+        const prompt = promptFor(ownedRanges, sources, identity, sourceFingerprint, priorClaims, schema);
         if (prompt.length > maxPromptCharacters) fail("planner-size-invariant", "Final serialized prompt exceeded the configured bound.");
         const chunkDigest = await sha256(canonical({ plannerVersion, ordinal, ownedRanges }));
         const chunkId = "cmc-" + String(ordinal).padStart(6, "0") + "-" + chunkDigest.slice(0, 16);
         manifestChunks.push({ chunkId, ordinal, ownedRanges, contextRanges: [], promptCharacters: prompt.length });
         plannedChunks.push({ chunkId, ordinal, prompt, ownedRanges, contextRanges: [] });
     }
-    const manifestBody = { plannerVersion, limits: { maxPromptCharacters }, priorClaimsHash, identity: {
+    const manifestBody = { plannerVersion, limits: { maxPromptCharacters }, priorClaimsHash, schemaHash, identity: {
         chatId: identity.chatId, branchId: identity.branchId }, sourceFingerprint,
         sources: sources.map(source => ({ messageId: source.messageId, sourceHash: source.sourceHash,
             chatId: source.chatId, branchId: source.branchId, length: source.text.length })),
@@ -204,6 +207,7 @@ export async function validateConversationMemoryManifest(manifest) {
             typeof manifest.plannerVersion !== "string" || !manifest.plannerVersion ||
             typeof manifest.sourceFingerprint !== "string" || !manifest.sourceFingerprint ||
             (manifest.priorClaimsHash !== undefined && !/^[a-f0-9]{64}$/.test(manifest.priorClaimsHash)) ||
+            (manifest.schemaHash !== undefined && !/^[a-f0-9]{64}$/.test(manifest.schemaHash)) ||
             !manifest.identity || typeof manifest.identity.chatId !== "string" || !manifest.identity.chatId ||
             typeof manifest.identity.branchId !== "string" || !manifest.identity.branchId ||
             !manifest.limits || !Number.isSafeInteger(manifest.limits.maxPromptCharacters) ||
