@@ -308,3 +308,10 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
     }
     return records.sort((a,b)=>a.start-b.start);
 }
+
+/** Identity-dependent callback links require two independently known matching registry IDs. */
+export function attributionIdentityAllowsCallback(sourceAttribution, callbackAttribution) {
+    return Boolean(sourceAttribution?.status==="known" && callbackAttribution?.status==="known" &&
+        typeof sourceAttribution.speakerId==="string" && sourceAttribution.speakerId &&
+        sourceAttribution.speakerId===callbackAttribution.speakerId);
+}
