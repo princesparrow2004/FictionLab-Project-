@@ -108,11 +108,12 @@ function resolveRecipientCandidate(candidate, groups, sourceMap) {
 function sourceIndex(sources, identity) {
     if (!Array.isArray(sources) || !identity?.valid) return null;
     const byId = new Map(), ordinals = new Set();
-    for (const source of sources) {
+    for (let index = 0; index < sources.length; index++) {
+        const source = sources[index];
         if (!source || !bounded(source.messageId, 300) || byId.has(source.messageId) ||
             source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
             !bounded(source.sourceHash, 300) || !Number.isSafeInteger(source.sourceOrdinal) ||
-            source.sourceOrdinal < 0 || ordinals.has(source.sourceOrdinal) || typeof source.text !== "string" ||
+            source.sourceOrdinal !== index || ordinals.has(source.sourceOrdinal) || typeof source.text !== "string" ||
             hasUnpairedSurrogate(source.text)) return null;
         byId.set(source.messageId, source);
         ordinals.add(source.sourceOrdinal);
@@ -259,6 +260,9 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
+        if (!checked.groups.flat().some(ref => ref.evidenceQuote.includes(item.scope))) {
+            reject("observation", index, "perceived-scope-not-exactly-source-supported"); continue;
+        }
         if ((item.limitations || []).some(value => !checked.groups.flat().some(ref => ref.evidenceQuote.includes(value)))) {
             reject("observation", index, "limitation-not-exactly-source-supported"); continue;
         }
@@ -286,7 +290,8 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("disclosure", index, checked.error || "support-not-linked-to-claim"); continue; }
         const resolvedProvider = resolveCandidate(item.providerCandidate, checked.groups, sourceMap);
-        const provider = resolvedProvider.id && claim.reportedSpeakerCharacterId === resolvedProvider.id
+        const provider = resolvedProvider.id && claim.reportedSpeakerCharacterId === resolvedProvider.id &&
+            typeof claim.reportedSpeakerStatus === "string" && claim.reportedSpeakerStatus.startsWith("resolved-from-host-registry")
             ? resolvedProvider : { id: null, status: "unresolved" };
         const recipients = item.recipientCandidates.map(candidate => resolveRecipientCandidate(candidate, checked.groups, sourceMap));
         const recipientIds = [...new Set(recipients.map(result => result.id).filter(Boolean))];
@@ -321,7 +326,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
             reject("transition", index, "transition-acquisition-path-invalid"); continue;
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
-        if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("transition", index, checked.error || "support-not-linked-to-claim"); continue; }
+        if (!checked.valid) { reject("transition", index, checked.error || "transition-support-invalid"); continue; }
         const acquiredCharacter = acquisition.kind === "observation" ? acquired.characterId :
             acquired.recipientCharacterIds.length === 1 ? acquired.recipientCharacterIds[0] : null;
         const character = item.characterCandidate == null
@@ -388,9 +393,9 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
         if (!item || !validRecordId(item.id) || ids.has(item.id)) errors.push("Knowledge plane contains a malformed or duplicate record ID.");
         else ids.add(item.id);
     }
-    const checkCommon = (item, claim, kind) => {
+    const checkCommon = (item, claim, kind, requireClaimSupport = true) => {
         if (!claim || !Array.isArray(item.supportGroups) || !item.supportGroups.length ||
-            !exactClaimSupport(claim, item.supportGroups) || !item.chronology ||
+            (requireClaimSupport && !exactClaimSupport(claim, item.supportGroups)) || !item.chronology ||
             !sourcePosition(item.chronology.firstSourceOrdinal, item.chronology.firstSourceOffset) ||
             !sourcePosition(item.chronology.lastSourceOrdinal, item.chronology.lastSourceOffset) ||
             item.chronology.lastSourceOrdinal < item.chronology.firstSourceOrdinal ||
@@ -407,6 +412,25 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             if (!checked.valid || JSON.stringify(checked.groups) !== JSON.stringify(item.supportGroups)) {
                 errors.push("Knowledge " + kind + " contains stale or non-canonical evidence.");
             }
+        } else {
+            for (const group of item.supportGroups) {
+                if (!Array.isArray(group) || !group.length || group.some(ref =>
+                    !ref || !bounded(ref.messageId, 300) || !bounded(ref.sourceHash, 300) ||
+                    ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                    !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+                    ref.start < 0 || ref.end <= ref.start || !Number.isSafeInteger(ref.sourceOrdinal) ||
+                    typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.length)) {
+                    errors.push("Knowledge " + kind + " contains malformed or foreign evidence references.");
+                    break;
+                }
+            }
+        }
+        const expectedChronology = chronology(item.supportGroups);
+        if (item.chronology.firstSourceOrdinal !== expectedChronology.firstSourceOrdinal ||
+            item.chronology.firstSourceOffset !== expectedChronology.firstSourceOffset ||
+            item.chronology.lastSourceOrdinal !== expectedChronology.lastSourceOrdinal ||
+            item.chronology.lastSourceOffset !== expectedChronology.lastSourceOffset) {
+            errors.push("Knowledge " + kind + " chronology does not match its evidence.");
         }
     };
     for (const item of plane.observations) {
@@ -466,7 +490,7 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             }
             previousByCharacterClaim.set(key, item.effectivePosition);
         }
-        if (item) checkCommon(item, claim, "transition");
+        if (item) checkCommon(item, claim, "transition", false);
     }
     return { valid: errors.length === 0, errors };
 }
