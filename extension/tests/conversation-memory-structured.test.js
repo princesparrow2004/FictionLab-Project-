@@ -383,9 +383,9 @@ test("structured claims pass the chunk-store barrier and publish traceable scene
     const chunks = createConversationMemoryChunkStore({ indexedDB, now });
     await memory.write(resolved, createEmptyConversationMemory(resolved), 0);
     await jobs.enqueue(resolved, { kind: "extract", sourceFingerprint: captured.sourceFingerprint,
-        pipelineVersion: "r4b-chunk-1" });
+        pipelineVersion: "r4b-chunk-2" });
     const claimed = await jobs.claimNext(resolved, {
-        owner: "structured-publication", leaseMs: 12000, kind: "extract", pipelineVersion: "r4b-chunk-1"
+        owner: "structured-publication", leaseMs: 12000, kind: "extract", pipelineVersion: "r4b-chunk-2"
     });
     assert.equal(claimed.status, "claimed");
     const planned = await planConversationMemoryChunks(captured.sources, resolved, captured.sourceFingerprint);
