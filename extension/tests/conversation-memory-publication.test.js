@@ -32,7 +32,8 @@ async function makeHarness(options = {}) {
         }]
     };
     const identity = resolveConversationMemoryIdentity(context);
-    const captured = await collectConversationSources(context.chat, identity);
+    const captured = await collectConversationSources(context.chat, identity,
+        options.crossChunkAcquisition ? { characters: context.characters, characterId: context.characterId } : undefined);
     const memory = createConversationMemoryStore({ indexedDB, now });
     const jobs = createConversationMemoryJobStore({ indexedDB, now });
     const chunks = createConversationMemoryChunkStore({ indexedDB, now });
