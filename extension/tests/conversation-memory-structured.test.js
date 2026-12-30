@@ -12,6 +12,7 @@ import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
 import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
+import { validateProposedKnowledgeRecords, validateKnowledgeChunkRecords, resolveKnowledgeAcquisitionReferences } from "../conversation-memory-knowledge.js";
 
 const identity = resolveConversationMemoryIdentity({
     chatId: "structured-chat", characterId: 0, characters: [{ avatar: "structured.png" }],
@@ -1028,4 +1029,97 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
     const afterReported = await chunks.listChunks(resolved, generation.generation.generationId);
     assert.equal(afterReported.chunks[0].status, "running");
     assert.equal(afterReported.chunks[0].resultClaims, null);
+});
+
+
+test("cross-chunk acquisition resolves against an earlier validated observation without weakening later chunk claim support", async () => {
+    const earlier = source("cross-acquisition-earlier", "Mira saw the silver key inside the locked room.", 0);
+    const later = source("cross-acquisition-later", "Mira believes the silver key is missing.", 1);
+    const claimId = "memory-claim:" + "a".repeat(64);
+    const support = item => [[{
+        messageId: item.messageId, sourceHash: item.sourceHash,
+        chatId: item.chatId, branchId: item.branchId,
+        start: 0, end: item.text.length, evidenceQuote: item.text
+    }]];
+    const earlierClaim = { id: claimId, kind: "event", supportGroups: support(earlier) };
+    const laterClaim = { id: claimId, kind: "event", supportGroups: support(later) };
+
+    const acquired = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId, characterCandidate: "Mira", mode: "saw",
+            scope: "the silver key", limitations: [],
+            supportGroups: [{ messageId: earlier.messageId, evidenceQuote: earlier.text }]
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [earlierClaim], identity, [earlier, later], [owned(earlier)]);
+    assert.equal(acquired.rejected.length, 0);
+    assert.equal(acquired.accepted.observations.length, 1);
+
+    const proposedTransition = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [],
+        knowledgeTransitions: [{
+            claimId, characterCandidate: "Mira", state: "believes",
+            acquisition: {
+                kind: "observation", characterCandidate: "Mira",
+                supportGroups: [{ messageId: earlier.messageId, evidenceQuote: earlier.text }]
+            },
+            supportGroups: [{ messageId: later.messageId, evidenceQuote: later.text }]
+        }]
+    }, [laterClaim], identity, [earlier, later], [owned(later)]);
+    assert.equal(proposedTransition.rejected.length, 0,
+        "the acquisition evidence may belong to an earlier chunk while the transition claim remains chunk-local");
+    assert.equal(proposedTransition.accepted.transitions.length, 1);
+
+    const durable = validateKnowledgeChunkRecords({
+        observations: [], disclosures: [], transitions: proposedTransition.accepted.transitions
+    }, [laterClaim], identity, [earlier, later], [owned(later)]);
+    assert.equal(durable.valid, true, JSON.stringify(durable.errors));
+
+    const resolved = resolveKnowledgeAcquisitionReferences(
+        acquired.accepted.observations, [], proposedTransition.accepted.transitions
+    );
+    assert.equal(resolved.valid, true, resolved.reason);
+    assert.deepEqual(resolved.transitions[0].acquisition, {
+        kind: "observation", recordId: acquired.accepted.observations[0].id
+    });
+    assert.equal(Object.hasOwn(resolved.transitions[0], "acquisitionDescriptor"), false);
+});
+
+test("cross-chunk acquisition resolution rejects missing, ambiguous and backdated candidates", async () => {
+    const claimId = "memory-claim:" + "b".repeat(64);
+    const observation = {
+        id: "knowledge-observation:" + "c".repeat(64),
+        claimId, characterId: "character:mira.png",
+        supportGroups: [[{
+            messageId: "acquisition-source", sourceHash: "source-hash",
+            chatId: identity.chatId, branchId: identity.branchId,
+            start: 0, end: 10, evidenceQuote: "Mira saw it"
+        }]],
+        chronology: {
+            firstSourceOrdinal: 0, firstSourceOffset: 0,
+            lastSourceOrdinal: 0, lastSourceOffset: 10
+        }
+    };
+    const transition = {
+        id: "knowledge-transition:" + "d".repeat(64),
+        claimId, characterId: "character:mira.png", state: "believes",
+        supportGroups: [[{
+            messageId: "later-source", sourceHash: "later-hash",
+            chatId: identity.chatId, branchId: identity.branchId,
+            start: 0, end: 12, evidenceQuote: "Mira believes"
+        }]],
+        effectivePosition: { ordinal: 1, offset: 0 },
+        acquisitionDescriptor: {
+            kind: "observation", claimId, characterId: "character:mira.png",
+            supportGroups: observation.supportGroups
+        }
+    };
+    assert.equal(resolveKnowledgeAcquisitionReferences([], [], [transition]).reason,
+        "missing-acquisition-reference");
+    const ambiguous = { ...observation, id: "knowledge-observation:" + "e".repeat(64) };
+    assert.equal(resolveKnowledgeAcquisitionReferences([observation, ambiguous], [], [transition]).reason,
+        "ambiguous-acquisition-reference");
+    const backdated = { ...transition, effectivePosition: { ordinal: 0, offset: 9 } };
+    assert.equal(resolveKnowledgeAcquisitionReferences([observation], [], [backdated]).reason,
+        "invalid-acquisition-chronology");
 });
