@@ -156,7 +156,7 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
     if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
         fail("missing-source-snapshot", "A transient source-text map is required to verify chunk evidence.");
     }
-    const structuredPipeline = generation.pipelineVersion === "r4b-structured-1";
+    const structuredPipeline = generation.structuredSchemaVersion === 2;
     const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups", "groundingStatus", "modelVersion",
         "subject", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
         "chapterKey", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
@@ -307,14 +307,16 @@ export function createConversationMemoryChunkStore(options = {}) {
     }
 
     async function createGeneration(identity, parentLease, manifest, {
-        baseMemoryRevision = 0, baseErasureLedgerRevision = 0, maxChunkAttempts = defaultMaxAttempts
+        baseMemoryRevision = 0, baseErasureLedgerRevision = 0, maxChunkAttempts = defaultMaxAttempts,
+        structuredSchemaVersion = null
     } = {}) {
         if (!validIdentity(identity)) fail("identity-unavailable", "A valid chat identity is required.");
         if (!parentLease || typeof parentLease.jobId !== "string" || !parentLease.jobId ||
             typeof parentLease.leaseToken !== "string" || !parentLease.leaseToken) fail("invalid-parent-lease", "A parent-job lease is required.");
         if (!Number.isSafeInteger(baseMemoryRevision) || baseMemoryRevision < 0 ||
             !Number.isSafeInteger(baseErasureLedgerRevision) || baseErasureLedgerRevision < 0 ||
-            !Number.isSafeInteger(maxChunkAttempts) || maxChunkAttempts < 1 || maxChunkAttempts > 20) {
+            !Number.isSafeInteger(maxChunkAttempts) || maxChunkAttempts < 1 || maxChunkAttempts > 20 ||
+            ![null, 2].includes(structuredSchemaVersion)) {
             fail("invalid-generation-options", "Generation revision or attempt limits are invalid.");
         }
         if (!await validateConversationMemoryManifest(manifest)) fail("invalid-manifest", "The immutable chunk manifest failed validation.");
@@ -351,7 +353,9 @@ export function createConversationMemoryChunkStore(options = {}) {
                 return;
             }
             if (existing.some(item => ACTIVE_GENERATIONS.has(item.status) &&
-                item.sourceFingerprint === manifest.sourceFingerprint && item.pipelineVersion === parent.pipelineVersion)) {
+                item.sourceFingerprint === manifest.sourceFingerprint && item.pipelineVersion === parent.pipelineVersion &&
+                item.manifest.plannerVersion === manifest.plannerVersion &&
+                item.manifest.schemaHash === manifest.schemaHash)) {
                 abort(Object.assign(new Error("An active generation already exists for this source and pipeline."), { code: "generation-conflict" }));
                 return;
             }
@@ -360,7 +364,7 @@ export function createConversationMemoryChunkStore(options = {}) {
             const generation = {
                 ...identityFields(identity), generationId, parentJobId: parent.jobId,
                 sourceFingerprint: manifest.sourceFingerprint, pipelineVersion: parent.pipelineVersion,
-                baseMemoryRevision, baseErasureLedgerRevision,
+                structuredSchemaVersion, baseMemoryRevision, baseErasureLedgerRevision,
                 manifest: structuredClone(manifest), manifestHash: manifest.manifestHash,
                 expectedChunkCount: manifest.expectedChunkCount, status: "planned",
                 createdAt: timestamp, updatedAt: timestamp, completedAt: null,
