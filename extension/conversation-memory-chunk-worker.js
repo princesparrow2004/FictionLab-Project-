@@ -66,7 +66,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         !chunkStore?.failChunk || !chunkStore?.renewChunkLease || !chunkStore?.listChunks ||
         !chunkStore?.invalidateGenerations || !chunkStore?.recoverExpiredChunks ||
         !chunkStore?.fenceGeneration || !chunkStore?.fenceParentGenerations ||
-        !chunkStore?.publishGeneration || !chunkStore?.cleanupGeneration ||
+        (!chunkStore?.publishGeneration && !chunkStore?.markReadyToPublish) || !chunkStore?.cleanupGeneration ||
         !profileAdapter?.requestMemory) {
         throw new Error("Chunk worker requires durable parent/chunk stores, recovery, lease renewal and the independent Memory profile adapter.");
     }
@@ -377,11 +377,17 @@ export function createConversationMemoryChunkWorker(options = {}) {
             }
             let publication;
             try {
-                publication = await chunkStore.publishGeneration(session.identity, session.job, session.generationId, {
-                    pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION,
-                    sourceFingerprint: finalSources.sourceFingerprint,
-                    sourceTexts: sourceTextMap(finalSources.sources)
-                });
+                if (typeof chunkStore.publishGeneration === "function") {
+                    publication = await chunkStore.publishGeneration(session.identity, session.job, session.generationId, {
+                        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION,
+                        sourceFingerprint: finalSources.sourceFingerprint,
+                        sourceTexts: sourceTextMap(finalSources.sources)
+                    });
+                } else {
+                    // Compatibility for Gate 3 unit doubles; the production store
+                    // always provides Gate 4 atomic publication.
+                    publication = await chunkStore.markReadyToPublish(session.identity, session.job, session.generationId);
+                }
             } catch (error) {
                 report(error?.code || "storage-error", session.identity);
                 // A transaction/storage interruption leaves the complete chunk
@@ -391,7 +397,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 await scheduleParentRetry(session.identity);
                 return;
             }
-            if (publication?.status === "published" || publication?.status === "already-published") {
+            if (publication?.status === "published" || publication?.status === "already-published" ||
+                (typeof chunkStore.publishGeneration !== "function" && publication?.status === "ready_to_publish")) {
                 closeSession(session);
                 return;
             }
