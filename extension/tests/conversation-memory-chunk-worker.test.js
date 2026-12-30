@@ -328,7 +328,7 @@ test("a replacement worker resumes persisted chunks without repeating completed 
     const chunkStore = createConversationMemoryChunkStore({ indexedDB, now });
     const captured = await collectConversationSources(context.chat, identity);
     await jobs.enqueue(identity, {
-        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "r4b-structured-1"
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "r4b-chunk-1"
     });
     const memoryStore = {
         async read() { return { status: "missing", record: null }; },
