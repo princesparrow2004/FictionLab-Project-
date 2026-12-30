@@ -116,7 +116,7 @@ test("reused extraction coverage excludes unchanged source ranges from provider 
         source("unchanged", "Mira enters the archive."),
         source("edited", "Mira finds the silver key.")
     ];
-    const first = await planConversationMemoryChunks(oldSources, identity, "old-fingerprint", { maxPromptCharacters: 500 });
+    const first = await planConversationMemoryChunks(oldSources, identity, "old-fingerprint", { maxPromptCharacters: 800 });
     const reusable = first.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
         ...range, schemaHash: first.manifest.schemaHash, plannerVersion: first.manifest.plannerVersion
     }));
@@ -125,7 +125,7 @@ test("reused extraction coverage excludes unchanged source ranges from provider 
         source("edited", "Mira loses the silver key.", "new-edited-source-hash")
     ];
     const incremental = await planConversationMemoryChunks(currentSources, identity, "new-fingerprint", {
-        maxPromptCharacters: 500, reusedRanges: reusable
+        maxPromptCharacters: 800, reusedRanges: reusable
     });
     assert.equal(await validateConversationMemoryManifest(incremental.manifest), true);
     assert.deepEqual(incremental.manifest.reusedRanges.map(range => range.messageId), ["unchanged"]);
