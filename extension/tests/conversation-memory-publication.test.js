@@ -518,6 +518,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
     const workerErrors = [];
+    const adapterResults = [];
     const chunkTrace = [];
     const chunkStore = Object.fromEntries(Object.entries(chunks).map(([key, value]) => [key,
         typeof value !== "function" ? value : async (...args) => {
@@ -535,7 +536,14 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     ]));
     const worker = createConversationMemoryChunkWorker({
         getContext: () => context, store: memory, jobs, chunkStore,
-        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
+        profileAdapter: {
+            getSelection: () => adapter.getSelection(),
+            requestMemory: async args => {
+                const result = await adapter.requestMemory(args);
+                adapterResults.push({ status: result.status, code: result.code || null });
+                return result;
+            }
+        }, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
         onError: (_error, metadata) => workerErrors.push(metadata.code)
     });
     t.after(() => worker.stop());
@@ -566,7 +574,8 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal(saved.status, "valid", "worker errors: " + JSON.stringify(workerErrors) +
         "; jobs: " + JSON.stringify(await jobs.list(identity)) +
         "; generations: " + JSON.stringify(generationRows) +
-        "; chunks: " + JSON.stringify(chunkRows) + "; trace: " + JSON.stringify(chunkTrace));
+        "; chunks: " + JSON.stringify(chunkRows) + "; trace: " + JSON.stringify(chunkTrace) +
+        "; adapter results: " + JSON.stringify(adapterResults));
     assert.equal(saved.record.memory.claims.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.observations.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.disclosures.length, 0);
