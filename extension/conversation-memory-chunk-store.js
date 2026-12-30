@@ -252,9 +252,9 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                         sourceText.slice(ref.start, ref.end) === ref.evidenceQuote &&
                         ref.sourceOrdinal === generation.manifest.sources.findIndex(item => item.messageId === ref.messageId) &&
                         ref.sourceRole === role && ref.sourceSpeaker === (speaker || (role === "user" ? "user" : role === "assistant" ? "assistant" : "system")) &&
-                        ref.sourceSpeakerId === (supplied.speakerId || (role === "user" ? "host:user" : role === "system" ? "host:system" : null)) &&
-                        ref.sourceSpeakerStatus === (supplied.speakerStatus || "unresolved-host-identity") &&
-                        ref.recipientId === (supplied.recipientId || null))
+                        (claim.attribution?.schemaVersion !== 2 || (ref.sourceSpeakerId === (supplied.speakerId || (role === "user" ? "host:user" : role === "system" ? "host:system" : null)) &&
+                            ref.sourceSpeakerStatus === (supplied.speakerStatus || "unresolved-host-identity") &&
+                            ref.recipientId === (supplied.recipientId || null))))
                     : ranges.some(range => {
                     if (range.sourceHash !== ref.sourceHash) return false;
                     let offset = sourceText.indexOf(ref.evidenceQuote, range.start);
@@ -278,9 +278,11 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
             const first = refs[0];
             const speakers = [...new Set(refs.map(ref => ref.sourceSpeaker))].sort();
             const attributedSpeakers = [...claim.attribution.sourceSpeakers].sort();
+            const speakerIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
             if (!first || claim.firstSourceOrdinal !== first.sourceOrdinal ||
                 claim.firstSourceOffset !== first.start ||
                 JSON.stringify(attributedSpeakers) !== JSON.stringify(speakers) ||
+                (claim.attribution?.schemaVersion === 2 && JSON.stringify(claim.attribution.speakerCharacterIds) !== JSON.stringify(speakerIds)) ||
                 (claim.relation.type === "none" && claim.relation.targetClaimId != null)) {
                 fail("invalid-chunk-result", "Structured claim chronology or speaker attribution does not match its evidence.");
             }
