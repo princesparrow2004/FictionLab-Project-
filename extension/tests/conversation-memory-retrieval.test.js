@@ -95,7 +95,7 @@ test("tokenizer failures and invalid counts fail closed; exact and overflowing b
     const owned = [{ messageId: source.messageId, sourceHash, chatId: identity.chatId,
         branchId: identity.branchId, start: 0, end: text.length }];
     const grounded = await validateStructuredMemoryClaims([proposal], [source], identity, [owned]);
-    assert.equal(grounded.accepted.length, 1);
+    assert.equal(grounded.accepted.length, 1, JSON.stringify(grounded.rejected));
     const withClaim = { ...memory, claims: grounded.accepted };
     const retrieve = (budget, countTokens) => retrieveConversationMemory(withClaim, { claimIds: [proposal.id] }, {
         ...options, budget, ...(countTokens ? { countTokens } : {})
