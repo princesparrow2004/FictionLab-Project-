@@ -519,24 +519,20 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     });
     const workerErrors = [];
     const chunkTrace = [];
-    const chunkStore = new Proxy(chunks, {
-        get(target, key) {
-            const value = target[key];
-            if (typeof value !== "function") return value;
-            return async (...args) => {
-                try {
-                    const result = await value.apply(target, args);
-                    if (["claimChunk", "writeChunkResult", "listChunks", "publishGeneration", "fenceGeneration"].includes(String(key))) {
-                        chunkTrace.push({ method: String(key), status: result?.status });
-                    }
-                    return result;
-                } catch (error) {
-                    chunkTrace.push({ method: String(key), error: error?.code || error?.message || "unknown" });
-                    throw error;
+    const chunkStore = Object.fromEntries(Object.entries(chunks).map(([key, value]) => [key,
+        typeof value !== "function" ? value : async (...args) => {
+            try {
+                const result = await value.apply(chunks, args);
+                if (["claimChunk", "writeChunkResult", "listChunks", "publishGeneration", "fenceGeneration"].includes(key)) {
+                    chunkTrace.push({ method: key, status: result?.status });
                 }
-            };
+                return result;
+            } catch (error) {
+                chunkTrace.push({ method: key, error: error?.code || error?.message || "unknown" });
+                throw error;
+            }
         }
-    });
+    ]));
     const worker = createConversationMemoryChunkWorker({
         getContext: () => context, store: memory, jobs, chunkStore,
         profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
@@ -549,22 +545,24 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal(providerCalls, 1, "the real adapter must dispatch exactly one structured provider request");
     const saved = await memory.read(identity);
     const db = await chunks.openDatabase();
-    const diagnosticTx = db.transaction(["conversationMemoryGenerations", "conversationMemoryChunks"], "readonly");
+    const generationTx = db.transaction("conversationMemoryGenerations", "readonly");
     const generationRows = await new Promise((resolve, reject) => {
-        const request = diagnosticTx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
+        const request = generationTx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
         request.onsuccess = () => resolve(request.result || []);
         request.onerror = () => reject(request.error);
     });
+    await transactionDone(generationTx);
     const chunkRows = [];
     for (const generation of generationRows) {
+        const chunkTx = db.transaction("conversationMemoryChunks", "readonly");
         const rows = await new Promise((resolve, reject) => {
-            const request = diagnosticTx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generation.generationId);
+            const request = chunkTx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generation.generationId);
             request.onsuccess = () => resolve(request.result || []);
             request.onerror = () => reject(request.error);
         });
+        await transactionDone(chunkTx);
         chunkRows.push(...rows);
     }
-    await transactionDone(diagnosticTx);
     assert.equal(saved.status, "valid", "worker errors: " + JSON.stringify(workerErrors) +
         "; jobs: " + JSON.stringify(await jobs.list(identity)) +
         "; generations: " + JSON.stringify(generationRows) +
