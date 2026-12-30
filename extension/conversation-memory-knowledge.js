@@ -429,8 +429,18 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
         observations: records.observations, disclosures: records.disclosures, transitions: []
     };
     const base = validateKnowledgePlane(plane, acceptedClaims, identity, sources, ownedRanges);
-    if (!base.valid) errors.push(...base.errors);
+    if (!base.valid) return { valid: false, errors: base.errors };
     const claims = claimMap(acceptedClaims);
+    const sourceMap = sourceIndex(sources, identity);
+    const owned = sourceMap && ownedRangeIndex(ownedRanges, identity, sourceMap);
+    const observationKeys = new Set(["id", "claimId", "characterId", "mode", "scope", "limitations",
+        "supportGroups", "chronology", "admissionStatus", "reasonCode"]);
+    const disclosureKeys = new Set(["id", "claimId", "providerCharacterId", "recipientCharacterIds", "channel",
+        "deliveryStatus", "supportGroups", "chronology", "admissionStatus", "reasonCode"]);
+    if (records.observations.some(item => !item || Object.keys(item).some(key => !observationKeys.has(key))) ||
+        records.disclosures.some(item => !item || Object.keys(item).some(key => !disclosureKeys.has(key)))) {
+        return { valid: false, errors: ["Chunk knowledge record contains provider-controlled or unsupported fields."] };
+    }
     const ids = new Set([...records.observations, ...records.disclosures].map(item => item?.id));
     for (const item of records.transitions) {
         const claim = claims?.get(item?.claimId), descriptor = item?.acquisitionDescriptor;
@@ -451,10 +461,8 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
             continue;
         }
         ids.add(item.id);
-        const transitionGroups = validateSupportGroups(item.supportGroups, identity,
-            sourceIndex(sources, identity), ownedRangeIndex(ownedRanges, identity, sourceIndex(sources, identity)));
-        const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity,
-            sourceIndex(sources, identity), ownedRangeIndex(ownedRanges, identity, sourceIndex(sources, identity)));
+        const transitionGroups = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
+        const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity, sourceMap, owned);
         if (!transitionGroups.valid || !acquisitionGroups.valid ||
             !exactClaimSupport(claim, transitionGroups.groups) || !exactClaimSupport(claim, acquisitionGroups.groups)) {
             errors.push("Chunk transition evidence is invalid or not linked to its accepted claim.");
