@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { IDBFactory } from "fake-indexeddb";
 import { resolveConversationMemoryIdentity, createEmptyConversationMemory } from "../conversation-memory.js";
 import { retrieveConversationMemory } from "../conversation-memory-retrieval.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
@@ -12,37 +15,10 @@ const ledger = {
     scopeId: identity.scopeId, chatId: identity.chatId, branchId: identity.branchId,
     schemaVersion: 1, revision: 0, tombstones: [], updatedAt: null
 };
-function createEmptyCanonicalLedgerStore() {
-    const indexedDB = {
-        open() {
-            const request = {};
-            queueMicrotask(() => {
-                request.result = {
-                    transaction() {
-                        const tx = {};
-                        tx.objectStore = () => ({
-                            get() {
-                                const read = {};
-                                queueMicrotask(() => {
-                                    read.result = undefined;
-                                    read.onsuccess?.();
-                                    tx.oncomplete?.();
-                                });
-                                return read;
-                            }
-                        });
-                        return tx;
-                    }
-                };
-                request.onsuccess?.();
-            });
-            return request;
-        }
-    };
-    return createConversationMemoryStore({ indexedDB });
-}
-const erasureLedgerStore = createEmptyCanonicalLedgerStore();
-const options = { identity, sourceFingerprint: fingerprint, erasureLedger: ledger, erasureLedgerStore };
+// The production accessor reads the platform global. fake-indexeddb stands
+// in for the browser-owned global in this isolated Node test process.
+globalThis.indexedDB = new IDBFactory();
+const options = { identity, sourceFingerprint: fingerprint, erasureLedger: ledger };
 
 test("retrieval rejects absent, empty, malformed, and mismatched current fingerprints", async () => {
     for (const value of [undefined, "", "not-a-hash", "b".repeat(64)]) {
@@ -59,7 +35,7 @@ test("retrieval requires a structurally valid identity-bound erasure ledger", as
         { ...ledger, tombstones: [{ claimHash: "x", sourceHashes: [] }] },
         { ...ledger, tombstones: [{ claimHash: "x", sourceHashes: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }] },
         { ...ledger, storageKey: "another-chat" }]) {
-        const result = await retrieveConversationMemory(memory, {}, { identity, sourceFingerprint: fingerprint, erasureLedger: value, erasureLedgerStore });
+        const result = await retrieveConversationMemory(memory, {}, { identity, sourceFingerprint: fingerprint, erasureLedger: value });
         assert.equal(result.status, "erasure-ledger-unavailable");
         assert.deepEqual(result.claims, []);
     }
@@ -112,11 +88,14 @@ test("retrieval allow-lists only the exact world mode before selection", async (
     assert.deepEqual(characterScoped.claims, []);
 });
 
-test("retrieval rejects untrusted duck-typed ledger readers instead of falling back", async () => {
-    const staleStore = { readLedger: async () => ({ status: "unavailable", record: null }) };
-    const result = await retrieveConversationMemory(memory, {}, { ...options, erasureLedgerStore: staleStore });
-    assert.equal(result.status, "erasure-ledger-unavailable");
-    assert.deepEqual(result.claims, []);
+test("retrieval rejects injected and duck-typed ledger stores as production authority", async () => {
+    const injectedStore = createConversationMemoryStore({ indexedDB: new IDBFactory() });
+    const duckTypedStore = { readLedger: async () => ({ status: "valid", record: ledger }) };
+    for (const store of [injectedStore, duckTypedStore]) {
+        const result = await retrieveConversationMemory(memory, {}, { ...options, erasureLedgerStore: store });
+        assert.equal(result.status, "erasure-ledger-unavailable");
+        assert.deepEqual(result.claims, []);
+    }
 });
 
 test("retrieval rejects a caller ledger that differs from the current canonical ledger", async () => {
@@ -124,4 +103,10 @@ test("retrieval rejects a caller ledger that differs from the current canonical 
     const result = await retrieveConversationMemory(memory, {}, { ...options, erasureLedger: stale });
     assert.equal(result.status, "erasure-ledger-unavailable");
     assert.deepEqual(result.claims, []);
+});
+
+
+test("retrieval module receives an explicit CI syntax check", () => {
+    const modulePath = fileURLToPath(new URL("../conversation-memory-retrieval.js", import.meta.url));
+    execFileSync(process.execPath, ["--check", modulePath], { stdio: "pipe" });
 });
