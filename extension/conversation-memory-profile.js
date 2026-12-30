@@ -357,7 +357,7 @@ export function createMemoryProfileAdapter({
                 const generation = getGenerationSettings();
                 const payload = buildSamplerPayload(family, generation);
                 const response = await Promise.race([
-                    service.sendRequest(profileId, String(prompt || "") + "\\n\\n" + KNOWLEDGE_RESPONSE_INSTRUCTIONS, generation.maxTokens, {
+                    service.sendRequest(profileId, String(prompt || "") + "\n\n" + KNOWLEDGE_RESPONSE_INSTRUCTIONS, generation.maxTokens, {
                         stream: false,
                         signal: controller.signal,
                         extractData: true,
