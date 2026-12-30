@@ -1,0 +1,204 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createConversationMemoryChunkWorker } from "../conversation-memory-chunk-worker.js";
+import { collectConversationSources, resolveConversationMemoryIdentity } from "../conversation-memory.js";
+
+function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000 } = {}) {
+    const contexts = new Map();
+    const context = {
+        chatId: "chunk-worker-chat", characterId: 0, characters: [{ avatar: "chunk-worker.png" }],
+        chatMetadata: { integrity: "chunk-worker-branch" },
+        chat: Array.from({ length: messageCount }, (_, index) => ({
+            mes: String(index) + ":" + "x".repeat(messageLength),
+            is_user: index % 2 === 0,
+            extra: { fictionlabMemorySourceId: "chunk-worker-message-" + index }
+        }))
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    contexts.set(identity.storageKey, context);
+    const jobsByIdentity = new Map();
+    const chunkSets = new Map();
+    const providerCalls = [];
+    let active = 0;
+    let maximumActive = 0;
+    let writes = 0;
+    let generationSequence = 0;
+
+    const jobs = {
+        async recoverExpired() { return { status: "recovered", recovered: 0 }; },
+        async invalidateObsoletePipelines() { return { invalidated: 0 }; },
+        async list(id) {
+            const job = jobsByIdentity.get(id.storageKey);
+            return { status: "valid", jobs: job ? [{ ...job }] : [] };
+        },
+        async claimNext(id, options) {
+            if (jobsByIdentity.has(id.storageKey)) return { status: "empty", job: null };
+            const captured = await collectConversationSources(contexts.get(id.storageKey).chat, id);
+            const job = { jobId: "chunk-job-" + id.storageKey, leaseToken: "parent-token-" + id.storageKey,
+                sourceFingerprint: captured.sourceFingerprint, status: "running", kind: options.kind,
+                pipelineVersion: options.pipelineVersion };
+            jobsByIdentity.set(id.storageKey, job);
+            return { status: "claimed", job: { ...job } };
+        },
+        async ownsLease(id, jobId, token) {
+            const job = jobsByIdentity.get(id.storageKey);
+            return Boolean(job && job.jobId === jobId && job.leaseToken === token && job.status === "running");
+        },
+        async renew() { return { status: "updated" }; },
+        async fail(id, jobId, token, code, policy) {
+            const job = jobsByIdentity.get(id.storageKey);
+            if (!job || job.jobId !== jobId || job.leaseToken !== token) return { status: "stale" };
+            job.status = policy?.retryable ? "retry_wait" : "failed";
+            job.lastErrorCode = code;
+            return { status: "updated" };
+        },
+        async cancel(id, jobId) {
+            const job = jobsByIdentity.get(id.storageKey);
+            if (!job || job.jobId !== jobId) return { status: "missing" };
+            job.status = "cancelled";
+            return { status: "cancelled", job: { ...job } };
+        },
+        async invalidate() { return { status: "invalidated", invalidated: 1 }; },
+        async requeue() { return { status: "requeued" }; }
+    };
+    const chunkStore = {
+        async recoverExpiredChunks() { return { recovered: 0, fenced: 0 }; },
+        async createGeneration(id, job, manifest) {
+            const generationId = "generation-" + (++generationSequence);
+            const chunks = manifest.chunks.map(item => ({
+                chunkId: item.chunkId, ordinal: item.ordinal, planHash: item.chunkId,
+                status: "pending", attempts: 0, leaseToken: null, ownedRanges: item.ownedRanges
+            }));
+            chunkSets.set(id.storageKey, { generationId, jobId: job.jobId, chunks });
+            return { status: "created", generation: { generationId, status: "active" } };
+        },
+        async claimChunk(id, job, generationId) {
+            const set = chunkSets.get(id.storageKey);
+            assert.equal(set.generationId, generationId);
+            assert.equal(set.jobId, job.jobId);
+            const chunk = set.chunks.find(item => item.status === "pending" || item.status === "retry_wait");
+            if (!chunk) return { status: "empty", chunk: null };
+            chunk.status = "running";
+            chunk.attempts++;
+            chunk.leaseToken = "chunk-token-" + chunk.chunkId + "-" + chunk.attempts;
+            chunk.leaseUntil = new Date(Date.now() + 90000).toISOString();
+            return { status: "claimed", chunk: { ...chunk } };
+        },
+        async writeChunkResult(id, job, generationId, chunkId, token) {
+            const set = chunkSets.get(id.storageKey);
+            const chunk = set.chunks.find(item => item.chunkId === chunkId);
+            if (chunk.status !== "running" || chunk.leaseToken !== token) return { status: "missing-or-stale" };
+            chunk.status = "completed";
+            chunk.leaseToken = null;
+            writes++;
+            return { status: "updated", chunk: { ...chunk } };
+        },
+        async failChunk(id, job, generationId, chunkId, token, code, policy) {
+            const chunk = chunkSets.get(id.storageKey).chunks.find(item => item.chunkId === chunkId);
+            if (chunk.status !== "running" || chunk.leaseToken !== token) return { status: "missing-or-stale" };
+            chunk.status = policy?.retryable ? "retry_wait" : "failed";
+            chunk.lastErrorCode = code;
+            chunk.leaseToken = null;
+            return { status: "updated", chunk: { ...chunk } };
+        },
+        async renewChunkLease() { return { status: "updated" }; },
+        async listChunks(id, generationId) {
+            const set = chunkSets.get(id.storageKey);
+            assert.equal(set.generationId, generationId);
+            return { status: "valid", chunks: set.chunks.map(item => ({ ...item })) };
+        },
+        async invalidateGenerations() { return { invalidated: 0 }; },
+        async fenceGeneration() { return { status: "fenced" }; },
+        async fenceParentGenerations() { return { status: "fenced" }; },
+        async cleanupGeneration() { return { status: "cleaned" }; },
+        async markReadyToPublish(id, job, generationId) {
+            const set = chunkSets.get(id.storageKey);
+            assert.equal(set.generationId, generationId);
+            assert.ok(set.chunks.every(chunk => chunk.status === "completed"));
+            return { status: "ready_to_publish" };
+        }
+    };
+    const profileAdapter = {
+        getSelection: () => "memory-profile",
+        async requestMemory(args) {
+            active++;
+            maximumActive = Math.max(maximumActive, active);
+            providerCalls.push(args);
+            try {
+                return await (provider ? provider(args, providerCalls.length) : Promise.resolve({ status: "success", claims: [] }));
+            } finally {
+                active--;
+            }
+        }
+    };
+    const worker = createConversationMemoryChunkWorker({
+        getContext: id => contexts.get(id.storageKey),
+        store: { async read() { return { status: "missing" }; }, async readLedger() { return { status: "missing", record: null }; } },
+        jobs, chunkStore, profileAdapter, concurrency, leaseMs: 90000, timeoutMs: 60000
+    });
+    return {
+        worker, identity, context, jobs, chunkStore, providerCalls,
+        get maximumActive() { return maximumActive; },
+        get writes() { return writes; },
+        chunks() { return chunkSets.get(identity.storageKey)?.chunks || []; }
+    };
+}
+
+test("chunk worker issues independent provider requests concurrently within its configured bound", async () => {
+    const h = makeHarness({ concurrency: 2 });
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.ok(h.providerCalls.length >= 2, "fixture must produce multiple planned chunks");
+    assert.equal(h.maximumActive, 2);
+    assert.equal(h.writes, h.providerCalls.length);
+    assert.ok(h.providerCalls.every(call => call.generationId && call.chunkId && call.chunkLeaseToken));
+    assert.equal(new Set(h.providerCalls.map(call => call.chunkId)).size, h.providerCalls.length);
+    h.worker.stop();
+});
+
+test("chunk worker retains completed chunks and retries only the incomplete chunk", async () => {
+    let failedOnce = false;
+    const h = makeHarness({
+        concurrency: 2,
+        provider: async () => {
+            if (!failedOnce) {
+                failedOnce = true;
+                return { status: "network-error" };
+            }
+            return { status: "success", claims: [] };
+        }
+    });
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.chunks().length, 2);
+    assert.ok(h.chunks().every(chunk => chunk.status === "completed"));
+    assert.equal(h.providerCalls.length, 3);
+    assert.equal(h.writes, 2);
+    assert.equal(h.providerCalls.filter(call => call.chunkId === h.chunks()[0].chunkId).length +
+        h.providerCalls.filter(call => call.chunkId === h.chunks()[1].chunkId).length, 3);
+    h.worker.stop();
+});
+
+test("chunk worker fences a provider result when cancellation occurs and provider ignores abort", async () => {
+    let release;
+    let startedResolve;
+    const started = new Promise(resolve => { startedResolve = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({
+        messageCount: 1,
+        provider: async () => {
+            startedResolve();
+            await gate; // Deliberately ignores AbortSignal.
+            return { status: "success", claims: [] };
+        }
+    });
+    await h.worker.wake(h.identity);
+    await started;
+    const job = (await h.jobs.list(h.identity)).jobs[0];
+    assert.equal(await h.worker.cancel(h.identity, job.jobId), true);
+    release();
+    await h.worker.flush();
+    assert.equal(h.writes, 0);
+    assert.equal(h.chunks().some(chunk => chunk.status === "completed"), false);
+    h.worker.stop();
+});
