@@ -77,6 +77,9 @@ test("retrieval allow-lists only the exact world mode before selection", async (
         assert.deepEqual(result.claims, []);
     }
     assert.equal((await retrieveConversationMemory(memory, { mode: "world" }, options)).status, "ok");
+    const characterScoped = await retrieveConversationMemory(memory, { activeCharacterIds: ["character-1"] }, options);
+    assert.equal(characterScoped.status, "blocked");
+    assert.deepEqual(characterScoped.claims, []);
 });
 
 test("retrieval never falls back to a supplied ledger when the current store read fails", async () => {
