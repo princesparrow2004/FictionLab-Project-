@@ -224,7 +224,8 @@ function attrPeople(text, registry) {
     const add=value=>{const key=attrNorm(value).toLocaleLowerCase();if(key&&!people.some(p=>attrNorm(p).toLocaleLowerCase()===key))people.push(value);};
     for(const item of Array.isArray(registry)?registry:[]) if(item?.name && text.toLocaleLowerCase().includes(item.name.toLocaleLowerCase())) add(item.name);
     for(const match of text.matchAll(ATTRIBUTION_PEOPLE)) add(match[1]);
-    for(const match of text.matchAll(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,40})\b/gu)) add(match[1]);
+    const nonNames=new Set(["the","a","an","if","when","while","you","your","she","he","they","it","no","yes","ready","move","close","stay","come","wait","enough","fine","go","i"]);
+    for(const match of text.matchAll(/\b([A-Z][\p{L}'’-]{1,40})\b/gu)) if(!nonNames.has(match[1].toLocaleLowerCase())) add(match[1]);
     return people;
 }
 function attrPrefixTag(value) {
