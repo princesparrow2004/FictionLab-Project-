@@ -216,6 +216,7 @@ function attrQuotes(text) {
         if(pairs[ch] && !(ch==="'"&&(word(text[i-1])||!word(text[i+1])))) stack.push({start:i,close:pairs[ch],depth:stack.length});
     }
     while(stack.length){const q=stack.pop();result.push({...q,end:text.length,closed:false});}
+    for(const match of text.matchAll(/\*([^*\r\n]+)\*/gu)) result.push({start:match.index,end:match.index+match[0].length,depth:0,closed:true,italic:true});
     return result.sort((a,b)=>a.start-b.start||a.depth-b.depth);
 }
 function attrPeople(text, registry) {
@@ -263,18 +264,20 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
             const q=local[i], parent=local.find(p=>p.depth<q.depth&&p.start<q.start&&p.end>=q.end);
             const before=text.slice(paragraph.start,q.start), after=text.slice(q.end,paragraph.end);
             const prefix=attrPrefixTag(before), trailing=attrTrailingTag(after), beat=attrActionBeat(before);
-            let label=prefix || trailing?.name || beat || null;
+            const boundVerb=before.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:said|says|asked|asks|told|replied|whispered|called|shouted|reminded|answered)\s+(?:the\s+)?(?:girl|boy|woman|man|guard|soldier|stranger|child|doctor|teacher|[A-Z][\p{L}'’-]{1,50})[^.!?]*[,;:]\s*$/u);
+            let label=prefix || trailing?.name || beat || boundVerb?.[1] || null;
             if(label && /^(she|he|they)$/iu.test(label)){
                 const people=attrPeople(text.slice(0,q.start),characterRegistry);
                 label=people.length===1?people[0]:null;
             }
             if(!label && !parent && carried){
                 const intervening=text.slice(previousEnd,q.start);
-                if(!attrPeople(intervening,characterRegistry).length) label=carried;
+                const introduced=attrPeople(intervening,characterRegistry);
+                if(!introduced.length || introduced.every(person=>attrNorm(person).toLocaleLowerCase()===attrNorm(carried).toLocaleLowerCase())) label=carried;
             }
             if(parent) label=null;
             const content=text.slice(q.start+1,Math.max(q.start+1,q.end-(q.closed?1:0)));
-            const thought=trailing?.verb?.toLowerCase()==="thought" || /\bthought\b/iu.test(after.slice(0,50));
+            const thought=Boolean(q.italic) || trailing?.verb?.toLowerCase()==="thought" || /\bthought\b/iu.test(after.slice(0,50));
             const hypothetical=/^\s*(?:if\b|what if\b|suppose\b|supposing\b|imagine\b|hypothetically\b)/iu.test(content);
             const mode=parent?"hypothetical":thought?"thought":hypothetical?"hypothetical":"direct";
             const resolved=attrResolve(label,characterRegistry);
