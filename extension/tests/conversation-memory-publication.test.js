@@ -517,9 +517,11 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
+    const workerErrors = [];
     const worker = createConversationMemoryChunkWorker({
         getContext: () => context, store: memory, jobs, chunkStore: chunks,
-        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000
+        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
+        onError: (_error, metadata) => workerErrors.push(metadata.code)
     });
     t.after(() => worker.stop());
     await worker.wake(identity);
@@ -527,7 +529,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
 
     assert.equal(providerCalls, 1, "the real adapter must dispatch exactly one structured provider request");
     const saved = await memory.read(identity);
-    assert.equal(saved.status, "valid");
+    assert.equal(saved.status, "valid", "worker errors: " + JSON.stringify(workerErrors) + "; jobs: " + JSON.stringify(await jobs.list(identity)));
     assert.equal(saved.record.memory.claims.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.observations.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.disclosures.length, 0);
