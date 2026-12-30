@@ -1,7 +1,7 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { validateConversationMemoryManifest } from "./conversation-memory-chunk-planner.js";
 import { validateConversationMemory } from "./conversation-memory.js";
-import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, mergeStructuredChunkClaims } from "./conversation-memory-structured.js";
+import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
 
 const ACTIVE_GENERATIONS = new Set(["planned", "running", "ready_to_publish"]);
 const TERMINAL_GENERATIONS = new Set(["completed", "cancelled", "stale", "failed"]);
@@ -236,51 +236,6 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
     });
 }
 
-function rebuildPersistedAttribution(claim, refs, sourceTexts) {
-    if (claim.attribution?.schemaVersion !== 2) return claim;
-    const subject = resolvePersistedCharacter(claim.subjectCandidate, refs, sourceTexts);
-    const reported = resolvePersistedCharacter(claim.reportedSpeakerCandidate, refs, sourceTexts, true);
-    const speakerIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
-    const speakerStatuses = [...new Set(refs.map(ref => ref.sourceSpeakerStatus).filter(Boolean))].sort();
-    const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
-    const recipientIds = [...new Set(refs.map(ref => ref.recipientId).filter(Boolean))];
-    const mentioned = new Set();
-    for (const ref of refs) for (const character of allPersistedCharacters(sourceTexts)) {
-        if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
-    }
-    const mentionIds = [...mentioned].sort();
-    const addresseeCharacterId = recipientIds.length === 1 ? recipientIds[0] : null;
-    return {
-        ...claim,
-        subject: subject.name,
-        subjectCharacterId: subject.id,
-        subjectAttributionStatus: subject.status,
-        reportedSpeakerCharacterId: reported.id,
-        reportedSpeakerStatus: reported.status,
-        addresseeCharacterId,
-        mentionedCharacterIds: mentionIds,
-        participantCharacterIds: [],
-        participantAttributionStatus: "unresolved",
-        witnessCharacterIds: [],
-        attribution: {
-            ...claim.attribution,
-            sourceSpeakers,
-            speakerCharacterIds: speakerIds,
-            speakerIdentityStatuses: speakerStatuses,
-            subject: subject.name,
-            subjectCharacterId: subject.id,
-            subjectStatus: subject.status,
-            reportedSpeakerCharacterId: reported.id,
-            reportedSpeakerStatus: reported.status,
-            addresseeCharacterId,
-            addresseeStatus: addresseeCharacterId ? "host-recipient-metadata" : "unresolved",
-            mentionedCharacterIds: mentionIds,
-            participantCharacterIds: [],
-            participantStatus: "unresolved",
-            witnessCharacterIds: []
-        }
-    };
-}
 
 function validateClaims(claims, generation, chunk, sourceTexts, persisted = false) {
     if (!Array.isArray(claims) || claims.length > 2000) fail("invalid-chunk-result", "Chunk result claims are invalid.");
@@ -1137,7 +1092,10 @@ export function createConversationMemoryChunkStore(options = {}) {
                     if (!retainedGroups.length) continue;
                     const ordered = retainedGroups.flat().sort((a, b) =>
                         a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
-                    const refreshed = rebuildPersistedAttribution({ ...claim, supportGroups: retainedGroups }, ordered, sourceTexts);
+                    const refreshed = reconcileStructuredClaimAttribution({ ...claim, supportGroups: retainedGroups },
+                        generation.manifest.sources.map(source => ({
+                            ...source, ...(sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId])
+                        })));
                     if (validatePersistedAttribution(refreshed, ordered, sourceTexts).length) continue;
                     retained.push({ ...refreshed, firstSourceOrdinal: ordered[0].sourceOrdinal,
                         firstSourceOffset: ordered[0].start });
