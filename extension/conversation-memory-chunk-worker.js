@@ -66,7 +66,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         !chunkStore?.failChunk || !chunkStore?.renewChunkLease || !chunkStore?.listChunks ||
         !chunkStore?.invalidateGenerations || !chunkStore?.recoverExpiredChunks ||
         !chunkStore?.fenceGeneration || !chunkStore?.fenceParentGenerations ||
-        !chunkStore?.markReadyToPublish || !chunkStore?.cleanupGeneration ||
+        !chunkStore?.publishGeneration || !chunkStore?.cleanupGeneration ||
         !profileAdapter?.requestMemory) {
         throw new Error("Chunk worker requires durable parent/chunk stores, recovery, lease renewal and the independent Memory profile adapter.");
     }
@@ -123,9 +123,6 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         const listed = await jobs.list(identity);
         if (stopped) return null;
-        if (listed?.status === "valid" && listed.jobs.some(job =>
-            job.status === "ready_to_publish" && job.kind === "extract" &&
-            job.pipelineVersion === MEMORY_CHUNK_PIPELINE_VERSION && job.sourceFingerprint === captured.sourceFingerprint)) return null;
         const claimed = await jobs.claimNext(identity, { owner, leaseMs, kind: "extract", pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
         if (stopped) return null;
         if (claimed.status === "exhausted") {
@@ -366,12 +363,49 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         const chunks = listed.chunks;
         if (chunks.every(chunk => chunk.status === "completed")) {
-            const ready = await chunkStore.markReadyToPublish(session.identity, session.job, session.generationId);
-            if (ready?.status !== "ready_to_publish") {
-                await failSession(session, "unknown-provider-error", false);
+            const context = getContext(session.identity);
+            const resolved = resolveConversationMemoryIdentity(context || {});
+            if (!resolved.valid || resolved.storageKey !== session.identity.storageKey || !Array.isArray(context.chat)) {
+                await invalidateSession(session, "");
                 return;
             }
-            closeSession(session);
+            const finalSources = await collectConversationSources(context.chat, session.identity);
+            if (stopped || session.lost) return;
+            if (finalSources.sourceFingerprint !== session.job.sourceFingerprint) {
+                await invalidateSession(session, finalSources.sourceFingerprint);
+                return;
+            }
+            let publication;
+            try {
+                publication = await chunkStore.publishGeneration(session.identity, session.job, session.generationId, {
+                    pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION,
+                    sourceFingerprint: finalSources.sourceFingerprint,
+                    sourceTexts: sourceTextMap(finalSources.sources)
+                });
+            } catch (error) {
+                report(error?.code || "storage-error", session.identity);
+                // A transaction/storage interruption leaves the complete chunk
+                // generation durable. Lease expiry lets a replacement worker
+                // reclaim the parent and retry this barrier without provider work.
+                closeSession(session);
+                return;
+            }
+            if (publication?.status === "published" || publication?.status === "already-published") {
+                closeSession(session);
+                return;
+            }
+            if (publication?.status === "parent-lease-lost" || publication?.status === "generation-invalid") {
+                session.lost = true;
+                closeSession(session);
+                if (publication.status === "parent-lease-lost") void recoverParent(session.identity);
+                return;
+            }
+            if (publication?.status === "memory-revision-conflict" ||
+                publication?.status === "erasure-ledger-conflict") {
+                await failSession(session, "storage-error", true);
+                return;
+            }
+            await failSession(session, "invalid-response", false);
             return;
         }
         if (chunks.some(chunk => chunk.status === "failed" || chunk.status === "cancelled" || chunk.status === "stale")) {
