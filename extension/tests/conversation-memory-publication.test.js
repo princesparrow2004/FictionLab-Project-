@@ -325,8 +325,9 @@ test("cross-chunk evidence is visible only after every independent support chunk
     const after = await h.memory.read(h.identity);
     const merged = after.record.memory.claims.find(item => item.id === "duplicate-claim");
     assert.ok(merged);
-    assert.equal(merged.supportGroups.length, h.planned.chunks.length);
-    assert.equal(new Set(merged.supportGroups.map(group => group[0].evidenceQuote)).size, h.planned.chunks.length);
+    assert.equal(merged.supportGroups.length, 1);
+    assert.equal(merged.supportGroups[0].length, h.planned.chunks.length);
+    assert.equal(new Set(merged.supportGroups[0].map(ref => ref.ownerChunkId)).size, h.planned.chunks.length);
 });
 
 test("duplicate claim IDs across chunks are rejected without partial publication", async () => {
