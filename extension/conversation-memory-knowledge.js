@@ -146,15 +146,18 @@ function validateSupportGroups(groups, identity, sources, owned) {
     }
     const normalized = [];
     for (const group of groups) {
-        if (!Array.isArray(group) || group.length < 1 || group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup) continue;
+        // Alternatives are an atomic set: one malformed group invalidates every
+        // alternative, rather than allowing a valid sibling to rescue the record.
+        if (!Array.isArray(group) || group.length < 1 || group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup) {
+            return { valid: false, groups: [], error: "support-group-invalid" };
+        }
         const refs = [], seen = new Set();
-        let validGroup = true;
         for (const proposed of group) {
             if (!proposed || typeof proposed !== "object" || Array.isArray(proposed) ||
                 !bounded(proposed.messageId, 300) || !Number.isSafeInteger(proposed.start) ||
                 !Number.isSafeInteger(proposed.end) || typeof proposed.evidenceQuote !== "string" ||
                 !proposed.evidenceQuote.length || hasUnpairedSurrogate(proposed.evidenceQuote)) {
-                validGroup = false; break;
+                return { valid: false, groups: [], error: "support-reference-invalid" };
             }
             const source = sources.get(proposed.messageId);
             const key = proposed.messageId + ":" + proposed.start + ":" + proposed.end;
@@ -162,11 +165,11 @@ function validateSupportGroups(groups, identity, sources, owned) {
                 proposed.end > source.text.length || !isUtf16Boundary(source.text, proposed.start) ||
                 !isUtf16Boundary(source.text, proposed.end) ||
                 source.text.slice(proposed.start, proposed.end) !== proposed.evidenceQuote) {
-                validGroup = false; break;
+                return { valid: false, groups: [], error: "support-reference-invalid-or-noncanonical" };
             }
             const ranges = owned.get(proposed.messageId) || [];
             if (!ranges.some(range => proposed.start >= range.start && proposed.end <= range.end)) {
-                validGroup = false; break;
+                return { valid: false, groups: [], error: "support-reference-outside-owned-range" };
             }
             seen.add(key);
             refs.push({
@@ -181,14 +184,10 @@ function validateSupportGroups(groups, identity, sources, owned) {
                 evidenceQuote: proposed.evidenceQuote
             });
         }
-        if (validGroup && refs.length === group.length) {
-            refs.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
-            normalized.push(refs);
-        }
+        refs.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
+        normalized.push(refs);
     }
-    return normalized.length
-        ? { valid: true, groups: normalized, error: null }
-        : { valid: false, groups: [], error: "no-complete-current-owned-evidence-group" };
+    return { valid: true, groups: normalized, error: null };
 }
 function chronology(groups) {
     const refs = groups.flat().slice().sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
