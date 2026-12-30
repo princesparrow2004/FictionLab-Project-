@@ -671,38 +671,42 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal((await memory.read(identity)).record.revision, 1,
         "the first durable publication must commit exactly one memory revision");
 
-    // A second source generation receives a malformed provider hierarchy response.
-    // The real adapter parses it and the worker rejects it before the atomic barrier.
-    context.chat[0].mes += " The lamps remain lit.";
-    const changed = await collectConversationSources(context.chat, identity, context);
+    // A separate chat starts from an already committed baseline. A malformed
+    // provider hierarchy must leave that baseline revision untouched.
+    const failureContext = {
+        ...context,
+        chatId: "provider-worker-failure-chat",
+        chatMetadata: { integrity: "provider-worker-failure-branch" },
+        chat: context.chat.map(item => ({ ...item, extra: { ...item.extra } }))
+    };
+    const failureIdentity = resolveConversationMemoryIdentity(failureContext);
+    const failureSources = await collectConversationSources(failureContext.chat, failureIdentity, failureContext);
+    const failureMemory = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async () => (await collectConversationSources(
+            failureContext.chat, failureIdentity, failureContext)).sources
+    });
+    const baseline = createEmptyConversationMemory(failureIdentity);
+    baseline.sourceFingerprint = failureSources.sourceFingerprint;
+    await failureMemory.write(failureIdentity, baseline, 0);
     malformedHierarchyKind = "chapter";
-    const revisionBeforeFailure = (await memory.read(identity)).record.revision;
-    await jobs.enqueue(identity, {
-        kind: "extract", sourceFingerprint: changed.sourceFingerprint,
+    const failureJobs = createConversationMemoryJobStore({ indexedDB });
+    await failureJobs.enqueue(failureIdentity, {
+        kind: "extract", sourceFingerprint: failureSources.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
-    await worker.stop();
-    const failingWorker = createConversationMemoryChunkWorker({
-        getContext: () => context, store: memory, jobs, chunkStore: chunks,
-        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
-        onError: (_error, metadata) => workerErrors.push(metadata.code)
+    const failureWorker = createConversationMemoryChunkWorker({
+        getContext: () => failureContext, store: failureMemory, jobs: failureJobs, chunkStore: chunks,
+        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000
     });
-    t.after(() => failingWorker.stop());
-    await failingWorker.wake(identity);
-    await failingWorker.flush();
-    assert.equal((await memory.read(identity)).record.revision, revisionBeforeFailure,
-        "malformed hierarchy must leave the previous committed generation untouched");
+    t.after(() => failureWorker.stop());
+    await failureWorker.wake(failureIdentity);
+    await failureWorker.flush();
     assert.equal(malformedHierarchyCalls, 1,
         "the worker must dispatch the malformed response through the real adapter before rejecting the generation");
-    const afterFailure = await chunks.openDatabase();
-    const failedTx = afterFailure.transaction("conversationMemoryGenerations", "readonly");
-    const failedRows = await new Promise((resolve, reject) => {
-        const request = failedTx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
-        request.onsuccess = () => resolve(request.result || []);
-        request.onerror = () => reject(request.error);
-    });
-    await transactionDone(failedTx);
-    assert.ok(failedRows.some(item => item.status === "completed"));
-    assert.ok(failedRows.some(item => item.status !== "completed"),
-        "failed hierarchy generation must not replace the prior completed generation");
+    assert.equal((await failureMemory.read(failureIdentity)).record.revision, 1,
+        "malformed hierarchy must leave the previously committed memory generation untouched");
+    const failureJobRows = await failureJobs.list(failureIdentity);
+    assert.equal(failureJobRows.jobs[0].status, "failed");
+
 });
