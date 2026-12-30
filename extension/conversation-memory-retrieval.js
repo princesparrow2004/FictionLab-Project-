@@ -88,7 +88,7 @@ function validLedger(ledger, identity) {
     });
 }
 function normalizeErasureText(value) {
-    return String(value || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
+    return String(value || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 }
 async function worldClaimHash(claim) {
     return sha256Hex(JSON.stringify({ text: normalizeErasureText(claim?.text) }));
