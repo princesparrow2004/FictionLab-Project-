@@ -8,6 +8,8 @@ on:
       - "extension/**"
       - "schema/**"
       - "docs/PROJECT_CHECKPOINT.md"
+      - "docs/R4B_NARRATIVE_KNOWLEDGE_PLAN.md"
+      - "docs/R4B_NARRATIVE_KNOWLEDGE_PLAN.md"
       - ".github/workflows/extension-tests.yml"
   workflow_dispatch:
     inputs:
