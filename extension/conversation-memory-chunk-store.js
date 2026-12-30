@@ -232,6 +232,55 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
     return Object.entries(checks).filter(([, valid]) => !valid).map(([key]) => key);
 }
 
+function rebuildPersistedAttribution(claim, refs, sourceTexts) {
+    if (claim.attribution?.schemaVersion !== 2) return claim;
+    const subject = resolvePersistedCharacter(claim.subjectCandidate, refs, sourceTexts);
+    const reported = resolvePersistedCharacter(claim.reportedSpeakerCandidate, refs, sourceTexts, true);
+    const speakerIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
+    const speakerStatuses = [...new Set(refs.map(ref => ref.sourceSpeakerStatus).filter(Boolean))].sort();
+    const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
+    const recipientIds = [...new Set(refs.map(ref => ref.recipientId).filter(Boolean))];
+    const mentioned = new Set();
+    for (const ref of refs) {
+        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts[ref.messageId];
+        for (const character of supplied?.characterRegistry || []) {
+            if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
+        }
+    }
+    const mentionIds = [...mentioned].sort();
+    const addresseeCharacterId = recipientIds.length === 1 ? recipientIds[0] : null;
+    return {
+        ...claim,
+        subject: subject.name,
+        subjectCharacterId: subject.id,
+        subjectAttributionStatus: subject.status,
+        reportedSpeakerCharacterId: reported.id,
+        reportedSpeakerStatus: reported.status,
+        addresseeCharacterId,
+        mentionedCharacterIds: mentionIds,
+        participantCharacterIds: mentionIds,
+        participantAttributionStatus: "mentioned-not-witnessed",
+        witnessCharacterIds: [],
+        attribution: {
+            ...claim.attribution,
+            sourceSpeakers,
+            speakerCharacterIds: speakerIds,
+            speakerIdentityStatuses: speakerStatuses,
+            subject: subject.name,
+            subjectCharacterId: subject.id,
+            subjectStatus: subject.status,
+            reportedSpeakerCharacterId: reported.id,
+            reportedSpeakerStatus: reported.status,
+            addresseeCharacterId,
+            addresseeStatus: addresseeCharacterId ? "host-recipient-metadata" : "unresolved",
+            mentionedCharacterIds: mentionIds,
+            participantCharacterIds: mentionIds,
+            participantStatus: "mentioned-not-witnessed",
+            witnessCharacterIds: []
+        }
+    };
+}
+
 function validateClaims(claims, generation, chunk, sourceTexts, persisted = false) {
     if (!Array.isArray(claims) || claims.length > 2000) fail("invalid-chunk-result", "Chunk result claims are invalid.");
     if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
@@ -1087,8 +1136,10 @@ export function createConversationMemoryChunkStore(options = {}) {
                     if (!retainedGroups.length) continue;
                     const ordered = retainedGroups.flat().sort((a, b) =>
                         a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
-                    retained.push({ ...claim, supportGroups: retainedGroups,
-                        firstSourceOrdinal: ordered[0].sourceOrdinal, firstSourceOffset: ordered[0].start });
+                    const refreshed = rebuildPersistedAttribution({ ...claim, supportGroups: retainedGroups }, ordered, sourceTexts);
+                    if (validatePersistedAttribution(refreshed, ordered, sourceTexts).length) continue;
+                    retained.push({ ...refreshed, firstSourceOrdinal: ordered[0].sourceOrdinal,
+                        firstSourceOffset: ordered[0].start });
                 }
                 const byId = new Map(retained.map(claim => [claim.id, claim]));
                 for (const claim of chunkClaims) {
