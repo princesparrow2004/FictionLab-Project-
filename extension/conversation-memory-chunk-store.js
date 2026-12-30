@@ -184,32 +184,28 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                 !["affirmative", "negative", "mixed", "unknown"].includes(claim.polarity) ||
                 typeof claim.sceneKey !== "string" || !claim.sceneKey || claim.sceneKey.length > 120 ||
                 typeof claim.chapterKey !== "string" || !claim.chapterKey || claim.chapterKey.length > 120 ||
-                !claim.attribution || claim.attribution.schemaVersion !== 2 || !Array.isArray(claim.attribution.sourceSpeakers) ||
+                !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 claim.attribution.subject !== (claim.subject == null ? null : claim.subject) ||
-                (claim.subjectCharacterId != null && typeof claim.subjectCharacterId !== "string") ||
-                !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence"].includes(claim.subjectAttributionStatus) ||
-                claim.attribution.subjectCharacterId !== (claim.subjectCharacterId || null) ||
-                !Array.isArray(claim.attribution.speakerCharacterIds) || claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
-                !Array.isArray(claim.attribution.mentionedCharacterIds) || claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
-                !Array.isArray(claim.attribution.witnessCharacterIds) || claim.attribution.witnessCharacterIds.length !== 0 ||
-                !Array.isArray(claim.attribution.speakerCharacterIds) ||
-                claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
-                !Array.isArray(claim.attribution.mentionedCharacterIds) ||
-                claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
-                !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
-                claim.sourceContentStatus !== "source-attested-truth-not-established" ||
+                (claim.attribution.schemaVersion !== undefined && (claim.attribution.schemaVersion !== 2 ||
+                    !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence"].includes(claim.subjectAttributionStatus) ||
+                    claim.attribution.subjectCharacterId !== (claim.subjectCharacterId || null) ||
+                    !Array.isArray(claim.attribution.speakerCharacterIds) ||
+                    claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
+                    !Array.isArray(claim.attribution.mentionedCharacterIds) ||
+                    claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
+                    !Array.isArray(claim.attribution.witnessCharacterIds) || claim.attribution.witnessCharacterIds.length !== 0 ||
+                    !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
+                    claim.sourceContentStatus !== "source-attested-truth-not-established")) ||
                 (claim.subject != null && (typeof claim.subject !== "string" || claim.subject.length > 240)) ||
                 (claim.subjectCandidate != null && (typeof claim.subjectCandidate !== "string" || claim.subjectCandidate.length > 240)) ||
                 (claim.reportedSpeakerCandidate != null && (typeof claim.reportedSpeakerCandidate !== "string" || claim.reportedSpeakerCandidate.length > 240)) ||
                 (claim.subjectCharacterId != null && typeof claim.subjectCharacterId !== "string") ||
-                !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence"].includes(claim.subjectAttributionStatus) ||
                 (claim.reportedSpeakerCharacterId != null && typeof claim.reportedSpeakerCharacterId !== "string") ||
-                typeof claim.reportedSpeakerStatus !== "string" ||
                 (claim.addresseeCharacterId != null && typeof claim.addresseeCharacterId !== "string") ||
-                !Array.isArray(claim.mentionedCharacterIds) || claim.mentionedCharacterIds.some(value => typeof value !== "string") ||
-                !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
-                claim.sourceContentStatus !== "source-attested-truth-not-established" ||
+                (claim.mentionedCharacterIds !== undefined && (!Array.isArray(claim.mentionedCharacterIds) ||
+                    claim.mentionedCharacterIds.some(value => typeof value !== "string"))) ||
+                (claim.reportedSpeakerStatus !== undefined && typeof claim.reportedSpeakerStatus !== "string") ||
                 (claim.eventTime != null && (typeof claim.eventTime !== "string" || claim.eventTime.length > 80)) ||
                 (claim.temporalQualifier != null && (typeof claim.temporalQualifier !== "string" || claim.temporalQualifier.length > 120)) ||
                 !claim.relation || !["none", "correction", "contradiction", "update"].includes(claim.relation.type) ||
