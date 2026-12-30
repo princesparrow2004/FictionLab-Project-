@@ -193,7 +193,6 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
             for (const ref of group) {
                 if (!ref || typeof ref !== "object" || Array.isArray(ref) ||
                     Object.keys(ref).some(key => !allowedRefKeys.has(key)) ||
-                    Object.keys(ref).some(key => !allowedRefKeys.has(key)) ||
                     typeof ref.messageId !== "string" || typeof ref.sourceHash !== "string" ||
                     ref.chatId !== generation.chatId || ref.branchId !== generation.branchId ||
                     typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() || ref.evidenceQuote.length > 12000 ||
@@ -891,7 +890,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 }
 
                 const previous = memoryEnvelope?.memory || {
-                    schemaVersion: 1,
+                    schemaVersion: 1, modelVersion: MEMORY_MODEL_VERSION,
                     identity: {
                         scopeKind: identity.scopeKind, scopeId: identity.scopeId,
                         chatId: identity.chatId, branchId: identity.branchId
@@ -903,7 +902,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                 // source snapshot. Contradictions remain separate claim records.
                 const retained = (previous.claims || []).filter(claim =>
                     (previous.sourceFingerprint === sourceFingerprint || claim.groundingStatus === "manual") &&
-                    !isErased(claim));
+                    !isErased(claim)).map(claim => claim.modelVersion === MEMORY_MODEL_VERSION || claim.groundingStatus === "manual"
+                        ? claim : { ...claim, legacyUnstructured: true });
                 const byId = new Map(retained.map(claim => [claim.id, claim]));
                 for (const claim of chunkClaims) {
                     const existing = byId.get(claim.id);
@@ -918,14 +918,17 @@ export function createConversationMemoryChunkStore(options = {}) {
                     }
                 }
                 const claims = [...byId.values()];
-                const claimIds = new Set(claims.map(claim => claim.id));
-                const summaries = previous.sourceFingerprint === sourceFingerprint
-                    ? (previous.summaries || []).map(summary => ({
-                        ...summary, claimIds: summary.claimIds.filter(id => claimIds.has(id))
-                    })).filter(summary => summary.claimIds.length)
-                    : [];
+                const availableClaimIds = new Set(claims.map(claim => claim.id));
+                if (chunkClaims.some(claim => claim.relation?.targetClaimId && !availableClaimIds.has(claim.relation.targetClaimId))) {
+                    result = { status: "invalid-claim-relationship", memory: null };
+                    return;
+                }
+                const summaryBuild = buildIncrementalMemorySummaries(previous.summaries || [], claims, {
+                    sourceFingerprint, now
+                });
+                const summaries = summaryBuild.summaries;
                 const nextMemory = {
-                    ...previous, schemaVersion: 1,
+                    ...previous, schemaVersion: 1, modelVersion: MEMORY_MODEL_VERSION,
                     identity: {
                         scopeKind: identity.scopeKind, scopeId: identity.scopeId,
                         chatId: identity.chatId, branchId: identity.branchId
