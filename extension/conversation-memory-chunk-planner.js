@@ -1,4 +1,4 @@
-const PLANNER_VERSION = "r4b-structured-planner-v2";
+const PLANNER_VERSION = "r4b-structured-planner-v3";
 const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
 const PROMPT_PREFIX = "Return JSON only.\n";
 const PROMPT_SUFFIX = "\nOnly cite verbatim evidence wholly inside an owned range.";
