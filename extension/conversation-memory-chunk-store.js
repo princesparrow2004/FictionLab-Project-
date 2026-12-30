@@ -1368,7 +1368,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                             const claim=byId.get(id);return claim?.relation?.type==="contradiction"&&c.claimIds.includes(claim.relation.targetClaimId);
                         }))&&
                     typeof item.contentHash==="string"&&/^[a-f0-9]{64}$/i.test(item.contentHash)&&
-                    sha256Sync(JSON.stringify({...item,contentHash:undefined}))===item.contentHash&&
+                    JSON.stringify({text:item.text,sourceRanges:item.sourceRanges,parentId:item.parentId||null})===item.contentHash&&
                     item.childIds.every(id=>{if(generatedParents.has(id))return false;generatedParents.set(id,item.id);return true;}));
                 if(generatedHierarchy.length&&(!hierarchyValid||generatedHierarchy.some(item=>item.parentId&&generatedParents.get(item.id)!==item.parentId)||
                     generatedHierarchy.some(item=>item.kind==="scene"&&item.childIds.length||
