@@ -1,7 +1,7 @@
 import { collectConversationSources, resolveConversationMemoryIdentity } from "./conversation-memory.js";
 import { planConversationMemoryChunks } from "./conversation-memory-chunk-planner.js";
 
-export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-structured-1";
+export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-1";
 
 const DEFAULT_LEASE_MS = 90000;
 const DEFAULT_TIMEOUT_MS = 60000;
@@ -171,7 +171,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         let created;
         try {
             created = await chunkStore.createGeneration(identity, job, planned.manifest, {
-                baseMemoryRevision, baseErasureLedgerRevision
+                baseMemoryRevision, baseErasureLedgerRevision, structuredSchemaVersion: 2
             });
         } catch (error) {
             if (stopped) return null;
