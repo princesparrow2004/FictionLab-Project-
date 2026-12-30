@@ -190,7 +190,7 @@ function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported
     return { id: character.id, status: "resolved-from-host-registry-and-evidence", name: character.name || candidate.trim() };
 }
 function validatePersistedAttribution(claim, refs, sourceTexts) {
-    if (claim.attribution?.schemaVersion !== 2) return true;
+    if (claim.attribution?.schemaVersion !== 2) return [];
     const subject = resolvePersistedCharacter(claim.subjectCandidate, refs, sourceTexts);
     const reported = resolvePersistedCharacter(claim.reportedSpeakerCandidate, refs, sourceTexts, true);
     const speakerIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
@@ -204,29 +204,32 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
             if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
         }
     }
-    return subject.id === (claim.subjectCharacterId || null) &&
-        subject.status === claim.subjectAttributionStatus &&
-        subject.status === claim.attribution.subjectStatus &&
-        subject.name === (claim.subject || null) &&
-        reported.id === (claim.reportedSpeakerCharacterId || null) &&
-        reported.id === (claim.attribution.reportedSpeakerCharacterId || null) &&
-        reported.status === claim.reportedSpeakerStatus &&
-        reported.status === claim.attribution.reportedSpeakerStatus &&
-        JSON.stringify(speakerIds) === JSON.stringify(claim.attribution.speakerCharacterIds) &&
-        JSON.stringify(speakerStatuses) === JSON.stringify(claim.attribution.speakerIdentityStatuses) &&
-        JSON.stringify(sourceSpeakers) === JSON.stringify(claim.attribution.sourceSpeakers) &&
-        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.mentionedCharacterIds) &&
-        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.attribution.mentionedCharacterIds) &&
-        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.participantCharacterIds) &&
-        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.attribution.participantCharacterIds) &&
-        claim.participantAttributionStatus === "mentioned-not-witnessed" &&
-        claim.attribution.participantStatus === "mentioned-not-witnessed" &&
-        (recipientIds.length === 1 ? recipientIds[0] : null) === (claim.addresseeCharacterId || null) &&
-        claim.attribution.addresseeCharacterId === (claim.addresseeCharacterId || null) &&
-        claim.attribution.addresseeStatus === (recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved") &&
-        Array.isArray(claim.witnessCharacterIds) && claim.witnessCharacterIds.length === 0 &&
-        Array.isArray(claim.attribution.witnessCharacterIds) && claim.attribution.witnessCharacterIds.length === 0 &&
-        claim.sourceContentStatus === "source-attested-truth-not-established";
+    const mentionIds = [...mentioned].sort();
+    const checks = {
+        subjectId: subject.id === (claim.subjectCharacterId || null),
+        subjectStatus: subject.status === claim.subjectAttributionStatus && subject.status === claim.attribution.subjectStatus,
+        subjectName: subject.name === (claim.subject || null),
+        reportedId: reported.id === (claim.reportedSpeakerCharacterId || null) &&
+            reported.id === (claim.attribution.reportedSpeakerCharacterId || null),
+        reportedStatus: reported.status === claim.reportedSpeakerStatus &&
+            reported.status === claim.attribution.reportedSpeakerStatus,
+        speakerIds: JSON.stringify(speakerIds) === JSON.stringify(claim.attribution.speakerCharacterIds),
+        speakerStatuses: JSON.stringify(speakerStatuses) === JSON.stringify(claim.attribution.speakerIdentityStatuses),
+        sourceSpeakers: JSON.stringify(sourceSpeakers) === JSON.stringify(claim.attribution.sourceSpeakers),
+        mentioned: JSON.stringify(mentionIds) === JSON.stringify(claim.mentionedCharacterIds) &&
+            JSON.stringify(mentionIds) === JSON.stringify(claim.attribution.mentionedCharacterIds),
+        participants: JSON.stringify(mentionIds) === JSON.stringify(claim.participantCharacterIds) &&
+            JSON.stringify(mentionIds) === JSON.stringify(claim.attribution.participantCharacterIds) &&
+            claim.participantAttributionStatus === "mentioned-not-witnessed" &&
+            claim.attribution.participantStatus === "mentioned-not-witnessed",
+        addressee: (recipientIds.length === 1 ? recipientIds[0] : null) === (claim.addresseeCharacterId || null) &&
+            claim.attribution.addresseeCharacterId === (claim.addresseeCharacterId || null) &&
+            claim.attribution.addresseeStatus === (recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved"),
+        witnesses: Array.isArray(claim.witnessCharacterIds) && claim.witnessCharacterIds.length === 0 &&
+            Array.isArray(claim.attribution.witnessCharacterIds) && claim.attribution.witnessCharacterIds.length === 0,
+        sourceContent: claim.sourceContentStatus === "source-attested-truth-not-established"
+    };
+    return Object.entries(checks).filter(([, valid]) => !valid).map(([key]) => key);
 }
 
 function validateClaims(claims, generation, chunk, sourceTexts, persisted = false) {
@@ -357,8 +360,9 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
             const refs = claim.supportGroups.flat().slice().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
             const first = refs[0];
-            if (!validatePersistedAttribution(claim, refs, sourceTexts)) {
-                fail("invalid-chunk-result", "Structured claim character attribution does not match host metadata and evidence.");
+            const attributionFailures = validatePersistedAttribution(claim, refs, sourceTexts);
+            if (attributionFailures.length) {
+                fail("invalid-chunk-result", "Structured claim attribution mismatch: " + attributionFailures.join(",") + ".");
             }
             const speakers = [...new Set(refs.map(ref => ref.sourceSpeaker))].sort();
             const attributedSpeakers = [...claim.attribution.sourceSpeakers].sort();
