@@ -709,7 +709,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000
     });
     t.after(() => failingWorker.stop());
-    await failingWorker.wake(identity);
+    await failingWorker.activate(identity);
     await failingWorker.flush();
 
     assert.equal(malformedHierarchyCalls, callsBeforeMalformedRun + 1,
