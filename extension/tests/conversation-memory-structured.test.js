@@ -460,7 +460,7 @@ test("structured claims pass the chunk-store barrier and publish traceable scene
     assert.equal(persisted.record.memory.claims[0].modelVersion, MEMORY_MODEL_VERSION);
     assert.equal(persisted.record.memory.summaries.length, 2);
     assert.ok(persisted.record.memory.summaries.every(summary =>
-        summary.claimIds.includes("structured-promise") && summary.sourceRanges[0].start === 0));
+        summary.claimIds.includes(persisted.record.memory.claims[0].id) && summary.sourceRanges[0].start === 0));
     assert.equal(validateConversationMemory(persisted.record.memory, resolved).valid, true);
     const storedChunks = await chunks.listChunks(resolved, created.generation.generationId);
     assert.ok(storedChunks.chunks.every(chunk => chunk.resultClaims === null));
