@@ -1,7 +1,7 @@
 import { collectConversationSources, resolveConversationMemoryIdentity } from "./conversation-memory.js";
 import { planConversationMemoryChunks } from "./conversation-memory-chunk-planner.js";
 
-export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-2";
+export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-3";
 
 const DEFAULT_LEASE_MS = 90000;
 const DEFAULT_TIMEOUT_MS = 60000;
