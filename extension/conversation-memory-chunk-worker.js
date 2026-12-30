@@ -305,7 +305,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 ownedRanges: chunk.ownedRanges, priorClaims: session.priorClaims
             });
             if (controller.signal.aborted || session.lost) return;
-            if (response?.status !== "success" || !Array.isArray(response.claims)) {
+            if (response?.status !== "success" || !Array.isArray(response.claims) || !response.knowledge ||
+                !Array.isArray(response.knowledge.observations) || !Array.isArray(response.knowledge.disclosures) ||
+                !Array.isArray(response.knowledge.transitions)) {
                 const rawCode = response?.status === "success" ? "invalid-response" : (response?.status || "provider-error");
                 const code = safeCode(rawCode);
                 if (PROFILE_BLOCKERS.has(rawCode)) {
@@ -340,7 +342,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             }
             if (controller.signal.aborted || session.lost) return;
             const written = await chunkStore.writeChunkResult(identity, parentLease, session.generationId,
-                chunk.chunkId, chunk.leaseToken, response.claims, session.sourceTexts);
+                chunk.chunkId, chunk.leaseToken, response.claims, session.sourceTexts, response.knowledge);
             if (written?.status === "parent-lease-lost" || written?.status === "generation-invalid") {
                 session.lost = true;
                 abortSession(session, "lease-lost");
