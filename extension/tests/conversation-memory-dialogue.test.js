@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { indexedDB } from "fake-indexeddb";
 import {
     createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate,
-    reclassifyDialogueCandidate, validateDialoguePlane
+    reclassifyDialogueCandidate, validateDialoguePlane, eraseDialogueEntries
 } from "../conversation-memory-dialogue.js";
 import { createEmptyConversationMemory, resolveConversationMemoryIdentity, validateConversationMemory, reconcileConversationMemory, applyMemoryErasureLedger } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
@@ -185,4 +185,23 @@ test("persistent erasure tombstones filter dialogue excerpts sharing erased sour
         tombstones: [{ claimHash: "erased-claim", sourceHashes: [original.sourceHash], evidenceHashes: [] }]
     });
     assert.equal(erased.dialoguePlane.archive.length, 0);
+});
+
+test("dialogue erasure atomically scrubs memory and backups and survives restore", async () => {
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2 });
+    const memory = createEmptyConversationMemory(identity);
+    const result = await classify("I promise I will return.");
+    const added = await addDialogueCandidate(memory.dialoguePlane, result);
+    memory.dialoguePlane = added.plane;
+    await store.write(identity, memory, 0);
+    const backup = await store.createBackup(identity);
+    const erased = await eraseDialogueEntries(store, identity, [result.candidate.entryId]);
+    assert.equal(erased.status, "erased");
+    const current = await store.read(identity);
+    assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
+    const backups = await store.listBackups(identity);
+    assert.equal(backups.backups[0].memory.dialoguePlane.archive.length, 0);
+    await store.restoreBackup(identity, backup.backupId);
+    const restored = await store.read(identity);
+    assert.equal(restored.record.memory.dialoguePlane.archive.length, 0);
 });
