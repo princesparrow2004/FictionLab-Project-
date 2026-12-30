@@ -858,7 +858,7 @@ test("production callback reclassification rejects duplicate trusted aliases", a
         eventSource: hub,
         characters: [
             { avatar: "ambiguous-mara.png", name: "Mara", aliases: ["M"] },
-            { avatar: "ambiguous-mina.png", name: "Mina", aliases: ["M"] }
+            { avatar: "ambiguous-mina.png", name: "Mina", aliases: ["Mara"] }
         ]
     });
     const identity = resolveConversationMemoryIdentity(context);

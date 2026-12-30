@@ -293,7 +293,7 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
                 // Only an explicitly connected interrupted utterance may resume.
                 const continuation=text.slice(previousEnd,q.start).match(/^\s*(?:\[([^\]]+)\]|([A-Z][\p{L}'’-]{1,50}))\s+(?:said|says|asked|asks|told|replied|whispered|muttered|called|shouted|answered)\b[^.!?]*,\s*$/u);
                 const resumed=continuation && (continuation[1]||continuation[2]);
-                if(resumed && attrNorm(resumed).toLocaleLowerCase()===attrNorm(carried).toLocaleLowerCase()) label=carried;
+                if(resumed && attrNorm(resumed).toLocaleLowerCase()===attrNorm(carried.speaker).toLocaleLowerCase()) label=carried.speaker;
             }
             if(parent) label=null;
             const content=text.slice(q.start+1,Math.max(q.start+1,q.end-(q.closed?1:0)));
@@ -305,7 +305,7 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
                 || before.match(/\b(?:told|asked|asks|answered)\s+([A-Z][\p{L}'’-]{1,50})\b/u);
             records.push({start:q.start,end:q.end,text:content,status:resolved.status,speaker:resolved.speaker,speakerId:resolved.speakerId,
                 listener:parent?null:(listenerMatch?.[1]?.trim()||null),mode,nested:Boolean(parent),unverifiedClaim:Boolean(parent||hypothetical)});
-            if(!parent && resolved.status==="known") carried=resolved.speaker;
+            if(!parent && resolved.speaker) carried={ speaker: resolved.speaker, status: resolved.status, speakerId: resolved.speakerId };
             previousEnd=q.end;
         }
         if(!local.length){
