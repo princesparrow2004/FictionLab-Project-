@@ -305,7 +305,8 @@ test("retrieval never invokes an inherited knowledgePlane getter", async () => {
             throw new Error("inherited knowledgePlane must not be accessed");
         }
     });
-    const hostileMemory = Object.assign(Object.create(prototype), memory);
+    const hostileMemory = Object.create(prototype);
+    Object.defineProperties(hostileMemory, Object.getOwnPropertyDescriptors(memory));
     const result = await retrieveConversationMemory(hostileMemory, {}, options);
     // Custom prototypes are rejected by the existing plain-object boundary;
     // the inherited accessor must remain untouched even on this failure path.
@@ -321,10 +322,10 @@ test("malformed and inaccessible own knowledgePlane values cannot affect retriev
         getOwnPropertyDescriptor() { throw new Error("knowledgePlane descriptors inspected"); },
         getPrototypeOf() { throw new Error("knowledgePlane prototype inspected"); }
     });
-    for (const value of [null, "malformed", 17, inaccessible]) {
+    for (const [index, value] of [null, "malformed", 17, inaccessible].entries()) {
         const hostileMemory = { ...memory, knowledgePlane: value };
         const result = await retrieveConversationMemory(hostileMemory, {}, options);
-        assert.equal(result.status, "ok", String(value));
+        assert.equal(result.status, "ok", "knowledgePlane fixture " + index);
         assert.deepEqual(result.claims, []);
     }
 });
