@@ -59,7 +59,7 @@ test("retrieval requires a structurally valid identity-bound erasure ledger", as
         { ...ledger, tombstones: [{ claimHash: "x", sourceHashes: [] }] },
         { ...ledger, tombstones: [{ claimHash: "x", sourceHashes: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }] },
         { ...ledger, storageKey: "another-chat" }]) {
-        const result = await retrieveConversationMemory(memory, {}, { identity, sourceFingerprint: fingerprint, erasureLedger: value });
+        const result = await retrieveConversationMemory(memory, {}, { identity, sourceFingerprint: fingerprint, erasureLedger: value, erasureLedgerStore });
         assert.equal(result.status, "erasure-ledger-unavailable");
         assert.deepEqual(result.claims, []);
     }
@@ -82,7 +82,7 @@ test("retrieval validates query collections and option structures without coerci
 
 test("token budgets fail closed when no tokenizer is supplied", async () => {
     const result = await retrieveConversationMemory(memory, {}, {
-        identity, sourceFingerprint: fingerprint, erasureLedger: ledger, budget: { maxTokens: 0 }
+        ...options, budget: { maxTokens: 0 }
     });
     assert.equal(result.status, "budget-unavailable");
     assert.equal(result.budget.unit, "unavailable");
@@ -112,7 +112,7 @@ test("retrieval allow-lists only the exact world mode before selection", async (
     assert.deepEqual(characterScoped.claims, []);
 });
 
-test("retrieval never falls back to a supplied ledger when the current store read fails", async () => {
+test("retrieval rejects untrusted duck-typed ledger readers instead of falling back", async () => {
     const staleStore = { readLedger: async () => ({ status: "unavailable", record: null }) };
     const result = await retrieveConversationMemory(memory, {}, { ...options, erasureLedgerStore: staleStore });
     assert.equal(result.status, "erasure-ledger-unavailable");
