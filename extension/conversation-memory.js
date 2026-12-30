@@ -278,7 +278,11 @@ export function validateConversationMemory(memory, identity) {
                 (claim.modelVersion === MEMORY_MODEL_VERSION && (!Number.isSafeInteger(ref.start) ||
                     !Number.isSafeInteger(ref.end) || ref.start < 0 || ref.end <= ref.start ||
                     !Number.isSafeInteger(ref.sourceOrdinal) || typeof ref.sourceRole !== "string" ||
-                    typeof ref.sourceSpeaker !== "string")) ||
+                    typeof ref.sourceSpeaker !== "string" ||
+                    (claim.attribution?.schemaVersion === 2 && (typeof ref.ownerChunkId !== "string" || !ref.ownerChunkId ||
+                        (ref.sourceSpeakerId != null && typeof ref.sourceSpeakerId !== "string") ||
+                        typeof ref.sourceSpeakerStatus !== "string" ||
+                        (ref.recipientId != null && typeof ref.recipientId !== "string"))))) ||
                 (claim.groundingStatus === "verified" &&
                     (typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() ||
                         typeof ref.evidenceHash !== "string" || !ref.evidenceHash))
