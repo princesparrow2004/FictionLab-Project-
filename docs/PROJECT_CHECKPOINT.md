@@ -420,3 +420,14 @@ Every future audit or implementation prompt must require the following:
 - **Known limits:** the resolver intentionally supports a bounded subset of English clause structures. Constructions outside the deterministic grammar remain unresolved; it is not a general NLP parser. Further syntax coverage should be added only with explicit regression fixtures. No external NLP dependency is introduced.
 - **Scope:** no workflow changes, R4C/R5, or live SillyTavern/provider/Android testing.
 - **Acceptance:** Builder increment only. Independent source/diff review is still required; do not mark accepted.
+
+
+### R4B character-role attribution correction — exact-SHA CI verification
+
+- **Final implementation/test SHA:** `4c2ebd3fe5236838de6070f4f1e8ddde851eed1e`; exact base remains `9f7cf66b6f8f9818c08e1f15f1dffaf0331a2a54`.
+- **GitHub Actions:** run [#863](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52711221126), run ID `52711221126`, job `163133658846`. Checkout verification logged the exact SHA above. The single job and every step succeeded.
+- **Counts:** R3 focused suites 57/57; chunk worker 7/7; structured extraction/summary/attribution 33/33; atomic publication 15/15; focused Conversation Memory suites 107/107; R4 playthrough integration 144/144; complete extension suite 512/512. Zero failures, skips, or cancellations in each suite. Configured JavaScript syntax checks passed.
+- **Regression mapping:** tests cover (1) listener-not-actor, (2) subordinate-clause mention, (3) actor vs recipient, (4) passive agent, (5) reported speaker vs listener, (6) multiple speech verbs/characters, (7) split references, (8) alternative support groups, (9) ambiguous aliases, (10) claim-only unsupported name, (11) source-edit invalidation, (12) reconciliation non-repromotion, (13) unsupported one-chunk role non-promotion, (14) valid role surviving multi-chunk merge, and (15) unrecognized syntax unresolved.
+- **Verification provenance:** GitHub Actions only. No local tests or local syntax checks were run or claimed. Earlier failed runs were superseded by this successful exact-SHA run; their results do not apply to the final SHA.
+- **Backup branch:** `backup/pre-r3-prompt-assembler` remains at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
+- **Review status:** Builder implementation and automated verification only. No independent audit approval is claimed. R4C, R5, and live host/device testing remain unstarted/deferred.
