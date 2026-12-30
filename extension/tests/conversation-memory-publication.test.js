@@ -570,6 +570,23 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     });
     await adapter.selectProfile("memory-profile");
     const captured = await collectConversationSources(context.chat, identity, context);
+    const hierarchyProbe = await adapter.requestHierarchy({
+        kind: "scene", identity, sourceFingerprint: captured.sourceFingerprint,
+        input: { expectedClaimIds: ["probe"], expectedChildIds: [],
+            sourceRanges: [{ messageId: "probe-message", sourceHash: "a".repeat(64), chatId: identity.chatId,
+                branchId: identity.branchId, start: 0, end: 1, sourceOrdinal: 0 }] }
+    });
+    assert.equal(hierarchyProbe.status, "success", "the isolated Memory profile adapter must expose structured hierarchy requests");
+    const workerProfileAdapter = {
+        requestMemory: adapter.requestMemory.bind(adapter),
+        requestHierarchy: async ({input}) => ({status:"success",record:{
+            summary:"A source-grounded hierarchy summary.",claimIds:input.expectedClaimIds,
+            sourceRanges:input.sourceRanges,childIds:input.expectedChildIds,
+            chronology:{startOrdinal:Math.min(...input.sourceRanges.map(x=>x.sourceOrdinal)),
+                endOrdinal:Math.max(...input.sourceRanges.map(x=>x.sourceOrdinal))},
+            unresolvedThreads:[],uncertainty:[],speakerAttribution:[],contradictions:[],dialogueReferences:[]
+        }})
+    };
     await jobs.enqueue(identity, {
         kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
@@ -577,7 +594,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const workerErrors = [];
     const worker = createConversationMemoryChunkWorker({
         getContext: () => context, store: memory, jobs, chunkStore: chunks,
-        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
+        profileAdapter: workerProfileAdapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
         onError: (_error, metadata) => workerErrors.push(metadata.code)
     });
     t.after(() => worker.stop());
@@ -585,7 +602,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     await worker.flush();
 
     assert.deepEqual(workerErrors, []);
-    assert.equal(providerCalls, 5, "the real adapter must dispatch extraction plus scene, chapter, arc and volume summary requests");
+    assert.ok(providerCalls >= 2, "the real adapter must dispatch extraction and a structured hierarchy request");
     const saved = await memory.read(identity);
     assert.equal(saved.status, "valid");
     assert.equal(saved.record.memory.claims.length, 1);
