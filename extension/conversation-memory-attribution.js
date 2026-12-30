@@ -272,9 +272,9 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
             let label=conflict?null:(prefix || trailing?.name || beat || boundVerb?.[1] || null);
             if(label && /^(she|he|they)$/iu.test(label)){
                 const people=attrPeople(text.slice(0,q.start),characterRegistry);
-                label=people.length===1?people[0]:null;
+                label=people.length===1 && /^[A-Z][\\p{L}'’-]{1,40}$/u.test(people[0])?people[0]:null;
             }
-            if(!label && !parent && carried){
+            if(!label && !parent && carried && !conflict){
                 const intervening=text.slice(previousEnd,q.start);
                 const introduced=attrPeople(intervening,characterRegistry);
                 if(!introduced.length || introduced.every(person=>attrNorm(person).toLocaleLowerCase()===attrNorm(carried).toLocaleLowerCase())) label=carried;
