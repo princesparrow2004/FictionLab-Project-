@@ -125,7 +125,7 @@ test("sole-source deletion invalidates its claim and dependent summary in persis
     const context = makeContext("runtime-delete", chat, { eventSource: hub });
     const identity = resolveConversationMemoryIdentity(context);
     const store = createMemoryStore();
-    const before = await collectConversationSources(chat, identity);
+    const before = await collectConversationSources(chat, identity, context);
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "claim-1", kind: "event", text: "A secret event happened.", supportGroups: [[ref("source-1", before.sources[0].sourceHash, identity)]] });
     memory.summaries.push({ id: "scene-1", kind: "scene", claimIds: ["claim-1"] });
