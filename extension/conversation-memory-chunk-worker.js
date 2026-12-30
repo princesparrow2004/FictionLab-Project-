@@ -298,7 +298,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         try {
             if (stopped || session.lost || controller.signal.aborted) return;
             const response = await profileAdapter.requestMemory({
-                prompt: plannedChunk.prompt, identity, sources: chunkSourceSubset(session.sources, chunk),
+                prompt: plannedChunk.prompt, identity, sources: session.sources,
                 sourceFingerprint: parentLease.sourceFingerprint, signal: controller.signal, timeoutMs,
                 generationId: session.generationId, chunkId: chunk.chunkId, chunkLeaseToken: chunk.leaseToken,
                 chunkOrdinal: chunk.ordinal, structured: true,
