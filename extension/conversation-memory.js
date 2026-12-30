@@ -118,7 +118,7 @@ export async function collectConversationSources(chat, identity, options = {}) {
         sources.push({
             messageId: id, sourceHash, role, speaker, text,
             chatId: identity.chatId, branchId: identity.branchId,
-            messageIndex: index
+            messageIndex: index, sourceOrdinal: sources.length
         });
     }
     const sourceFingerprint = await sha256Hex(sources.map(source =>
