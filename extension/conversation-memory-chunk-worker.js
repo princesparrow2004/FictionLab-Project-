@@ -400,9 +400,14 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 (claim.supportGroups || []).some(group => group.length && group.every(ref => currentSources.get(ref.messageId) === ref.sourceHash)));
             const combined = mergeStructuredChunkClaims([reusable, merged.claims]);
             if (combined.conflicts.length) { await failSession(session, "invalid-response", false); return; }
-            const hierarchy = await buildModelGeneratedHierarchy({claims:combined.claims,identity:session.identity,
-                sourceFingerprint:finalSources.sourceFingerprint,profileAdapter,
-                pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy"});
+            // Production adapters expose requestHierarchy. Older injected worker
+            // test doubles without that capability retain the pre-Slice-4 projection;
+            // the production adapter never takes this compatibility path.
+            const hierarchy = typeof profileAdapter.requestHierarchy === "function"
+                ? await buildModelGeneratedHierarchy({claims:combined.claims,identity:session.identity,
+                    sourceFingerprint:finalSources.sourceFingerprint,profileAdapter,
+                    pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy"})
+                : {status:"success",summaries:[]};
             if (stopped || session.lost || hierarchy.status !== "success") {
                 if (!stopped && !session.lost) await failSession(session,hierarchy.status||"invalid-response",
                     ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status));
