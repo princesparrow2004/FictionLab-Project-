@@ -272,75 +272,108 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
         typeof claim.chapterKey === "string" && Array.isArray(claim.supportGroups) &&
         claim.supportGroups.some(group => group.some(ref =>
             Number.isSafeInteger(ref.start) && Number.isSafeInteger(ref.end))));
+    const chronological = (a, b) => a.firstSourceOrdinal - b.firstSourceOrdinal ||
+        a.firstSourceOffset - b.firstSourceOffset || a.id.localeCompare(b.id);
     const specs = [];
-    const makeGroups = (kind, keyField, limit) => {
-        const groups = new Map();
-        for (const claim of structured) {
-            const key = claim[keyField];
-            const list = groups.get(key) || [];
-            list.push(claim);
-            groups.set(key, list);
-        }
-        for (const [key, items] of groups) {
-            items.sort((a, b) => a.firstSourceOrdinal - b.firstSourceOrdinal ||
-                a.firstSourceOffset - b.firstSourceOffset || a.id.localeCompare(b.id));
-            let part = [], length = 0, partIndex = 0;
-            const flush = () => {
-                if (!part.length) return;
-                const id = summaryId(kind, key, partIndex++);
-                const lines = part.map(claim => {
-                    const speakers = claim.attribution?.sourceSpeakers || [];
-                    const attribution = speakers.length ? "[" + speakers.join(", ") + "] " : "";
-                    const qualifier = claim.certainty === "uncertain" || claim.certainty === "inferred"
-                        ? "[" + claim.certainty + "] " : claim.certainty === "reported" ? "[reported] " : "";
-                    const relation = claim.relation?.type && claim.relation.type !== "none"
-                        ? "[" + claim.relation.type + "] " : "";
-                    const temporal = claim.eventTime || claim.temporalQualifier
-                        ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "";
-                    return attribution + qualifier + temporal + relation + claim.text;
-                });
-                const text = lines.join("\n");
-                const sourceRanges = uniqueSourceRanges(part);
-                const contentHash = JSON.stringify({ text, sourceRanges });
-                const old = previous.get(id);
-                specs.push({
-                    id, kind, key, part: partIndex - 1, boundaryStatus: "model-proposed",
-                    chapterKey: kind === "chapter" ? key : part[0].chapterKey,
-                    sceneKey: kind === "scene" ? key : null,
-                    parentId: kind === "scene" ? summaryId("chapter", part[0].chapterKey, 0) : null,
-                    text, claimIds: part.map(claim => claim.id), sourceRanges,
-                    sourceFingerprint: options.sourceFingerprint || "",
-                    modelVersion: MEMORY_MODEL_VERSION,
-                    contentHash,
-                    revision: old?.contentHash === contentHash ? old.revision || 1 : (old?.revision || 0) + 1,
-                    createdAt: old?.createdAt || options.now?.() || new Date().toISOString(),
-                    updatedAt: old?.contentHash === contentHash ? old.updatedAt : (options.now?.() || new Date().toISOString())
-                });
-                part = []; length = 0;
+    const chapterParentByClaim = new Map();
+
+    function emitParts(kind, key, items, limit, parentId = null, firstPart = 0) {
+        const parts = [];
+        let part = [], length = 0;
+        const renderLine = claim => {
+            const speakers = claim.attribution?.sourceSpeakers || [];
+            const attribution = speakers.length ? "[" + speakers.join(", ") + "] " : "";
+            const qualifier = claim.certainty === "uncertain" || claim.certainty === "inferred"
+                ? "[" + claim.certainty + "] " : claim.certainty === "reported" ? "[reported] " : "";
+            const relation = claim.relation?.type && claim.relation.type !== "none"
+                ? "[" + claim.relation.type + "] " : "";
+            const temporal = claim.eventTime || claim.temporalQualifier
+                ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "";
+            return attribution + qualifier + temporal + relation + claim.text;
+        };
+        const flush = () => {
+            if (!part.length) return;
+            const partIndex = firstPart + parts.length;
+            const id = summaryId(kind, key, partIndex);
+            const text = part.map(renderLine).join("\n");
+            const sourceRanges = uniqueSourceRanges(part);
+            const claimIds = part.map(claim => claim.id);
+            const contentHash = JSON.stringify({ text, sourceRanges, parentId });
+            const old = previous.get(id);
+            const unchanged = old?.contentHash === contentHash && (old?.parentId || null) === parentId;
+            const timestamp = options.now?.() || new Date().toISOString();
+            const summary = {
+                id, kind, key, part: partIndex, boundaryStatus: "model-proposed",
+                chapterKey: kind === "chapter" ? key : part[0].chapterKey,
+                sceneKey: kind === "scene" ? key : null,
+                parentId, text, claimIds, sourceRanges,
+                sourceFingerprint: options.sourceFingerprint || "",
+                modelVersion: MEMORY_MODEL_VERSION, contentHash,
+                revision: unchanged ? old.revision || 1 : (old?.revision || 0) + 1,
+                createdAt: old?.createdAt || timestamp,
+                updatedAt: unchanged ? old.updatedAt : timestamp
             };
-            for (const claim of items) {
-                const speakers = claim.attribution?.sourceSpeakers || [];
-                const line = (speakers.length ? "[" + speakers.join(", ") + "] " : "") +
-                    (claim.certainty === "uncertain" || claim.certainty === "inferred" ? "[" + claim.certainty + "] " : "") +
-                    (claim.eventTime || claim.temporalQualifier ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "") +
-                    (claim.relation?.type && claim.relation.type !== "none" ? "[" + claim.relation.type + "] " : "") +
-                    claim.text;
-                const added = line.length + (part.length ? 1 : 0);
-                if (part.length && length + added > limit) flush();
-                if (line.length > limit) continue;
-                part.push(claim);
-                length += line.length + (part.length > 1 ? 1 : 0);
-            }
-            flush();
+            parts.push(summary);
+            specs.push(summary);
+            if (kind === "chapter") for (const claim of part) chapterParentByClaim.set(claim.id, id);
+            part = [];
+            length = 0;
+        };
+        for (const claim of items) {
+            const line = renderLine(claim);
+            if (line.length > limit) continue;
+            const added = line.length + (part.length ? 1 : 0);
+            if (part.length && length + added > limit) flush();
+            part.push(claim);
+            length += line.length + (part.length > 1 ? 1 : 0);
         }
-    };
-    makeGroups("scene", "sceneKey", MAX_SCENE_SUMMARY_CHARACTERS);
-    makeGroups("chapter", "chapterKey", MAX_CHAPTER_SUMMARY_CHARACTERS);
+        flush();
+        return parts;
+    }
+
+    const chapters = new Map();
+    for (const claim of structured) {
+        const items = chapters.get(claim.chapterKey) || [];
+        items.push(claim);
+        chapters.set(claim.chapterKey, items);
+    }
+    for (const [key, items] of [...chapters].sort(([a], [b]) => a.localeCompare(b))) {
+        emitParts("chapter", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS);
+    }
+
+    const scenes = new Map();
+    for (const claim of structured) {
+        const items = scenes.get(claim.sceneKey) || [];
+        items.push(claim);
+        scenes.set(claim.sceneKey, items);
+    }
+    for (const [key, sceneClaims] of [...scenes].sort(([a], [b]) => a.localeCompare(b))) {
+        const byParent = new Map();
+        for (const claim of sceneClaims) {
+            const parentId = chapterParentByClaim.get(claim.id);
+            if (!parentId) continue;
+            const items = byParent.get(parentId) || [];
+            items.push(claim);
+            byParent.set(parentId, items);
+        }
+        const parentGroups = [...byParent].sort((a, b) => chronological(
+            a[1].slice().sort(chronological)[0], b[1].slice().sort(chronological)[0]));
+        let nextPart = 0;
+        for (const [parentId, items] of parentGroups) {
+            const emitted = emitParts("scene", key, items.sort(chronological), MAX_SCENE_SUMMARY_CHARACTERS,
+                parentId, nextPart);
+            nextPart += emitted.length;
+        }
+    }
+
     const summaries = specs.sort((a, b) => a.kind.localeCompare(b.kind) ||
         a.key.localeCompare(b.key) || a.part - b.part);
     const ids = new Set(summaries.map(item => item.id));
     const removedIds = [...previous.keys()].filter(id =>
         (previous.get(id)?.modelVersion === MEMORY_MODEL_VERSION || id.startsWith("memory-summary:")) && !ids.has(id));
-    const changedIds = summaries.filter(item => previous.get(item.id)?.contentHash !== item.contentHash).map(item => item.id);
+    const changedIds = summaries.filter(item => {
+        const old = previous.get(item.id);
+        return old?.contentHash !== item.contentHash || (old?.parentId || null) !== item.parentId;
+    }).map(item => item.id);
     return { summaries, changedIds, removedIds };
 }
