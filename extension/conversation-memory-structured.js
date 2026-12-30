@@ -235,6 +235,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             kind: proposal.kind,
             text: proposal.text.trim(),
             subject: subjectResolution.name,
+            subjectCandidate,
             subjectCharacterId: subjectResolution.id,
             subjectAttributionStatus: subjectResolution.status,
             attribution: {
@@ -253,6 +254,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 participantCharacterIds: [...mentioned].sort(), participantStatus: "mentioned-not-witnessed",
                 witnessCharacterIds: []
             },
+            reportedSpeakerCandidate,
             reportedSpeakerCharacterId: reportedResolution.id,
             reportedSpeakerStatus: reportedResolution.status,
             addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
