@@ -45,6 +45,7 @@ function subjectRoleInClause(clause, aliases, claimText) {
             const actorBefore = before.some(token => token === "by");
             const passiveAgent = actorBefore && /\b(?:was|were|is|are|been|being)\b/i.test(clause);
             const predicateMatches = after.some(token => claimWords.has(stem(token))) ||
+                (passiveAgent && tokens.some(token => claimWords.has(stem(token)))) ||
                 (claimHasReportedPredicate && after.some(token => SPEECH_VERBS.has(token)));
             if ((passiveAgent || (i === 0 && verb && !["listened","heard","watched","saw","noticed","followed"].includes(verb))) &&
                 predicateMatches) return true;
