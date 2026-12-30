@@ -196,7 +196,8 @@ export function createConversationMemoryJobStore(options = {}) {
             }
             const eligible = records.filter(job =>
                 (!kind || job.kind === kind) && (!pipelineVersion || job.pipelineVersion === pipelineVersion) &&
-                ((job.status === "pending" || (job.status === "retry_wait" && Date.parse(job.nextRunAt) <= currentTime)) ||
+                ((job.status === "pending" || job.status === "ready_to_publish" ||
+                    (job.status === "retry_wait" && Date.parse(job.nextRunAt) <= currentTime)) ||
                 (job.status === "running" && Date.parse(job.leaseUntil) <= currentTime))
             ).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
             if (!eligible.length) return;
