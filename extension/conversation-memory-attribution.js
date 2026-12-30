@@ -192,3 +192,115 @@ export function resolveCharacterRole(candidate, refs, sourceMap, role, claimText
     return { id: resolvedCharacter.id, name: resolvedCharacter.name || candidate.trim(),
         status: "resolved-from-host-registry-and-role-evidence", evidence };
 }
+
+
+/** Quote-level speaker extraction. Host message-author metadata is intentionally ignored. */
+const ATTRIBUTION_VERBS = new Set(["said","says","say","told","tell","tells","asked","asks","ask","replied","replies","whispered","whispers","muttered","called","shouted","answered","reminded","thought","thinks","wondered"]);
+const ATTRIBUTION_PEOPLE = /\b(?:a|an|the)\s+(girl|boy|woman|man|person|guard|soldier|stranger|child|voice|doctor|teacher|sister|brother|mother|father|officer|friend|visitor|student)\b/giu;
+function attrNorm(value) { return String(value || "").normalize("NFKC").replace(/[’‘]/gu,"'").trim(); }
+function attrRegistry(name, registry) {
+    const key=attrNorm(name).toLocaleLowerCase();
+    const found=(Array.isArray(registry)?registry:[]).filter(item=>item && typeof item.id==="string" &&
+        [item.name,...(Array.isArray(item.aliases)?item.aliases:[])].some(alias=>typeof alias==="string" && attrNorm(alias).toLocaleLowerCase()===key));
+    return found.length===1?found[0]:null;
+}
+function attrQuotes(text) {
+    const result=[], stack=[], pairs={"“":"”","‘":"’",'"':'"',"'":"'"};
+    const word=ch=>Boolean(ch && /[\p{L}\p{N}]/u.test(ch));
+    for(let i=0;i<text.length;i++){
+        const ch=text[i];
+        if(ch==="\n"||ch==="\r"){while(stack.length){const q=stack.pop();result.push({...q,end:i,closed:false});}continue;}
+        if(stack.length && ch===stack[stack.length-1].close && !(ch==="'"&&word(text[i-1])&&word(text[i+1]))){
+            const q=stack.pop();result.push({...q,end:i+1,closed:true});continue;
+        }
+        if(pairs[ch] && !(ch==="'"&&(word(text[i-1])||!word(text[i+1])))) stack.push({start:i,close:pairs[ch],depth:stack.length});
+    }
+    while(stack.length){const q=stack.pop();result.push({...q,end:text.length,closed:false});}
+    return result.sort((a,b)=>a.start-b.start||a.depth-b.depth);
+}
+function attrPeople(text, registry) {
+    const people=[];
+    const add=value=>{const key=attrNorm(value).toLocaleLowerCase();if(key&&!people.some(p=>attrNorm(p).toLocaleLowerCase()===key))people.push(value);};
+    for(const item of Array.isArray(registry)?registry:[]) if(item?.name && text.toLocaleLowerCase().includes(item.name.toLocaleLowerCase())) add(item.name);
+    for(const match of text.matchAll(ATTRIBUTION_PEOPLE)) add(match[1]);
+    for(const match of text.matchAll(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,40})\b/gu)) add(match[1]);
+    return people;
+}
+function attrPrefixTag(value) {
+    return value.match(/(?:^|[\s.!?])\[([^\]\r\n]{1,80})\]\s*(?:\([^)\r\n]{1,80}\))?\s*:\s*$/u)?.[1]?.trim()
+        || value.match(/(?:^|[\s.!?])\[([^\]\r\n]{1,80})\]\s+(?:said|asked|replied|whispered)\s*:\s*$/iu)?.[1]?.trim()
+        || value.match(/(?:^|[\s.!?])([A-Z][\p{L}'’-]{1,50})\s*:\s*$/u)?.[1]?.trim() || null;
+}
+function attrTrailingTag(value) {
+    const match=value.match(/^\s*,?\s*(?:\[([^\]]+)\]|([A-Z][\p{L}'’-]{1,50})|(she|he|they))\s+(said|says|asked|asks|told|replied|whispered|muttered|called|shouted|reminded|answered|thought)\b/iu);
+    return match?{name:match[1]||match[2]||match[3],verb:match[4]}:null;
+}
+function attrActionBeat(value) {
+    return value.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:set|glanced|shrugged|nodded|turned|looked|smiled|sighed|laughed|gestured|leaned|stood|sat|raised|lowered|folded|paused|watched|closed|opened)\b[^.!?]*$/u)?.[1] || null;
+}
+function attrResolve(name, registry) {
+    if(!name || /^(?:she|he|they|a voice)$/iu.test(name)) return {status:"unknown",speaker:null,speakerId:null};
+    const match=attrRegistry(name,registry);
+    return {status:"known",speaker:name,speakerId:match?.id||null};
+}
+/**
+ * Returns one record per quoted span, including nested spans, plus unquoted
+ * reported/negated speech acts. A character ID is emitted only for one exact
+ * registry name/alias match. Message speaker fields are never consulted.
+ */
+export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
+    const text=String(input||""), quotes=attrQuotes(text), records=[];
+    const paragraphRanges=[];
+    let start=0;
+    for(let i=0;i<=text.length;i++) if(i===text.length || (text[i]==="\n" && text[i+1]==="\n")){
+        if(text.slice(start,i).trim()) paragraphRanges.push({start,end:i});
+        start=i+2;
+    }
+    for(const paragraph of paragraphRanges){
+        const local=quotes.filter(q=>q.start>=paragraph.start&&q.end<=paragraph.end);
+        let carried=null, previousEnd=paragraph.start;
+        for(let i=0;i<local.length;i++){
+            const q=local[i], parent=local.find(p=>p.depth<q.depth&&p.start<q.start&&p.end>=q.end);
+            const before=text.slice(paragraph.start,q.start), after=text.slice(q.end,paragraph.end);
+            const prefix=attrPrefixTag(before), trailing=attrTrailingTag(after), beat=attrActionBeat(before);
+            let label=prefix || trailing?.name || beat || null;
+            if(label && /^(she|he|they)$/iu.test(label)){
+                const people=attrPeople(text.slice(0,q.start),characterRegistry);
+                label=people.length===1?people[0]:null;
+            }
+            if(!label && !parent && carried){
+                const intervening=text.slice(previousEnd,q.start);
+                if(!attrPeople(intervening,characterRegistry).length) label=carried;
+            }
+            if(parent) label=null;
+            const content=text.slice(q.start+1,Math.max(q.start+1,q.end-(q.closed?1:0)));
+            const thought=trailing?.verb?.toLowerCase()==="thought" || /\bthought\b/iu.test(after.slice(0,50));
+            const hypothetical=/^\s*(?:if\b|what if\b|suppose\b|supposing\b|imagine\b|hypothetically\b)/iu.test(content);
+            const mode=parent?"hypothetical":thought?"thought":hypothetical?"hypothetical":"direct";
+            const resolved=attrResolve(label,characterRegistry);
+            const listenerMatch=before.match(/\b(?:told|asked|asks|replied to|answered)\s+((?:the\s+)?(?:girl|boy|woman|man|guard|soldier|stranger|child|doctor|teacher)\b[^,.;!?]*)/iu)
+                || before.match(/\b(?:told|asked|asks|answered)\s+([A-Z][\p{L}'’-]{1,50})\b/u);
+            records.push({start:q.start,end:q.end,text:content,status:resolved.status,speaker:resolved.speaker,speakerId:resolved.speakerId,
+                listener:parent?null:(listenerMatch?.[1]?.trim()||null),mode,nested:Boolean(parent),unverifiedClaim:Boolean(parent||hypothetical)});
+            if(!parent && resolved.status==="known") carried=resolved.speaker;
+            previousEnd=q.end;
+        }
+        if(!local.length){
+            const negated=text.slice(paragraph.start,paragraph.end).match(/\b([A-Z][\p{L}'’-]{1,50})\s+(never|not|didn't|doesn't|don't)\s+(?:ever\s+)?(?:say|said|tell|told|ask|asked)\b/iu);
+            const reported=text.slice(paragraph.start,paragraph.end).match(/\b([A-Z][\p{L}'’-]{1,50})\s+(told|said|asked)\s+([A-Z][\p{L}'’-]{1,50})\s+that\b/u);
+            const act=negated||reported;
+            if(act){
+                const resolved=negated?{status:"unknown",speaker:null,speakerId:null}:attrResolve(act[1],characterRegistry);
+                records.push({start:paragraph.start+act.index,end:paragraph.start+act.index+act[0].length,text:act[0],
+                    status:resolved.status,speaker:resolved.speaker,speakerId:resolved.speakerId,
+                    listener:reported?reported[3]:null,mode:negated?"negated":"reported",nested:false,unverifiedClaim:Boolean(negated)});
+            }
+        }
+        const nonSpeech=text.slice(paragraph.start,paragraph.end).match(/\b(?:the\s+)?(?:sign|note|letter|book|screen|recording|poster|message|display|notice)\s+(?:read|reads|said|says)\b/iu);
+        if(nonSpeech && local.length){
+            const first=records.find(item=>item.start===local[0].start);
+            if(first) Object.assign(first,{status:"unknown",speaker:null,speakerId:null,listener:null,mode:"non-speech"});
+        }
+    }
+    return records.sort((a,b)=>a.start-b.start);
+}
