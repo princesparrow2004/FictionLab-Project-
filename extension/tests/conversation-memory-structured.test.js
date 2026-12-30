@@ -778,3 +778,10 @@ test("coordinated predicates preserve a shared grammatical subject without cross
     const distinct = await validateRoleCase("Mira opened the door and Celeste took the key.", "Mira took the key.", "Mira", null, "role-coordinated-distinct");
     assert.equal(distinct.claim.subjectCharacterId, null);
 });
+
+
+test("passive grammatical subjects cannot substitute for an unmatched passive predicate", async () => {
+    const { claim } = await validateRoleCase("The key was described by Mira.", "Mira took the key.", "Mira", null, "role-passive-unmatched");
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
+});

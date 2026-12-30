@@ -76,7 +76,16 @@ function subjectRoleInClause(clause, aliases, predicates) {
             before.some(token => ["was","were","is","are","been","being"].includes(token));
         if (explicitPassiveAgent) {
             const passivePrefix = tokens.slice(0, match.start - 1);
-            if (passivePrefix.some(token => predicates.has(stem(token)))) return true;
+            const auxiliaryIndex = passivePrefix.reduce((last, token, index) =>
+                ["was","were","is","are","been","being"].includes(token) ? index : last, -1);
+            if (auxiliaryIndex >= 0) {
+                let passiveVerbIndex = auxiliaryIndex + 1;
+                while (passiveVerbIndex < passivePrefix.length &&
+                    (AUXILIARIES.has(passivePrefix[passiveVerbIndex]) ||
+                        SUBJECT_ADVERBS.has(passivePrefix[passiveVerbIndex]))) passiveVerbIndex++;
+                if (passiveVerbIndex < passivePrefix.length &&
+                    predicates.has(stem(passivePrefix[passiveVerbIndex]))) return true;
+            }
         }
         if (atClauseStart && hasPredicateAfter(tokens, match.end, predicates, false)) return true;
         // A perception/communication predicate may introduce an infinitive
