@@ -221,67 +221,6 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
         claim.sourceContentStatus === "source-attested-truth-not-established";
 }
 
-function validateClaims(claims, generation, chunk, sourceTexts, persisted = false) {"); }
-function hasCharacterMention(quote, alias) {
-    if (!alias) return false;
-    return new RegExp("(^|[^\\\\p{L}\\\\p{N}_])" + escapedPattern(alias) +
-        "($|[^\\\\p{L}\\\\p{N}_])", "iu").test(quote);
-}
-function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported = false) {
-    if (typeof candidate !== "string" || !candidate.trim()) return { id: null, status: "unresolved", name: null };
-    const registry = new Map();
-    for (const ref of refs) {
-        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts[ref.messageId];
-        for (const character of supplied?.characterRegistry || []) if (character?.id) registry.set(character.id, character);
-    }
-    const matches = [...registry.values()].filter(character =>
-        Array.isArray(character.aliases) && character.aliases.some(alias =>
-            alias.toLocaleLowerCase() === candidate.trim().toLocaleLowerCase()));
-    if (matches.length !== 1) return { id: null, status: matches.length > 1 ? "ambiguous" : "unresolved", name: null };
-    const character = matches[0];
-    const aliases = [character.name, ...character.aliases].filter(Boolean);
-    if (!refs.some(ref => aliases.some(alias => hasCharacterMention(ref.evidenceQuote, alias)))) {
-        return { id: null, status: "not-mentioned-in-evidence", name: null };
-    }
-    if (requireReported && !refs.some(ref =>
-        aliases.some(alias => hasCharacterMention(ref.evidenceQuote, alias)) &&
-        /\\b(said|says|told|asked|replied|answered|whispered|shouted|wrote|texted|announced|claimed)\\b/i.test(ref.evidenceQuote))) {
-        return { id: null, status: "reported-speech-not-established", name: null };
-    }
-    return { id: character.id, status: "resolved-from-host-registry-and-evidence", name: character.name };
-}
-function validatePersistedAttribution(claim, refs, sourceTexts) {
-    if (claim.attribution?.schemaVersion !== 2) return true;
-    const subject = resolvePersistedCharacter(claim.subjectCandidate, refs, sourceTexts);
-    const reported = resolvePersistedCharacter(claim.reportedSpeakerCandidate, refs, sourceTexts, true);
-    const speakerIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
-    const speakerStatuses = [...new Set(refs.map(ref => ref.sourceSpeakerStatus).filter(Boolean))].sort();
-    const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
-    const recipientIds = [...new Set(refs.map(ref => ref.recipientId).filter(Boolean))];
-    const mentioned = new Set();
-    for (const ref of refs) {
-        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts[ref.messageId];
-        for (const character of supplied?.characterRegistry || []) {
-            if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
-        }
-    }
-    return subject.id === (claim.subjectCharacterId || null) &&
-        subject.status === claim.subjectAttributionStatus &&
-        subject.name === (claim.subject || null) &&
-        reported.id === (claim.reportedSpeakerCharacterId || null) &&
-        reported.status === claim.reportedSpeakerStatus &&
-        JSON.stringify(speakerIds) === JSON.stringify(claim.attribution.speakerCharacterIds) &&
-        JSON.stringify(speakerStatuses) === JSON.stringify(claim.attribution.speakerIdentityStatuses) &&
-        JSON.stringify(sourceSpeakers) === JSON.stringify(claim.attribution.sourceSpeakers) &&
-        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.mentionedCharacterIds) &&
-        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.attribution.mentionedCharacterIds) &&
-        (recipientIds.length === 1 ? recipientIds[0] : null) === (claim.addresseeCharacterId || null) &&
-        claim.attribution.addresseeCharacterId === (claim.addresseeCharacterId || null) &&
-        Array.isArray(claim.witnessCharacterIds) && claim.witnessCharacterIds.length === 0 &&
-        Array.isArray(claim.attribution.witnessCharacterIds) && claim.attribution.witnessCharacterIds.length === 0 &&
-        claim.sourceContentStatus === "source-attested-truth-not-established";
-}
-
 function validateClaims(claims, generation, chunk, sourceTexts, persisted = false) {
     if (!Array.isArray(claims) || claims.length > 2000) fail("invalid-chunk-result", "Chunk result claims are invalid.");
     if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
