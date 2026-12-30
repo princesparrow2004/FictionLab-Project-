@@ -614,8 +614,15 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal(summaries.filter(item => item.kind === "chapter").length, 4);
     assert.equal(summaries.filter(item => item.kind === "arc").length, 1);
     assert.equal(summaries.filter(item => item.kind === "volume").length, 1);
-    assert.ok(summaries.every(item => item.text.includes(item.kind + " summary grounded")),
-        "provider summaries must remain associated with their own hierarchy request");
+    const acceptedClaimIds = saved.record.memory.claims.map(item => item.id).sort();
+    for (const kind of ["scene", "chapter"]) {
+        assert.deepEqual(summaries.filter(item => item.kind === kind).flatMap(item => item.claimIds).sort(), acceptedClaimIds,
+            kind + " provider responses must retain only their own validated claim references");
+    }
+    const arc = summaries.find(item => item.kind === "arc");
+    const volume = summaries.find(item => item.kind === "volume");
+    assert.deepEqual(arc.childIds.map(id => summaries.find(item => item.id === id)?.kind), ["chapter", "chapter", "chapter", "chapter"]);
+    assert.deepEqual(volume.childIds.map(id => summaries.find(item => item.id === id)?.kind), ["arc"]);
     const plane = saved.record.memory.knowledgePlane;
     assert.equal(plane.observations.length, 1);
     assert.equal(plane.disclosures.length, 1);
