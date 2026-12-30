@@ -8,7 +8,7 @@ import { planConversationMemoryChunks } from "../conversation-memory-chunk-plann
 import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 import { sha256Hex } from "../runtime-contract.js";
 
-const PIPELINE = "r4b-chunk-1";
+const PIPELINE = "r4b-chunk-2";
 
 function transactionDone(tx) {
     return new Promise((resolve, reject) => {
