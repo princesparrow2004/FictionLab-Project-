@@ -166,3 +166,56 @@ test("malformed persisted knowledge planes fail closed rather than becoming empt
     assert.equal(invalid.valid, false);
     assert.ok(invalid.errors.length > 0);
 });
+
+
+test("malformed alternative support groups are rejected rather than silently dropped", async () => {
+    const first = source("m-malformed-a", "Mira opened the vault.", 0);
+    const second = source("m-malformed-b", "Mira carried the key inside.", 1);
+    const acceptedClaim = claim("event-vault-malformed", [[ref(first)], [ref(second)]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [observation(acceptedClaim.id, first, "saw", [
+            [ref(first)],
+            [{ ...ref(second), evidenceQuote: "not the canonical source slice" }]
+        ])],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [first, second], [owned(first), owned(second)]);
+    assert.equal(result.accepted.observations.length, 0,
+        "a malformed alternative must reject the record instead of being silently discarded");
+    assert.equal(result.rejected.length, 1);
+});
+
+test("complete support groups may be reordered but cannot be duplicated", async () => {
+    const first = source("m-order-a", "Mira opened the vault.", 0);
+    const second = source("m-order-b", "Mira carried the key inside.", 1);
+    const acceptedClaim = claim("event-vault-order", [[ref(first), ref(second)], [ref(first, 0, 4)]]);
+    const reordered = await validateProposedKnowledgeRecords({
+        observations: [observation(acceptedClaim.id, first, "saw", [[ref(second), ref(first)]])],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [first, second], [owned(first), owned(second)]);
+    assert.equal(reordered.accepted.observations.length, 1);
+    const duplicated = await validateProposedKnowledgeRecords({
+        observations: [observation(acceptedClaim.id, first, "saw", [
+            [ref(first), ref(second)], [ref(second), ref(first)]
+        ])],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [first, second], [owned(first), owned(second)]);
+    assert.equal(duplicated.accepted.observations.length, 0,
+        "duplicate alternatives must not be treated as distinct support groups");
+});
+
+test("strict subsets and merged alternatives cannot satisfy accepted claim support", async () => {
+    const first = source("m-subset-a", "Mira opened the vault.", 0);
+    const second = source("m-subset-b", "Mira carried the key inside.", 1);
+    const third = source("m-subset-c", "Mira locked the door.", 2);
+    const acceptedClaim = claim("event-vault-subset", [[ref(first), ref(second)], [ref(third)]]);
+    const subset = await validateProposedKnowledgeRecords({
+        observations: [observation(acceptedClaim.id, first, "saw", [[ref(first)]])],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [first, second, third], [owned(first), owned(second), owned(third)]);
+    assert.equal(subset.accepted.observations.length, 0);
+    const merged = await validateProposedKnowledgeRecords({
+        observations: [observation(acceptedClaim.id, first, "saw", [[ref(first), ref(second), ref(third)]])],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [first, second, third], [owned(first), owned(second), owned(third)]);
+    assert.equal(merged.accepted.observations.length, 0);
+});
