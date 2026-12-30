@@ -11,6 +11,7 @@ import { createConversationMemoryRuntime } from "../conversation-memory-runtime.
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 import { createEmptyKnowledgePlane, validateProposedKnowledgeRecords } from "../conversation-memory-knowledge.js";
 import { validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
+import { sha256Hex } from "../runtime-contract.js";
 import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
 class Names {
@@ -1216,7 +1217,14 @@ test("restoring a backup with stale knowledge acquisition evidence fails without
         supportGroups: [[{ messageId: source.messageId, evidenceQuote: text }]]
     }], collected.sources, identity, ownedRanges);
     assert.equal(extracted.rejected.length, 0, JSON.stringify(extracted.rejected));
-    const claim = extracted.accepted[0];
+    const claim = {
+        ...extracted.accepted[0], groundingStatus: "verified",
+        supportGroups: await Promise.all(extracted.accepted[0].supportGroups.map(async group => Promise.all(group.map(async ref => ({
+            ...ref,
+            evidenceHash: await sha256Hex(ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase()),
+            ownerChunkId: "restore-test-chunk"
+        })))))
+    };
     const checked = await validateProposedKnowledgeRecords({
         observations: [{
             claimId: claim.id, characterCandidate: "Mira", mode: "saw",
