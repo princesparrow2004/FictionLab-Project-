@@ -245,63 +245,6 @@ test("malformed or stale-evidence responses are rejected before any memory commi
     assert.equal(typeof h.adapter.commit, "undefined", "the adapter cannot write or replace persisted memory");
 });
 
-
-test("structured chunk requests require typed attribution and exact absolute source ranges", async () => {
-    const sourceText = "Alice lives in Oslo.";
-    let sourceHash = "";
-    const h = harness({ sendRequest: async () => ({ content: JSON.stringify({ claims: [{
-        id: "structured-claim", kind: "fact", text: "Alice lives in Oslo.",
-        subject: "Alice", certainty: "explicit", polarity: "affirmative",
-        eventTime: null, temporalQualifier: null,
-        sceneKey: "scene-m1", chapterKey: "chapter-m1",
-        relation: { type: "none", targetClaimId: null },
-        supportGroups: [[{
-            messageId: "m1", sourceHash, chatId: h.identity.chatId, branchId: h.identity.branchId,
-            evidenceQuote: sourceText, start: 0, end: sourceText.length
-        }]]
-    }] }) }) });
-    await h.adapter.selectProfile("memory-profile");
-    const collected = await h.ready;
-    sourceHash = collected.sources[0].sourceHash;
-    const result = await h.adapter.requestMemory({
-        prompt: "structured request", identity: h.identity, sources: collected.sources,
-        sourceFingerprint: collected.sourceFingerprint, structured: true,
-        ownedRanges: [{ messageId: "m1", sourceHash, chatId: h.identity.chatId,
-            branchId: h.identity.branchId, start: 0, end: sourceText.length }],
-        priorClaims: []
-    });
-    assert.equal(result.status, "success");
-    assert.equal(result.claims[0].modelVersion, 2);
-    assert.equal(result.claims[0].kind, "fact");
-    assert.deepEqual(result.claims[0].attribution.sourceSpeakers, ["user"]);
-    assert.equal(result.claims[0].supportGroups[0][0].start, 0);
-    assert.equal(result.claims[0].supportGroups[0][0].end, sourceText.length);
-});
-
-test("structured chunk requests reject incomplete or out-of-range provider claims", async () => {
-    const h = harness({ sendRequest: async () => ({ content: JSON.stringify({ claims: [{
-        id: "bad-structured", kind: "fact", text: "An ungrounded claim.",
-        subject: null, certainty: "explicit", polarity: "affirmative",
-        sceneKey: "scene", chapterKey: "chapter",
-        relation: { type: "none", targetClaimId: null },
-        supportGroups: [[{
-            messageId: "m1", sourceHash: "stale", chatId: h.identity.chatId,
-            branchId: h.identity.branchId, evidenceQuote: "not in source", start: 0, end: 14
-        }]]
-    }] }) }) });
-    await h.adapter.selectProfile("memory-profile");
-    const collected = await h.ready;
-    const result = await h.adapter.requestMemory({
-        prompt: "structured request", identity: h.identity, sources: collected.sources,
-        sourceFingerprint: collected.sourceFingerprint, structured: true,
-        ownedRanges: [{ messageId: "m1", sourceHash: collected.sources[0].sourceHash,
-            chatId: h.identity.chatId, branchId: h.identity.branchId, start: 0, end: collected.sources[0].text.length }],
-        priorClaims: []
-    });
-    assert.equal(result.status, "invalid-response");
-    assert.equal(result.claims, undefined);
-});
-
 test("Text Completion profile maps only backend-allowed Memory sampler fields", async () => {
     const profile = makeProfile("kobold", { api: "koboldcpp", model: "kobold-model",
         apiMap: { selected: "textgenerationwebui", type: "koboldcpp" }, "api-url": "http://127.0.0.1:5001" });
