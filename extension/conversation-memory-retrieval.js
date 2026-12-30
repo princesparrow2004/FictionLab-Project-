@@ -184,8 +184,8 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     const summaryCandidates = (snapshot.summaries || []).filter(summary =>
         Array.isArray(summary.claimIds) && summary.claimIds.length > 0 &&
         summary.claimIds.every(id => retainedIds.has(id)));
-    const summaryIds = new Set(summaryCandidates.map(summary => summary.id));
-    let keptSummaries = summaryCandidates.filter(summary => !summary.parentId || summaryIds.has(summary.parentId));
+    const eligibleSummaryIds = new Set(summaryCandidates.map(summary => summary.id));
+    let keptSummaries = summaryCandidates.filter(summary => !summary.parentId || eligibleSummaryIds.has(summary.parentId));
     let previousLength = -1;
     while (previousLength !== keptSummaries.length) {
         previousLength = keptSummaries.length;
