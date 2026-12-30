@@ -1195,15 +1195,6 @@ test("restoring a backup with stale knowledge acquisition evidence fails without
     });
     const collected = await capture();
     const source = collected.sources[0];
-    const evidence = {
-        messageId: source.messageId, sourceHash: source.sourceHash,
-        chatId: identity.chatId, branchId: identity.branchId,
-        start: 0, end: text.length, sourceOrdinal: 0,
-        sourceRole: source.role, sourceSpeaker: source.speaker || "",
-        sourceSpeakerId: source.speakerId ?? null,
-        sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
-        recipientId: source.recipientId ?? null, evidenceQuote: text
-    };
     const ownedRanges = [{
         messageId: source.messageId, sourceHash: source.sourceHash,
         chatId: identity.chatId, branchId: identity.branchId, start: 0, end: text.length
