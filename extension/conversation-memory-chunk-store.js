@@ -172,7 +172,7 @@ function allPersistedCharacters(sourceTexts) {
     }
     return [...registry.values()];
 }
-function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported = false) {
+function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported = false, claimText = null) {
     if (typeof candidate !== "string" || !candidate.trim()) return { id: null, status: "unresolved", name: null };
     const matches = allPersistedCharacters(sourceTexts).filter(character =>
         Array.isArray(character.aliases) && character.aliases.some(alias =>
@@ -182,6 +182,9 @@ function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported
     const aliases = [character.name, ...character.aliases].filter(Boolean);
     if (!refs.some(ref => aliases.some(alias => hasCharacterMention(ref.evidenceQuote, alias)))) {
         return { id: null, status: "not-mentioned-in-evidence", name: null };
+    }
+    if (!requireReported && typeof claimText === "string" && !aliases.some(alias => hasCharacterMention(claimText, alias))) {
+        return { id: null, status: "not-named-in-claim", name: null };
     }
     const speechMarkers = [" said ", " says ", " told ", " asked ", " replied ", " answered ",
         " whispered ", " shouted ", " wrote ", " texted ", " announced ", " claimed "];
@@ -194,7 +197,7 @@ function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported
 }
 function validatePersistedAttribution(claim, refs, sourceTexts) {
     if (claim.attribution?.schemaVersion !== 2) return [];
-    const subject = resolvePersistedCharacter(claim.subjectCandidate, refs, sourceTexts);
+    const subject = resolvePersistedCharacter(claim.subjectCandidate, refs, sourceTexts, false, claim.text);
     const reported = resolvePersistedCharacter(claim.reportedSpeakerCandidate, refs, sourceTexts, true);
     const speakerIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
     const speakerStatuses = [...new Set(refs.map(ref => ref.sourceSpeakerStatus).filter(Boolean))].sort();
@@ -274,7 +277,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 claim.attribution.subject !== (claim.subject == null ? null : claim.subject) ||
                 (claim.attribution.schemaVersion !== undefined && (claim.attribution.schemaVersion !== 2 ||
-                    !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence"].includes(claim.subjectAttributionStatus) ||
+                    !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence", "not-named-in-claim"].includes(claim.subjectAttributionStatus) ||
                     claim.attribution.subjectCharacterId !== (claim.subjectCharacterId || null) ||
                     !Array.isArray(claim.attribution.speakerCharacterIds) ||
                     claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
