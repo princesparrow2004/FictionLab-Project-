@@ -1303,7 +1303,12 @@ export function createConversationMemoryChunkStore(options = {}) {
                     disclosures: keptDisclosures,
                     transitions: resolved.transitions
                 };
-                const knowledgeValidation = validateKnowledgePlane(knowledgePlane, claims, identity);
+                const fullSourceRanges = sourceSnapshot.filter(source => source.text.length > 0).map(source => ({
+                    messageId: source.messageId, chatId: identity.chatId, branchId: identity.branchId,
+                    sourceHash: source.sourceHash, start: 0, end: source.text.length
+                }));
+                const knowledgeValidation = validateKnowledgePlane(knowledgePlane, claims, identity,
+                    sourceSnapshot, fullSourceRanges);
                 if (!knowledgeValidation.valid) {
                     result = { status: "invalid-knowledge-plane", memory: null };
                     return;
