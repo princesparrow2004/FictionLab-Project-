@@ -126,7 +126,7 @@ function resolveHostSpeaker(message, role, identity, registry, options) {
     const label = typeof message?.name === "string" ? message.name.trim() : "";
     const matches = registry.filter(item => item.aliases.some(alias => alias.toLocaleLowerCase() === label.toLocaleLowerCase()));
     if (matches.length === 1) return { id: matches[0].id, status: "unique-host-name", label: matches[0].name || label };
-    if (!identity.groupId && options.characterId != null) {
+    if (identity.scopeKind !== "group" && options.characterId != null) {
         const selected = options.characters?.[options.characterId];
         if (selected && typeof selected.avatar === "string" && selected.avatar) {
             const match = registry.find(item => item.id === "character:" + selected.avatar);
