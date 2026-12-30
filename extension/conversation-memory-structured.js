@@ -145,7 +145,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             rejected.push({ index, id: proposal.id, errors });
             continue;
         }
-        providerIds.add(proposal.id);\n        const validGroups = [];
+        providerIds.add(proposal.id);
+        const validGroups = [];
         const sourceSpeakers = new Set();
         for (let groupIndex = 0; groupIndex < proposal.supportGroups.length; groupIndex++) {
             const group = proposal.supportGroups[groupIndex];
