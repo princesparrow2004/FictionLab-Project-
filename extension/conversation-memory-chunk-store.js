@@ -266,7 +266,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
         "subject", "subjectCandidate", "subjectCharacterId", "subjectAttributionStatus", "subjectAttributionEvidence", "reportedSpeakerCandidate",
         "reportedSpeakerCharacterId", "reportedSpeakerStatus", "reportedSpeakerAttributionEvidence", "addresseeCharacterId", "mentionedCharacterIds",
         "participantCharacterIds", "participantAttributionStatus", "witnessCharacterIds", "sourceContentStatus", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
-        "chapterKey", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
+        "chapterKey", "arcKey", "volumeKey", "groupingStatus", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
     const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
         "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus", "recipientId", "ownerChunkId"]);
     const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
@@ -289,6 +289,10 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                 !["affirmative", "negative", "mixed", "unknown"].includes(claim.polarity) ||
                 typeof claim.sceneKey !== "string" || !claim.sceneKey || claim.sceneKey.length > 120 ||
                 typeof claim.chapterKey !== "string" || !claim.chapterKey || claim.chapterKey.length > 120 ||
+                (claim.arcKey != null && (typeof claim.arcKey !== "string" || !claim.arcKey || claim.arcKey.length > 120)) ||
+                (claim.volumeKey != null && (typeof claim.volumeKey !== "string" || !claim.volumeKey || claim.volumeKey.length > 120)) ||
+                (claim.volumeKey && !claim.arcKey) ||
+                (claim.groupingStatus !== undefined && !["model-proposed", "not-proposed"].includes(claim.groupingStatus)) ||
                 !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 claim.attribution.subject !== (claim.subject == null ? null : claim.subject) ||
