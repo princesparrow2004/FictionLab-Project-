@@ -5,8 +5,13 @@ import {
 } from "../conversation-memory-structured.js";
 import {
     createEmptyConversationMemory, resolveConversationMemoryIdentity,
-    validateConversationMemory, reconcileConversationMemory
+    validateConversationMemory, reconcileConversationMemory, collectConversationSources
 } from "../conversation-memory.js";
+import { IDBFactory } from "fake-indexeddb";
+import { createConversationMemoryStore } from "../conversation-memory-store.js";
+import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
+import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
+import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
 
 const identity = resolveConversationMemoryIdentity({
     chatId: "structured-chat", characterId: 0, characters: [{ avatar: "structured.png" }],
