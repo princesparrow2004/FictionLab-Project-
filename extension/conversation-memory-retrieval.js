@@ -64,6 +64,7 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     const recentChapters = new Set(query.recentChapterKeys || []);
     const relevantArcs = new Set(query.arcKeys || []);
     const relevantVolumes = new Set(query.volumeKeys || []);
+    // Lexicographic relevance tiers: explicit IDs, exact identity, exact phrase/terms, chapter, arc, volume.
     const candidates = [];
     for (const claim of claims) {
         const reasons = [];
