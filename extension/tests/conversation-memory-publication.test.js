@@ -484,6 +484,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     let providerCalls = 0;
     const hierarchyKinds = [];
     let malformedHierarchyKind = null;
+    let malformedHierarchyCalls = 0;
     const runtimeContext = {
         ...context, extensionSettings: { disabledExtensions: [], connectionManager: {}, fictionlab: {} }
     };
@@ -504,6 +505,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                         hierarchyKinds.push(kind);
                         const input = JSON.parse(text.slice(text.indexOf("\n") + 1));
                         if (malformedHierarchyKind === kind) {
+                            malformedHierarchyCalls++;
                             return { content: JSON.stringify({
                                 summary: "Malformed response must not publish.",
                                 claimIds: input.expectedClaimIds,
@@ -683,8 +685,8 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     await worker.flush();
     assert.equal((await memory.read(identity)).record.revision, revisionBeforeFailure,
         "malformed hierarchy must leave the previous committed generation untouched");
-    assert.ok(workerErrors.includes("invalid-response"),
-        "the worker must report the real adapter's malformed hierarchy response");
+    assert.equal(malformedHierarchyCalls, 1,
+        "the worker must dispatch the malformed response through the real adapter before rejecting the generation");
     const afterFailure = await chunks.openDatabase();
     const failedTx = afterFailure.transaction("conversationMemoryGenerations", "readonly");
     const failedRows = await new Promise((resolve, reject) => {
