@@ -233,3 +233,17 @@ test("reclassification racing with permanent erasure cannot resurrect an archive
     assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
     assert.equal(current.record.memory.dialoguePlane.candidates.length, 0);
 });
+
+test("foreign-branch callback cannot promote another branch's dialogue candidate", async () => {
+    const original = source("You can use the blue door.");
+    const first = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
+    const plane = (await addDialogueCandidate(createEmptyDialoguePlane(identity), first)).plane;
+    const result = await reclassifyDialogueCandidate(plane, first.candidate.entryId, {
+        identity, sources: new Map([[original.messageId, original]]),
+        contextSources: [{ messageId: "foreign-callback", sourceHash: "foreign-hash",
+            chatId: identity.chatId, branchId: "different-branch", sourceOrdinal: 1,
+            text: "Remember when you said that exact phrase? It was our code." }]
+    });
+    assert.equal(result.status, "unchanged");
+    assert.equal(result.plane.archive.length, 0);
+});
