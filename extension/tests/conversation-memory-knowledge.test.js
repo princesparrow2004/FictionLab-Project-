@@ -41,9 +41,14 @@ function owned(src, start = 0, end = src.text.length) {
 function claim(id, groups) {
     return { id, kind: "event", supportGroups: groups };
 }
+function proposalGroups(groups) {
+    return groups.map(group => group.map(item => ({
+        messageId: item.messageId, evidenceQuote: item.evidenceQuote
+    })));
+}
 function observation(claimId, src, mode = "saw", supportGroups = [[ref(src)]]) {
     return { claimId, characterCandidate: "Mira", mode,
-        scope: "Mira opened the vault", limitations: [], supportGroups };
+        scope: "Mira opened the vault", limitations: [], supportGroups: proposalGroups(supportGroups) };
 }
 function planeWith(identityValue = identity) {
     return createEmptyKnowledgePlane(identityValue);
@@ -102,7 +107,7 @@ test("review-required observations cannot be promoted into knows transitions", a
         knowledgeTransitions: [{
             claimId: acceptedClaim.id, state: "knows",
             acquisition: { kind: "observation", recordIndex: 0 },
-            supportGroups: [[ref(later)]], characterCandidate: "Mira"
+            supportGroups: proposalGroups([[ref(later)]]), characterCandidate: "Mira"
         }]
     }, [acceptedClaim], identity, [src, later], [owned(src), owned(later)]);
     assert.equal(result.accepted.observations.length, 1);
@@ -141,7 +146,7 @@ test("reconciliation removes transitions when their acquisition evidence disappe
         knowledgeTransitions: [{
             claimId: acceptedClaim.id, state: "believes",
             acquisition: { kind: "observation", recordIndex: 0 },
-            supportGroups: [[ref(later)]], characterCandidate: "Mira"
+            supportGroups: proposalGroups([[ref(later)]]), characterCandidate: "Mira"
         }]
     }, [acceptedClaim], identity, [first, later], [owned(first), owned(later)]);
     assert.equal(result.accepted.observations.length, 1);
