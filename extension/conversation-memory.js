@@ -160,6 +160,7 @@ export function validateConversationMemory(memory, identity) {
     if (!Array.isArray(memory.claims) || !Array.isArray(memory.summaries)) errors.push("Memory claims and summaries must be arrays.");
     const claims = Array.isArray(memory.claims) ? memory.claims : [];
     const ids = new Set();
+    const claimsById = new Map();
     for (const claim of claims) {
         if (!claim || typeof claim !== "object" || Array.isArray(claim) ||
             typeof claim.id !== "string" || !claim.id || ids.has(claim.id) ||
@@ -189,6 +190,7 @@ export function validateConversationMemory(memory, identity) {
             errors.push("A memory claim has an invalid grounding status.");
         }
         ids.add(claim.id);
+        claimsById.set(claim.id, claim);
         for (const group of claim.supportGroups) {
             if (!Array.isArray(group) || !group.length || group.some(ref =>
                 !ref || typeof ref.messageId !== "string" || !ref.messageId ||
@@ -207,19 +209,35 @@ export function validateConversationMemory(memory, identity) {
         }
     }
     for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
-        if (!summary || typeof summary.id !== "string" || !summary.id ||
+        let invalid = !summary || typeof summary.id !== "string" || !summary.id ||
             !["scene", "chapter"].includes(summary.kind) || !Array.isArray(summary.claimIds) ||
-            summary.claimIds.some(id => !ids.has(id)) ||
-            (summary.modelVersion === MEMORY_MODEL_VERSION &&
-                (typeof summary.text !== "string" || summary.text.length > 10000 ||
-                    !Array.isArray(summary.sourceRanges) || summary.sourceRanges.some(range =>
-                        !range || typeof range.messageId !== "string" || !range.messageId ||
-                        typeof range.sourceHash !== "string" || !range.sourceHash ||
-                        range.chatId !== identity.chatId || range.branchId !== identity.branchId ||
-                        !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
-                        range.start < 0 || range.end <= range.start || !Number.isSafeInteger(range.sourceOrdinal))))) {
-            errors.push("A memory summary contains invalid or dangling claim references.");
+            summary.claimIds.some(id => !ids.has(id));
+        if (!invalid && summary.modelVersion === MEMORY_MODEL_VERSION) {
+            if (typeof summary.text !== "string" || summary.text.length > 10000 ||
+                !Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length ||
+                !Number.isSafeInteger(summary.revision) || summary.revision < 1 ||
+                typeof summary.contentHash !== "string" ||
+                summary.contentHash !== JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges })) {
+                invalid = true;
+            } else {
+                const supportedRanges = summary.claimIds.flatMap(id => {
+                    const claim = claimsById.get(id);
+                    return (claim?.supportGroups || []).flat().map(ref => ({
+                        messageId: ref.messageId, sourceHash: ref.sourceHash,
+                        chatId: ref.chatId, branchId: ref.branchId,
+                        start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal
+                    }));
+                });
+                invalid = summary.sourceRanges.some(range =>
+                    !range || typeof range.messageId !== "string" || !range.messageId ||
+                    typeof range.sourceHash !== "string" || !range.sourceHash ||
+                    range.chatId !== identity.chatId || range.branchId !== identity.branchId ||
+                    !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+                    range.start < 0 || range.end <= range.start || !Number.isSafeInteger(range.sourceOrdinal) ||
+                    !supportedRanges.some(ref => JSON.stringify(ref) === JSON.stringify(range)));
+            }
         }
+        if (invalid) errors.push("A memory summary contains invalid, ungrounded or dangling claim/source references.");
     }
     if (typeof memory.sourceFingerprint !== "string") errors.push("Memory source fingerprint must be a string.");
     if (memory.pendingGeneration !== null && memory.pendingGeneration !== undefined &&
