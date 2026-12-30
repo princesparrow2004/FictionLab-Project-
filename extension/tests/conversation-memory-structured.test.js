@@ -785,3 +785,97 @@ test("passive grammatical subjects cannot substitute for an unmatched passive pr
     assert.equal(claim.subjectCharacterId, null);
     assert.equal(claim.subjectAttributionStatus, "role-not-established");
 });
+
+
+test("vocatives and imperative addressees never become grammatical actors or reported speakers", async () => {
+    for (const [evidence, claimText, candidate, reported] of [
+        ["Mira, take the key.", "Mira took the key.", "Mira", null],
+        ["Mira, say the key is missing.", "Mira said the key was missing.", "Mira", "Mira"],
+        ["Mira, quietly take the key.", "Mira took the key.", "Mira", null]
+    ]) {
+        const { claim } = await validateRoleCase(evidence, claimText, candidate, reported, "role-vocative-" + evidence.length);
+        assert.equal(claim.subjectCharacterId, null, evidence);
+        if (reported) assert.equal(claim.reportedSpeakerCharacterId, null, evidence);
+    }
+    const actual = await validateRoleCase("Mira took the key.", "Mira took the key.", "Mira", null, "role-non-vocative-subject");
+    assert.equal(actual.claim.subjectCharacterId, "character:mira.png");
+    const quoted = await validateRoleCase('Mira said, "Take the key."', "Mira took the key.", "Mira", "Mira", "role-quoted-imperative");
+    assert.equal(quoted.claim.subjectCharacterId, null);
+    assert.equal(quoted.claim.reportedSpeakerCharacterId, "character:mira.png");
+});
+
+test("predicate matching is restricted to recognized verbs rather than arbitrary claim nouns", async () => {
+    const nounOnly = await validateRoleCase("Mira holds the key.", "Mira key.", "Mira", null, "role-noun-only");
+    assert.equal(nounOnly.claim.subjectCharacterId, null);
+    const object = await validateRoleCase("Celeste took the key from Mira.", "Mira took the key.", "Mira", null, "role-object-only");
+    assert.equal(object.claim.subjectCharacterId, null);
+    const unrelated = await validateRoleCase("Celeste took the key.", "Mira took the key.", "Mira", null, "role-unrelated-subject");
+    assert.equal(unrelated.claim.subjectCharacterId, null);
+});
+
+test("bounded predicate recognition preserves supported inflections, irregular forms and auxiliaries", async () => {
+    for (const [evidence, claimText] of [
+        ["Mira takes the key.", "Mira took the key."],
+        ["Mira stole the key.", "Mira steals the key."],
+        ["Mira holds the key.", "Mira held the key."],
+        ["Mira did not take the key.", "Mira took the key."],
+        ["Mira quietly took the key.", "Mira takes the key."]
+    ]) {
+        const { claim } = await validateRoleCase(evidence, claimText, "Mira", null, "role-verb-form-" + evidence.length);
+        assert.equal(claim.subjectCharacterId, "character:mira.png", evidence);
+    }
+});
+
+test("a conjunctive support group requires every reference to independently prove identity and role", async () => {
+    const role = source("role-conj-role", "Mira took the key.", 0);
+    const mention = source("role-conj-mention", "Mira waited outside.", 1);
+    const unrelated = source("role-conj-unrelated", "Celeste took the key while Mira watched.", 2);
+    for (const [extra, id] of [[mention, "role-conj-mention-case"], [unrelated, "role-conj-unrelated-case"]]) {
+        const item = proposal(role, { id, supportGroups: [[
+            { messageId: role.messageId, sourceHash: role.sourceHash, chatId: role.chatId, branchId: role.branchId,
+                evidenceQuote: role.text, start: 0, end: role.text.length },
+            { messageId: extra.messageId, sourceHash: extra.sourceHash, chatId: extra.chatId, branchId: extra.branchId,
+                evidenceQuote: extra.text, start: 0, end: extra.text.length }
+        ]] });
+        const result = await validateStructuredMemoryClaims([item], [role, extra], identity, [owned(role), owned(extra)]);
+        assert.equal(result.rejected.length, 0);
+        assert.equal(result.accepted[0].subjectCharacterId, null, id);
+        assert.equal(result.accepted[0].subjectAttributionStatus, "role-not-established", id);
+    }
+    const independent = source("role-conj-independent", "Mira still took the key.", 3);
+    const valid = proposal(role, { id: "role-conj-valid", supportGroups: [[
+        { messageId: role.messageId, sourceHash: role.sourceHash, chatId: role.chatId, branchId: role.branchId,
+            evidenceQuote: role.text, start: 0, end: role.text.length },
+        { messageId: independent.messageId, sourceHash: independent.sourceHash, chatId: independent.chatId, branchId: independent.branchId,
+            evidenceQuote: independent.text, start: 0, end: independent.text.length }
+    ]] });
+    const accepted = await validateStructuredMemoryClaims([valid], [role, independent], identity, [owned(role), owned(independent)]);
+    assert.equal(accepted.accepted[0].subjectCharacterId, "character:mira.png");
+    assert.equal(accepted.accepted[0].supportGroups[0].length, 2);
+});
+
+test("alternative groups remain independent and conflicting host identities fail closed", async () => {
+    const mention = source("role-alt-mention-only", "Mira waited outside.", 0);
+    const role = source("role-alt-role-only", "Mira took the key.", 1);
+    const alternative = proposal(mention, { id: "role-alt-independent", supportGroups: [
+        [{ messageId: mention.messageId, sourceHash: mention.sourceHash, chatId: mention.chatId, branchId: mention.branchId,
+            evidenceQuote: mention.text, start: 0, end: mention.text.length }],
+        [{ messageId: role.messageId, sourceHash: role.sourceHash, chatId: role.chatId, branchId: role.branchId,
+            evidenceQuote: role.text, start: 0, end: role.text.length }]
+    ] });
+    const result = await validateStructuredMemoryClaims([alternative], [mention, role], identity, [owned(mention), owned(role)]);
+    assert.equal(result.accepted[0].subjectCharacterId, "character:mira.png");
+    assert.equal(result.accepted[0].supportGroups.length, 2);
+
+    const alternateIdentity = [{ id: "character:mira-other.png", name: "Mira", aliases: ["Mira"] }];
+    const other = source("role-alt-conflicting-id", "Mira took the key.", 2, "assistant", "Mira", alternateIdentity);
+    const conflict = proposal(role, { id: "role-alt-conflicting", supportGroups: [
+        [{ messageId: role.messageId, sourceHash: role.sourceHash, chatId: role.chatId, branchId: role.branchId,
+            evidenceQuote: role.text, start: 0, end: role.text.length }],
+        [{ messageId: other.messageId, sourceHash: other.sourceHash, chatId: other.chatId, branchId: other.branchId,
+            evidenceQuote: other.text, start: 0, end: other.text.length }]
+    ] });
+    const conflicted = await validateStructuredMemoryClaims([conflict], [role, other], identity, [owned(role), owned(other)]);
+    assert.equal(conflicted.accepted[0].subjectCharacterId, null);
+    assert.equal(conflicted.accepted[0].subjectAttributionStatus, "ambiguous");
+});
