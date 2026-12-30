@@ -1,6 +1,10 @@
 import { sha256Hex } from "./runtime-contract.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
 import { createEmptyDialoguePlane, validateDialoguePlane, filterDialoguePlaneByErasureLedger, reconcileDialoguePlaneSources } from "./conversation-memory-dialogue.js";
+import {
+    createEmptyKnowledgePlane, validateKnowledgePlane, eraseKnowledgeRecords,
+    applyKnowledgeErasureLedger as filterKnowledgePlaneByErasureLedger
+} from "./conversation-memory-knowledge.js";
 
 export const CONVERSATION_MEMORY_SCHEMA_VERSION = 1;
 export const MEMORY_SOURCE_ID_FIELD = "fictionlabMemorySourceId";
@@ -214,6 +218,7 @@ export function createEmptyConversationMemory(identity) {
         claims: [],
         summaries: [],
         dialoguePlane: createEmptyDialoguePlane(identity),
+        knowledgePlane: createEmptyKnowledgePlane(identity),
         updatedAt: null,
         pendingGeneration: null
     };
@@ -387,6 +392,11 @@ export function validateConversationMemory(memory, identity) {
     if (memory.dialoguePlane !== undefined) {
         const dialogueValidation = validateDialoguePlane(memory.dialoguePlane, identity);
         if (!dialogueValidation.valid) errors.push("Dialogue preservation plane failed schema or identity validation.");
+    }
+    // Legacy documents without a knowledge plane remain readable and are not migrated by validation.
+    if (Object.hasOwn(memory, "knowledgePlane")) {
+        const knowledgeValidation = validateKnowledgePlane(memory.knowledgePlane, claims, identity);
+        if (!knowledgeValidation.valid) errors.push("Character-knowledge plane failed schema, evidence or referential validation.");
     }
     if (typeof memory.sourceFingerprint !== "string") errors.push("Memory source fingerprint must be a string.");
     if (memory.pendingGeneration !== null && memory.pendingGeneration !== undefined &&
@@ -632,6 +642,8 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
         sourceHashes: [item.source.sourceHash],
         evidenceHashes: []
     }));
+    const knowledgeErasure = memory.knowledgePlane
+        ? await eraseKnowledgeRecords(memory.knowledgePlane, { claimIds: [...selected] }) : null;
     const survivingIds = new Set(retained.map(claim => claim.id));
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
         ? [
@@ -647,9 +659,10 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
         memory: {
             ...memory, claims: retained, summaries,
             ...(dialoguePlane ? { dialoguePlane } : {}),
+            ...(knowledgeErasure ? { knowledgePlane: knowledgeErasure.plane } : {}),
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
-        tombstones: [...claimTombstones, ...dialogueTombstones]
+        tombstones: [...claimTombstones, ...dialogueTombstones, ...(knowledgeErasure?.tombstones || [])]
     };
 }
 
@@ -674,10 +687,21 @@ export async function applyMemoryErasureLedger(memory, ledger) {
             }).summaries
         ]
         : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
+    let knowledgePlane = memory.knowledgePlane
+        ? await filterKnowledgePlaneByErasureLedger(memory.knowledgePlane, ledger) : undefined;
+    if (knowledgePlane) {
+        const danglingClaimIds = [...new Set([
+            ...knowledgePlane.observations, ...knowledgePlane.disclosures, ...knowledgePlane.transitions
+        ].map(item => item.claimId).filter(id => !ids.has(id)))];
+        if (danglingClaimIds.length) {
+            knowledgePlane = (await eraseKnowledgeRecords(knowledgePlane, { claimIds: danglingClaimIds })).plane;
+        }
+    }
     return {
         ...memory, claims: retained,
         summaries,
-        ...(memory.dialoguePlane ? { dialoguePlane: filterDialoguePlaneByErasureLedger(memory.dialoguePlane, ledger) } : {})
+        ...(memory.dialoguePlane ? { dialoguePlane: filterDialoguePlaneByErasureLedger(memory.dialoguePlane, ledger) } : {}),
+        ...(knowledgePlane ? { knowledgePlane } : {})
     };
 }
 
