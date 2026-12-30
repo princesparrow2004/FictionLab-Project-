@@ -784,6 +784,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                     generation.parentJobId !== parentLease.jobId ||
                     generation.sourceFingerprint !== sourceFingerprint ||
                     generation.manifest.sourceFingerprint !== sourceFingerprint ||
+                    generation.manifest.identity?.chatId !== identity.chatId ||
+                    generation.manifest.identity?.branchId !== identity.branchId ||
                     generation.pipelineVersion !== pipelineVersion ||
                     generation.expectedChunkCount !== generation.manifest.chunks.length ||
                     !["planned", "running", "ready_to_publish"].includes(generation.status)) {
