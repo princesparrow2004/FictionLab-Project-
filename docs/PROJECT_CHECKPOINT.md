@@ -681,3 +681,13 @@ Every future audit or implementation prompt must require the following:
 - **Gate decision:** Gate 2B is not accepted. Gate 2C remains outstanding. Do not start Slice 3, R4C, R5 or live SillyTavern/provider/Android testing.
 - **Repository preservation:** protected backup/pre-r3-prompt-assembler remains a269b3c16aa1c09efc79e5d09001d4e43442b3b4. Auditor test/documentation commits are separate from production implementation SHA 967beb352d72c84475271c13ae3246cb29aee869.
 - **Next action:** Builder corrects the two acquisition-evidence linkage checks. Auditor then independently reviews the production diff, adds end-to-end publication/reconciliation/erasure/backup tests as needed, and obtains a fresh exact-SHA GitHub Actions run with every focused suite, full extension suite and configured syntax checks executed and passing.
+
+
+## Trusted Knowledge Acquisition proposal — auditor correction (2026-12-30)
+
+- **Design document:** `docs/TRUSTED_KNOWLEDGE_ACQUISITION_PLAN.md`, corrected in commit `04a9ccbe796d0798d5a9374447494283adefcf90`.
+- **Scope:** documentation-only correction. No production source, test, workflow, database, UI or prompt files were changed by this correction.
+- **Corrections:** added normative contracts for application-schema anti-downgrade and rollback; candidate-level failure isolation without partial publication; independent canonical knowledge verification at all durable write/restore boundaries; scoped, monotonic, privacy-preserving tombstones; stable proposition identity separated from deterministic candidate replay fingerprints; strict Gate 2B / Gate 2C / future TKA-1 boundaries; and an explicit local-process threat-model limitation.
+- **Status:** the TKA document remains a design proposal only and is not authorized for implementation. It does not expand Gate 2B. Current Gate 2B remains unaccepted until the existing v1 integration is independently audited and all required exact-SHA GitHub Actions checks pass. The TKA Phase 0 findings F1–F8 must be re-verified against a fresh live baseline; the original ZIP-derived statements are not current-state evidence.
+- **CI:** this documentation-only commit does not claim test or syntax validation. The latest production/test workflow observed during the review was still in progress on the preceding test SHA; its final result must be checked separately. No gate acceptance is implied.
+- **Protected backup:** no backup branch update was performed or authorized.
