@@ -426,9 +426,25 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 conflicts.push({ id: claim.id, reason: "conflicting-cross-chunk-claim" });
                 continue;
             }
-            const groups = new Map();
-            for (const group of [...current.supportGroups, ...claim.supportGroups]) {
-                groups.set(JSON.stringify(group), group);
+            const combinedGroups = [];
+            for (const leftGroup of current.supportGroups) for (const rightGroup of claim.supportGroups) {
+                const refsByOwner = new Map();
+                for (const ref of [...leftGroup, ...rightGroup]) {
+                    const key = [ref.ownerChunkId || "", ref.messageId, ref.start, ref.end, ref.sourceHash].join(":");
+                    refsByOwner.set(key, ref);
+                }
+                const combined = [...refsByOwner.values()].sort((a, b) =>
+                    a.sourceOrdinal - b.sourceOrdinal || a.start - b.start ||
+                    String(a.ownerChunkId || "").localeCompare(String(b.ownerChunkId || "")));
+                if (combined.length > 40) {
+                    conflicts.push({ id: claim.id, reason: "cross-chunk-support-group-limit" });
+                    continue;
+                }
+                combinedGroups.push(combined);
+            }
+            if (!combinedGroups.length || combinedGroups.length > 40) {
+                conflicts.push({ id: claim.id, reason: "cross-chunk-support-alternative-limit" });
+                continue;
             }
             const speakerIds = union(current.attribution?.speakerCharacterIds || [], claim.attribution?.speakerCharacterIds || []);
             const sourceSpeakers = union(current.attribution?.sourceSpeakers || [], claim.attribution?.sourceSpeakers || []);
@@ -468,7 +484,7 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                     mentionedCharacterIds: mentioned,
                     witnessCharacterIds: []
                 },
-                supportGroups: [...groups.values()],
+                supportGroups: combinedGroups,
                 firstSourceOrdinal: refs[0]?.sourceOrdinal ?? current.firstSourceOrdinal,
                 firstSourceOffset: refs[0]?.start ?? current.firstSourceOffset
             });
