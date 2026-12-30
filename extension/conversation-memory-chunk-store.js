@@ -3,6 +3,7 @@ import { validateConversationMemoryManifest } from "./conversation-memory-chunk-
 import { resolveCharacterRole } from "./conversation-memory-attribution.js";
 import { validateConversationMemory } from "./conversation-memory.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
+import { createEmptyKnowledgePlane, validateKnowledgePlane, reconcileKnowledgePlane, resolveKnowledgeAcquisitionReferences, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
 
 const ACTIVE_GENERATIONS = new Set(["planned", "running", "ready_to_publish"]);
 const TERMINAL_GENERATIONS = new Set(["completed", "cancelled", "stale", "failed"]);
@@ -561,7 +562,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                     contextRanges: structuredClone(item.contextRanges),
                     status: "pending", attempts: 0, maxAttempts: maxChunkAttempts,
                     leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
-                    resultClaims: null, lastErrorCode: null, createdAt: timestamp, updatedAt: timestamp
+                    resultClaims: null, resultKnowledge: null, lastErrorCode: null, createdAt: timestamp, updatedAt: timestamp
                 };
                 chunks.add(chunk);
             }
@@ -716,10 +717,19 @@ export function createConversationMemoryChunkStore(options = {}) {
         return result;
     }
 
-    async function writeChunkResult(identity, parentLease, generationId, chunkId, chunkLeaseToken, validatedClaims, sourceTexts) {
+    async function writeChunkResult(identity, parentLease, generationId, chunkId, chunkLeaseToken, validatedClaims, sourceTexts, validatedKnowledge) {
         return updateOwnedChunk(identity, parentLease, generationId, chunkId, chunkLeaseToken, (chunk, generation) => {
             const resultClaims = validateClaims(validatedClaims, generation, chunk, sourceTexts);
-            return { ...chunk, status: "completed", resultClaims,
+            if (!validatedKnowledge || !Array.isArray(validatedKnowledge.observations) ||
+                !Array.isArray(validatedKnowledge.disclosures) || !Array.isArray(validatedKnowledge.transitions) ||
+                validatedKnowledge.observations.length > KNOWLEDGE_LIMITS.maxObservations ||
+                validatedKnowledge.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
+                validatedKnowledge.transitions.length > KNOWLEDGE_LIMITS.maxTransitions ||
+                JSON.stringify(validatedKnowledge).length > 2_000_000) {
+                fail("invalid-chunk-result", "Chunk knowledge result is malformed or exceeds its durable bound.");
+            }
+            const resultKnowledge = structuredClone(validatedKnowledge);
+            return { ...chunk, status: "completed", resultClaims, resultKnowledge,
                 leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
                 lastErrorCode: null, updatedAt: now() };
         });
@@ -1017,7 +1027,9 @@ export function createConversationMemoryChunkStore(options = {}) {
                 if (ordered.length !== generation.expectedChunkCount ||
                     ordered.some((chunk, ordinal) => chunk.ordinal !== ordinal || chunk.status !== "completed" ||
                         chunk.leaseOwner !== null || chunk.leaseToken !== null || chunk.leaseUntil !== null ||
-                        chunk.nextRunAt !== null || !Array.isArray(chunk.resultClaims))) {
+                        chunk.nextRunAt !== null || !Array.isArray(chunk.resultClaims) || !chunk.resultKnowledge ||
+                        !Array.isArray(chunk.resultKnowledge.observations) || !Array.isArray(chunk.resultKnowledge.disclosures) ||
+                        !Array.isArray(chunk.resultKnowledge.transitions))) {
                     result = { status: "completion-barrier-failed", memory: null };
                     return;
                 }
@@ -1211,7 +1223,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                         contextRanges: structuredClone(chunk.contextRanges),
                         status: "completed", attempts: chunk.attempts, maxAttempts: chunk.maxAttempts,
                         leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
-                        resultClaims: null, lastErrorCode: null,
+                        resultClaims: null, resultKnowledge: null, lastErrorCode: null,
                         createdAt: chunk.createdAt, updatedAt: timestamp
                     });
                 }
@@ -1359,7 +1371,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                 }
 
                 const chunk = cursor.value;
-                if (chunk?.resultClaims !== null && chunk?.resultClaims !== undefined) deletedResults++;
+                if ((chunk?.resultClaims !== null && chunk?.resultClaims !== undefined) ||
+                    (chunk?.resultKnowledge !== null && chunk?.resultKnowledge !== undefined)) deletedResults++;
                 // If a damaged record no longer has a usable primary key, delete
                 // it through the scoped cursor. Otherwise update it from an
                 // explicit allowlist, dropping every unexpected/sensitive field.
@@ -1379,7 +1392,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                         attempts: 0,
                         maxAttempts: Number.isSafeInteger(chunk.maxAttempts) && chunk.maxAttempts >= 1 ? chunk.maxAttempts : 1,
                         leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
-                        resultClaims: null,
+                        resultClaims: null, resultKnowledge: null,
                         lastErrorCode: null,
                         createdAt: typeof chunk.createdAt === "string" ? chunk.createdAt : now(),
                         updatedAt: now()
