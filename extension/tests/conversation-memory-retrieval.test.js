@@ -293,6 +293,52 @@ test("conflict groups are excluded atomically when the complete group exceeds th
     assert.deepEqual(result.excluded.map(item => item.claimId).sort(), ["claim-related", "claim-target"]);
 });
 
+test("ranking is stable across equivalent claim insertion orders", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-ranking-determinism-chat", characterAvatar: "retrieval-ranking-determinism.png"
+    });
+    const ranked = ["claim-rank-z", "claim-rank-a", "claim-rank-b"].map(id =>
+        retrievalClaim(id, localIdentity, "The archive contains the same relevant fact."));
+    const run = async claims => {
+        const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+        localMemory.claims.push(...claims);
+        const result = await retrieveConversationMemory(localMemory, { terms: "archive" }, {
+            identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: retrievalLedger(localIdentity)
+        });
+        assert.equal(result.status, "ok");
+        return result.claims.map(item => item.claimId);
+    };
+    const forward = await run(ranked);
+    const reverse = await run([...ranked].reverse());
+    assert.deepEqual(forward, ["claim-rank-a", "claim-rank-b", "claim-rank-z"]);
+    assert.deepEqual(reverse, forward);
+});
+
+test("character and token budgets exclude an oversized conflict group atomically", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-atomic-multi-budget-chat", characterAvatar: "retrieval-atomic-multi-budget.png"
+    });
+    const first = retrievalClaim("claim-budget-first", localIdentity, "First competing claim.");
+    const second = {
+        ...retrievalClaim("claim-budget-second", localIdentity, "Second competing claim."),
+        relation: { type: "correction", targetClaimId: "claim-budget-first" }
+    };
+    const run = async (budget, countTokens) => {
+        const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+        localMemory.claims.push(first, second);
+        const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-budget-first"] }, {
+            identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: retrievalLedger(localIdentity),
+            budget, ...(countTokens ? { countTokens } : {})
+        });
+        assert.equal(result.status, "ok");
+        assert.deepEqual(result.claims, []);
+        assert.deepEqual(result.excluded.map(item => item.claimId).sort(),
+            ["claim-budget-first", "claim-budget-second"]);
+    };
+    await run({ maxCharacters: 30 });
+    await run({ maxTokens: 5 }, async text => text.trim().split(/\\s+/).length);
+});
+
 test("tokenizer exceptions fail closed for non-empty retrieval", async () => {
     const localIdentity = resolveConversationMemoryIdentity({
         chatId: "retrieval-tokenizer-error-chat", characterAvatar: "retrieval-tokenizer-error.png"
