@@ -77,7 +77,9 @@ async function makeHarness(options = {}) {
     });
     assert.equal(created.status, "created");
     const sourceTexts = new Map(captured.sources.map(source => [source.messageId, {
-        text: source.text, role: source.role, speaker: source.speaker
+        text: source.text, role: source.role, speaker: source.speaker,
+        speakerId: source.speakerId ?? null, speakerStatus: source.speakerStatus || "unresolved-host-identity",
+        recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || []
     }]));
     for (const plannedChunk of planned.chunks) {
         const next = await chunks.claimChunk(identity, claimed.job, created.generation.generationId, {
@@ -91,7 +93,7 @@ async function makeHarness(options = {}) {
             id: options.duplicateClaimIds ? "duplicate-claim" : "chunk-claim-" + next.chunk.ordinal,
             kind: "fact", text: options.contradictory && next.chunk.ordinal < 2
                 ? (next.chunk.ordinal === 0 ? "Mira returned the key." : "Mira did not return the key.")
-                : "Extracted fact for chunk " + next.chunk.ordinal,
+                : (options.sharedSemanticClaim ? "Mira returned the key." : "Extracted fact for chunk " + next.chunk.ordinal),
             supportGroups: [[{
                 messageId: source.messageId, sourceHash: source.sourceHash,
                 chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: quote
@@ -311,6 +313,22 @@ test("contradictory supported claims remain separate after atomic publication", 
     const claims = (await h.memory.read(h.identity)).record.memory.claims;
     assert.ok(claims.some(claim => claim.text === "Mira returned the key."));
     assert.ok(claims.some(claim => claim.text === "Mira did not return the key."));
+});
+
+
+test("cross-chunk evidence is visible only after every independent support chunk passes the barrier", async () => {
+    const h = await makeHarness({ duplicateClaimIds: true, sharedSemanticClaim: true, manualClaim: false });
+    const partial = await h.chunks.markReadyToPublish(h.identity, h.claimed, h.generation.generationId);
+    assert.notEqual(partial.status, "ready_to_publish");
+    const firstMemory = await h.memory.read(h.identity);
+    assert.equal(firstMemory.record.memory.claims.length, 0);
+    const published = await publish(h);
+    assert.equal(published.status, "published");
+    const after = await h.memory.read(h.identity);
+    const merged = after.record.memory.claims.find(item => item.id === "duplicate-claim");
+    assert.ok(merged);
+    assert.equal(merged.supportGroups.length, h.planned.chunks.length);
+    assert.equal(new Set(merged.supportGroups.map(group => group[0].evidenceQuote)).size, h.planned.chunks.length);
 });
 
 test("duplicate claim IDs across chunks are rejected without partial publication", async () => {
