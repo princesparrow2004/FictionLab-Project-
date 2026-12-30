@@ -1,6 +1,6 @@
 # R4B Narrative Fidelity and Character-Knowledge Firewall
 
-**Status:** Required architecture and acceptance contract for narrative fidelity. Character `knows` admission is explicitly **DEFERRED / FAIL-CLOSED**: no trusted `knows` transition is admitted until a future, separately designed and accepted deterministic acquisition contract exists. This deferral does not block the remaining R4B dialogue, event, summary, hierarchy and world-retrieval work. This specification remains mandatory for the applicable R4B work and later R4C prompt reconstruction.
+**Status (2026-12-31): Phase R4B implementation is complete for the authorized non-deferred scope** at exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`, verified by GitHub Actions run #1301 (exact checkout SHA; 697/697 full extension suite; all focused suites and configured syntax checks passed). The dialogue, event/world-memory, summary, hierarchy, retrieval and narrative-fidelity requirements in this plan are closed for the current implementation scope. Trusted character `knows` acquisition remains explicitly **DEFERRED / FAIL-CLOSED**: every proposed trusted `knows` transition is rejected until a future, separately designed and independently accepted deterministic acquisition contract exists. That acquisition contract is a separate post-R4C stage, not an R4B or R4C deliverable. This plan remains the architectural firewall reference for preserving the distinction during R4C.
 
 ## 1. Objective and non-negotiable invariants
 
