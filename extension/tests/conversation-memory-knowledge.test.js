@@ -324,3 +324,18 @@ test("explicitly scoped tombstones must bind their scope to the matching content
     assert.equal(wrongEvidenceHash.observations.length, 2,
         "an evidence scope marker cannot authorize erasure when its digest does not bind the evidence hash");
 });
+
+
+test("explicit evidence scope marker cannot erase when its digest does not bind the evidence hash", async () => {
+    const src = source("m-evidence-scope-hash-binding", "Mira opened the vault.", 0);
+    const plane = await makeSharedEvidencePlane(src);
+    const evidenceHash = await sha256Hex("mira opened the vault.");
+    const restored = await applyKnowledgeErasureLedger(plane, { tombstones: [{
+        claimHash: "knowledge-evidence:" + "0".repeat(64),
+        knowledgeScope: "evidence",
+        sourceHashes: [],
+        evidenceHashes: [evidenceHash]
+    }] });
+    assert.equal(restored.observations.length, 2,
+        "an evidence scope marker cannot authorize erasure when its digest does not bind the evidence hash");
+});
