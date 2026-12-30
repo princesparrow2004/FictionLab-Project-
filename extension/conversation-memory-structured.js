@@ -91,7 +91,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         }
         if (proposal.temporalQualifier !== null && proposal.temporalQualifier !== undefined &&
             !boundedString(proposal.temporalQualifier, 120, true)) errors.push("Claim temporal qualifier is malformed.");
-        const relation = proposal.relation;
+        const relation = typeof proposal.relation === "string"
+            ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
+            : proposal.relation;
         if (!relation || typeof relation !== "object" || Array.isArray(relation) ||
             !RELATIONS.has(relation.type) ||
             (relation.targetClaimId !== null && relation.targetClaimId !== undefined &&
@@ -122,7 +124,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 }
                 const source = sourceMap.get(ref.messageId);
                 if (!source || source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
-                    ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                    (ref.chatId !== undefined && ref.chatId !== identity.chatId) ||
+                    (ref.branchId !== undefined && ref.branchId !== identity.branchId) ||
                     ref.sourceHash !== source.sourceHash || !boundedString(ref.evidenceQuote, 12000) ||
                     !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
                     ref.start < 0 || ref.end <= ref.start || ref.end > source.text.length ||
