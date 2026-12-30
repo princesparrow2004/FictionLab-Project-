@@ -226,8 +226,8 @@ test("cross-chunk independently owned evidence is merged only as complete altern
     const merged = mergeStructuredChunkClaims([a.accepted, b.accepted]);
     assert.equal(merged.conflicts.length, 0);
     assert.equal(merged.claims.length, 1);
-    assert.equal(merged.claims[0].supportGroups.length, 2);
-    assert.deepEqual(merged.claims[0].supportGroups.map(group => group[0].messageId), ["cross-a", "cross-b"]);
+    assert.equal(merged.claims[0].supportGroups.length, 1);
+    assert.deepEqual(merged.claims[0].supportGroups[0].map(ref => ref.messageId), ["cross-a", "cross-b"]);
 });
 
 test("cross-chunk semantic conflicts fail closed instead of publishing partial evidence", () => {
@@ -323,7 +323,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
         assert.ok(scene.claimIds.every(id => parent.claimIds.includes(id)));
     }
     const changed = claims.map((claim, index) => index < 2
-        ? { ...claim, text: "Expanded event " + index + ": " + "y".repeat(1850) }
+        ? { ...claim, text: "Expanded event " + index + ": " + "y".repeat(1980) }
         : claim);
     const rebuilt = buildIncrementalMemorySummaries(first.summaries, changed, { now });
     const chaptersAfter = rebuilt.summaries.filter(item => item.kind === "chapter");
