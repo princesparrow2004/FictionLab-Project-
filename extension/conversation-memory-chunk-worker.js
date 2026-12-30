@@ -155,7 +155,10 @@ export function createConversationMemoryChunkWorker(options = {}) {
         })).filter(claim => claim.id && claim.text);
         let planned;
         try {
-            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, { priorClaims });
+            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
+                priorClaims,
+                reusedRanges: memoryRead.status === "valid" ? memoryRead.record.memory.extractionCoverage || [] : []
+            });
         } catch (error) {
             if (stopped) return null;
             const code = error?.code === "crypto-unavailable" ? "storage-error" : "invalid-response";
