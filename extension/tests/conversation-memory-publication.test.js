@@ -495,8 +495,20 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                 getSupportedProfiles: () => [profile],
                 getProfile: () => profile,
                 validateProfile: value => value.apiMap,
-                sendRequest: async () => {
+                sendRequest: async (_profileId, prompt) => {
                     providerCalls++;
+                    if (String(prompt).startsWith("Generate one grounded ")) {
+                        const input = JSON.parse(String(prompt).slice(String(prompt).indexOf("\n") + 1));
+                        const ordinals = input.sourceRanges.map(item => item.sourceOrdinal);
+                        return { content: JSON.stringify({
+                            summary: "Mira reports the vault is open; Celeste's belief is later reported.",
+                            claimIds: input.expectedClaimIds, sourceRanges: input.sourceRanges,
+                            childIds: input.expectedChildIds,
+                            chronology: { startOrdinal: Math.min(...ordinals), endOrdinal: Math.max(...ordinals) },
+                            unresolvedThreads: [], uncertainty: ["The belief is reported, not independently established."],
+                            speakerAttribution: [], contradictions: [], dialogueReferences: []
+                        }) };
+                    }
                     return { content: JSON.stringify({
                         claims: [{
                             id: "provider-claim-1", kind: "event",
@@ -568,10 +580,11 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     await worker.flush();
 
     assert.deepEqual(workerErrors, []);
-    assert.equal(providerCalls, 1, "the real adapter must dispatch exactly one structured provider request");
+    assert.equal(providerCalls, 4, "the real adapter must dispatch extraction plus chapter, arc and volume summary requests");
     const saved = await memory.read(identity);
     assert.equal(saved.status, "valid");
     assert.equal(saved.record.memory.claims.length, 1);
+    assert.deepEqual(saved.record.memory.summaries.map(item => item.kind).sort(), ["arc", "chapter", "volume"]);
     const plane = saved.record.memory.knowledgePlane;
     assert.equal(plane.observations.length, 1);
     assert.equal(plane.disclosures.length, 1);
