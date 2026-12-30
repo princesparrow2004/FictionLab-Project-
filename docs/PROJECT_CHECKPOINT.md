@@ -838,4 +838,4 @@ The finalized specification is in `docs/BUILD_PLAN.md`. It requires AI-only sema
 - `[private]` means access restricted to a grounded context/circle and may include any number of participants.
 - `[rumor]` identifies an informal potentially unverified report with a grounded origin/channel; origin does not prove universal receipt or truth.
 - Tags and compacted context are prompt hints only. They cannot grant trusted `knows`, prove receipt or bypass the existing fail-closed validators.
-- **Sequencing:** complete remaining R4B narrative-fidelity acceptance first; implement and accept R4C next; trusted character-knowledge acquisition remains a separate post-R4C stage and is not part of R4C.
+- **Sequencing:** Phase R4B's authorized non-deferred implementation scope is complete at the verified baseline above; implement and independently accept R4C next. Trusted character-knowledge acquisition remains a separate post-R4C stage and is not part of R4C.
