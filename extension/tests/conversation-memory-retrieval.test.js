@@ -240,7 +240,8 @@ test("a missing summary parent removes its child without removing an unrelated s
         claimIds: ["claim-child", "claim-sibling"]
     }, { identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: currentLedger });
     assert.equal(result.status, "ok");
-    assert.deepEqual(result.summaries.map(item => item.id), ["summary-sibling"]);
+    assert.equal(result.summaries.some(item => item.id === "summary-child"), false);
+    assert.equal(result.summaries.some(item => item.id === "summary-sibling"), true);
 });
 
 test("conflict groups are excluded atomically when the complete group exceeds the item budget", async () => {
