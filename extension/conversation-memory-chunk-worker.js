@@ -146,11 +146,14 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         const baseMemoryRevision = memoryRead.status === "valid" ? memoryRead.record.revision : 0;
         const baseErasureLedgerRevision = ledgerRead.record?.revision || 0;
+        const priorClaims = (memoryRead.status === "valid" ? memoryRead.record.memory.claims : []).slice(-80).map(claim => ({
+            id: String(claim.id || "").slice(0, 160), kind: String(claim.kind || "fact").slice(0, 40),
+            text: String(claim.text || "").slice(0, 500), sceneKey: String(claim.sceneKey || "").slice(0, 120),
+            chapterKey: String(claim.chapterKey || "").slice(0, 120)
+        })).filter(claim => claim.id && claim.text);
         let planned;
         try {
-            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
-                priorClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : []
-            });
+            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, { priorClaims });
         } catch (error) {
             if (stopped) return null;
             const code = error?.code === "crypto-unavailable" ? "storage-error" : "invalid-response";
@@ -187,7 +190,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const session = {
             identity, context, job, generationId: created.generation.generationId,
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
-            priorClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : [],
+            priorClaims,
             parentRenewal: null, lost: false
         };
         session.parentRenewal = setInterval(async () => {
