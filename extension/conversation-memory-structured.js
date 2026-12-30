@@ -17,6 +17,28 @@ function reject(index, id, message) {
 function boundedString(value, max, allowEmpty = false) {
     return typeof value === "string" && value.length <= max && (allowEmpty || Boolean(value.trim()));
 }
+function isUtf16Boundary(text, offset) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) return false;
+    if (offset === 0 || offset === text.length) return true;
+    const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset);
+    return !(before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF);
+}
+function resolveProviderEvidenceRange(source, quote, ranges) {
+    if (typeof quote !== "string" || !quote.length || quote.length > 12000) return null;
+    const matches = [];
+    for (const range of ranges) {
+        let offset = source.text.indexOf(quote, range.start);
+        while (offset !== -1 && offset + quote.length <= range.end) {
+            const end = offset + quote.length;
+            if (isUtf16Boundary(source.text, offset) && isUtf16Boundary(source.text, end)) {
+                matches.push({ start: offset, end });
+                if (matches.length > 1) return null;
+            }
+            offset = source.text.indexOf(quote, offset + 1);
+        }
+    }
+    return matches.length === 1 ? matches[0] : null;
+}
 function summaryId(kind, key, part) {
     return "memory-summary:" + kind + ":" + encodeURIComponent(key) + ":" + part;
 }
@@ -186,19 +208,31 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                     continue;
                 }
                 const source = sourceMap.get(ref.messageId);
+                const sourceRanges = rangesBySource.get(ref.messageId) || [];
                 if (!source || source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
                     (ref.chatId !== undefined && ref.chatId !== identity.chatId) ||
                     (ref.branchId !== undefined && ref.branchId !== identity.branchId) ||
-                    ref.sourceHash !== source.sourceHash || !boundedString(ref.evidenceQuote, 12000) ||
-                    !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
-                    ref.start < 0 || ref.end <= ref.start || ref.end > source.text.length ||
-                    source.text.slice(ref.start, ref.end) !== ref.evidenceQuote) {
-                    groupErrors.push("Evidence must identify an exact quote and absolute source-message range in the current revision.");
+                    (ref.sourceHash !== undefined && ref.sourceHash !== source.sourceHash) ||
+                    !boundedString(ref.evidenceQuote, 12000)) {
+                    groupErrors.push("Evidence must identify an exact quote in the current canonical source revision.");
                     continue;
                 }
-                const owned = ownedRanges.some(range => range.messageId === ref.messageId &&
-                    range.sourceHash === ref.sourceHash && range.chatId === ref.chatId &&
-                    range.branchId === ref.branchId && ref.start >= range.start && ref.end <= range.end);
+                let start = ref.start, end = ref.end;
+                if (start === undefined && end === undefined) {
+                    const located = resolveProviderEvidenceRange(source, ref.evidenceQuote, sourceRanges);
+                    if (!located) {
+                        groupErrors.push("Evidence quote is missing or ambiguous inside chunk-owned source ranges.");
+                        continue;
+                    }
+                    ({ start, end } = located);
+                } else if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+                    start < 0 || end <= start || end > source.text.length ||
+                    !isUtf16Boundary(source.text, start) || !isUtf16Boundary(source.text, end) ||
+                    source.text.slice(start, end) !== ref.evidenceQuote) {
+                    groupErrors.push("Evidence offsets are malformed or do not match the exact source quote.");
+                    continue;
+                }
+                const owned = sourceRanges.some(range => start >= range.start && end <= range.end);
                 if (!owned) {
                     groupErrors.push("Evidence range is outside this chunk's owned source ranges.");
                     continue;
@@ -209,7 +243,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 refs.push({
                     messageId: source.messageId, sourceHash: source.sourceHash,
                     chatId: identity.chatId, branchId: identity.branchId,
-                    start: ref.start, end: ref.end, sourceOrdinal: source.sourceOrdinal,
+                    start, end, sourceOrdinal: source.sourceOrdinal,
                     sourceRole: source.role || "unknown", sourceSpeaker: speaker,
                     sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
                     sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
