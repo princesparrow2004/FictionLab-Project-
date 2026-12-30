@@ -241,11 +241,8 @@ function rebuildPersistedAttribution(claim, refs, sourceTexts) {
     const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
     const recipientIds = [...new Set(refs.map(ref => ref.recipientId).filter(Boolean))];
     const mentioned = new Set();
-    for (const ref of refs) {
-        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts[ref.messageId];
-        for (const character of supplied?.characterRegistry || []) {
-            if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
-        }
+    for (const ref of refs) for (const character of allPersistedCharacters(sourceTexts)) {
+        if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
     }
     const mentionIds = [...mentioned].sort();
     const addresseeCharacterId = recipientIds.length === 1 ? recipientIds[0] : null;
