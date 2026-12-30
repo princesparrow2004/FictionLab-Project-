@@ -7,11 +7,50 @@ import {
     dialogueEntryKey, dialoguePublicationDelta, quarantineDialogueEntries, verifyDialoguePublication
 } from "./conversation-memory-dialogue.js";
 
-const CONVERSATION_MEMORY_STORE_INSTANCES = new WeakSet();
+// Only the module-owned singleton below is eligible to serve retrieval's
+// authoritative ledger. Factory-created stores (including stores backed by
+// caller-injected IndexedDB) remain useful for isolated workflows and tests,
+// but never acquire production authority.
+let productionConversationMemoryStore = null;
+const PRODUCTION_STORE_INSTANCES = new WeakSet();
 
-export function isConversationMemoryStore(value) {
-    return value !== null && (typeof value === "object" || typeof value === "function") &&
-        CONVERSATION_MEMORY_STORE_INSTANCES.has(value);
+function getProductionConversationMemoryStore() {
+    if (productionConversationMemoryStore && PRODUCTION_STORE_INSTANCES.has(productionConversationMemoryStore)) {
+        return productionConversationMemoryStore;
+    }
+    const platformIndexedDB = globalThis.indexedDB;
+    if (!platformIndexedDB || typeof platformIndexedDB.open !== "function") return null;
+    const store = createConversationMemoryStore({ indexedDB: platformIndexedDB });
+    PRODUCTION_STORE_INSTANCES.add(store);
+    productionConversationMemoryStore = store;
+    return store;
+}
+
+export async function readAuthoritativeErasureLedger(identity) {
+    const store = getProductionConversationMemoryStore();
+    if (!store || !PRODUCTION_STORE_INSTANCES.has(store)) {
+        return { status: "unavailable", record: null, error: "Platform IndexedDB is unavailable." };
+    }
+    return store.readLedger(identity);
+}
+
+export async function verifyAuthoritativeErasureLedgerRevision(identity, expectedRevision) {
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        return { status: "invalid-revision", revision: null };
+    }
+    const store = getProductionConversationMemoryStore();
+    if (!store || !PRODUCTION_STORE_INSTANCES.has(store)) {
+        return { status: "unavailable", revision: null };
+    }
+    const current = await store.readLedger(identity);
+    if (!current || !["valid", "missing"].includes(current.status) ||
+        !Number.isSafeInteger(current.record?.revision) || current.record.revision < expectedRevision) {
+        return { status: "unavailable", revision: current?.record?.revision ?? null };
+    }
+    return {
+        status: current.record.revision === expectedRevision ? "stable" : "advanced",
+        revision: current.record.revision
+    };
 }
 
 function requestResult(request) {
@@ -664,9 +703,7 @@ export function createConversationMemoryStore(options = {}) {
 
     const writeFromJob = (identity, memory, expectedRevision, lease) => write(identity, memory, expectedRevision, lease);
 
-    const store = Object.freeze({
+    return Object.freeze({
         openDatabase, read, readLedger, write, writeFromJob, listBackups, createBackup, eraseClaims, restoreBackup
     });
-    CONVERSATION_MEMORY_STORE_INSTANCES.add(store);
-    return store;
 }
