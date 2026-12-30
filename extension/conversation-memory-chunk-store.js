@@ -151,7 +151,7 @@ function validChunkSet(records, generation) {
     return ordinals.size === generation.expectedChunkCount;
 }
 
-function validateClaims(claims, generation, chunk, sourceTexts) {
+function validateClaims(claims, generation, chunk, sourceTexts, persisted = false) {
     if (!Array.isArray(claims) || claims.length > 2000) fail("invalid-chunk-result", "Chunk result claims are invalid.");
     if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
         fail("missing-source-snapshot", "A transient source-text map is required to verify chunk evidence.");
@@ -163,7 +163,7 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
         "witnessCharacterIds", "sourceContentStatus", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
         "chapterKey", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
     const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
-        "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus", "recipientId"]);
+        "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus", "recipientId", "ownerChunkId"]);
     const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
     const ownedByMessage = new Map();
     for (const range of chunk.ownedRanges) {
@@ -221,6 +221,7 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                     typeof ref.messageId !== "string" || typeof ref.sourceHash !== "string" ||
                     ref.chatId !== generation.chatId || ref.branchId !== generation.branchId ||
                     typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() || ref.evidenceQuote.length > 12000 ||
+                    (ref.ownerChunkId !== undefined && (!persisted || ref.ownerChunkId !== chunk.chunkId)) ||
                     (structuredPipeline && (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
                         ref.start < 0 || ref.end <= ref.start || !Number.isSafeInteger(ref.sourceOrdinal) ||
                         typeof ref.sourceRole !== "string" || typeof ref.sourceSpeaker !== "string")) ||
@@ -295,6 +296,7 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
             for (const ref of group) {
                 const normalizedQuote = ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
                 ref.evidenceHash = sha256Sync(normalizedQuote);
+                ref.ownerChunkId = chunk.chunkId;
             }
         }
     }
@@ -951,7 +953,7 @@ export function createConversationMemoryChunkStore(options = {}) {
 
                 const validatedChunkSets = [];
                 for (const chunk of ordered) {
-                    const validated = validateClaims(chunk.resultClaims, generation, chunk, sourceTexts);
+                    const validated = validateClaims(chunk.resultClaims, generation, chunk, sourceTexts, true);
                     validatedChunkSets.push(validated.filter(claim => !isErased(claim)));
                 }
                 const crossChunkMerge = mergeStructuredChunkClaims(validatedChunkSets);
