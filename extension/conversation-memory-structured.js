@@ -485,19 +485,24 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
             );
             const refs = combinedGroups.flat().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
-            const subjectCharacterId = current.subjectCharacterId || claim.subjectCharacterId || null;
-            const subject = current.subject || claim.subject || null;
-            const reportedSpeakerCharacterId = current.reportedSpeakerCharacterId || claim.reportedSpeakerCharacterId || null;
+            const subjectCharacterId = current.subjectCharacterId && current.subjectCharacterId === claim.subjectCharacterId
+                ? current.subjectCharacterId : null;
+            const subject = subjectCharacterId ? (current.subject || claim.subject || null) : null;
+            const reportedSpeakerCharacterId = current.reportedSpeakerCharacterId &&
+                current.reportedSpeakerCharacterId === claim.reportedSpeakerCharacterId
+                ? current.reportedSpeakerCharacterId : null;
             merged.set(claim.id, {
                 ...current,
                 subject, subjectCharacterId,
-                subjectAttributionStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" :
+                subjectAttributionEvidence: subjectCharacterId ? [...(current.subjectAttributionEvidence || []), ...(claim.subjectAttributionEvidence || [])] : [],
+                reportedSpeakerAttributionEvidence: reportedSpeakerCharacterId ? [...(current.reportedSpeakerAttributionEvidence || []), ...(claim.reportedSpeakerAttributionEvidence || [])] : [],
+                subjectAttributionStatus: subjectCharacterId ? "resolved-from-host-registry-and-role-evidence" :
                     (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
                         current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
                             ? "not-mentioned-in-evidence" : current.subjectAttributionStatus === "not-named-in-claim" ||
                                 claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" : "unresolved"),
                 reportedSpeakerCharacterId,
-                reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" :
+                reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-role-evidence" :
                     (current.reportedSpeakerStatus === "ambiguous" || claim.reportedSpeakerStatus === "ambiguous" ? "ambiguous" :
                         current.reportedSpeakerStatus === "not-mentioned-in-evidence" || claim.reportedSpeakerStatus === "not-mentioned-in-evidence"
                             ? "not-mentioned-in-evidence" :
@@ -513,13 +518,15 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                     speakerIdentityStatuses: union(current.attribution?.speakerIdentityStatuses || [],
                         claim.attribution?.speakerIdentityStatuses || []),
                     subject, subjectCharacterId,
-                    subjectStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" :
+                    subjectEvidence: subjectCharacterId ? [...(current.attribution?.subjectEvidence || []), ...(claim.attribution?.subjectEvidence || [])] : [],
+                    subjectStatus: subjectCharacterId ? "resolved-from-host-registry-and-role-evidence" :
                         (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
                             current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
                                 ? "not-mentioned-in-evidence" : current.subjectAttributionStatus === "not-named-in-claim" ||
                                     claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" : "unresolved"),
                     reportedSpeakerCharacterId,
-                    reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" :
+                    reportedSpeakerEvidence: reportedSpeakerCharacterId ? [...(current.attribution?.reportedSpeakerEvidence || []), ...(claim.attribution?.reportedSpeakerEvidence || [])] : [],
+                    reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-role-evidence" :
                         (current.reportedSpeakerStatus === "ambiguous" || claim.reportedSpeakerStatus === "ambiguous" ? "ambiguous" :
                             current.reportedSpeakerStatus === "not-mentioned-in-evidence" || claim.reportedSpeakerStatus === "not-mentioned-in-evidence"
                                 ? "not-mentioned-in-evidence" :
