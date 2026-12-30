@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { resolveCharacterRole } from "./conversation-memory-attribution.js";
 export const MEMORY_MODEL_VERSION = 2;
 export const MEMORY_CLAIM_KINDS = Object.freeze([
     "fact", "event", "decision", "promise", "relationship", "goal", "unresolved_thread"
@@ -34,50 +35,30 @@ function uniqueSourceRanges(claims) {
         a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
 }
 
-function escapeRegExp(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 function quoteMentions(quote, alias) {
     if (typeof quote !== "string" || !alias) return false;
-    try { return new RegExp("(^|[^\\p{L}\\p{N}_])" + escapeRegExp(alias) + "($|[^\\p{L}\\p{N}_])", "iu").test(quote); }
+    try { return new RegExp("(^|[^\\p{L}\\p{N}_])" + alias.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&") + "($|[^\\p{L}\\p{N}_])", "iu").test(quote); }
     catch { return quote.toLocaleLowerCase().includes(alias.toLocaleLowerCase()); }
 }
-function characterResolution(candidate, refs, sourceMap, requireReportedSpeech = false, claimText = null) {
-    if (!boundedString(candidate, 240)) return { id: null, name: null, status: "unresolved" };
-    const registries = refs.map(ref => sourceMap.get(ref.messageId)?.characterRegistry || []);
-    const all = new Map();
-    for (const registry of registries) for (const item of registry) {
-        if (!item || typeof item.id !== "string" || typeof item.name !== "string" || !Array.isArray(item.aliases)) continue;
-        all.set(item.id, item);
+function resolveAcrossSupportGroups(candidate, groups, sourceMap, role, claimText = null) {
+    const results = (groups || []).map(group => resolveCharacterRole(candidate, group, sourceMap, role, claimText));
+    const resolved = results.filter(result => result.id);
+    if (!resolved.length) {
+        const statuses = results.map(result => result.status);
+        return { id: null, name: null, status: statuses.includes("ambiguous") ? "ambiguous" :
+            statuses.includes("role-not-established") ? "role-not-established" :
+            statuses.includes("reported-speech-not-established") ? "reported-speech-not-established" : "unresolved", evidence: [] };
     }
-    const normalized = candidate.trim().toLocaleLowerCase();
-    const matches = [...all.values()].filter(item => item.aliases.some(alias =>
-        alias.toLocaleLowerCase() === normalized));
-    if (matches.length !== 1) return { id: null, name: null, status: matches.length > 1 ? "ambiguous" : "unresolved" };
-    const character = matches[0];
-    const supported = refs.some(ref => quoteMentions(ref.evidenceQuote, character.name) ||
-        character.aliases.some(alias => quoteMentions(ref.evidenceQuote, alias)));
-    if (!supported) return { id: null, name: null, status: "not-mentioned-in-evidence" };
-    if (!requireReportedSpeech && typeof claimText === "string" &&
-        ![character.name, ...character.aliases].filter(Boolean).some(alias => quoteMentions(claimText, alias))) {
-        return { id: null, name: null, status: "not-named-in-claim" };
-    }
-    if (requireReportedSpeech) {
-        const reported = refs.some(ref => {
-            const quote = ref.evidenceQuote;
-            const aliases = [character.name, ...character.aliases].filter(Boolean);
-            return aliases.some(alias => quoteMentions(quote, alias)) &&
-                /\b(said|says|told|asked|replied|answered|whispered|shouted|wrote|texted|announced|claimed)\b/i.test(quote);
-        });
-        if (!reported) return { id: null, name: null, status: "reported-speech-not-established" };
-    }
-    return { id: character.id, name: character.name || candidate.trim(), status: "resolved-from-host-registry-and-evidence" };
+    if (new Set(resolved.map(result => result.id)).size !== 1) return { id: null, name: null, status: "ambiguous", evidence: [] };
+    return { ...resolved[0], evidence: resolved.flatMap(result => result.evidence) };
 }
-
 export function reconcileStructuredClaimAttribution(claim, sources) {
     if (claim?.attribution?.schemaVersion !== 2) return claim;
     const sourceMap = new Map((Array.isArray(sources) ? sources : []).map(source => [source.messageId, source]));
-    const refs = (claim.supportGroups || []).flat();
-    const subject = characterResolution(claim.subjectCandidate, refs, sourceMap, false, claim.text);
-    const reported = characterResolution(claim.reportedSpeakerCandidate, refs, sourceMap, true);
+    const groups = Array.isArray(claim.supportGroups) ? claim.supportGroups : [];
+    const subject = resolveAcrossSupportGroups(claim.subjectCandidate, groups, sourceMap, "subject", claim.text);
+    const reported = resolveAcrossSupportGroups(claim.reportedSpeakerCandidate, groups, sourceMap, "reported-speaker");
+    const refs = groups.flat();
     const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
     const speakerCharacterIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
     const speakerIdentityStatuses = [...new Set(refs.map(ref => ref.sourceSpeakerStatus).filter(Boolean))].sort();
@@ -89,21 +70,17 @@ export function reconcileStructuredClaimAttribution(claim, sources) {
     const mentionedCharacterIds = [...mentioned].sort();
     const addresseeCharacterId = recipientIds.length === 1 ? recipientIds[0] : null;
     return {
-        ...claim,
-        subject: subject.name, subjectCharacterId: subject.id, subjectAttributionStatus: subject.status,
-        reportedSpeakerCharacterId: reported.id, reportedSpeakerStatus: reported.status,
-        addresseeCharacterId, mentionedCharacterIds,
-        participantCharacterIds: [], participantAttributionStatus: "unresolved", witnessCharacterIds: [],
-        attribution: {
-            ...claim.attribution,
-            sourceSpeakers, speakerCharacterIds, speakerIdentityStatuses,
+        ...claim, subject: subject.name, subjectCharacterId: subject.id, subjectAttributionStatus: subject.status,
+        subjectAttributionEvidence: subject.evidence, reportedSpeakerCharacterId: reported.id,
+        reportedSpeakerStatus: reported.status, reportedSpeakerAttributionEvidence: reported.evidence,
+        addresseeCharacterId, mentionedCharacterIds, participantCharacterIds: [],
+        participantAttributionStatus: "unresolved", witnessCharacterIds: [],
+        attribution: { ...claim.attribution, sourceSpeakers, speakerCharacterIds, speakerIdentityStatuses,
             subject: subject.name, subjectCharacterId: subject.id, subjectStatus: subject.status,
-            reportedSpeakerCharacterId: reported.id, reportedSpeakerStatus: reported.status,
-            addresseeCharacterId,
-            addresseeStatus: addresseeCharacterId ? "host-recipient-metadata" : "unresolved",
-            mentionedCharacterIds, participantCharacterIds: [], participantStatus: "unresolved",
-            witnessCharacterIds: []
-        }
+            subjectEvidence: subject.evidence, reportedSpeakerCharacterId: reported.id,
+            reportedSpeakerStatus: reported.status, reportedSpeakerEvidence: reported.evidence,
+            addresseeCharacterId, addresseeStatus: addresseeCharacterId ? "host-recipient-metadata" : "unresolved",
+            mentionedCharacterIds, participantCharacterIds: [], participantStatus: "unresolved", witnessCharacterIds: [] }
     };
 }
 
@@ -241,8 +218,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const orderedRefs = validGroups.flat().sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
         const first = orderedRefs[0];
-        const subjectResolution = characterResolution(proposal.subject, orderedRefs, sourceMap, false, proposal.text);
-        const reportedResolution = characterResolution(proposal.reportedSpeaker, orderedRefs, sourceMap, true);
+        const subjectResolution = resolveAcrossSupportGroups(proposal.subject, validGroups, sourceMap, "subject", proposal.text);
+        const reportedResolution = resolveAcrossSupportGroups(proposal.reportedSpeaker, validGroups, sourceMap, "reported-speaker");
         const speakerIds = [...new Set(orderedRefs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
         const recipientIds = [...new Set(orderedRefs.map(ref => ref.recipientId).filter(Boolean))];
         const mentioned = new Set();
@@ -277,6 +254,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             subjectCandidate,
             subjectCharacterId: subjectResolution.id,
             subjectAttributionStatus: subjectResolution.status,
+            subjectAttributionEvidence: subjectResolution.evidence,
             attribution: {
                 schemaVersion: 2,
                 sourceSpeakers: [...sourceSpeakers].sort(),
@@ -285,8 +263,10 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 subject: subjectResolution.name,
                 subjectCharacterId: subjectResolution.id,
                 subjectStatus: subjectResolution.status,
+                subjectEvidence: subjectResolution.evidence,
                 reportedSpeakerCharacterId: reportedResolution.id,
                 reportedSpeakerStatus: reportedResolution.status,
+                reportedSpeakerEvidence: reportedResolution.evidence,
                 addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
                 addresseeStatus: recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved",
                 mentionedCharacterIds: [...mentioned].sort(),
@@ -296,6 +276,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             reportedSpeakerCandidate,
             reportedSpeakerCharacterId: reportedResolution.id,
             reportedSpeakerStatus: reportedResolution.status,
+            reportedSpeakerAttributionEvidence: reportedResolution.evidence,
             addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
             mentionedCharacterIds: [...mentioned].sort(),
             participantCharacterIds: [], participantAttributionStatus: "unresolved",
