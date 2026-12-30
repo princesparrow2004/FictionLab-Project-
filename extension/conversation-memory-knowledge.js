@@ -273,8 +273,8 @@ export function createEmptyKnowledgePlane(identity) {
  * @param {object} identity Canonical active chat/branch identity.
  * @param {object[]} sources Canonical source snapshot returned by collectConversationSources().
  * @param {object[]} ownedRanges Absolute UTF-16 ranges owned by this extraction chunk.
- * Transition acquisition uses {kind: "observation"|"disclosure", recordIndex} to reference
- * an accepted record in the corresponding returned array; the persisted form stores its stable ID.
+ * Transition acquisition uses {kind, characterCandidate, supportGroups}; Phase A
+ * persists a canonical descriptor and Phase B resolves it against all validated candidates.
  */
 export async function validateProposedKnowledgeRecords(proposals, acceptedClaims, identity, sources, ownedRanges) {
     const rejected = [], observations = [], disclosures = [], transitions = [];
