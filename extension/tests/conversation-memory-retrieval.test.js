@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveConversationMemoryIdentity, createEmptyConversationMemory } from "../conversation-memory.js";
 import { retrieveConversationMemory } from "../conversation-memory-retrieval.js";
+import { createConversationMemoryStore } from "../conversation-memory-store.js";
 
 const fingerprint = "a".repeat(64);
 const identity = resolveConversationMemoryIdentity({ chatId: "retrieval-test-chat", characterAvatar: "retrieval-test.png" });
@@ -11,7 +12,36 @@ const ledger = {
     scopeId: identity.scopeId, chatId: identity.chatId, branchId: identity.branchId,
     schemaVersion: 1, revision: 0, tombstones: [], updatedAt: null
 };
-const erasureLedgerStore = { readLedger: async () => ({ status: "valid", record: ledger }) };
+function createEmptyCanonicalLedgerStore() {
+    const indexedDB = {
+        open() {
+            const request = {};
+            queueMicrotask(() => {
+                request.result = {
+                    transaction() {
+                        const tx = {};
+                        tx.objectStore = () => ({
+                            get() {
+                                const read = {};
+                                queueMicrotask(() => {
+                                    read.result = undefined;
+                                    read.onsuccess?.();
+                                    tx.oncomplete?.();
+                                });
+                                return read;
+                            }
+                        });
+                        return tx;
+                    }
+                };
+                request.onsuccess?.();
+            });
+            return request;
+        }
+    };
+    return createConversationMemoryStore({ indexedDB });
+}
+const erasureLedgerStore = createEmptyCanonicalLedgerStore();
 const options = { identity, sourceFingerprint: fingerprint, erasureLedger: ledger, erasureLedgerStore };
 
 test("retrieval rejects absent, empty, malformed, and mismatched current fingerprints", async () => {
