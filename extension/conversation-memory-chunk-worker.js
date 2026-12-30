@@ -535,7 +535,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const context = getContext(identity);
         const resolved = resolveConversationMemoryIdentity(context || {});
         if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return;
-        const current = await collectConversationSources(context.chat, identity);
+        const current = await collectConversationSources(context.chat, identity, context);
         if (stopped || session.lost) return;
         if (current.sourceFingerprint !== session.job.sourceFingerprint) {
             await invalidateSession(session, current.sourceFingerprint);
