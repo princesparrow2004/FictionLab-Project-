@@ -148,8 +148,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                     chatId: identity.chatId, branchId: identity.branchId,
                     start: ref.start, end: ref.end, sourceOrdinal: source.sourceOrdinal,
                     sourceRole: source.role || "unknown", sourceSpeaker: speaker,
-                    evidenceQuote: ref.evidenceQuote,
-                    evidenceHash: null
+                    evidenceQuote: ref.evidenceQuote
                 });
             }
             if (!groupErrors.length && refs.length === group.length) validGroups.push(refs);
