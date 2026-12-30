@@ -554,7 +554,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                             [{ messageId: sources[0][0], evidenceQuote: sources[0][1] }],
                             [{ messageId: sources[1][0], evidenceQuote: sources[1][1] }]
                         ] : [[{ messageId, evidenceQuote }]]
-                    })).filter((_claim, index) => context.chat.length <= 4 || index === 4);
+                    }));
                     return { content: JSON.stringify({
                         claims,
                         observations: context.chat.length > 4 ? [] : [{
@@ -691,9 +691,8 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const generationSnapshot = structuredClone(generationRows);
     const completedChunkSnapshot = structuredClone(chunkRows);
 
-    context.chat.push({
-        name: "Mira", mes: "The corridor clock chimed once.", is_user: false,
-        extra: { fictionlabMemorySourceId: "provider-worker-source-fifth" }
+    context.chat.forEach(message => {
+        message.mes += " The lamps are still lit.";
     });
     const changedSources = await collectConversationSources(context.chat, identity, context);
     assert.notEqual(changedSources.sourceFingerprint, captured.sourceFingerprint,
