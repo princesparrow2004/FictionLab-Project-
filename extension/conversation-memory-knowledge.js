@@ -280,12 +280,9 @@ function claimContainsSupport(claim, groups) {
     if (!Array.isArray(claim?.supportGroups) || !claim.supportGroups.length ||
         claim.supportGroups.length > KNOWLEDGE_LIMITS.maxSupportGroups ||
         !Array.isArray(groups) || !groups.length || groups.length > KNOWLEDGE_LIMITS.maxSupportGroups) return false;
-    const accepted = claim.supportGroups.map(group => {
-        if (!Array.isArray(group) || !group.length) return null;
-        const keys = group.map(supportReferenceKey);
-        return keys.some(key => key === null) || new Set(keys).size !== keys.length ? null : new Set(keys);
-    });
-    if (accepted.some(group => group === null)) return false;
+    const acceptedKeys = claim.supportGroups.map(supportGroupKey);
+    if (acceptedKeys.some(key => key === null) || new Set(acceptedKeys).size !== acceptedKeys.length) return false;
+    const accepted = claim.supportGroups.map(group => new Set(group.map(supportReferenceKey)));
     const proposed = groups.map(supportGroupKey);
     if (proposed.some(key => key === null) || new Set(proposed).size !== proposed.length) return false;
     return groups.every(group => {
