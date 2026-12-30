@@ -31,6 +31,10 @@ for (const root of PREDICATE_ROOTS) {
         addPredicateForm(root + "s", root);
         addPredicateForm(root + "d", root);
         addPredicateForm(root.slice(0, -1) + "ing", root);
+    } else if (/[bcdfghjklmnpqrstvwxyz]y$/u.test(root)) {
+        addPredicateForm(root.slice(0, -1) + "ies", root);
+        addPredicateForm(root.slice(0, -1) + "ied", root);
+        addPredicateForm(root + "ing", root);
     } else {
         addPredicateForm(root + "s", root);
         addPredicateForm(root + "ed", root);
@@ -129,7 +133,13 @@ function subjectRoleInClause(clause, aliases, predicates) {
         }
         if (atClauseStart && hasPredicateAfter(tokens, match.end, predicates, false)) return true;
         const preceding = before.slice(-2).map(predicateRoot);
-        if (preceding.some(token => token && (PERCEPTION_VERBS.has(token) || SPEECH_VERBS.has(token))) &&
+        // A by-phrase agent of a passive speech act does not inherit the
+        // understood subject of that speech act's infinitive complement.
+        const isPassiveSpeechAgent = tokens[match.start - 1] === "by" &&
+            before.some(token => ["was","were","is","are","been","being"].includes(token)) &&
+            preceding.some(token => token && SPEECH_VERBS.has(token));
+        if (!isPassiveSpeechAgent &&
+            preceding.some(token => token && (PERCEPTION_VERBS.has(token) || SPEECH_VERBS.has(token))) &&
             hasPredicateAfter(tokens, match.end, predicates, true)) return true;
     }
     return false;
@@ -139,7 +149,14 @@ function reportedSpeakerInClause(clause, aliases) {
     for (const alias of aliases) for (const match of occurrences(tokens, alias)) {
         if (isVocative(clause, match)) continue;
         let index = match.end;
-        while (index < tokens.length && index < match.end + 3 && AUXILIARIES.has(tokens[index])) index++;
+        let hasPassiveBe = false;
+        while (index < tokens.length && index < match.end + 4 && AUXILIARIES.has(tokens[index])) {
+            if (["be","been","being","was","were","is","are"].includes(tokens[index])) hasPassiveBe = true;
+            index++;
+        }
+        // A be-auxiliary followed by a speech verb marks the candidate as a
+        // passive recipient/subject, not the grammatical speaker.
+        if (hasPassiveBe && SPEECH_VERBS.has(tokens[index])) continue;
         if (SPEECH_VERBS.has(tokens[index])) return true;
     }
     return false;
