@@ -4,7 +4,7 @@ import { indexedDB } from "fake-indexeddb";
 import {
     createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate,
     reclassifyDialogueCandidate, validateDialoguePlane, eraseDialogueEntries, persistDialogueReclassification,
-    persistDialogueCandidate, classifyDialogueGroup, persistDialogueGroup, reconcileDialogueSources, isDistinctiveCallbackPhrase
+    persistDialogueCandidate, classifyDialogueGroup, persistDialogueGroup, reconcileDialogueSources, filterDialoguePlaneByErasureLedger, isDistinctiveCallbackPhrase
 } from "../conversation-memory-dialogue.js";
 import { createEmptyConversationMemory, resolveConversationMemoryIdentity, validateConversationMemory, reconcileConversationMemory, applyMemoryErasureLedger } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
@@ -1401,7 +1401,7 @@ test("capacity-rejected dialogue groups are atomic, visible and retryable", asyn
     assert.equal(initial.status, "capacity-review-required");
     assert.equal(initial.diagnostics.omittedCount, 2);
     assert.deepEqual(initial.diagnostics.reviewItems.map(item => [item.messageId, item.startOffset, item.endOffset]),
-        groupSources.map(item => [item.messageId, item.text.indexOf('"'), item.text.lastIndexOf('"') + 1]));
+        groupSources.map(item => [item.messageId, item.text.indexOf('"') + 1, item.text.lastIndexOf('"')]));
     assert.equal(initial.plane.archive.length, 500);
     assert.equal(initial.plane.archive.some(item => item.group?.groupId), false);
     assert.deepEqual(initial.plane.archive.map(item => item.entryId), full.plane.archive.map(item => item.entryId));
@@ -1446,4 +1446,46 @@ test("dialogue review diagnostics do not cross chat identity boundaries", async 
     assert.equal(cross.diagnostics.omittedCount, 0);
     assert.equal(cross.plane.reviewItems.length, 0);
     assert.equal(rejected.plane.reviewItems[0].chatId, identity.chatId);
+});
+
+test("mixed reconciliation stores candidates that fit and reports the exact omitted range", async () => {
+    const full = await fullArchiveFixture();
+    const first = { ...source("I promise I will protect the witness."), messageId: "mixed-first", sourceHash: "mixed-first-hash", sourceOrdinal: 500 };
+    const second = { ...source("I promise I will return."), messageId: "mixed-second", sourceHash: "mixed-second-hash", sourceOrdinal: 501 };
+    const result = await reconcileDialogueSources(full.plane, identity, [...full.sources.slice(1), first, second]);
+    assert.equal(result.status, "capacity-review-required");
+    assert.equal(result.diagnostics.omittedCount, 1);
+    assert.deepEqual(result.diagnostics.reviewItems.map(item => [item.messageId, item.startOffset, item.endOffset]),
+        [[second.messageId, 0, second.text.length]]);
+    assert.equal(result.plane.archive.length, 500);
+    assert.equal(result.plane.archive.some(item => item.source.messageId === first.messageId), true);
+    assert.equal(result.plane.archive.some(item => item.source.messageId === second.messageId), false);
+});
+
+test("successful dialogue group reconciliation is not omitted and remains idempotent", async () => {
+    const full = await fullArchiveFixture();
+    const groupSources = await groupedDialogueSources();
+    const first = await reconcileDialogueSources(full.plane, identity, [...full.sources.slice(2), ...groupSources]);
+    assert.equal(first.status, "reconciled");
+    assert.equal(first.diagnostics.omittedCount, 0);
+    assert.equal(first.plane.archive.filter(item => item.group).length, 2);
+    const revision = first.plane.revision;
+    const repeated = await reconcileDialogueSources(first.plane, identity, [...full.sources.slice(2), ...groupSources]);
+    assert.equal(repeated.status, "reconciled");
+    assert.equal(repeated.diagnostics.omittedCount, 0);
+    assert.equal(repeated.changed, false);
+    assert.equal(repeated.plane.revision, revision);
+});
+
+test("chat identity mismatch rejects a plane and erasure removes matching capacity-review ranges", async () => {
+    const full = await fullArchiveFixture();
+    const item = { ...source("I promise I will protect the witness."), messageId: "erased-review", sourceHash: "erased-review-hash", sourceOrdinal: 500 };
+    const rejected = await reconcileDialogueSources(full.plane, identity, [...full.sources, item]);
+    const other = resolveConversationMemoryIdentity({ chatId: "other-dialogue-chat", characterId: 0,
+        characters: [{ avatar: "other-dialogue.png" }], chatMetadata: { integrity: "other-dialogue-branch" } });
+    const cross = await reconcileDialogueSources(rejected.plane, other, []);
+    assert.equal(cross.status, "invalid-source");
+    assert.strictEqual(cross.plane, rejected.plane);
+    const erased = filterDialoguePlaneByErasureLedger(rejected.plane, { tombstones: [{ sourceHashes: [item.sourceHash] }] });
+    assert.equal(erased.reviewItems.length, 0);
 });

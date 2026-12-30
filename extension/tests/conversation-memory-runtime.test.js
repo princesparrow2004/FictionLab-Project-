@@ -988,6 +988,15 @@ test("runtime returns and durably saves dialogue capacity-review diagnostics", a
     memory.dialoguePlane = { ...createEmptyDialoguePlane(identity), archive };
     const store = createMemoryStore();
     store.seed(identity, memory);
+    const write = store.write.bind(store);
+    let injectConflict = true;
+    store.write = async (...args) => {
+        if (injectConflict) {
+            injectConflict = false;
+            throw Object.assign(new Error("concurrent memory revision"), { code: "revision-conflict" });
+        }
+        return write(...args);
+    };
     const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
     runtime.start();
     await runtime.flush();

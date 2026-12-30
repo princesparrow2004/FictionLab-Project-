@@ -1003,7 +1003,9 @@ export function reconcileDialoguePlaneSources(plane, currentSources, identity) {
  * Routine turns are deliberately excluded from durable dialogue storage.
  */
 export async function reconcileDialogueSources(plane, identity, sources) {
-    if (!identity?.valid || !Array.isArray(sources)) return { status: "invalid-source", plane };
+    if (!identity?.valid || !Array.isArray(sources) || (plane && !sameIdentity(plane.identity, identity))) {
+        return { status: "invalid-source", plane };
+    }
     let next = reconcileDialoguePlaneSources(plane || createEmptyDialoguePlane(identity), sources, identity);
     if (next.classifierVersion !== DIALOGUE_CLASSIFIER_VERSION) next = { ...next, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, revision: next.revision + 1 };
     const sourceMap = new Map(sources.map(source => [source.messageId, source]));
