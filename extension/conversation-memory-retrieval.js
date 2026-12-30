@@ -1,6 +1,8 @@
 import { validateConversationMemory, applyMemoryErasureLedger } from "./conversation-memory.js";
 import { MEMORY_MODEL_VERSION } from "./conversation-memory-structured.js";
-import { isConversationMemoryStore } from "./conversation-memory-store.js";
+import {
+    readAuthoritativeErasureLedger, verifyAuthoritativeErasureLedgerRevision
+} from "./conversation-memory-store.js";
 
 const HASH = /^[a-f0-9]{64}$/i;
 const WORLD_RETRIEVAL_MODES = new Set(["world"]);
@@ -140,13 +142,14 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         (Array.isArray(query.activeCharacterIds) && query.activeCharacterIds.length)) {
         return empty("blocked", "unsupported-retrieval-mode");
     }
-    const ledgerStore = options.erasureLedgerStore;
-    if (!isConversationMemoryStore(ledgerStore)) {
-        return empty("erasure-ledger-unavailable", "trusted-current-erasure-ledger-loader-required");
+    // Caller-provided store objects are never accepted as authority. The
+    // canonical store module owns the only production retrieval ledger reader.
+    if (own(options, "erasureLedgerStore")) {
+        return empty("erasure-ledger-unavailable", "caller-supplied-ledger-store-is-not-authoritative");
     }
     let ledgerRead;
     try {
-        ledgerRead = await ledgerStore.readLedger(identity);
+        ledgerRead = await readAuthoritativeErasureLedger(identity);
     } catch {
         return empty("erasure-ledger-unavailable", "current-erasure-ledger-read-failed");
     }
@@ -316,7 +319,7 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         if (count) usedTokens += tokens;
     }
     const summaryIds = [...new Set(selected.flatMap(item => item.summaryIds))];
-    return {
+    const result = {
         status: "ok",
         claims: selected,
         summaries: summaryIds.map(id => (snapshot.summaries || []).find(item => item.id === id))
@@ -334,4 +337,18 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
             unit: count ? "tokens" : "characters-estimate"
         }
     };
+    // The initial read transaction supplies the exact ledger state used for
+    // filtering. The final authoritative read transaction is the linearization
+    // point: if its monotonic revision differs, discard every computed result.
+    // An erasure committed after that transaction is ordered after this read.
+    let revisionCheck;
+    try {
+        revisionCheck = await verifyAuthoritativeErasureLedgerRevision(identity, ledgerRead.record.revision);
+    } catch {
+        return empty("erasure-ledger-unavailable", "final-erasure-ledger-verification-failed");
+    }
+    if (revisionCheck.status !== "stable") {
+        return empty("erasure-ledger-changed", "erasure-ledger-advanced-during-retrieval");
+    }
+    return result;
 }
