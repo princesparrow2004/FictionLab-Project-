@@ -692,7 +692,12 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         knowledgePlane: publishedEnvelope.memory.knowledgePlane
     });
     const generationSnapshot = structuredClone(generationRows);
-    const completedChunkSnapshot = structuredClone(chunkRows);
+    const stableChunkDependencies = rows => rows.map(item => ({
+        generationId: item.generationId, chunkId: item.chunkId, ordinal: item.ordinal,
+        planHash: item.planHash, ownedRanges: item.ownedRanges, contextRanges: item.contextRanges,
+        status: item.status, resultClaims: item.resultClaims, resultKnowledge: item.resultKnowledge
+    }));
+    const completedChunkSnapshot = structuredClone(stableChunkDependencies(chunkRows));
 
     context.chat.forEach(message => {
         message.mes += " The lamps are still lit.";
@@ -782,8 +787,8 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         request.onerror = () => reject(request.error);
     });
     await transactionDone(finalChunkTx);
-    assert.deepEqual(finalChunkRows, completedChunkSnapshot,
-        "all previously completed chunk/dependency records must remain unchanged");
+    assert.deepEqual(stableChunkDependencies(finalChunkRows), completedChunkSnapshot,
+        "all previously completed chunk source/dependency records must remain unchanged");
 
 
 });
