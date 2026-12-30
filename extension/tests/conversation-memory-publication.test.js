@@ -681,8 +681,15 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         kind: "extract", sourceFingerprint: changed.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
-    await worker.wake(identity);
-    await worker.flush();
+    await worker.stop();
+    const failingWorker = createConversationMemoryChunkWorker({
+        getContext: () => context, store: memory, jobs, chunkStore: chunks,
+        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
+        onError: (_error, metadata) => workerErrors.push(metadata.code)
+    });
+    t.after(() => failingWorker.stop());
+    await failingWorker.wake(identity);
+    await failingWorker.flush();
     assert.equal((await memory.read(identity)).record.revision, revisionBeforeFailure,
         "malformed hierarchy must leave the previous committed generation untouched");
     assert.equal(malformedHierarchyCalls, 1,
