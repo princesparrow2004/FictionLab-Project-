@@ -259,8 +259,12 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
+        if ((item.limitations || []).some(value => !checked.groups.flat().some(ref => ref.evidenceQuote.includes(value)))) {
+            reject("observation", index, "limitation-not-exactly-source-supported"); continue;
+        }
         const character = resolveCandidate(item.characterCandidate, checked.groups, sourceMap);
-        const status = character.id ? "source-grounded-review-required" : "unresolved";
+        if (!character.id) { reject("observation", index, "observation-character-identity-unresolved"); continue; }
+        const status = "source-grounded-review-required";
         const record = {
             claimId: claim.id, characterId: character.id, mode: item.mode,
             scope: item.scope, limitations: [...(item.limitations || [])],
@@ -281,10 +285,13 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("disclosure", index, checked.error || "support-not-linked-to-claim"); continue; }
-        const provider = resolveCandidate(item.providerCandidate, checked.groups, sourceMap);
+        const resolvedProvider = resolveCandidate(item.providerCandidate, checked.groups, sourceMap);
+        const provider = resolvedProvider.id && claim.reportedSpeakerCharacterId === resolvedProvider.id
+            ? resolvedProvider : { id: null, status: "unresolved" };
         const recipients = item.recipientCandidates.map(candidate => resolveRecipientCandidate(candidate, checked.groups, sourceMap));
         const recipientIds = [...new Set(recipients.map(result => result.id).filter(Boolean))];
         const uniqueRecipients = recipientIds.length === recipients.length && recipientIds.length === item.recipientCandidates.length;
+        if (!provider.id || !uniqueRecipients) { reject("disclosure", index, "provider-or-recipient-identity-unresolved"); continue; }
         const hostRecipients = new Set(checked.groups.flat().map(ref => ref.recipientId).filter(Boolean));
         const addressedOnly = uniqueRecipients && recipientIds.length === 1 && hostRecipients.has(recipientIds[0]);
         const record = {
@@ -315,9 +322,11 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("transition", index, checked.error || "support-not-linked-to-claim"); continue; }
-        const character = resolveCandidate(item.characterCandidate, checked.groups.flat(), sourceMap);
         const acquiredCharacter = acquisition.kind === "observation" ? acquired.characterId :
             acquired.recipientCharacterIds.length === 1 ? acquired.recipientCharacterIds[0] : null;
+        const character = item.characterCandidate == null
+            ? { id: acquiredCharacter }
+            : resolveCandidate(item.characterCandidate, checked.groups, sourceMap);
         if (!character.id || character.id !== acquiredCharacter) { reject("transition", index, "transition-character-does-not-match-acquisition"); continue; }
         const position = chronology(checked.groups);
         const effectivePosition = { ordinal: position.firstSourceOrdinal, offset: checked.groups.flat()
@@ -349,7 +358,8 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         const record = {
             claimId: claim.id, characterId: character.id, state: item.state,
             acquisition: { kind: acquisition.kind, recordId: acquired.id },
-            supportGroups: checked.groups, effectivePosition, admissionStatus, reasonCode
+            supportGroups: checked.groups, chronology: chronology(checked.groups),
+            effectivePosition, admissionStatus, reasonCode
         };
         const id = await stableKey("knowledge-transition:", record);
         if (seen.has(id)) { reject("transition", index, "duplicate-record"); continue; }
