@@ -220,7 +220,7 @@ function supportReferenceKey(ref) {
         ref.sourceOrdinal < 0 || typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.length) return null;
     return JSON.stringify([
         ref.messageId, ref.sourceHash, ref.chatId, ref.branchId,
-        ref.sourceOrdinal, ref.start, ref.end, ref.evidenceQuote
+        ref.start, ref.end, ref.evidenceQuote
     ]);
 }
 function supportGroupKey(group) {
