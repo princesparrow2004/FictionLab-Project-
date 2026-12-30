@@ -334,7 +334,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
     }
     const now = () => "2026-12-30T00:00:00.000Z";
     const first = buildIncrementalMemorySummaries([], claims, { now, sourceFingerprint: "hierarchy-fingerprint" });
-    const repeated = buildIncrementalMemorySummaries([], claims, { now });
+    const repeated = buildIncrementalMemorySummaries([], claims, { now, sourceFingerprint: "hierarchy-fingerprint" });
     assert.deepEqual(first.summaries.map(item => ({
         id: item.id, parentId: item.parentId, claimIds: item.claimIds, contentHash: item.contentHash
     })), repeated.summaries.map(item => ({
@@ -353,7 +353,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
     const changed = claims.map((claim, index) => index < 2
         ? { ...claim, text: "Expanded event " + index + ": " + "y".repeat(1980) }
         : claim);
-    const rebuilt = buildIncrementalMemorySummaries(first.summaries, changed, { now });
+    const rebuilt = buildIncrementalMemorySummaries(first.summaries, changed, { now, sourceFingerprint: "hierarchy-fingerprint" });
     const chaptersAfter = rebuilt.summaries.filter(item => item.kind === "chapter");
     const scenesAfter = rebuilt.summaries.filter(item => item.kind === "scene");
     assert.ok(scenesAfter.every(scene => {
@@ -361,7 +361,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
         return parent && scene.claimIds.every(id => parent.claimIds.includes(id));
     }));
     assert.ok(rebuilt.changedIds.length > 0);
-    const shortened = buildIncrementalMemorySummaries(rebuilt.summaries, changed.slice(0, 5), { now });
+    const shortened = buildIncrementalMemorySummaries(rebuilt.summaries, changed.slice(0, 5), { now, sourceFingerprint: "hierarchy-fingerprint" });
     assert.ok(shortened.removedIds.length > 0);
     const shortenedChapters = shortened.summaries.filter(item => item.kind === "chapter");
     assert.ok(shortened.summaries.filter(item => item.kind === "scene").every(scene => {
