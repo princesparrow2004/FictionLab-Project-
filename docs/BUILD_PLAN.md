@@ -806,7 +806,7 @@ Add adversarial tests through the real production adapter, chunk worker, hierarc
 - **Decision:** trusted character `knows` admission is explicitly deferred and fail-closed. Reject all proposed `knows` transitions; do not infer access from message addressing/order, group membership, scene presence, provider assertions, gossip, rumours, news, broadcasts or external documents. No receipt substitute or exposure-ledger mechanism is authorized by this checkpoint.
 - **Scope effect:** this deferral does not block independent R4B dialogue preservation, event/world-memory fidelity, hierarchy, or world-only retrieval work. It does block any claim that character-specific trusted knowledge admission or character-POV knowledge permissions are implemented. R4C must preserve the firewall and must not treat world memory as character knowledge.
 - **Re-entry condition:** revisit trusted `knows` only through a separately scoped design with an explicit deterministic acquisition contract, adversarial tests, and independent acceptance. Until then, fail closed without weakening the existing knowledge-plane validators.
-- **Next R4B work:** continue the remaining narrative-fidelity audit independently of `knows` admission. The dialogue archive's capacity/reconciliation failure path is a candidate next integrity correction and must be re-verified against live source before implementation.
+- **Next R4B work:** continue the remaining narrative-fidelity audit independently of `knows` admission. The dialogue archive capacity/reconciliation correction is implemented and verified at the cumulative baseline recorded in `docs/PROJECT_CHECKPOINT.md`; it is no longer an outstanding candidate correction.
 
 
 ## Phase R4C — AI-compacted narrative context and visibility annotations
