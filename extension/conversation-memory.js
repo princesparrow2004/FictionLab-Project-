@@ -2,7 +2,7 @@ import { sha256Hex } from "./runtime-contract.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
 import { createEmptyDialoguePlane, validateDialoguePlane, filterDialoguePlaneByErasureLedger, reconcileDialoguePlaneSources } from "./conversation-memory-dialogue.js";
 import {
-    createEmptyKnowledgePlane, validateKnowledgePlane, eraseKnowledgeRecords,
+    createEmptyKnowledgePlane, validateKnowledgePlane, reconcileKnowledgePlane, eraseKnowledgeRecords,
     applyKnowledgeErasureLedger as filterKnowledgePlaneByErasureLedger
 } from "./conversation-memory-knowledge.js";
 
@@ -479,6 +479,14 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         if (claimIds.length !== summary.claimIds.length) summariesToRegenerate.push(summary.id);
         summaries.push({ ...summary, claimIds });
     }
+    let knowledgePlane = memory.knowledgePlane;
+    if (knowledgePlane) {
+        const reconciledKnowledge = reconcileKnowledgePlane(knowledgePlane, nextClaims, currentSources || [], identity);
+        if (reconciledKnowledge.invalid) {
+            throw new Error("Cannot reconcile invalid character-knowledge plane: " + reconciledKnowledge.errors.join("; "));
+        }
+        knowledgePlane = reconciledKnowledge.plane;
+    }
     const currentSourceMap = new Map((currentSources || []).map(source => [source.messageId, source]));
     const extractionCoverage = (memory.extractionCoverage || []).filter(range => {
         const source = currentSourceMap.get(range.messageId);
@@ -504,6 +512,7 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
             ...memory, modelVersion: memory.modelVersion || 1, claims: nextClaims, summaries,
             sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, extractionCoverage,
             ...(memory.dialoguePlane ? { dialoguePlane: reconcileDialoguePlaneSources(memory.dialoguePlane, currentSources || [], identity) } : {}),
+            ...(knowledgePlane ? { knowledgePlane } : {}),
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
         removedClaimIds, changedClaimIds, summariesToRegenerate, sourceChanged,
