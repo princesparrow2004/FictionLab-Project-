@@ -1,5 +1,6 @@
 import { sha256Hex } from "./runtime-contract.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
+import { createEmptyDialoguePlane, validateDialoguePlane, filterDialoguePlaneByErasureLedger } from "./conversation-memory-dialogue.js";
 
 export const CONVERSATION_MEMORY_SCHEMA_VERSION = 1;
 export const MEMORY_SOURCE_ID_FIELD = "fictionlabMemorySourceId";
@@ -194,6 +195,7 @@ export function createEmptyConversationMemory(identity) {
         sourceFingerprint: "",
         claims: [],
         summaries: [],
+        dialoguePlane: createEmptyDialoguePlane(identity),
         updatedAt: null,
         pendingGeneration: null
     };
@@ -363,6 +365,10 @@ export function validateConversationMemory(memory, identity) {
                 }
             }
         }
+    }
+    if (memory.dialoguePlane !== undefined) {
+        const dialogueValidation = validateDialoguePlane(memory.dialoguePlane, identity);
+        if (!dialogueValidation.valid) errors.push("Dialogue preservation plane failed schema or identity validation.");
     }
     if (typeof memory.sourceFingerprint !== "string") errors.push("Memory source fingerprint must be a string.");
     if (memory.pendingGeneration !== null && memory.pendingGeneration !== undefined &&
@@ -630,7 +636,8 @@ export async function applyMemoryErasureLedger(memory, ledger) {
         : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         ...memory, claims: retained,
-        summaries
+        summaries,
+        ...(memory.dialoguePlane ? { dialoguePlane: filterDialoguePlaneByErasureLedger(memory.dialoguePlane, ledger) } : {})
     };
 }
 
