@@ -150,7 +150,7 @@ test("reconciliation removes transitions when their acquisition evidence disappe
         observations: result.accepted.observations,
         transitions: result.accepted.transitions
     };
-    const reconciled = reconcileKnowledgePlane(plane, [acceptedClaim], [later], identity);
+    const reconciled = reconcileKnowledgePlane(plane, [acceptedClaim], [{ ...later, sourceOrdinal: 0 }], identity);
     assert.equal(reconciled.invalid, false);
     assert.equal(reconciled.plane.observations.length, 0);
     assert.equal(reconciled.plane.transitions.length, 0);
