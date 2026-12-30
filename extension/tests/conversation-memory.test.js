@@ -1212,7 +1212,7 @@ test("restoring a backup with stale knowledge acquisition evidence fails without
         ...extracted.accepted[0], groundingStatus: "verified",
         supportGroups: await Promise.all(extracted.accepted[0].supportGroups.map(async group => Promise.all(group.map(async ref => ({
             ...ref,
-            evidenceHash: await sha256Hex(ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase()),
+            evidenceHash: await sha256Hex(ref.evidenceQuote.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()),
             ownerChunkId: "restore-test-chunk"
         })))))
     };
