@@ -8,7 +8,7 @@ FictionLab must remember not only what happened, but also **who said what, who w
 
 1. Preserve selected important dialogue verbatim, including exact wording and source location. A paraphrase is never labelled or rendered as a quotation.
 2. Separate story/world events from each character's knowledge, beliefs, suspicions and misconceptions.
-3. A character learns information only through a source-backed information channel: direct observation, hearing/overhearing, reading, being told, or a clearly marked inference.
+3. A character learns information only through a source-backed information channel: direct observation, hearing/overhearing, reading, being told, or a clearly marked inference. Trusted admission additionally requires host-controlled evidence that the character actually had access to the relevant information; a model's assertion, an address/mention, scene membership, gossip, a news item, or the existence of an external source is not access evidence.
 4. Knowledge is actor-specific, branch-specific and time-ordered. It is never copied to all characters because it exists in global memory.
 5. Preserve competing accounts, uncertainty, corrections, lies and mistaken beliefs. Do not silently resolve them into one canonical truth.
 6. Preserve canonical chat messages and their visible order. Derived memory never edits or deletes the transcript.
@@ -40,6 +40,7 @@ A knowledge assertion is scoped to one stable character identity and one proposi
 - Epistemic state: knows, believes, suspects, mistaken, unaware or unknown. Unaware is allowed only when explicit narrative evidence establishes lack of awareness; absence of a record means unknown, not proof of ignorance.
 - Acquisition channel: witnessed, heard, overheard, read, told, inferred, remembered or other-explicit.
 - Acquisition event/source: exact message IDs/ranges and source hashes, chronological acquisition point, source speaker, information provider and recipient.
+- Trusted acquisition proof: a host-originated, source-snapshot-bound delivery/read confirmation for disclosures, or an equivalent host-originated perception/access confirmation for direct observation. The proof must identify the recipient character, exact source message/event, status and chronology; provider output cannot create or upgrade it.
 - Scope and limits: exactly what proposition/detail was learned. Learning that an event occurred does not imply knowledge of every hidden motive, participant, location or consequence.
 - Confidence/certainty, whether the information may be false, and whether the character has since been corrected or has forgotten it (only with explicit evidence).
 - Provenance for every transition. No transition may be created solely because a model says a character would know.
@@ -102,7 +103,8 @@ For every important event, record observation and disclosure separately.
 - Whether the disclosure was complete, partial, misleading, denied or contradicted.
 - A character may learn only the disclosed scope, not all information held by the provider.
 - A disclosure to one group member does not automatically disclose to every group member.
-- Rumours and second-hand reports remain reported/believes unless independently verified.
+- Rumours, gossip and second-hand reports do not propagate knowledge merely because they appear in world memory or a summary. They may be represented as world events/reports, but no recipient gains trusted knowledge from them unless an explicit in-story communication is present and the host confirms that recipient's access; absent that proof, knowledge remains ungranted. News, broadcasts, documents and other external sources follow the same rule: existence or publication is not evidence that an NPC received or read them.
+- No automatic transitive propagation: a recipient of a report does not become a broadcaster to other characters without a separate, host-confirmed acquisition path.
 
 ### Knowledge propagation rules
 
@@ -126,7 +128,8 @@ Provider output is a proposal, never authority.
 - Exact dialogue/evidence must match the exact source slice at the declared offsets. Normalize neither quote text nor offsets before equality validation.
 - Every evidence span must be inside the current chunk's owned ranges, not context overlap. Reject cross-chunk, foreign-branch, stale-hash, ambiguous or fabricated evidence.
 - Require a source-backed information channel for every knowledge transition. If the provider cannot cite how a character learned a fact, store no knowledge assertion for that character.
-- A character name in a quote is not proof that the named character heard it. A message addressed to a character is not proof they read it unless the channel establishes delivery/reading.
+- A character name in a quote is not proof that the named character heard it. A message addressed to a character is not proof they read it unless the host supplies delivery/read evidence tied to that exact message and recipient. `addressed-only`, unresolved delivery, provider claims, or inferred receipt cannot admit `knows`.
+- The current source collector's recipient metadata establishes addressing only; until a supported host API/metadata contract supplies trustworthy delivery/read confirmation, disclosures must remain non-trusted and `knows` must remain ungranted. Do not synthesize receipt from message order, group membership, NPC presence, or provider output.
 - Do not trust model-generated speaker labels when host message metadata provides the speaker. If host identity is unavailable, preserve unresolved attribution.
 - Reject malformed, partial, contradictory-schema or partially grounded records atomically at the proposal/group boundary; do not accept a claim after dropping its invalid witness/knowledge evidence.
 - Semantic entailment is a separate gate: exact quote presence proves the words occurred, not that a proposed interpretation or event conclusion follows. Preserve the quote while marking interpretation uncertain or rejecting it.
@@ -180,7 +183,7 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 - [ ] No paraphrase or reconstruction is labelled as a verbatim quote.
 - [ ] Exact quote validation rejects modified punctuation, casing, whitespace, fabricated text, stale offsets and evidence outside owned ranges.
 - [ ] World/event truth and per-character knowledge are stored/retrieved separately.
-- [ ] Every knows/believes/suspects transition has an explicit source-backed acquisition channel and time.
+- [ ] Every knows/believes/suspects transition has an explicit source-backed acquisition channel and time; trusted `knows` additionally requires host-confirmed recipient access/perception evidence. Without it, no trusted knowledge is admitted.
 - [ ] A character does not know a secret merely because it exists in world memory or a summary.
 - [ ] Witnesses are not inferred from scene presence; sensory/visibility limits are respected.
 - [ ] A disclosure reaches only its evidenced recipients and only the disclosed details.
@@ -204,13 +207,13 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 4. Promise/threat/confession/revelation/instruction/correction tags link to the right event and source.
 5. Secret event witnessed by A and B only: C must not receive it in character POV.
 6. A overhears only part of a conversation: A learns only the supported portion.
-7. A tells B but not C: B learns the disclosed scope; C remains without that knowledge.
+7. A tells B but not C: B learns the disclosed scope only when host delivery/read evidence confirms B's access; C remains without that knowledge. An addressed-only message grants neither trusted knowledge nor implied receipt.
 8. B lies to C: C may believe the false report; world truth remains separately unresolved/contradictory.
 9. A suspects X: suspicion does not become knowledge or objective fact.
 10. A witnesses an action but cannot observe the hidden motive: motive remains unknown to A.
 11. A character enters/leaves a scene, is behind a closed door, distracted or unable to hear: presence alone grants no witness status.
-12. Group chat with one private side conversation: no automatic propagation to other participants.
-13. Narrator-only stage direction/internal monologue: excluded from character knowledge unless later disclosed.
+12. Group chat with one private side conversation: no automatic propagation to other participants; an explicitly named recipient still requires host delivery/read confirmation.
+13. Narrator-only stage direction/internal monologue: excluded from character knowledge unless later disclosed through a host-confirmed path. Gossip, rumours, news, broadcasts and external documents do not grant NPC knowledge without explicit in-story access evidence.
 14. Later disclosure: knowledge begins at disclosure time and does not leak into earlier prompt snapshots.
 15. Correction/contradiction: prior belief remains represented historically; later state changes only with grounded evidence.
 16. Ambiguous aliases/pronouns/speaker identities: unresolved identity fails closed.
