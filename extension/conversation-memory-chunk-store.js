@@ -3,7 +3,7 @@ import { validateConversationMemoryManifest } from "./conversation-memory-chunk-
 import { resolveCharacterRole } from "./conversation-memory-attribution.js";
 import { validateConversationMemory } from "./conversation-memory.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
-import { createEmptyKnowledgePlane, validateKnowledgePlane, reconcileKnowledgePlane, resolveKnowledgeAcquisitionReferences, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
+import { createEmptyKnowledgePlane, validateKnowledgePlane, reconcileKnowledgePlane, resolveKnowledgeAcquisitionReferences, validateKnowledgeChunkRecords, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
 
 const ACTIVE_GENERATIONS = new Set(["planned", "running", "ready_to_publish"]);
 const TERMINAL_GENERATIONS = new Set(["completed", "cancelled", "stale", "failed"]);
@@ -728,6 +728,16 @@ export function createConversationMemoryChunkStore(options = {}) {
                 JSON.stringify(validatedKnowledge).length > 2_000_000) {
                 fail("invalid-chunk-result", "Chunk knowledge result is malformed or exceeds its durable bound.");
             }
+            const knowledgeSources = generation.manifest.sources.map((source, index) => {
+                const supplied = sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId];
+                return { ...source, ...(supplied || {}), messageId: source.messageId,
+                    sourceOrdinal: index, text: supplied?.text ?? source.text };
+            });
+            const knowledgeValidation = validateKnowledgeChunkRecords(validatedKnowledge, resultClaims,
+                identity, knowledgeSources, chunk.ownedRanges);
+            if (!knowledgeValidation.valid) {
+                fail("invalid-chunk-result", "Chunk knowledge records failed durable evidence validation.");
+            }
             const resultKnowledge = structuredClone(validatedKnowledge);
             return { ...chunk, status: "completed", resultClaims, resultKnowledge,
                 leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
@@ -1076,8 +1086,19 @@ export function createConversationMemoryChunkStore(options = {}) {
                 };
 
                 const validatedChunkSets = [];
+                const knowledgeSources = generation.manifest.sources.map((source, index) => {
+                    const supplied = sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId];
+                    return { ...source, ...(supplied || {}), messageId: source.messageId,
+                        sourceOrdinal: index, text: supplied?.text ?? source.text };
+                });
                 for (const chunk of ordered) {
                     const validated = validateClaims(chunk.resultClaims, generation, chunk, sourceTexts, true);
+                    const knowledgeValidation = validateKnowledgeChunkRecords(chunk.resultKnowledge, validated,
+                        identity, knowledgeSources, chunk.ownedRanges);
+                    if (!knowledgeValidation.valid) {
+                        result = { status: "invalid-chunk-knowledge", memory: null };
+                        return;
+                    }
                     validatedChunkSets.push(validated.filter(claim => !isErased(claim)));
                 }
                 const crossChunkMerge = mergeStructuredChunkClaims(validatedChunkSets);
