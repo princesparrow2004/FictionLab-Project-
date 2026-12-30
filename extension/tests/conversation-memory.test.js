@@ -598,3 +598,576 @@ test("failed summary rebuild leaves the last committed persisted and displayed p
     await assert.rejects(controller.rebuildSummaries(), /controlled summary write failure/);
     const after = await base.read(identity);
     assert.equal(after.record.revision, beforeRevision);
+    assert.deepEqual(after.record.memory.summaries[0].claimIds, ["current", "stale"]);
+    assert.deepEqual(controller.getState().memory.summaries[0].claimIds, beforeStateProjection);
+    assert.match(controller.getState().error, /controlled summary write failure/);
+});
+
+test("manual UI edits, explicit review, ordinary deletion and permanent erasure persist correctly", async () => {
+    const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("ui-persist"));
+    const chat = [
+        { mes: "Alice lives in Oslo.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } },
+        { mes: "They met yesterday.", is_user: false, extra: { fictionlabMemorySourceId: "m2" } },
+        { mes: "A promise was made.", is_user: false, extra: { fictionlabMemorySourceId: "m3" } }
+    ];
+    const ctx = { ...context("ui-persist"), chat }, sources = await collectConversationSources(chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(
+        { id: "edit", kind: "fact", text: "Alice lives in Oslo.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m1", sources.sources[0].sourceHash, identity), evidenceQuote: "Alice lives in Oslo.", evidenceHash: "q1" }]] },
+        { id: "delete", kind: "event", text: "They met yesterday.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m2", sources.sources[1].sourceHash, identity), evidenceQuote: "They met yesterday.", evidenceHash: "q2" }]] },
+        { id: "erase", kind: "promise", text: "A promise was made.", groundingStatus: "verified",
+            supportGroups: [[{ ...sourceRef("m3", sources.sources[2].sourceHash, identity), evidenceQuote: "A promise was made.", evidenceHash: "q3" }]] }
+    );
+    memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["edit", "delete", "erase"] });
+    await store.write(identity, memory, 0); await store.createBackup(identity);
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load(); await controller.editClaim("edit", "Alice moved to Oslo.", "relationship");
+    let persisted = await store.read(identity);
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "legacy-unverified");
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").kind, "relationship");
+    await controller.reviewClaim("edit"); persisted = await store.read(identity);
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "manual");
+    await controller.deleteClaim("delete"); persisted = await store.read(identity);
+    assert.deepEqual(persisted.record.memory.summaries[0].claimIds, ["edit", "erase"]);
+    assert.equal((await store.readLedger(identity)).record.tombstones.length, 0);
+    await assert.rejects(controller.eraseClaim("erase", false), /confirmation/);
+    assert.equal((await controller.eraseClaim("erase", true)).status, "erased");
+    persisted = await store.read(identity);
+    assert.deepEqual(persisted.record.memory.claims.map(x => x.id), ["edit"]);
+    assert.equal((await store.readLedger(identity)).record.tombstones.length, 1);
+    assert.equal((await store.listBackups(identity)).backups[0].memory.claims.some(x => x.id === "erase"), false);
+    assert.match(controller.getState().notice, /Permanent erasure committed/);
+});
+
+test("manual UI rejects cross-chat and stale-source edits without changing persisted claims", async () => {
+    const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
+    const a = { ...context("ui-chat-a"), chat: [{ mes: "The original evidence.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } }] };
+    const b = { ...context("ui-chat-b"), chat: [] };
+    const identity = resolveConversationMemoryIdentity(a), source = (await collectConversationSources(a.chat, identity)).sources[0];
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-a", kind: "fact", text: "Original evidence.", groundingStatus: "verified",
+        supportGroups: [[{ ...sourceRef("m1", source.sourceHash, identity), evidenceQuote: "original evidence", evidenceHash: "e" }]] });
+    await store.write(identity, memory, 0);
+    let current = a; const controller = createConversationMemoryController({ getContext: () => current, store });
+    await controller.load(); current = b;
+    await assert.rejects(controller.editClaim("claim-a", "Foreign edit.", "fact"), /no longer exists/);
+    assert.equal((await store.read(identity)).record.memory.claims[0].text, "Original evidence.");
+    current = a; a.chat[0].mes = "Changed source content.";
+    await assert.rejects(controller.editClaim("claim-a", "Changed claim.", "fact"), /edited|stale/i);
+    assert.equal((await store.read(identity)).record.memory.claims[0].text, "Original evidence.");
+});
+
+test("manual UI displays corrupt persisted records instead of replacing them with empty memory", async () => {
+    const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("ui-corrupt"));
+    await store.openDatabase();
+    indexedDB.db.stores.get("conversationMemories").values.set(identity.storageKey, {
+        storageKey: identity.storageKey, scopeKey: identity.scopeKey, scopeKind: identity.scopeKind,
+        scopeId: identity.scopeId, chatId: identity.chatId, branchId: "foreign",
+        schemaVersion: 1, revision: 9, memory: {}, updatedAt: "bad"
+    });
+    const controller = createConversationMemoryController({ getContext: () => ({ ...context("ui-corrupt"), chat: [] }), store });
+    await controller.load();
+    assert.equal(controller.getState().status, "corrupt");
+    assert.match(renderConversationMemoryMarkup(controller.getState()), /corrupt|unavailable/i);
+});
+
+test("a delayed memory load cannot publish Chat A after switching to Chat B", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const a = { ...context("load-a"), chat: [] }, b = { ...context("load-b"), chat: [] };
+    const idA = resolveConversationMemoryIdentity(a), idB = resolveConversationMemoryIdentity(b);
+    const memA = createEmptyConversationMemory(idA), memB = createEmptyConversationMemory(idB);
+    memA.claims.push({ id: "a", kind: "fact", text: "Only A.", supportGroups: [[sourceRef("a1", "ha", idA)]] });
+    memB.claims.push({ id: "b", kind: "fact", text: "Only B.", supportGroups: [[sourceRef("b1", "hb", idB)]] });
+    await base.write(idA, memA, 0); await base.write(idB, memB, 0);
+    let release, delayed = true;
+    const gate = new Promise(resolve => { release = resolve; });
+    const store = { ...base, read: async identity => {
+        if (identity.storageKey === idA.storageKey && delayed) { delayed = false; await gate; }
+        return base.read(identity);
+    }};
+    let current = a, resolveBReady;
+    const bReady = new Promise(resolve => { resolveBReady = resolve; });
+    const controller = createConversationMemoryController({
+        getContext: () => current, store,
+        onStatus: state => {
+            if (state.status === "ready" && state.identity?.storageKey === idB.storageKey) resolveBReady();
+        }
+    });
+    const staleLoad = controller.load();
+    current = b; controller.onChatChange();
+    await bReady;
+    release(); await staleLoad;
+    assert.equal(controller.getState().identity.storageKey, idB.storageKey);
+    assert.deepEqual(controller.getState().memory.claims.map(claim => claim.text), ["Only B."]);
+});
+
+test("revision conflicts and failed writes preserve newer durable state and never report success", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("ui-conflict"), chat: [{ mes: "Committed source.", is_user: true, extra: { fictionlabMemorySourceId: "m" } }] };
+    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity)).sources[0];
+    const initial = createEmptyConversationMemory(identity);
+    initial.claims.push({ id: "keep", kind: "fact", text: "Committed value.", supportGroups: [[sourceRef("m", source.sourceHash, identity)]] });
+    await base.write(identity, initial, 0);
+    let conflict = true;
+    const conflictStore = {
+        ...base,
+        read: identityArg => base.read(identityArg),
+        write: async (identityArg, proposed, expected) => {
+            if (conflict) {
+                conflict = false;
+                const latest = await base.read(identityArg);
+                const concurrent = structuredClone(latest.record.memory);
+                concurrent.claims[0].text = "Newer external commit.";
+                await base.write(identityArg, concurrent, latest.record.revision);
+            }
+            return base.write(identityArg, proposed, expected);
+        }
+    };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: conflictStore });
+    await controller.load();
+    await assert.rejects(controller.editClaim("keep", "Stale UI edit.", "fact"), error => error.code === "revision-conflict");
+    assert.equal((await base.read(identity)).record.memory.claims[0].text, "Newer external commit.");
+    assert.match(controller.getState().error, /revision conflict/i);
+    const failingStore = { ...base, read: identityArg => base.read(identityArg), write: async () => { throw new Error("quota exceeded"); } };
+    const failing = createConversationMemoryController({ getContext: () => ctx, store: failingStore });
+    await failing.load();
+    await assert.rejects(failing.editClaim("keep", "Not committed.", "fact"), /quota exceeded/);
+    assert.equal((await base.read(identity)).record.memory.claims[0].text, "Newer external commit.");
+    assert.match(failing.getState().error, /quota exceeded/);
+});
+
+test("duplicate pending UI mutations are serialized and cannot overwrite one another", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("ui-busy"), chat: [{ mes: "Initial source.", is_user: true, extra: { fictionlabMemorySourceId: "m" } }] };
+    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity)).sources[0];
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim", kind: "fact", text: "Initial.", supportGroups: [[sourceRef("m", source.sourceHash, identity)]] });
+    await base.write(identity, memory, 0);
+    let release, entered;
+    const enteredPromise = new Promise(resolve => { entered = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const store = { ...base, read: identityArg => base.read(identityArg), write: async (...args) => {
+        entered(); await gate; return base.write(...args);
+    }};
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load();
+    const first = controller.editClaim("claim", "First edit.", "fact");
+    await enteredPromise;
+    await assert.rejects(controller.deleteClaim("claim"), /already in progress/);
+    release(); await first;
+    assert.equal((await base.read(identity)).record.memory.claims[0].text, "First edit.");
+});
+
+test("switching chats during a pending permanent erasure cannot affect the newly active chat", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const a = { ...context("erase-chat-a"), chat: [] }, b = { ...context("erase-chat-b"), chat: [] };
+    const idA = resolveConversationMemoryIdentity(a), idB = resolveConversationMemoryIdentity(b);
+    const memoryA = createEmptyConversationMemory(idA), memoryB = createEmptyConversationMemory(idB);
+    memoryA.claims.push({ id: "erase-a", kind: "fact", text: "A private fact.", supportGroups: [[sourceRef("a", "ha", idA)]] });
+    memoryB.claims.push({ id: "keep-b", kind: "fact", text: "B stays intact.", supportGroups: [[sourceRef("b", "hb", idB)]] });
+    await base.write(idA, memoryA, 0); await base.write(idB, memoryB, 0);
+    let release, entered;
+    const enteredPromise = new Promise(resolve => { entered = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const store = { ...base, read: identity => base.read(identity), eraseClaims: async (...args) => {
+        entered(); await gate; return base.eraseClaims(...args);
+    }};
+    let current = a; const controller = createConversationMemoryController({ getContext: () => current, store });
+    await controller.load();
+    const pendingErase = controller.eraseClaim("erase-a", true);
+    await enteredPromise;
+    current = b; controller.onChatChange();
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    assert.equal((await pendingErase).status, "stale-chat");
+    assert.deepEqual((await base.read(idA)).record.memory.claims, []);
+    assert.equal((await base.readLedger(idA)).record.tombstones.length, 1);
+    assert.deepEqual((await base.read(idB)).record.memory.claims.map(claim => claim.text), ["B stays intact."]);
+    assert.equal(controller.getState().identity.storageKey, idB.storageKey);
+});
+
+
+async function seedVerifiedSummary(store, ctx, label = "source") {
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const collected = await collectConversationSources(ctx.chat, identity);
+    const source = collected.sources[0];
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-" + label, kind: "fact", text: "Claim " + label,
+        groundingStatus: "verified", supportGroups: [[{
+            ...sourceRef(source.messageId, source.sourceHash, identity),
+            evidenceQuote: source.text, evidenceHash: "evidence-" + label
+        }]] });
+    memory.summaries.push({ id: "summary-" + label, kind: "scene", claimIds: ["claim-" + label] });
+    memory.sourceFingerprint = collected.sourceFingerprint;
+    await store.write(identity, memory, 0);
+    return identity;
+}
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+}
+
+test("summary rebuild revalidates a source edited while the first persistence write is pending", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-edit-during-write"), chat: [
+        { mes: "Original source text.", is_user: true, extra: { fictionlabMemorySourceId: "edit-source" } }
+    ], saveChat: async () => {} };
+    const identity = await seedVerifiedSummary(base, ctx, "edit");
+    const entered = deferred(), release = deferred();
+    let blocked = false;
+    const store = { ...base, write: async (...args) => {
+        if (!blocked) { blocked = true; entered.resolve(); await release.promise; }
+        return base.write(...args);
+    }};
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    ctx.chat[0].mes = "Edited source text.";
+    release.resolve();
+    await pending;
+    const persisted = await base.read(identity);
+    assert.deepEqual(persisted.record.memory.summaries, []);
+    assert.equal(persisted.record.memory.claims.length, 1, "stale evidence must not silently erase the claim");
+    assert.equal(persisted.record.memory.sourceFingerprint, (await collectConversationSources(ctx.chat, identity)).sourceFingerprint);
+});
+
+test("summary rebuild revalidates a source deleted while the first persistence write is pending", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-delete-during-write"), chat: [
+        { mes: "Source to delete.", is_user: true, extra: { fictionlabMemorySourceId: "delete-source" } }
+    ], saveChat: async () => {} };
+    const identity = await seedVerifiedSummary(base, ctx, "delete");
+    const entered = deferred(), release = deferred();
+    let blocked = false;
+    const store = { ...base, write: async (...args) => {
+        if (!blocked) { blocked = true; entered.resolve(); await release.promise; }
+        return base.write(...args);
+    }};
+    const controller = createConversationMemoryController({ getContext: () => ctx, store });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    ctx.chat.splice(0, 1);
+    release.resolve();
+    await pending;
+    const persisted = await base.read(identity);
+    assert.deepEqual(persisted.record.memory.summaries, []);
+    assert.equal(persisted.record.memory.claims.length, 1);
+    assert.equal((await base.readLedger(identity)).record.tombstones.length, 0);
+});
+
+test("lifecycle reconciliation racing with UI summary rebuild wins by revision CAS without stale references", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-lifecycle-race"), chat: [
+        { mes: "Lifecycle source.", is_user: true, extra: { fictionlabMemorySourceId: "lifecycle-source" } }
+    ], saveChat: async () => {} };
+    const identity = await seedVerifiedSummary(base, ctx, "lifecycle");
+    const entered = deferred(), release = deferred();
+    const uiStore = { ...base, write: async (...args) => { entered.resolve(); await release.promise; return base.write(...args); } };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: uiStore });
+    await controller.load();
+    const pendingUi = controller.rebuildSummaries();
+    await entered.promise;
+    ctx.chat.splice(0, 1);
+    const runtime = createConversationMemoryRuntime({ getContext: () => ctx, store: base });
+    const lifecycle = runtime.schedule("MESSAGE_DELETED");
+    await lifecycle;
+    release.resolve();
+    await assert.rejects(pendingUi, error => error.code === "revision-conflict");
+    const persisted = await base.read(identity);
+    assert.deepEqual(persisted.record.memory.claims, []);
+    assert.deepEqual(persisted.record.memory.summaries, []);
+    assert.deepEqual(controller.getState().memory.claims, [], "UI state must reload the lifecycle writer's committed record");
+});
+
+test("concurrent memory revision during a delayed summary rebuild is never overwritten", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-revision-race"), chat: [
+        { mes: "Stable source.", is_user: true, extra: { fictionlabMemorySourceId: "stable-source" } }
+    ] };
+    const identity = await seedVerifiedSummary(base, ctx, "revision");
+    const entered = deferred(), release = deferred();
+    const uiStore = { ...base, write: async (...args) => { entered.resolve(); await release.promise; return base.write(...args); } };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: uiStore });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    const latest = await base.read(identity);
+    const concurrent = structuredClone(latest.record.memory);
+    concurrent.claims.push({ id: "concurrent-claim", kind: "decision", text: "Concurrent committed claim.",
+        supportGroups: [[sourceRef("other-source", "other-hash", identity)]] });
+    await base.write(identity, concurrent, latest.record.revision);
+    release.resolve();
+    await assert.rejects(pending, error => error.code === "revision-conflict");
+    const persisted = await base.read(identity);
+    assert.ok(persisted.record.memory.claims.some(claim => claim.id === "concurrent-claim"));
+    assert.ok(persisted.record.memory.claims.some(claim => claim.id === "claim-revision"));
+});
+
+test("failed delayed summary write cannot replace a newer committed record", async () => {
+    const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("rebuild-failed-delayed"), chat: [
+        { mes: "Stable source.", is_user: true, extra: { fictionlabMemorySourceId: "stable-source" } }
+    ] };
+    const identity = await seedVerifiedSummary(base, ctx, "failed");
+    const entered = deferred(), release = deferred();
+    const failingStore = { ...base, write: async () => { entered.resolve(); await release.promise; throw new Error("controlled delayed failure"); } };
+    const controller = createConversationMemoryController({ getContext: () => ctx, store: failingStore });
+    await controller.load();
+    const pending = controller.rebuildSummaries();
+    await entered.promise;
+    const latest = await base.read(identity);
+    const concurrent = structuredClone(latest.record.memory);
+    concurrent.claims.push({ id: "newer-claim", kind: "fact", text: "Newer committed state.",
+        supportGroups: [[sourceRef("newer-source", "newer-hash", identity)]] });
+    await base.write(identity, concurrent, latest.record.revision);
+    release.resolve();
+    await assert.rejects(pending, /controlled delayed failure/);
+    const persisted = await base.read(identity);
+    assert.ok(persisted.record.memory.claims.some(claim => claim.id === "newer-claim"));
+    assert.ok(controller.getState().memory.claims.some(claim => claim.id === "newer-claim"), "UI state must reload the latest committed record after write failure");
+    assert.equal(persisted.record.revision, latest.record.revision + 1);
+});
+
+
+test("invalid profile-adapter output leaves the last valid persisted memory record unchanged", async () => {
+    const store = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
+    const ctx = { ...context("adapter-preserve"), chat: [
+        { mes: "Alice lives in Oslo.", is_user: true, extra: { fictionlabMemorySourceId: "adapter-source" } }
+    ] };
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const collected = await collectConversationSources(ctx.chat, identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "last-valid", kind: "fact", text: "Alice lives in Oslo.", groundingStatus: "verified",
+        supportGroups: [[{ ...sourceRef("adapter-source", collected.sources[0].sourceHash, identity),
+            evidenceQuote: "Alice lives in Oslo.", evidenceHash: "valid-evidence" }]] });
+    memory.summaries.push({ id: "last-summary", kind: "scene", claimIds: ["last-valid"] });
+    await store.write(identity, memory, 0);
+    const before = await store.read(identity);
+    const profile = { id: "memory-profile", name: "Memory", api: "openai", model: "gpt-4.1-mini",
+        apiMap: { selected: "openai", source: "openai" } };
+    ctx.extensionSettings = { disabledExtensions: [], connectionManager: { selectedProfile: "chat-profile", profiles: [profile] }, fictionlab: {} };
+    const adapter = createMemoryProfileAdapter({ getContext: () => ctx, loadService: async () => ({
+        ConnectionManagerRequestService: {
+            getSupportedProfiles: () => [profile],
+            getProfile: () => profile,
+            validateProfile: value => value.apiMap,
+            sendRequest: async () => ({ content: "not valid JSON" })
+        }
+    }) });
+    await adapter.selectProfile("memory-profile");
+    const result = await adapter.requestMemory({ prompt: "extract", identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "invalid-response");
+    const after = await store.read(identity);
+    assert.equal(after.record.revision, before.record.revision);
+    assert.deepEqual(after.record.memory, before.record.memory);
+});
+
+
+function memoryJobIdentity(chatId = "memory-job-chat") {
+    return resolveConversationMemoryIdentity(context(chatId, "memory-job-branch"));
+}
+
+test("durable memory jobs enqueue idempotently without persisting prompts or provider data", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const jobs = createConversationMemoryJobStore({ indexedDB, now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity();
+    const input = { kind: "extract", sourceFingerprint: "source-sha-1", pipelineVersion: "extract-v1" };
+    const first = await jobs.enqueue(identity, input);
+    const duplicate = await jobs.enqueue(identity, input);
+    assert.equal(first.status, "queued");
+    assert.equal(duplicate.status, "deduplicated");
+    assert.equal(duplicate.job.jobId, first.job.jobId);
+    assert.equal(first.job.status, "pending");
+    assert.equal(first.job.attempts, 0);
+    assert.equal(Object.hasOwn(first.job, "prompt"), false);
+    assert.equal(Object.hasOwn(first.job, "providerResponse"), false);
+    assert.equal(Object.hasOwn(first.job, "apiKey"), false);
+    assert.equal((await jobs.list(identity)).jobs.length, 1);
+});
+
+test("memory job claims are leased and a second worker cannot claim an active job", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const jobs = createConversationMemoryJobStore({ indexedDB, now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-lease");
+    await jobs.enqueue(identity, { sourceFingerprint: "source-lease", pipelineVersion: "v1" });
+    const first = await jobs.claimNext(identity, { owner: "tab-a", leaseMs: 5000 });
+    const second = await jobs.claimNext(identity, { owner: "tab-b", leaseMs: 5000 });
+    assert.equal(first.status, "claimed");
+    assert.equal(first.job.leaseOwner, "tab-a");
+    assert.equal(first.job.attempts, 1);
+    assert.equal(second.status, "empty");
+});
+
+test("transient memory job failures use bounded exponential retry with deterministic jitter", async () => {
+    let clock = "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => clock });
+    const identity = memoryJobIdentity("memory-job-retry");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "retry-source", pipelineVersion: "v1", maxAttempts: 3 });
+    const claimed = await jobs.claimNext(identity);
+    const failed = await jobs.fail(identity, queued.job.jobId, claimed.job.leaseToken, "rate-limited", {
+        baseDelayMs: 1000, maxDelayMs: 5000, jitterRatio: 0.1
+    });
+    assert.equal(failed.job.status, "retry_wait");
+    assert.equal(failed.job.lastErrorCode, "rate-limited");
+    const delay = Date.parse(failed.job.nextRunAt) - Date.parse(clock);
+    assert.ok(delay >= 900 && delay <= 1100);
+    assert.equal(Object.hasOwn(failed.job, "lastErrorMessage"), false);
+    assert.equal((await jobs.claimNext(identity)).status, "empty");
+    clock = failed.job.nextRunAt;
+    const retry = await jobs.claimNext(identity);
+    assert.equal(retry.status, "claimed");
+    assert.equal(retry.job.attempts, 2);
+});
+
+test("permanent failures and exhausted retries become terminal without exposing raw provider errors", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-terminal");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "terminal-source", pipelineVersion: "v1", maxAttempts: 1 });
+    const claimed = await jobs.claimNext(identity);
+    const failed = await jobs.fail(identity, queued.job.jobId, claimed.job.leaseToken,
+        "provider-error: https://user:secret@example.invalid/key?token=abc", { retryable: false });
+    assert.equal(failed.job.status, "failed");
+    assert.equal(failed.job.lastErrorCode, "unknown");
+    assert.equal(JSON.stringify(failed.job).includes("secret"), false);
+    assert.equal((await jobs.claimNext(identity)).status, "empty");
+});
+
+test("cancellation invalidates an in-flight lease so a late worker cannot complete", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-cancel");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "cancel-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    const cancelled = await jobs.cancel(identity, queued.job.jobId);
+    assert.equal(cancelled.status, "cancelled");
+    assert.equal(cancelled.job.leaseToken, null);
+    assert.equal((await jobs.complete(identity, queued.job.jobId, claimed.job.leaseToken)).status, "missing-or-stale");
+});
+
+test("expired running jobs recover and stale lease tokens cannot publish after reclamation", async () => {
+    let clock = "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => clock });
+    const identity = memoryJobIdentity("memory-job-recovery");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "recovery-source", pipelineVersion: "v1" });
+    const first = await jobs.claimNext(identity, { owner: "crashed-tab", leaseMs: 1000 });
+    clock = "2026-12-30T00:00:02.000Z";
+    assert.equal((await jobs.recoverExpired(identity)).recovered, 1);
+    const second = await jobs.claimNext(identity, { owner: "recovery-tab", leaseMs: 1000 });
+    assert.equal(second.status, "claimed");
+    assert.notEqual(second.job.leaseToken, first.job.leaseToken);
+    assert.equal((await jobs.complete(identity, queued.job.jobId, first.job.leaseToken)).status, "missing-or-stale");
+    assert.equal((await jobs.complete(identity, queued.job.jobId, second.job.leaseToken)).job.status, "completed");
+});
+
+test("source fingerprint changes stale active jobs and revoke their worker leases", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-invalidate");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "old-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    const result = await jobs.invalidate(identity, "new-source");
+    assert.equal(result.invalidated, 1);
+    const stored = (await jobs.list(identity)).jobs[0];
+    assert.equal(stored.status, "stale");
+    assert.equal(stored.leaseToken, null);
+    assert.equal((await jobs.complete(identity, queued.job.jobId, claimed.job.leaseToken)).status, "missing-or-stale");
+});
+
+test("memory jobs remain isolated by chat and branch identity", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const a = memoryJobIdentity("memory-job-isolation");
+    const b = resolveConversationMemoryIdentity({ ...context("memory-job-isolation", "branch-b") });
+    await jobs.enqueue(a, { sourceFingerprint: "same-source", pipelineVersion: "v1" });
+    await jobs.enqueue(b, { sourceFingerprint: "same-source", pipelineVersion: "v1" });
+    assert.equal((await jobs.list(a)).jobs.length, 1);
+    assert.equal((await jobs.list(b)).jobs.length, 1);
+    assert.notEqual((await jobs.list(a)).jobs[0].jobId, (await jobs.list(b)).jobs[0].jobId);
+});
+
+
+test("explicit retry requeues only failed or cancelled jobs and resets retry counters", async () => {
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => "2026-12-30T00:00:00.000Z" });
+    const identity = memoryJobIdentity("memory-job-requeue");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "requeue-source", pipelineVersion: "v1", maxAttempts: 1 });
+    const claimed = await jobs.claimNext(identity);
+    await jobs.fail(identity, queued.job.jobId, claimed.job.leaseToken, "provider-error", { retryable: false });
+    const requeued = await jobs.requeue(identity, queued.job.jobId);
+    assert.equal(requeued.status, "requeued");
+    assert.equal(requeued.job.status, "pending");
+    assert.equal(requeued.job.attempts, 0);
+    assert.equal((await jobs.requeue(identity, queued.job.jobId)).status, "not-retryable");
+});
+
+test("an expired lease cannot complete even before another worker reclaims it", async () => {
+    let clock = "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB: new FakeIndexedDB(), now: () => clock });
+    const identity = memoryJobIdentity("memory-job-expired-fence");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "expired-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity, { leaseMs: 1000 });
+    clock = "2026-12-30T00:00:02.000Z";
+    assert.equal((await jobs.complete(identity, queued.job.jobId, claimed.job.leaseToken)).status, "missing-or-stale");
+    assert.equal((await jobs.list(identity)).jobs[0].status, "running");
+});
+
+
+test("memory publication and job completion commit atomically under the active lease", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const memoryStore = createConversationMemoryStore({ indexedDB, now });
+    const identity = memoryJobIdentity("memory-job-atomic-commit");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "atomic-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = "atomic-source";
+    const saved = await memoryStore.writeFromJob(identity, memory, 0, {
+        jobId: queued.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: "atomic-source"
+    });
+    assert.equal(saved.revision, 1);
+    assert.equal((await memoryStore.read(identity)).record.memory.sourceFingerprint, "atomic-source");
+    const job = (await jobs.list(identity)).jobs[0];
+    assert.equal(job.status, "completed");
+    assert.equal(job.leaseToken, null);
+});
+
+test("cancelled generation jobs cannot publish memory through the atomic write path", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const memoryStore = createConversationMemoryStore({ indexedDB, now });
+    const identity = memoryJobIdentity("memory-job-cancelled-commit");
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "cancelled-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    await jobs.cancel(identity, queued.job.jobId);
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = "cancelled-source";
+    await assert.rejects(memoryStore.writeFromJob(identity, memory, 0, {
+        jobId: queued.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: "cancelled-source"
+    }), error => error.code === "stale-job-lease");
+    assert.equal((await memoryStore.read(identity)).status, "missing");
+    assert.equal((await jobs.list(identity)).jobs[0].status, "cancelled");
+});
+
+test("memory revision conflicts do not complete the associated generation job", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const memoryStore = createConversationMemoryStore({ indexedDB, now });
+    const identity = memoryJobIdentity("memory-job-cas");
+    const initial = createEmptyConversationMemory(identity);
+    initial.sourceFingerprint = "cas-source";
+    await memoryStore.write(identity, initial, 0);
+    const queued = await jobs.enqueue(identity, { sourceFingerprint: "cas-source", pipelineVersion: "v1" });
+    const claimed = await jobs.claimNext(identity);
+    await assert.rejects(memoryStore.writeFromJob(identity, initial, 0, {
+        jobId: queued.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: "cas-source"
+    }), error => error.code === "revision-conflict");
+    assert.equal((await jobs.list(identity)).jobs[0].status, "running");
+});
