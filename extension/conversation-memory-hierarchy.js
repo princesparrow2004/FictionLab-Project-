@@ -56,7 +56,7 @@ export async function buildModelGeneratedHierarchy({claims,identity,sourceFinger
    claims:rows.map(c=>({id:c.id,kind:c.kind,text:c.text,subject:c.subject,reportedSpeaker:c.reportedSpeaker,certainty:c.certainty,polarity:c.polarity,relation:c.relation,firstSourceOrdinal:c.firstSourceOrdinal,firstSourceOffset:c.firstSourceOffset,supportGroups:c.supportGroups})),
    children:children.map(c=>({id:c.id,kind:c.kind,summary:c.summary,claimIds:c.claimIds,sourceRanges:c.sourceRanges,chronology:c.chronology,unresolvedThreads:c.unresolvedThreads,uncertainty:c.uncertainty,speakerAttribution:c.speakerAttribution,contradictions:c.contradictions,dialogueReferences:c.dialogueReferences})),sourceRanges};
   const response=await profileAdapter.requestHierarchy({kind,input,identity,sourceFingerprint,signal});
-  if(response?.status!=="success")throw Object.assign(new Error("Hierarchy provider failed: "+String(response?.status||"missing-status")),{code:response?.status||"provider-error"});
+  if(response?.status!=="success")throw Object.assign(new Error("Hierarchy provider failed for "+kind+": "+String(response?.status||"missing-status")),{code:response?.status||"provider-error"});
   const validated=validateGeneratedHierarchyRecord(response.record,expected,identity,accepted,new Map(children.map(c=>[c.id,c])),sourceFingerprint);
   const record={...validated,sourceRanges:storedRanges,text:validated.summary,key:undefined,part:undefined,
       revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),boundaryStatus:"model-proposed"};
