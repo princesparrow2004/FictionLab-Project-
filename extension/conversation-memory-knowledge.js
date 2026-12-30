@@ -629,8 +629,18 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             errors.push("Knowledge " + kind + " chronology does not match its evidence.");
         }
     };
+    const observationKeys = new Set(["id", "claimId", "characterId", "mode", "scope", "limitations",
+        "supportGroups", "chronology", "admissionStatus", "reasonCode"]);
+    const disclosureKeys = new Set(["id", "claimId", "providerCharacterId", "recipientCharacterIds", "channel",
+        "deliveryStatus", "supportGroups", "chronology", "admissionStatus", "reasonCode"]);
+    const transitionKeys = new Set(["id", "claimId", "characterId", "state", "acquisition",
+        "supportGroups", "chronology", "effectivePosition", "admissionStatus", "reasonCode"]);
     for (const item of plane.observations) {
         const claim = claims.get(item?.claimId);
+        if (!item || Object.keys(item).some(key => !observationKeys.has(key))) {
+            errors.push("Observation contains unsupported or provider-controlled fields.");
+            continue;
+        }
         if (!item || !claim || claim.kind !== "event" || !bounded(item.characterId, 300) ||
             !OBSERVATION_MODES.has(item.mode) || !bounded(item.scope, KNOWLEDGE_LIMITS.maxScopeLength) ||
             !Array.isArray(item.limitations) || item.limitations.length > 20 ||
@@ -650,6 +660,10 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
     }
     for (const item of plane.disclosures) {
         const claim = claims.get(item?.claimId);
+        if (!item || Object.keys(item).some(key => !disclosureKeys.has(key))) {
+            errors.push("Disclosure contains unsupported or provider-controlled fields.");
+            continue;
+        }
         if (!item || !claim || !bounded(item.providerCharacterId, 300) ||
             !Array.isArray(item.recipientCharacterIds) || !item.recipientCharacterIds.length ||
             item.recipientCharacterIds.length > KNOWLEDGE_LIMITS.maxRecipients ||
@@ -679,6 +693,11 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
     const previousByCharacterClaim = new Map();
     for (const item of plane.transitions) {
         const claim = claims.get(item?.claimId), acquisition = item?.acquisition;
+        if (!item || Object.keys(item).some(key => !transitionKeys.has(key)) ||
+            !acquisition || Object.keys(acquisition).some(key => !["kind", "recordId"].includes(key))) {
+            errors.push("Transition contains unsupported or unresolved acquisition fields.");
+            continue;
+        }
         const acquired = acquisition?.kind === "observation" ? observations.get(acquisition.recordId) :
             acquisition?.kind === "disclosure" ? disclosures.get(acquisition.recordId) : null;
         if (!item || !claim || !bounded(item.characterId, 300) || !TRANSITION_STATES.has(item.state) ||
@@ -745,7 +764,10 @@ export function reconcileKnowledgePlane(plane, acceptedClaims, currentSources, i
     }));
     const refresh = record => {
         const groups = retainGroups(record);
-        return groups.length ? { ...record, supportGroups: groups, chronology: chronology(groups) } : null;
+        // Evidence alternatives are part of the deterministic record identity.
+        // Never retain a subset under an ID derived from the original complete set.
+        return groups.length === record.supportGroups.length
+            ? { ...record, supportGroups: groups, chronology: chronology(groups) } : null;
     };
     const observations = plane.observations.map(item => claims.has(item.claimId) ? refresh(item) : null).filter(Boolean);
     const disclosures = plane.disclosures.map(item => claims.has(item.claimId) ? refresh(item) : null).filter(Boolean);
