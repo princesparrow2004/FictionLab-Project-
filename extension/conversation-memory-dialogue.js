@@ -60,7 +60,9 @@ function sameSourceSnapshot(a, b) {
 function resolveCanonicalContext(identity, source, contextSources, canonicalSources) {
     if (!Array.isArray(contextSources)) return { valid: false, items: [] };
     if (!contextSources.length) return { valid: true, items: [] };
-    if (contextSources.length > 6 || !Array.isArray(canonicalSources) || canonicalSources.length > 7) {
+    // The canonical snapshot may be the whole current transcript; only the
+    // selected context window is bounded.
+    if (contextSources.length > 6 || !Array.isArray(canonicalSources)) {
         return { valid: false, items: [] };
     }
     const byId = new Map(), ordinals = new Set();
@@ -82,12 +84,109 @@ function resolveCanonicalContext(identity, source, contextSources, canonicalSour
     }
     return { valid: true, items: verified.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal).slice(-6) };
 }
-function callbackNamesCandidate(contextSources, exact) {
-    const normalize = value => String(value || "").normalize("NFKC").toLowerCase()
-        .replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
-    const phrase = normalize(exact);
-    if (!phrase) return false;
-    return contextSources.some(item => rules.callback.test(item.text) && normalize(item.text).includes(phrase));
+/*
+ * Candidate-specific callback linkage contract (deterministic, versioned with
+ * classifier v1):
+ *  1. Words are NFKC/lower-case token sequences of letters/digits with
+ *     internal apostrophes. Punctuation and whitespace differences are ignored;
+ *     a word never matches inside a longer word ("door" does not match
+ *     "doorway").
+ *  2. The candidate wording must be distinctive: at least three tokens, of
+ *     which at least two distinct tokens are content words (three or more
+ *     characters and not in CALLBACK_STOPWORDS). One- and two-word turns and
+ *     common filler phrases recur throughout ordinary conversation and cannot
+ *     identify one earlier utterance.
+ *  3. The callback must be a later canonical source (higher ordinal) in the
+ *     same chat and branch, contain a callback marker outside a double-quoted
+ *     passage, and the marker's sentence must not be third-party reported
+ *     speech or a hypothetical.
+ *  4. After the marker, in the same sentence, the callback must reproduce the
+ *     candidate's complete token sequence: either a quoted span whose tokens
+ *     equal the candidate exactly, or the entire remainder of the sentence
+ *     (after an optional "that"/"was"/"were" connector). Containing the
+ *     candidate inside a longer quotation is not a link, so a callback to one
+ *     candidate cannot promote a shorter or similar candidate.
+ */
+const CALLBACK_STOPWORDS = new Set(("a an the and or but if then so to of in on at by for with from up down out as is are " +
+    "was were be been being am do does did have has had i me my mine you your yours he him his she her hers it its " +
+    "we us our they them their this that these those there here what when where who why how yes no not okay ok oh " +
+    "just said say says remember will would can could should shall may might must i'm you're it's that's don't " +
+    "won't can't i'll you'll we'll all some any very too also now well really know think mean right like get got go " +
+    "going want thing something see later soon thank thanks please sorry much good sure fine great night morning " +
+    "hello bye hey").split(" "));
+const CALLBACK_MARKER = /\b(?:what you said (?:earlier|before)|your exact words|you promised me|remember when you said|that phrase you used)\b/giu;
+const CALLBACK_CONNECTORS = new Set(["that", "was", "were"]);
+const thirdPartyReportLower = /\b(?:he|she|they|someone|somebody|everyone|people|nobody)\s+(?:said|says|told|tells|claimed|claims|wrote|writes|asked|asks|insisted|reported|whispered|shouted)\b|\baccording to\b/iu;
+const thirdPartyReportNamed = /(?<![\p{L}\p{N}])(?!(?:You|I|We|Remember|And|But|So|Then)\b)\p{Lu}\p{Ll}+\s+(?:said|says|told|tells|claimed|claims|wrote|writes|asked|asks|insisted|reported|whispered|shouted)\b/u;
+const callbackHypothetical = /\b(?:what if|suppose|supposing|imagine|hypothetically|pretend|if (?:you|i|we|they|he|she) (?:had|ever|were|did|said)|would you|would have|could have|might have)\b/iu;
+function linkTokens(value) {
+    return String(value || "").normalize("NFKC").toLowerCase().replace(/[\u2018\u2019\u02BC]/gu, "'")
+        .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) || [];
+}
+export function isDistinctiveCallbackPhrase(value) {
+    const tokens = linkTokens(value);
+    const content = new Set(tokens.filter(token => [...token].length >= 3 && !CALLBACK_STOPWORDS.has(token)));
+    return tokens.length >= 3 && content.size >= 2;
+}
+function sameTokens(a, b) { return a.length === b.length && a.every((token, index) => token === b[index]); }
+function callbackSentences(text) {
+    const sentences = [];
+    let start = 0, inQuote = false;
+    for (let index = 0; index < text.length; index++) {
+        const ch = text[index];
+        if (ch === "\"") inQuote = !inQuote;
+        else if (ch === "\u201C") inQuote = true;
+        else if (ch === "\u201D") inQuote = false;
+        else if (ch === "\n" || ch === "\r") {
+            sentences.push(text.slice(start, index));
+            start = index + 1;
+            inQuote = false;
+        } else if (!inQuote && /[.!?\u2026]/u.test(ch)) {
+            let end = index + 1;
+            while (end < text.length && /[.!?\u2026'\u2019]/u.test(text[end])) end++;
+            if (end >= text.length || /\s/u.test(text[end])) {
+                sentences.push(text.slice(start, end));
+                start = end;
+                index = end - 1;
+            }
+        }
+    }
+    sentences.push(text.slice(start));
+    return sentences;
+}
+function insideDoubleQuote(text, offset) {
+    let inQuote = false;
+    for (let index = 0; index < offset; index++) {
+        if (text[index] === "\"") inQuote = !inQuote;
+        else if (text[index] === "\u201C") inQuote = true;
+        else if (text[index] === "\u201D") inQuote = false;
+    }
+    return inQuote;
+}
+function quotedSpans(text) {
+    const spans = [];
+    const pattern = /"([^"]*)"|\u201C([^\u201D]*)\u201D|\u2018([^\u2019]*)\u2019|(?<![\p{L}\p{N}])'(.+?)'(?![\p{L}\p{N}])/gu;
+    for (const match of text.matchAll(pattern)) spans.push(match[1] ?? match[2] ?? match[3] ?? match[4] ?? "");
+    return spans;
+}
+function sentenceLinksCandidate(sentence, phraseTokens) {
+    for (const marker of sentence.matchAll(CALLBACK_MARKER)) {
+        if (insideDoubleQuote(sentence, marker.index)) continue;
+        const before = sentence.slice(0, marker.index);
+        if (thirdPartyReportLower.test(before) || thirdPartyReportNamed.test(before) || callbackHypothetical.test(sentence)) continue;
+        const remainder = sentence.slice(marker.index + marker[0].length);
+        if (quotedSpans(remainder).some(span => sameTokens(linkTokens(span), phraseTokens))) return true;
+        const tokens = linkTokens(remainder);
+        while (tokens.length && CALLBACK_CONNECTORS.has(tokens[0])) tokens.shift();
+        if (sameTokens(tokens, phraseTokens)) return true;
+    }
+    return false;
+}
+function callbackNamesCandidate(contextSources, exact, candidateOrdinal) {
+    if (!isDistinctiveCallbackPhrase(exact) || !Number.isSafeInteger(candidateOrdinal)) return false;
+    const phraseTokens = linkTokens(exact);
+    return contextSources.some(item => Number.isSafeInteger(item?.sourceOrdinal) && item.sourceOrdinal > candidateOrdinal &&
+        typeof item.text === "string" && callbackSentences(item.text).some(sentence => sentenceLinksCandidate(sentence, phraseTokens)));
 }
 function candidateMatchesCurrentSource(candidate, sources, identity) {
     const source = sources instanceof Map ? sources.get(candidate?.source?.messageId) :
@@ -180,6 +279,16 @@ export function validateDialoguePlane(plane, identity) {
         if (!["critical", "high"].includes(item.tier) && (item.verbatimText !== undefined || item.isVerbatim !== false)) {
             return { valid: false, errors: ["Non-archived dialogue must not duplicate source text."] };
         }
+        const history = item.classification.history;
+        if (history !== undefined && (!Array.isArray(history) || history.length > DIALOGUE_LIMITS.maxHistory ||
+            history.some(entry => !entry || !DIALOGUE_TIERS.includes(entry.tier) || typeof entry.source !== "string" ||
+                !Array.isArray(entry.matchedRuleIds) || entry.matchedRuleIds.some(id => typeof id !== "string")))) {
+            return { valid: false, errors: ["Dialogue classification history is malformed."] };
+        }
+    }
+    if (plane.archive.some(item => !["critical", "high"].includes(item.tier)) ||
+        plane.candidates.some(item => ["critical", "high"].includes(item.tier))) {
+        return { valid: false, errors: ["Dialogue record is stored in the wrong tier partition."] };
     }
     const groups = new Map();
     for (const item of [...plane.candidates, ...plane.archive]) if (item.group) {
@@ -208,14 +317,15 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
         return { status: "invalid-source", candidate: null };
     }
     const exact = source.text.slice(startOffset, endOffset);
+    if (hasUnpairedSurrogate(exact)) return { status: "invalid-source", candidate: null };
     const resolvedContext = resolveCanonicalContext(identity, source, contextSources, canonicalSources);
     if (!resolvedContext.valid) return { status: "invalid-source", candidate: null };
     const groundedContext = resolvedContext.items;
     const contextText = groundedContext.map(item => item.text.slice(0, 1200)).join("\n");
-    const callbackLinked = callbackNamesCandidate(groundedContext, exact);
+    const callbackLinked = callbackNamesCandidate(groundedContext, exact, source.sourceOrdinal);
     const deterministic = classify(exact, callbackLinked ? contextText : contextText.replace(/\b(?:what you said (?:earlier|before)|your exact words|you promised me|remember when you said|that phrase you used)\b/ig, ""));
     if (callbackLinked && !deterministic.matchedRuleIds.includes("high.later-callback")) deterministic.matchedRuleIds.push("high.later-callback");
-    if (callbackLinked) deterministic.tier = "high";
+    if (callbackLinked && !["critical", "high"].includes(deterministic.tier)) deterministic.tier = "high";
     const proposalValid = modelProposal && ["critical", "high", "contextual", "routine"].includes(modelProposal.tier);
     const uncertain = proposalValid && modelProposal.tier !== deterministic.tier;
     let tier = deterministic.tier, classificationSource = "deterministic";
@@ -246,7 +356,7 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
             contextualFeatures: groundedContext.map(item => ({
                 messageId: item?.messageId || null, sourceHash: item?.sourceHash || null,
                 sourceOrdinal: item?.sourceOrdinal ?? null,
-                feature: callbackLinked && callbackNamesCandidate([item], exact) ? "candidate-specific-later-callback" : "adjacent-context"
+                feature: callbackLinked && callbackNamesCandidate([item], exact, source.sourceOrdinal) ? "candidate-specific-later-callback" : "adjacent-context"
             })),
             rationale: rationale.slice(0, 320), evaluationRevision,
             modelProposal: proposalValid ? { tier: modelProposal.tier, status: uncertain ? "uncorroborated" : "corroborated" } : null
@@ -286,11 +396,140 @@ export async function reclassifyDialogueCandidate(plane, entryId, { identity, so
     (["critical", "high"].includes(candidate.tier) ? archive : candidates).push(candidate);
     return { status: "reclassified", plane: { ...plane, candidates, archive, revision: plane.revision + 1 } };
 }
+/** Removes entries and, because a bounded exchange is atomic, every member of an affected group. */
+function withoutDialogueEntries(plane, shouldRemove) {
+    const all = [...plane.candidates, ...plane.archive];
+    const removedGroups = new Set(all.filter(item => shouldRemove(item) && item.group).map(item => item.group.groupId));
+    const keep = item => !shouldRemove(item) && !(item.group && removedGroups.has(item.group.groupId));
+    return { ...plane, candidates: plane.candidates.filter(keep), archive: plane.archive.filter(keep) };
+}
 export function filterDialoguePlaneByErasureLedger(plane, ledger) {
     if (!plane) return plane;
     const hashes = new Set((ledger?.tombstones || []).flatMap(item => item.sourceHashes || []));
-    return { ...plane, candidates: plane.candidates.filter(item => !hashes.has(item.source.sourceHash)),
-        archive: plane.archive.filter(item => !hashes.has(item.source.sourceHash)) };
+    const entryIds = new Set((ledger?.tombstones || []).map(item => item?.claimHash)
+        .filter(hash => typeof hash === "string" && hash.startsWith("dialogue-entry:"))
+        .map(hash => hash.slice("dialogue-entry:".length)));
+    return withoutDialogueEntries(plane, item => hashes.has(item.source.sourceHash) || entryIds.has(item.entryId));
+}
+
+function dialogueEntryKey(item) { return JSON.stringify(item); }
+/** Dialogue entries in `plane` that are not byte-identical to an already committed entry. */
+export function dialoguePublicationDelta(plane, baselinePlane) {
+    if (!plane || !Array.isArray(plane.candidates) || !Array.isArray(plane.archive)) return [];
+    const committed = new Set(baselinePlane && Array.isArray(baselinePlane.candidates) && Array.isArray(baselinePlane.archive)
+        ? [...baselinePlane.candidates, ...baselinePlane.archive].map(dialogueEntryKey) : []);
+    return [...plane.candidates, ...plane.archive].filter(item => !committed.has(dialogueEntryKey(item)));
+}
+export { dialogueEntryKey };
+function canonicalSnapshotIndex(snapshot, identity) {
+    const list = Array.isArray(snapshot) ? snapshot : Array.isArray(snapshot?.sources) ? snapshot.sources : null;
+    if (!list || !identity?.valid) return null;
+    const byId = new Map(), ordinals = new Set();
+    for (const item of list) {
+        if (!item || typeof item.messageId !== "string" || !item.messageId || byId.has(item.messageId) ||
+            item.chatId !== identity.chatId || item.branchId !== identity.branchId ||
+            typeof item.sourceHash !== "string" || !item.sourceHash || typeof item.text !== "string" ||
+            !Number.isSafeInteger(item.sourceOrdinal) || item.sourceOrdinal < 0 || ordinals.has(item.sourceOrdinal)) return null;
+        byId.set(item.messageId, item);
+        ordinals.add(item.sourceOrdinal);
+    }
+    return byId;
+}
+function publicationFields(item) {
+    const c = item.classification || {};
+    return JSON.stringify({ entryId: item.entryId, source: item.source, tier: item.tier, isVerbatim: item.isVerbatim,
+        verbatimText: item.verbatimText, version: c.version, classificationSource: c.source,
+        matchedRuleIds: c.matchedRuleIds, contextualFeatures: c.contextualFeatures, rationale: c.rationale,
+        modelProposal: c.modelProposal ?? null });
+}
+/**
+ * Re-derives an entry from the canonical source snapshot. The stored record is
+ * accepted only if the deterministic classifier, given the same canonical
+ * source range, recorded context sources and recorded model proposal, yields
+ * an identical entry ID, source reference, tier, rule IDs, context provenance
+ * and exact UTF-16 source slice.
+ */
+async function verifyDialogueEntry(item, byId, identity) {
+    const source = byId.get(item?.source?.messageId);
+    if (!source || !sourceValid(source, item.source, identity)) return false;
+    const features = item.classification?.contextualFeatures;
+    if (!Array.isArray(features) || features.length > 6) return false;
+    const context = [];
+    for (const feature of features) {
+        const canonical = byId.get(feature?.messageId);
+        if (!canonical || canonical.messageId === source.messageId || canonical.sourceHash !== feature.sourceHash ||
+            canonical.sourceOrdinal !== feature.sourceOrdinal) return false;
+        context.push(canonical);
+    }
+    const proposal = item.classification.modelProposal;
+    if (proposal !== null && proposal !== undefined && (typeof proposal !== "object" || !DIALOGUE_TIERS.includes(proposal.tier))) return false;
+    const derived = await classifyDialogueUnit({
+        identity, source, startOffset: item.source.startOffset, endOffset: item.source.endOffset,
+        contextSources: context, canonicalSources: [source, ...context],
+        modelProposal: proposal ? { tier: proposal.tier } : null,
+        evaluationRevision: item.classification.evaluationRevision
+    });
+    return derived.status === "classified" && publicationFields(derived.candidate) === publicationFields(item);
+}
+async function verifyDialogueGroup(members) {
+    const ordered = [...members].sort((a, b) => a.group.memberIndex - b.group.memberIndex);
+    const ids = ordered.map(item => item.source.messageId);
+    if (new Set(ids).size !== ordered.length) return false;
+    let total = 0;
+    for (let index = 0; index < ordered.length; index++) {
+        const item = ordered[index];
+        if (item.group.memberIndex !== index || item.group.memberCount !== ordered.length) return false;
+        if (index > 0 && item.source.sourceOrdinal !== ordered[index - 1].source.sourceOrdinal + 1) return false;
+        const others = ids.filter(id => id !== item.source.messageId).sort();
+        const featureIds = (item.classification.contextualFeatures || []).map(feature => feature.messageId).sort();
+        if (JSON.stringify(others) !== JSON.stringify(featureIds)) return false;
+        total += item.source.endOffset - item.source.startOffset;
+    }
+    if (total > DIALOGUE_LIMITS.maxExcerptLength * 2) return false;
+    const expected = "dialogue-group:" + await sha256Hex(JSON.stringify(ordered.map(item => ({
+        messageId: item.source.messageId, sourceHash: item.source.sourceHash,
+        startOffset: item.source.startOffset, endOffset: item.source.endOffset
+    }))));
+    return ordered.every(item => item.group.groupId === expected);
+}
+/**
+ * Durable-boundary verification for dialogue publication. Every entry that is
+ * new or changed relative to the committed plane must be re-derived from the
+ * canonical host-source snapshot; groups are verified as a unit, so one
+ * unverifiable member rejects every member of its group.
+ */
+export async function verifyDialoguePublication({ identity, plane, baselinePlane = null, canonicalSources }) {
+    const added = dialoguePublicationDelta(plane, baselinePlane);
+    if (!added.length) return { status: "verified", added: [], rejectedEntryIds: [], verifiedKeys: new Set() };
+    const byId = canonicalSnapshotIndex(canonicalSources, identity);
+    const all = [...plane.candidates, ...plane.archive];
+    const rejected = new Set();
+    if (!byId) for (const item of added) rejected.add(item.entryId);
+    else {
+        for (const item of added) if (!(await verifyDialogueEntry(item, byId, identity))) rejected.add(item.entryId);
+        const groupIds = new Set(added.filter(item => item.group).map(item => item.group.groupId));
+        for (const groupId of groupIds) {
+            const members = all.filter(item => item.group?.groupId === groupId);
+            const membersValid = members.length >= 2 && (await verifyDialogueGroup(members)) &&
+                (await Promise.all(members.map(item => verifyDialogueEntry(item, byId, identity)))).every(Boolean);
+            if (!membersValid) for (const item of members) rejected.add(item.entryId);
+        }
+    }
+    for (const item of all) if (item.group && all.some(other => rejected.has(other.entryId) && other.group?.groupId === item.group.groupId)) {
+        rejected.add(item.entryId);
+    }
+    const verifiedKeys = new Set(added.filter(item => !rejected.has(item.entryId)).map(dialogueEntryKey));
+    return {
+        status: !byId ? "source-unavailable" : rejected.size ? "unverified" : "verified",
+        added, rejectedEntryIds: [...rejected], verifiedKeys
+    };
+}
+/** Restore-path quarantine: unverifiable additions (and their whole groups) are left only in the backup record. */
+export function quarantineDialogueEntries(plane, entryIds) {
+    if (!plane || !entryIds?.length) return plane;
+    const selected = new Set(entryIds);
+    const next = withoutDialogueEntries(plane, item => selected.has(item.entryId));
+    return { ...next, revision: plane.revision + 1 };
 }
 
 /** A bounded exchange is stored as individually sourced members, never as a synthetic quote. */

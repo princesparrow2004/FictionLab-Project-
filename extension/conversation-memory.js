@@ -595,10 +595,12 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     })));
     const dialogueIds = new Set([...selected].filter(id => typeof id === "string" && id.startsWith("dialogue:"))
         .map(id => id.slice("dialogue:".length)));
-    const dialogueEntries = memory.dialoguePlane
-        ? [...memory.dialoguePlane.candidates, ...memory.dialoguePlane.archive]
-            .filter(item => dialogueIds.has(item.entryId))
-        : [];
+    const allDialogue = memory.dialoguePlane ? [...memory.dialoguePlane.candidates, ...memory.dialoguePlane.archive] : [];
+    // Bounded exchanges are atomic: erasing one member erases (and tombstones) the whole group.
+    const erasedGroups = new Set(allDialogue.filter(item => dialogueIds.has(item.entryId) && item.group)
+        .map(item => item.group.groupId));
+    for (const item of allDialogue) if (item.group && erasedGroups.has(item.group.groupId)) dialogueIds.add(item.entryId);
+    const dialogueEntries = allDialogue.filter(item => dialogueIds.has(item.entryId));
     const dialoguePlane = memory.dialoguePlane && dialogueEntries.length
         ? {
             ...memory.dialoguePlane,

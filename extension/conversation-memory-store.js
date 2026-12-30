@@ -2,6 +2,9 @@ import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DA
 import {
     applyMemoryErasureLedger, createEmptyConversationMemory, eraseMemoryClaims, validateConversationMemory
 } from "./conversation-memory.js";
+import {
+    dialogueEntryKey, dialoguePublicationDelta, quarantineDialogueEntries, verifyDialoguePublication
+} from "./conversation-memory-dialogue.js";
 
 function requestResult(request) {
     return new Promise((resolve, reject) => {
@@ -99,6 +102,10 @@ export function createConversationMemoryStore(options = {}) {
     const indexedDb = Object.hasOwn(options, "indexedDB") ? options.indexedDB : globalThis.indexedDB;
     const now = options.now || (() => new Date().toISOString());
     const maxBackups = Number.isSafeInteger(options.maxBackups) ? Math.max(1, options.maxBackups) : 10;
+    // The canonical host-source provider is fixed at construction by the composition
+    // root. Callers of write()/writeFromJob()/restoreBackup() cannot supply or replace
+    // the evidence used to admit new dialogue into durable storage.
+    const getCanonicalSources = typeof options.getCanonicalSources === "function" ? options.getCanonicalSources : null;
     const queues = new Map();
     let databasePromise;
 
@@ -132,6 +139,40 @@ export function createConversationMemoryStore(options = {}) {
         queues.set(key, current);
         current.finally(() => { if (queues.get(key) === current) queues.delete(key); }).catch(() => {});
         return current;
+    }
+
+    async function readRawMemory(identity) {
+        const db = await openDatabase();
+        const tx = db.transaction("conversationMemories", "readonly");
+        const done = transactionDone(tx);
+        const [record] = await Promise.all([requestResult(tx.objectStore("conversationMemories").get(identity.storageKey)), done]);
+        return record && validEnvelope(record, identity) ? record : null;
+    }
+
+    async function verifyDialogueAdditions(identity, memory, committedMemory) {
+        const delta = dialoguePublicationDelta(memory?.dialoguePlane, committedMemory?.dialoguePlane);
+        if (!delta.length) return { status: "verified", added: [], rejectedEntryIds: [], verifiedKeys: new Set() };
+        let canonicalSources = null;
+        if (getCanonicalSources) {
+            try { canonicalSources = await getCanonicalSources(identity); } catch { canonicalSources = null; }
+        }
+        return verifyDialoguePublication({
+            identity, plane: memory.dialoguePlane, baselinePlane: committedMemory?.dialoguePlane || null, canonicalSources
+        });
+    }
+
+    function unverifiedDialogue(memory, committedMemory, verifiedKeys) {
+        return dialoguePublicationDelta(memory?.dialoguePlane, committedMemory?.dialoguePlane)
+            .filter(item => !verifiedKeys.has(dialogueEntryKey(item)));
+    }
+
+    function dialogueError(verification) {
+        const code = verification.status === "source-unavailable" ? "dialogue-source-unavailable" : "dialogue-source-unverified";
+        return Object.assign(new Error(code === "dialogue-source-unavailable"
+            ? "Refusing dialogue that cannot be verified: canonical host source is unavailable."
+            : "Refusing dialogue that does not match the canonical host source."), {
+            code, rejectedEntryIds: verification.rejectedEntryIds
+        });
     }
 
     async function readLedger(identity) {
@@ -238,6 +279,9 @@ export function createConversationMemoryStore(options = {}) {
             if (jobLease && typeof memory.sourceFingerprint === "string" && memory.sourceFingerprint !== jobLease.sourceFingerprint) {
                 throw Object.assign(new Error("Memory source fingerprint does not match the generation job."), { code: "stale-job-lease" });
             }
+            const baseline = await readRawMemory(identity);
+            const dialogue = await verifyDialogueAdditions(identity, filteredMemory, baseline?.memory);
+            if (dialogue.status !== "verified") throw dialogueError(dialogue);
             const db = await openDatabase();
             return new Promise((resolve, reject) => {
                 const stores = ["conversationMemories", "memoryErasureLedger", ...(jobLease ? ["conversationMemoryJobs"] : [])];
@@ -279,6 +323,11 @@ export function createConversationMemoryStore(options = {}) {
                             abort(Object.assign(new Error("Generation job lease is stale, cancelled, expired, or mismatched."), { code: "stale-job-lease" }));
                             return;
                         }
+                    }
+                    const unverified = unverifiedDialogue(filteredMemory, memoryRecord?.memory, dialogue.verifiedKeys);
+                    if (unverified.length) {
+                        abort(dialogueError({ status: "unverified", rejectedEntryIds: unverified.map(item => item.entryId) }));
+                        return;
                     }
                     committed = {
                         ...identityFields(identity), schemaVersion: 1, revision: revision + 1,
@@ -412,6 +461,10 @@ export function createConversationMemoryStore(options = {}) {
                         abort(Object.assign(new Error("Backup set changed during erase."), { code: "backup-conflict" }));
                         return;
                     }
+                    if (dialoguePublicationDelta(finalMemory.dialoguePlane, currentMemory?.memory?.dialoguePlane).length) {
+                        abort(Object.assign(new Error("Erasure may only remove dialogue."), { code: "dialogue-source-unverified" }));
+                        return;
+                    }
                     const memoryEnvelope = {
                         ...identityFields(identity), schemaVersion: 1, revision: memoryRevision + 1,
                         memory: structuredClone(finalMemory), updatedAt: now()
@@ -447,7 +500,19 @@ export function createConversationMemoryStore(options = {}) {
             }
             const backup = backupRead.record;
             const ledger = mergeTombstones(identity, [ledgerRead.record, backup.ledger], Math.max(ledgerRead.record.revision, backup.ledger.revision) + 1, now);
-            const restoredMemory = await applyMemoryErasureLedger(backup.memory, ledger);
+            let restoredMemory = await applyMemoryErasureLedger(backup.memory, ledger);
+            // Restore republishes historical dialogue: anything not already committed must be
+            // re-derived from the current canonical source. Unverifiable entries (and their
+            // whole groups) are quarantined: they stay in the backup record but not live memory.
+            const dialogue = await verifyDialogueAdditions(identity, restoredMemory, memoryRead.record?.memory);
+            if (dialogue.rejectedEntryIds.length) {
+                restoredMemory = { ...restoredMemory,
+                    dialoguePlane: quarantineDialogueEntries(restoredMemory.dialoguePlane, dialogue.rejectedEntryIds) };
+            }
+            const restoredValidation = validateConversationMemory(restoredMemory, identity);
+            if (!restoredValidation.valid) {
+                throw Object.assign(new Error("Restored memory failed validation: " + restoredValidation.errors.join("; ")), { code: "invalid-backup" });
+            }
             const db = await openDatabase();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction(["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups"], "readwrite");
@@ -464,6 +529,11 @@ export function createConversationMemoryStore(options = {}) {
                         abort(Object.assign(new Error("Memory, ledger, or backup changed during restore."), { code: "revision-conflict" }));
                         return;
                     }
+                    const unverified = unverifiedDialogue(restoredMemory, currentMemory?.memory, dialogue.verifiedKeys);
+                    if (unverified.length) {
+                        abort(dialogueError({ status: "unverified", rejectedEntryIds: unverified.map(item => item.entryId) }));
+                        return;
+                    }
                     const memoryEnvelope = {
                         ...identityFields(identity), schemaVersion: 1,
                         revision: (currentMemory?.revision || 0) + 1,
@@ -471,7 +541,8 @@ export function createConversationMemoryStore(options = {}) {
                     };
                     memoryStore.put(memoryEnvelope);
                     ledgerStore.put(ledger);
-                    result = { status: "restored", revision: memoryEnvelope.revision, filteredClaims: backup.memory.claims.length - restoredMemory.claims.length };
+                    result = { status: "restored", revision: memoryEnvelope.revision, filteredClaims: backup.memory.claims.length - restoredMemory.claims.length,
+                        quarantinedDialogueEntryIds: [...dialogue.rejectedEntryIds] };
                 };
                 const a = memoryStore.get(identity.storageKey);
                 const b = ledgerStore.get(identity.storageKey);

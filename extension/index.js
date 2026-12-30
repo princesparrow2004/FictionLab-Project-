@@ -4,7 +4,7 @@ import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
 import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { createConversationMemoryStore } from "./conversation-memory-store.js";
-import { resolveConversationMemoryIdentity } from "./conversation-memory.js";
+import { resolveConversationMemoryIdentity, collectConversationSources } from "./conversation-memory.js";
 import { createConversationMemoryRuntime } from "./conversation-memory-runtime.js";
 import { createConversationMemoryJobStore } from "./conversation-memory-jobs.js";
 import { createConversationMemoryWorker } from "./conversation-memory-worker.js";
@@ -761,7 +761,16 @@ if (typeof globalThis.jQuery === "function") {
         activeChatKey = getChatKey(context);
         registerInspectCommand(context);
         bindChatGuards(context);
-        const memoryStore = createConversationMemoryStore();
+        // Dialogue admission into durable memory is verified against the live host transcript.
+        // A clone is used because source collection assigns missing provenance IDs.
+        const memoryStore = createConversationMemoryStore({
+            getCanonicalSources: async identity => {
+                const live = getContext();
+                const liveIdentity = resolveConversationMemoryIdentity(live || {});
+                if (!liveIdentity.valid || liveIdentity.storageKey !== identity.storageKey || !Array.isArray(live.chat)) return null;
+                return (await collectConversationSources(structuredClone(live.chat), identity, live)).sources;
+            }
+        });
         const memoryJobs = createConversationMemoryJobStore();
         const memoryChunks = createConversationMemoryChunkStore();
         const memoryProfileAdapter = createMemoryProfileAdapter({

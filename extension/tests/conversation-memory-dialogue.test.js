@@ -4,10 +4,11 @@ import { indexedDB } from "fake-indexeddb";
 import {
     createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate,
     reclassifyDialogueCandidate, validateDialoguePlane, eraseDialogueEntries, persistDialogueReclassification,
-    persistDialogueCandidate, classifyDialogueGroup, persistDialogueGroup
+    persistDialogueCandidate, classifyDialogueGroup, persistDialogueGroup, isDistinctiveCallbackPhrase
 } from "../conversation-memory-dialogue.js";
 import { createEmptyConversationMemory, resolveConversationMemoryIdentity, validateConversationMemory, reconcileConversationMemory, applyMemoryErasureLedger } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
+import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 
 const identity = resolveConversationMemoryIdentity({
     chatId: "dialogue-test-chat", characterId: 0, characters: [{ avatar: "dialogue-test.png" }],
@@ -150,7 +151,7 @@ test("classification never creates witness, disclosure or character-knowledge gr
 });
 
 test("dialogue archive persists through the per-chat store and backup", async () => {
-    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2 });
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2, getCanonicalSources: async () => [source("I promise I will return.")] });
     const memory = createEmptyConversationMemory(identity);
     const result = await classify("I promise I will return.");
     memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, result)).plane;
@@ -199,7 +200,7 @@ test("persistent erasure tombstones filter dialogue excerpts sharing erased sour
 test("dialogue erasure atomically scrubs memory and backups and survives restore", async () => {
     const eraseIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-erasure-chat", characterId: 0,
         characters: [{ avatar: "dialogue-erasure.png" }], chatMetadata: { integrity: "dialogue-erasure-branch" } });
-    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2 });
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2, getCanonicalSources: async () => [original] });
     const memory = createEmptyConversationMemory(eraseIdentity);
     const original = source("I promise I will return.", eraseIdentity);
     const result = await classifyDialogueUnit({ identity: eraseIdentity, source: original, startOffset: 0, endOffset: original.text.length });
@@ -221,7 +222,7 @@ test("dialogue erasure atomically scrubs memory and backups and survives restore
 test("reclassification racing with permanent erasure cannot resurrect an archived excerpt", async () => {
     const raceIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-race-chat", characterId: 0,
         characters: [{ avatar: "dialogue-race.png" }], chatMetadata: { integrity: "dialogue-race-branch" } });
-    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2 });
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2, getCanonicalSources: async () => [original] });
     const original = source("You can use the blue door.", raceIdentity);
     const first = await classifyDialogueUnit({ identity: raceIdentity, source: original, startOffset: 0, endOffset: original.text.length });
     const memory = createEmptyConversationMemory(raceIdentity);
@@ -319,7 +320,7 @@ test("bounded multi-message groups require contiguous members and persist as one
     ] });
     assert.equal(group.status, "classified");
     assert.equal(group.candidates.length, 2);
-    const store = createConversationMemoryStore({ indexedDB });
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => [first, second] });
     const saved = await persistDialogueGroup(store, groupIdentity, group, { getCurrentSources: async () => [first, second] });
     assert.equal(saved.status, "stored");
     const all = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
@@ -389,7 +390,7 @@ test("cancellation before publication leaves the previous store state untouched"
 test("reclassification publication rejects a callback source edited after classification", async () => {
     const reclassIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-reclass-test", characterId: 0,
         characters: [{ avatar: "dialogue-reclass.png" }], chatMetadata: { integrity: "dialogue-reclass-branch" } });
-    const store = createConversationMemoryStore({ indexedDB });
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => [original] });
     const original = source("You can use the blue door.", reclassIdentity);
     const first = await classifyDialogueUnit({ identity: reclassIdentity, source: original, startOffset: 0, endOffset: original.text.length });
     const memory = createEmptyConversationMemory(reclassIdentity);
@@ -408,4 +409,538 @@ test("reclassification publication rejects a callback source edited after classi
     assert.equal(result.status, "stale-source");
     const current = await store.read(reclassIdentity);
     assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Durable storage boundary: dialogue admission is re-derived from canonical source.
+// ---------------------------------------------------------------------------
+const freshIdentity = label => resolveConversationMemoryIdentity({ chatId: "slice1-integrity-" + label, characterId: 0,
+    characters: [{ avatar: "slice1-integrity-" + label + ".png" }], chatMetadata: { integrity: "slice1-integrity-branch-" + label } });
+const msg = (owner, messageId, sourceOrdinal, text, sourceHash = "hash-" + messageId) =>
+    ({ ...source(text, owner), messageId, sourceOrdinal, sourceHash });
+const legacyClaim = (owner, id, messageId) => ({ id, kind: "fact", text: "Claim " + id,
+    supportGroups: [[{ messageId, sourceHash: "claim-hash-" + id, chatId: owner.chatId, branchId: owner.branchId }]] });
+const unit = (owner, item, extra = {}) => classifyDialogueUnit({ identity: owner, source: item, startOffset: 0, endOffset: item.text.length, ...extra });
+const allEntries = memory => [...(memory?.dialoguePlane?.candidates || []), ...(memory?.dialoguePlane?.archive || [])];
+const withEntry = (memory, entry) => {
+    const next = structuredClone(memory);
+    const archived = ["critical", "high"].includes(entry.tier);
+    next.dialoguePlane.candidates = next.dialoguePlane.candidates.filter(item => item.entryId !== entry.entryId);
+    next.dialoguePlane.archive = next.dialoguePlane.archive.filter(item => item.entryId !== entry.entryId);
+    (archived ? next.dialoguePlane.archive : next.dialoguePlane.candidates).push(entry);
+    next.dialoguePlane.revision++;
+    return next;
+};
+const rejectsDialogue = (promise, code = "dialogue-source-unverified") => assert.rejects(promise, error => error?.code === code);
+async function rawPut(store, storeName, record) {
+    const db = await store.openDatabase();
+    await new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readwrite");
+        tx.objectStore(storeName).put(record);
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+}
+async function rawGet(store, storeName, key) {
+    const db = await store.openDatabase();
+    return new Promise((resolve, reject) => {
+        const request = db.transaction(storeName, "readonly").objectStore(storeName).get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+test("direct public store.write rejects structurally valid fabricated Critical dialogue and keeps the prior revision", async () => {
+    const id = freshIdentity("direct-forge");
+    const live = [msg(id, "m1", 0, "I promise I will return the key."), msg(id, "m2", 1, "We should go now.")];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    const memory = createEmptyConversationMemory(id);
+    memory.claims.push(legacyClaim(id, "claim-1", "m1"));
+    memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, await unit(id, live[0]))).plane;
+    const first = await store.write(id, memory, 0);
+    assert.equal(first.revision, 1);
+    const fabricatedText = "I promise I will burn the letter.";
+    const fabricated = await unit(id, { ...live[1], text: fabricatedText });
+    assert.equal(fabricated.candidate.tier, "critical");
+    const forged = withEntry(first.memory, fabricated.candidate);
+    assert.equal(validateConversationMemory(forged, id).valid, true, "the attack object is structurally valid");
+    await rejectsDialogue(store.write(id, forged, 1));
+    const after = await store.read(id);
+    assert.equal(after.record.revision, 1);
+    assert.deepEqual(after.record.memory.dialoguePlane, first.memory.dialoguePlane);
+    assert.deepEqual(after.record.memory.claims, first.memory.claims);
+    assert.equal(allEntries(after.record.memory).some(item => item.verbatimText === fabricatedText), false);
+});
+
+test("forgeries copying a legitimate identity, source hash or offsets cannot pass the storage boundary", async () => {
+    const id = freshIdentity("copy-forge");
+    const live = [msg(id, "m1", 0, "I promise I will return the key."), msg(id, "m2", 1, "You can use the blue door."),
+        msg(id, "m3", 2, "The weather turned cold.")];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    const base = createEmptyConversationMemory(id);
+    base.claims.push(legacyClaim(id, "claim-keep", "m3"));
+    const committed = await store.write(id, base, 0);
+    const critical = (await unit(id, live[0])).candidate;
+    const contextual = (await unit(id, live[1])).candidate;
+    assert.equal(contextual.tier, "contextual");
+    const forgeries = {
+        alteredVerbatim: { ...structuredClone(critical), verbatimText: "I promise I will return the key!" },
+        promotedWithExactSlice: { ...structuredClone(contextual), tier: "critical", isVerbatim: true, verbatimText: live[1].text },
+        narrowedOffsets: (() => { const item = structuredClone(critical); item.source.endOffset = 9; item.verbatimText = live[0].text.slice(0, 9); return item; })(),
+        swappedRules: (() => { const item = structuredClone(critical); item.tier = "high"; item.classification.matchedRuleIds = ["high.secrecy-directive"]; return item; })(),
+        staleHash: (() => { const item = structuredClone(critical); item.source.sourceHash = "older-revision"; return item; })(),
+        foreignMessage: (() => { const item = structuredClone(critical); item.source.messageId = "m3"; item.source.sourceOrdinal = 2; return item; })(),
+        fakeCallback: (() => {
+            const item = structuredClone(contextual);
+            item.tier = "high"; item.isVerbatim = true; item.verbatimText = live[1].text;
+            item.classification.matchedRuleIds = ["high.later-callback"];
+            item.classification.rationale = "Deterministic rules: high.later-callback";
+            item.classification.contextualFeatures = [{ messageId: "m3", sourceHash: "hash-m3", sourceOrdinal: 2, feature: "candidate-specific-later-callback" }];
+            return item;
+        })()
+    };
+    for (const [name, entry] of Object.entries(forgeries)) {
+        const forged = withEntry(committed.memory, entry);
+        if (!validateConversationMemory(forged, id).valid) continue;
+        await assert.rejects(store.write(id, forged, committed.revision), error => error?.code === "dialogue-source-unverified", name);
+        const after = await store.read(id);
+        assert.equal(after.record.revision, committed.revision, name);
+        assert.equal(allEntries(after.record.memory).length, 0, name);
+        assert.deepEqual(after.record.memory.claims.map(item => item.id), ["claim-keep"], name);
+    }
+    // Every forgery above except the structurally invalid ones must have reached the boundary.
+    assert.equal(validateConversationMemory(withEntry(committed.memory, forgeries.alteredVerbatim), id).valid, true);
+    assert.equal(validateConversationMemory(withEntry(committed.memory, forgeries.fakeCallback), id).valid, true);
+});
+
+test("source-grounded dialogue persists through the supported wrapper and through a verified direct write", async () => {
+    const id = freshIdentity("valid-route");
+    const live = [msg(id, "m1", 0, "I promise I will return the key."), msg(id, "m2", 1, "Keep this between us.")];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    const viaWrapper = await persistDialogueCandidate(store, id, await unit(id, live[0]), { getCurrentSources: async () => live });
+    assert.equal(viaWrapper.status, "stored");
+    assert.equal(viaWrapper.record.revision, 1);
+    const high = await unit(id, live[1]);
+    const direct = await store.write(id, withEntry(viaWrapper.record.memory, high.candidate), 1);
+    assert.equal(direct.revision, 2);
+    const archived = (await store.read(id)).record.memory.dialoguePlane.archive;
+    assert.deepEqual(archived.map(item => item.verbatimText).sort(), [live[0].text, live[1].text].sort());
+});
+
+test("without a canonical source provider new dialogue is refused but claim writes and carried-forward dialogue survive", async () => {
+    const id = freshIdentity("no-provider");
+    const live = [msg(id, "m1", 0, "I promise I will return the key."), msg(id, "m2", 1, "Keep this between us.")];
+    const grounded = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    const ungrounded = createConversationMemoryStore({ indexedDB });
+    const throwing = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => { throw new Error("host unavailable"); } });
+    const memory = createEmptyConversationMemory(id);
+    memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, await unit(id, live[0]))).plane;
+    const first = await grounded.write(id, memory, 0);
+    const withClaim = structuredClone(first.memory);
+    withClaim.claims.push(legacyClaim(id, "claim-after", "m2"));
+    const second = await ungrounded.write(id, withClaim, 1);
+    assert.equal(second.revision, 2);
+    assert.equal(second.memory.dialoguePlane.archive.length, 1);
+    const addition = withEntry(second.memory, (await unit(id, live[1])).candidate);
+    await rejectsDialogue(ungrounded.write(id, addition, 2), "dialogue-source-unavailable");
+    await rejectsDialogue(throwing.write(id, addition, 2), "dialogue-source-unavailable");
+    const after = await grounded.read(id);
+    assert.equal(after.record.revision, 2);
+    assert.equal(after.record.memory.dialoguePlane.archive.length, 1);
+    assert.deepEqual(after.record.memory.claims.map(item => item.id), ["claim-after"]);
+});
+
+test("a group with one forged or stale member is rejected as a whole and no member is published", async () => {
+    const id = freshIdentity("group-forge");
+    const first = msg(id, "g1", 0, "I promise I will protect the witness.");
+    const second = msg(id, "g2", 1, "Then keep this between us.");
+    let live = [first, second];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    const base = createEmptyConversationMemory(id);
+    base.claims.push(legacyClaim(id, "claim-group", "g1"));
+    const committed = await store.write(id, base, 0);
+    const group = await classifyDialogueGroup({ identity: id, units: [
+        { source: first, startOffset: 0, endOffset: first.text.length },
+        { source: second, startOffset: 0, endOffset: second.text.length }
+    ] });
+    assert.equal(group.status, "classified");
+    const grouped = memory => group.candidates.reduce((next, result) => withEntry(next, result.candidate), memory);
+    const forgedMember = grouped(committed.memory);
+    forgedMember.dialoguePlane.archive.find(item => item.source.messageId === "g2").verbatimText = "Then tell everyone.";
+    assert.equal(validateConversationMemory(forgedMember, id).valid, true);
+    await rejectsDialogue(store.write(id, forgedMember, committed.revision));
+    const forgedGroupId = grouped(committed.memory);
+    for (const item of allEntries(forgedGroupId)) item.group.groupId = "dialogue-group:forged";
+    await rejectsDialogue(store.write(id, forgedGroupId, committed.revision));
+    live = [first, { ...second, text: "Then tell everyone.", sourceHash: "hash-g2-edited" }];
+    await rejectsDialogue(store.write(id, grouped(committed.memory), committed.revision));
+    await rejectsDialogue(persistDialogueGroup(store, id, group, { getCurrentSources: async () => [first, second] }));
+    let after = await store.read(id);
+    assert.equal(after.record.revision, committed.revision);
+    assert.equal(allEntries(after.record.memory).length, 0);
+    assert.deepEqual(after.record.memory.claims.map(item => item.id), ["claim-group"]);
+    live = [first, second];
+    const stored = await persistDialogueGroup(store, id, group, { getCurrentSources: async () => live });
+    assert.equal(stored.status, "stored");
+    after = await store.read(id);
+    assert.equal(allEntries(after.record.memory).length, 2);
+});
+
+test("writeFromJob is held to the same dialogue integrity rule as write", async () => {
+    const id = freshIdentity("job-route");
+    const live = [msg(id, "m1", 0, "I promise I will return the key.")];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    const jobs = createConversationMemoryJobStore({ indexedDB });
+    const fingerprint = "fingerprint-job-route";
+    await jobs.enqueue(id, { kind: "extract", sourceFingerprint: fingerprint });
+    const claimed = await jobs.claimNext(id, { owner: "integrity-worker", leaseMs: 60000 });
+    assert.equal(claimed.status, "claimed");
+    const lease = { jobId: claimed.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: fingerprint, expectedLedgerRevision: 0 };
+    const memory = createEmptyConversationMemory(id);
+    memory.sourceFingerprint = fingerprint;
+    memory.claims.push(legacyClaim(id, "job-claim", "m1"));
+    const valid = (await unit(id, live[0])).candidate;
+    const forged = withEntry(memory, { ...structuredClone(valid), verbatimText: "I promise I will keep the key." });
+    await rejectsDialogue(store.writeFromJob(id, forged, 0, lease));
+    assert.equal((await store.read(id)).status, "missing");
+    assert.equal(await jobs.ownsLease(id, lease.jobId, lease.leaseToken), true, "the rejected write did not consume the lease");
+    const saved = await store.writeFromJob(id, withEntry(memory, valid), 0, lease);
+    assert.equal(saved.revision, 1);
+    assert.equal(saved.memory.dialoguePlane.archive[0].verbatimText, live[0].text);
+});
+
+test("backup restore quarantines forged and stale dialogue while restoring unrelated claims and valid dialogue", async () => {
+    const id = freshIdentity("restore-gate");
+    const m1 = msg(id, "m1", 0, "I promise I will return the key.");
+    const m2 = msg(id, "m2", 1, "Keep this between us.");
+    let live = [m1, m2];
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 5, getCanonicalSources: async () => live });
+    const memory = createEmptyConversationMemory(id);
+    memory.claims.push(legacyClaim(id, "claim-restore", "m1"));
+    const entry1 = (await unit(id, m1)).candidate, entry2 = (await unit(id, m2)).candidate;
+    const written = await store.write(id, withEntry(withEntry(memory, entry1), entry2), 0);
+    const backup = await store.createBackup(id);
+    // Inject a forged entry directly into the stored backup record (bypassing every API).
+    const backupRecord = await rawGet(store, "conversationMemoryBackups", backup.backupId);
+    const forgedText = "I promise I will burn the letter.";
+    const forged = (await unit(id, { ...m2, text: forgedText })).candidate;
+    backupRecord.memory = withEntry(backupRecord.memory, forged);
+    await rawPut(store, "conversationMemoryBackups", backupRecord);
+    // Live memory drops dialogue (subtraction is always admissible), then m1 is edited on the host.
+    const emptied = structuredClone(written.memory);
+    emptied.dialoguePlane = createEmptyDialoguePlane(id);
+    emptied.claims = [];
+    await store.write(id, emptied, 1);
+    live = [{ ...m1, text: "I promise nothing.", sourceHash: "hash-m1-edited" }, m2];
+    const restored = await store.restoreBackup(id, backup.backupId);
+    assert.equal(restored.status, "restored");
+    assert.deepEqual(restored.quarantinedDialogueEntryIds.sort(), [entry1.entryId, forged.entryId].sort());
+    const after = (await store.read(id)).record.memory;
+    assert.deepEqual(after.claims.map(item => item.id), ["claim-restore"]);
+    assert.deepEqual(allEntries(after).map(item => item.entryId), [entry2.entryId]);
+    assert.equal(allEntries(after).some(item => item.verbatimText === forgedText), false);
+    // The quarantined material is retained only in the backup record, not in live memory.
+    assert.equal((await rawGet(store, "conversationMemoryBackups", backup.backupId)).memory.dialoguePlane.archive.length, 3);
+});
+
+test("backup creation cannot launder legacy forged dialogue back into live memory", async () => {
+    const id = freshIdentity("backup-launder");
+    const m1 = msg(id, "m1", 0, "We should go now.");
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => [m1] });
+    const memory = createEmptyConversationMemory(id);
+    memory.claims.push(legacyClaim(id, "claim-legacy", "m1"));
+    await store.write(id, memory, 0);
+    // Simulate pre-boundary legacy data written directly into IndexedDB.
+    const raw = await rawGet(store, "conversationMemories", id.storageKey);
+    const forged = (await unit(id, { ...m1, text: "I promise I will burn the letter." })).candidate;
+    raw.memory = withEntry(raw.memory, forged);
+    await rawPut(store, "conversationMemories", raw);
+    const backup = await store.createBackup(id);
+    const cleaned = structuredClone((await store.read(id)).record.memory);
+    cleaned.dialoguePlane = createEmptyDialoguePlane(id);
+    await store.write(id, cleaned, raw.revision);
+    const restored = await store.restoreBackup(id, backup.backupId);
+    assert.deepEqual(restored.quarantinedDialogueEntryIds, [forged.entryId]);
+    const after = (await store.read(id)).record.memory;
+    assert.equal(allEntries(after).length, 0);
+    assert.deepEqual(after.claims.map(item => item.id), ["claim-legacy"]);
+});
+
+test("erasure tombstones still dominate retries, direct writes and restore of erased dialogue", async () => {
+    const id = freshIdentity("erasure-retry");
+    const m1 = msg(id, "m1", 0, "I promise I will return the key.");
+    const m2 = msg(id, "m2", 1, "Keep this between us.");
+    const live = [m1, m2];
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 3, getCanonicalSources: async () => live });
+    const result1 = await unit(id, m1), result2 = await unit(id, m2);
+    const memory = createEmptyConversationMemory(id);
+    memory.claims.push(legacyClaim(id, "claim-erasure", "m2"));
+    await store.write(id, withEntry(withEntry(memory, result1.candidate), result2.candidate), 0);
+    const backup = await store.createBackup(id);
+    assert.equal((await eraseDialogueEntries(store, id, [result1.candidate.entryId])).status, "erased");
+    const retried = await persistDialogueCandidate(store, id, result1, { getCurrentSources: async () => live });
+    assert.equal(allEntries(retried.record.memory).some(item => item.entryId === result1.candidate.entryId), false);
+    const current = await store.read(id);
+    const direct = await store.write(id, withEntry(current.record.memory, result1.candidate), current.record.revision);
+    assert.equal(allEntries(direct.memory).some(item => item.entryId === result1.candidate.entryId), false);
+    await store.restoreBackup(id, backup.backupId);
+    const after = (await store.read(id)).record.memory;
+    assert.deepEqual(allEntries(after).map(item => item.entryId), [result2.candidate.entryId]);
+    assert.deepEqual(after.claims.map(item => item.id), ["claim-erasure"]);
+});
+
+test("erasing one group member erases the whole bounded exchange and restore cannot revive either member", async () => {
+    const id = freshIdentity("group-erasure");
+    const first = msg(id, "g1", 0, "I promise I will protect the witness.");
+    const second = msg(id, "g2", 1, "Then keep this between us.");
+    const live = [first, second];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    const group = await classifyDialogueGroup({ identity: id, units: [
+        { source: first, startOffset: 0, endOffset: first.text.length },
+        { source: second, startOffset: 0, endOffset: second.text.length }
+    ] });
+    await persistDialogueGroup(store, id, group, { getCurrentSources: async () => live });
+    const backup = await store.createBackup(id);
+    const erased = await eraseDialogueEntries(store, id, [group.candidates[0].candidate.entryId]);
+    assert.equal(erased.status, "erased");
+    let current = await store.read(id);
+    assert.equal(current.status, "valid");
+    assert.equal(allEntries(current.record.memory).length, 0);
+    await store.restoreBackup(id, backup.backupId);
+    current = await store.read(id);
+    assert.equal(current.status, "valid");
+    assert.equal(allEntries(current.record.memory).length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Candidate-specific callback linkage.
+// ---------------------------------------------------------------------------
+test("minimum meaningful callback phrase boundaries are explicit", () => {
+    for (const phrase of ["", "A", "No", "Tomorrow.", "Meet dock", "at the dock", "I know that.", "See you later.", "Thank you so much."]) {
+        assert.equal(isDistinctiveCallbackPhrase(phrase), false, phrase);
+    }
+    for (const phrase of ["Meet the dock", "Meet at the dock", "You can use the blue door.", "“Meet   at the dock — okay”"]) {
+        assert.equal(isDistinctiveCallbackPhrase(phrase), true, phrase);
+    }
+});
+
+async function callbackCase(label, { candidates, callback, contextSources = null, snapshots = null, storeSources = null, targetIndex = 0 }) {
+    const id = freshIdentity("callback-" + label);
+    const owned = candidates.map(item => ({ ...item, chatId: id.chatId, branchId: id.branchId }));
+    const cb = callback ? { ...callback, chatId: id.chatId, branchId: callback.branchId === "foreign" ? "foreign-branch" : id.branchId } : null;
+    const initial = [...owned, ...(cb && cb.branchId === id.branchId ? [cb] : [])].sort((a, b) => a.sourceOrdinal - b.sourceOrdinal);
+    let providerSources = initial;
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => providerSources });
+    const results = [];
+    for (const item of owned) {
+        const stored = await persistDialogueCandidate(store, id, await unit(id, item), { getCurrentSources: async () => initial });
+        assert.equal(stored.status, "stored", label);
+        results.push(stored);
+    }
+    const before = await store.read(id);
+    const target = allEntries(before.record.memory).find(item => item.source.messageId === owned[targetIndex].messageId);
+    const reads = (snapshots || [initial, initial]).map(list => list.map(item => ({ ...item, chatId: id.chatId, branchId: id.branchId })));
+    if (storeSources) providerSources = storeSources.map(item => ({ ...item, chatId: id.chatId, branchId: id.branchId }));
+    let call = 0, status;
+    try {
+        status = (await persistDialogueReclassification(store, id, target.entryId, {
+            contextSources: contextSources || (cb ? [cb] : []),
+            getCurrentSources: async () => reads[Math.min(call++, reads.length - 1)]
+        })).status;
+    } catch (error) { status = error.code || "error"; }
+    const after = await store.read(id);
+    const entry = allEntries(after.record.memory).find(item => item.source.messageId === owned[targetIndex].messageId);
+    const others = owned.filter((_, index) => index !== targetIndex).map(item =>
+        allEntries(after.record.memory).find(entry => entry.source.messageId === item.messageId)?.tier);
+    return { status, tier: entry.tier, revisionBefore: before.record.revision, revisionAfter: after.record.revision,
+        verbatim: entry.verbatimText, others, entry };
+}
+const cand = (messageId, sourceOrdinal, text) => ({ ...source(text), messageId, sourceOrdinal, sourceHash: "hash-" + messageId });
+const cbk = (text, sourceOrdinal = 1, extra = {}) => ({ ...source(text), messageId: "callback", sourceOrdinal, sourceHash: "hash-callback", ...extra });
+const assertNotPromoted = (result, label) => {
+    assert.notEqual(result.tier, "high", label);
+    assert.notEqual(result.tier, "critical", label);
+    assert.equal(result.revisionAfter, result.revisionBefore, label + ": no durable write");
+    assert.equal(result.verbatim, undefined, label);
+};
+const assertPromoted = (result, text, label) => {
+    assert.equal(result.status, "reclassified", label);
+    assert.equal(result.tier, "high", label);
+    assert.equal(result.revisionAfter, result.revisionBefore + 1, label + ": durable write");
+    assert.equal(result.verbatim, text, label);
+    assert.ok(result.entry.classification.matchedRuleIds.includes("high.later-callback"), label);
+};
+
+test("callback linkage rejects short, generic and sub-token candidate wording", async () => {
+    const cases = {
+        oneCharacter: ["A", "Remember when you said 'A'?"],
+        twoCharacters: ["No", "Remember when you said 'No'?"],
+        genericOneWord: ["Tomorrow.", "Remember when you said, 'Tomorrow'?"],
+        commonShortPhrase: ["See you later.", "Remember when you said 'see you later'?"],
+        insideLongerToken: ["Meet at the dock", "Remember when you said meet at the dockyard?"],
+        genericMarkerOnly: ["Meet at the dock", "Remember when you said that exact phrase? It mattered."]
+    };
+    for (const [label, [text, callbackText]] of Object.entries(cases)) {
+        const result = await callbackCase(label, { candidates: [cand("c1", 0, text)], callback: cbk(callbackText) });
+        assertNotPromoted(result, label);
+        assert.equal(result.status, "unchanged", label);
+    }
+});
+
+test("exact, punctuation-varied and alternate-marker callbacks promote the specific later-referenced candidate", async () => {
+    const exact = await callbackCase("exact", { candidates: [cand("c1", 0, "Meet at the dock")],
+        callback: cbk("Remember when you said meet at the dock? I went.") });
+    assertPromoted(exact, "Meet at the dock", "exact");
+    const varied = await callbackCase("varied", { candidates: [cand("c1", 0, "Meet   at the dock, okay?")],
+        callback: cbk("Remember when you said: “meet at the  dock — okay”! I was there.") });
+    assertPromoted(varied, "Meet   at the dock, okay?", "punctuation and whitespace variation; archived text stays exact");
+    const exactWords = await callbackCase("exact-words", { candidates: [cand("c1", 0, "You can use the blue door.")],
+        callback: cbk("Your exact words were 'you can use the blue door' and I believed you.") });
+    assertPromoted(exactWords, "You can use the blue door.", "your exact words with an inline quotation");
+});
+
+test("a callback to one candidate does not promote a similar or shorter candidate", async () => {
+    const candidates = [cand("a", 0, "Use the blue door tonight."), cand("b", 1, "Use the red door tonight."),
+        cand("c", 2, "the blue door tonight")];
+    const callback = cbk("Remember when you said, 'use the blue door tonight'? I did.", 3);
+    const forA = await callbackCase("similar-a", { candidates, callback, targetIndex: 0 });
+    assertPromoted(forA, "Use the blue door tonight.", "candidate A");
+    for (const [targetIndex, label] of [[1, "similar-b"], [2, "subset-c"]]) {
+        const other = await callbackCase(label, { candidates, callback, targetIndex });
+        assertNotPromoted(other, label);
+    }
+});
+
+test("quoted, reported and hypothetical callback markers do not count as genuine callbacks", async () => {
+    const cases = {
+        quotedMarker: "She said, \"Remember when you said meet at the dock?\"",
+        reportedByName: "Kael told me you promised me meet at the dock.",
+        reportedPronoun: "He said remember when you said meet at the dock?",
+        hypothetical: "What if I asked: remember when you said meet at the dock?",
+        imagined: "Imagine someone asking, remember when you said meet at the dock."
+    };
+    for (const [label, callbackText] of Object.entries(cases)) {
+        const result = await callbackCase(label, { candidates: [cand("c1", 0, "Meet at the dock")], callback: cbk(callbackText) });
+        assertNotPromoted(result, label);
+    }
+});
+
+test("callback chronology, branch and canonical snapshot freshness are enforced before promotion", async () => {
+    const candidate = cand("c1", 1, "Meet at the dock");
+    const callbackText = "Remember when you said meet at the dock?";
+    const earlier = await callbackCase("earlier", { candidates: [candidate], callback: cbk(callbackText, 0) });
+    assertNotPromoted(earlier, "callback earlier than candidate");
+    const foreign = await callbackCase("foreign", { candidates: [cand("c1", 0, "Meet at the dock")],
+        callback: cbk(callbackText, 1, { branchId: "foreign" }) });
+    assertNotPromoted(foreign, "foreign branch");
+    assert.equal(foreign.status, "invalid-source");
+    const base = cand("c1", 0, "Meet at the dock"), cb = cbk(callbackText);
+    const editedCallback = { ...cb, text: "Remember when you said meet at the gate?", sourceHash: "hash-callback-edited" };
+    const callbackEditedAfter = await callbackCase("callback-edited", { candidates: [base], callback: cb,
+        snapshots: [[base, cb], [base, editedCallback]] });
+    assertNotPromoted(callbackEditedAfter, "callback edited after classification");
+    assert.equal(callbackEditedAfter.status, "stale-source");
+    const callbackEditedBefore = await callbackCase("callback-edited-before", { candidates: [base], callback: cb,
+        snapshots: [[base, editedCallback]] });
+    assertNotPromoted(callbackEditedBefore, "callback differs from canonical snapshot");
+    assert.equal(callbackEditedBefore.status, "invalid-source");
+    const callbackEditedAtStore = await callbackCase("callback-edited-store", { candidates: [base], callback: cb,
+        storeSources: [base, editedCallback] });
+    assertNotPromoted(callbackEditedAtStore, "callback edited between wrapper validation and the storage transaction");
+    assert.equal(callbackEditedAtStore.status, "dialogue-source-unverified");
+    const deleted = await callbackCase("callback-deleted", { candidates: [base], callback: cb, snapshots: [[base]] });
+    assertNotPromoted(deleted, "callback deleted");
+    assert.equal(deleted.status, "invalid-source");
+    const editedCandidate = { ...base, text: "Meet at the gate", sourceHash: "hash-c1-edited" };
+    const candidateEdited = await callbackCase("candidate-edited", { candidates: [base], callback: cb,
+        snapshots: [[editedCandidate, cb]] });
+    assertNotPromoted(candidateEdited, "candidate edited after classification");
+    assert.equal(candidateEdited.status, "stale-source");
+});
+
+test("model proposals cannot bypass callback linkage and a linked callback never downgrades Critical", async () => {
+    const id = freshIdentity("callback-model");
+    const candidate = msg(id, "c1", 0, "Meet at the dock");
+    const generic = msg(id, "cb", 1, "Remember when you said that exact phrase?");
+    const proposed = await unit(id, candidate, { contextSources: [generic], canonicalSources: [candidate, generic], modelProposal: { tier: "high" } });
+    assert.equal(proposed.candidate.tier, "contextual");
+    assert.equal(proposed.candidate.classification.source, "conservative-fallback");
+    const critical = msg(id, "c2", 2, "I promise I will return the key.");
+    const callback = msg(id, "cb2", 3, "Remember when you said 'I promise I will return the key'?");
+    const linked = await unit(id, critical, { contextSources: [callback], canonicalSources: [critical, callback] });
+    assert.equal(linked.candidate.tier, "critical");
+    assert.ok(linked.candidate.classification.matchedRuleIds.includes("high.later-callback"));
+});
+
+// ---------------------------------------------------------------------------
+// Concurrency.
+// ---------------------------------------------------------------------------
+test("competing dialogue writers from the same revision: one commits, the stale writer cannot overwrite it", async () => {
+    const id = freshIdentity("competing");
+    const live = [msg(id, "m1", 0, "I promise I will return the key."), msg(id, "m2", 1, "Keep this between us.")];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    await store.write(id, createEmptyConversationMemory(id), 0);
+    let arrived = 0, release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const gated = async () => { if (++arrived === 2) release(); await gate; return live; };
+    const [a, b] = await Promise.allSettled([
+        persistDialogueCandidate(store, id, await unit(id, live[0]), { getCurrentSources: gated }),
+        persistDialogueCandidate(store, id, await unit(id, live[1]), { getCurrentSources: gated })
+    ]);
+    const outcomes = [a, b];
+    assert.equal(outcomes.filter(item => item.status === "fulfilled").length, 1);
+    const loser = outcomes.find(item => item.status === "rejected");
+    assert.equal(loser.reason.code, "revision-conflict");
+    const winner = outcomes.find(item => item.status === "fulfilled").value;
+    const after = await store.read(id);
+    assert.equal(after.record.revision, 2);
+    assert.deepEqual(allEntries(after.record.memory).map(item => item.entryId), allEntries(winner.record.memory).map(item => item.entryId));
+    assert.equal(allEntries(after.record.memory).length, 1);
+});
+
+test("group publication racing with a newer memory revision is rejected without partial members", async () => {
+    const id = freshIdentity("group-race");
+    const first = msg(id, "g1", 0, "I promise I will protect the witness.");
+    const second = msg(id, "g2", 1, "Then keep this between us.");
+    const live = [first, second];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => live });
+    await store.write(id, createEmptyConversationMemory(id), 0);
+    const group = await classifyDialogueGroup({ identity: id, units: [
+        { source: first, startOffset: 0, endOffset: first.text.length },
+        { source: second, startOffset: 0, endOffset: second.text.length }
+    ] });
+    const racing = {
+        read: store.read,
+        write: async (...args) => {
+            const latest = await store.read(id);
+            const newer = structuredClone(latest.record.memory);
+            newer.claims.push(legacyClaim(id, "newer-claim", "g1"));
+            await store.write(id, newer, latest.record.revision);
+            return store.write(...args);
+        }
+    };
+    await assert.rejects(persistDialogueGroup(racing, id, group, { getCurrentSources: async () => live }),
+        error => error.code === "revision-conflict");
+    const after = await store.read(id);
+    assert.equal(after.record.revision, 2);
+    assert.deepEqual(after.record.memory.claims.map(item => item.id), ["newer-claim"]);
+    assert.equal(allEntries(after.record.memory).length, 0);
+});
+
+test("erasure racing with restore in either queue order never resurrects the erased entry", async () => {
+    for (const order of ["erase-first", "restore-first"]) {
+        const id = freshIdentity("erase-restore-" + order);
+        const m1 = msg(id, "m1", 0, "I promise I will return the key.");
+        const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => [m1] });
+        const result = await unit(id, m1);
+        await store.write(id, withEntry(createEmptyConversationMemory(id), result.candidate), 0);
+        const backup = await store.createBackup(id);
+        const erase = () => eraseDialogueEntries(store, id, [result.candidate.entryId]);
+        const restore = () => store.restoreBackup(id, backup.backupId);
+        await Promise.all(order === "erase-first" ? [erase(), restore()] : [restore(), erase()]);
+        const after = await store.read(id);
+        assert.equal(allEntries(after.record.memory).length, 0, order);
+        const retry = await persistDialogueCandidate(store, id, result, { getCurrentSources: async () => [m1] });
+        assert.equal(allEntries(retry.record.memory).length, 0, order);
+    }
 });
