@@ -412,9 +412,8 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
             }
         }
         if (retainedGroups.length) {
-            const orderedGroups = retainedGroups.map(group => group.map(ref => ({
-                ...ref, sourceOrdinal: sourceOrdinal.get(ref.messageId)
-            })));
+            const orderedGroups = retainedGroups.map(group => group.map(ref => claim.attribution?.schemaVersion === 2
+                ? { ...ref, sourceOrdinal: sourceOrdinal.get(ref.messageId) } : ref));
             const orderedRefs = orderedGroups.flat().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
             const refreshed = reconcileStructuredClaimAttribution({
