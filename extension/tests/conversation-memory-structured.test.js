@@ -194,3 +194,73 @@ test("edited or deleted source revisions invalidate dependent claims and summari
     assert.equal(reconciled.memory.summaries.length, 0);
     assert.deepEqual(reconciled.removedClaimIds, [claim.id]);
 });
+
+test("structured claims pass the chunk-store barrier and publish traceable scene/chapter summaries", async () => {
+    const indexedDB = new IDBFactory();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const context = {
+        chatId: "structured-publication-chat", characterId: 0,
+        characters: [{ avatar: "structured-publication.png" }],
+        chatMetadata: { integrity: "structured-publication-branch" },
+        chat: [{ mes: "Mira promises to return the silver key tomorrow.", is_user: true,
+            extra: { fictionlabMemorySourceId: "structured-publication-message" } }]
+    };
+    const resolved = resolveConversationMemoryIdentity(context);
+    const captured = await collectConversationSources(context.chat, resolved);
+    const memory = createConversationMemoryStore({ indexedDB, now });
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const chunks = createConversationMemoryChunkStore({ indexedDB, now });
+    await memory.write(resolved, createEmptyConversationMemory(resolved), 0);
+    await jobs.enqueue(resolved, { kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+        pipelineVersion: "r4b-chunk-1" });
+    const claimed = await jobs.claimNext(resolved, {
+        owner: "structured-publication", leaseMs: 12000, kind: "extract", pipelineVersion: "r4b-chunk-1"
+    });
+    assert.equal(claimed.status, "claimed");
+    const planned = await planConversationMemoryChunks(captured.sources, resolved, captured.sourceFingerprint);
+    const created = await chunks.createGeneration(resolved, claimed.job, planned.manifest, {
+        baseMemoryRevision: 1, baseErasureLedgerRevision: 0, structuredSchemaVersion: 2
+    });
+    assert.equal(created.status, "created");
+    const source = captured.sources[0];
+    const sourceTexts = new Map([[source.messageId, { text: source.text, role: source.role, speaker: source.speaker }]]);
+    for (const plan of planned.chunks) {
+        const lease = await chunks.claimChunk(resolved, claimed.job, created.generation.generationId, {
+            owner: "structured-publication-chunk", leaseMs: 12000
+        });
+        assert.equal(lease.status, "claimed");
+        const range = lease.chunk.ownedRanges[0];
+        const quote = source.text.slice(range.start, range.end);
+        const proposal = {
+            id: "structured-promise", kind: "promise",
+            text: "Mira promises to return the silver key tomorrow.",
+            subject: "Mira", certainty: "explicit", polarity: "affirmative",
+            eventTime: "tomorrow", temporalQualifier: "tomorrow",
+            sceneKey: "scene-structured-publication", chapterKey: "chapter-structured-publication",
+            relation: { type: "none", targetClaimId: null },
+            supportGroups: [[{
+                messageId: source.messageId, sourceHash: source.sourceHash,
+                chatId: resolved.chatId, branchId: resolved.branchId,
+                evidenceQuote: quote, start: range.start, end: range.end
+            }]]
+        };
+        const grounded = await validateStructuredMemoryClaims([proposal], captured.sources, resolved, lease.chunk.ownedRanges, []);
+        assert.equal(grounded.rejected.length, 0);
+        const written = await chunks.writeChunkResult(resolved, claimed.job, created.generation.generationId,
+            lease.chunk.chunkId, lease.chunk.leaseToken, grounded.accepted, sourceTexts);
+        assert.equal(written.status, "updated");
+    }
+    const published = await chunks.publishGeneration(resolved, claimed.job, created.generation.generationId, {
+        pipelineVersion: "r4b-chunk-1", sourceFingerprint: captured.sourceFingerprint, sourceTexts
+    });
+    assert.equal(published.status, "published");
+    const persisted = await memory.read(resolved);
+    assert.equal(persisted.status, "valid");
+    assert.equal(persisted.record.memory.claims[0].modelVersion, MEMORY_MODEL_VERSION);
+    assert.equal(persisted.record.memory.summaries.length, 2);
+    assert.ok(persisted.record.memory.summaries.every(summary =>
+        summary.claimIds.includes("structured-promise") && summary.sourceRanges[0].start === 0));
+    assert.equal(validateConversationMemory(persisted.record.memory, resolved).valid, true);
+    const storedChunks = await chunks.listChunks(resolved, created.generation.generationId);
+    assert.ok(storedChunks.chunks.every(chunk => chunk.resultClaims === null));
+});
