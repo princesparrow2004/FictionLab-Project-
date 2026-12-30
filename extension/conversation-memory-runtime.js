@@ -66,7 +66,7 @@ export function createConversationMemoryRuntime(options = {}) {
             if (!identity.valid || identity.storageKey !== expectedStorageKey || !Array.isArray(context.chat)) {
                 return { status: "stale-chat" };
             }
-            collected = await collectConversationSources(context.chat, identity, options);
+            collected = await collectConversationSources(context.chat, identity, context);
         }
 
         const memory = loaded.status === "valid" ? loaded.record.memory : createEmptyConversationMemory(identity);
