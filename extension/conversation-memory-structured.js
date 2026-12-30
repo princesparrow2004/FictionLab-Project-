@@ -235,7 +235,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             subjectCharacterId: subjectResolution.id,
             subjectAttributionStatus: subjectResolution.status,
             attribution: {
-                schemaVersion: 2,\n                sourceSpeakers: [...sourceSpeakers].sort(),
+                schemaVersion: 2,
+                sourceSpeakers: [...sourceSpeakers].sort(),
                 speakerCharacterIds: speakerIds,
                 speakerIdentityStatuses: [...new Set(orderedRefs.map(ref => ref.sourceSpeakerStatus))].sort(),
                 subject: subjectResolution.name,
