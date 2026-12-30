@@ -98,22 +98,23 @@ test("ambiguous character aliases fail closed instead of selecting an identity",
 });
 
 test("review-required observations cannot be promoted into knows transitions", async () => {
-    const src = source("m-3", "Mira opened the vault.", 0);
+    const acquired = source("m-3", "Mira opened the vault.", 0);
     const later = source("m-3-later", "Mira now believes the vault is safe.", 1);
-    const acceptedClaim = claim("event-vault-0003", [[ref(src)]]);
+    const laterClaim = claim("event-vault-0003", [[ref(later)]]);
     const result = await validateProposedKnowledgeRecords({
-        observations: [observation(acceptedClaim.id, src)],
+        observations: [],
         disclosures: [],
         knowledgeTransitions: [{
-            claimId: acceptedClaim.id, state: "knows",
-            acquisition: { kind: "observation", recordIndex: 0 },
+            claimId: laterClaim.id, state: "knows",
+            acquisition: {
+                kind: "observation", characterCandidate: "Mira",
+                supportGroups: proposalGroups([[ref(acquired)]])
+            },
             supportGroups: proposalGroups([[ref(later)]]), characterCandidate: "Mira"
         }]
-    }, [acceptedClaim], identity, [src, later], [owned(src), owned(later)]);
-    assert.equal(result.accepted.observations.length, 1);
-    assert.equal(result.accepted.observations[0].admissionStatus, "source-grounded-review-required");
+    }, [laterClaim], identity, [acquired, later], [owned(later)]);
     assert.equal(result.accepted.transitions.length, 0);
-    assert.ok(result.rejected.some(item => item.reason === "knows-requires-deterministic-acquisition"));
+    assert.ok(result.rejected.some(item => item.reason === "knows-requires-trusted-deterministic-acquisition"));
 });
 
 test("record-only erasure does not erase an independent record sharing the same source evidence", async () => {
@@ -139,24 +140,31 @@ test("record-only erasure does not erase an independent record sharing the same 
 test("reconciliation removes transitions when their acquisition evidence disappears", async () => {
     const first = source("m-5", "Mira opened the vault.", 0);
     const later = source("m-6", "Mira believes the vault is safe.", 1);
-    const acceptedClaim = claim("event-vault-0005", [[ref(first)]]);
-    const result = await validateProposedKnowledgeRecords({
-        observations: [observation(acceptedClaim.id, first)],
-        disclosures: [],
+    const earlierClaim = claim("event-vault-0005", [[ref(first)]]);
+    const laterClaim = claim("event-vault-0005", [[ref(later)]]);
+    const earlierResult = await validateProposedKnowledgeRecords({
+        observations: [observation(earlierClaim.id, first)],
+        disclosures: [], knowledgeTransitions: []
+    }, [earlierClaim], identity, [first], [owned(first)]);
+    const laterResult = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [],
         knowledgeTransitions: [{
-            claimId: acceptedClaim.id, state: "believes",
-            acquisition: { kind: "observation", recordIndex: 0 },
+            claimId: laterClaim.id, state: "believes",
+            acquisition: {
+                kind: "observation", characterCandidate: "Mira",
+                supportGroups: proposalGroups([[ref(first)]])
+            },
             supportGroups: proposalGroups([[ref(later)]]), characterCandidate: "Mira"
         }]
-    }, [acceptedClaim], identity, [first, later], [owned(first), owned(later)]);
-    assert.equal(result.accepted.observations.length, 1);
-    assert.equal(result.accepted.transitions.length, 1);
+    }, [laterClaim], identity, [first, later], [owned(later)]);
+    assert.equal(earlierResult.accepted.observations.length, 1);
+    assert.equal(laterResult.accepted.transitions.length, 1);
     const plane = {
         ...planeWith(),
-        observations: result.accepted.observations,
-        transitions: result.accepted.transitions
+        observations: earlierResult.accepted.observations,
+        transitions: laterResult.accepted.transitions
     };
-    const reconciled = reconcileKnowledgePlane(plane, [acceptedClaim], [{ ...later, sourceOrdinal: 0 }], identity);
+    const reconciled = reconcileKnowledgePlane(plane, [laterClaim], [{ ...later, sourceOrdinal: 0 }], identity);
     assert.equal(reconciled.invalid, false);
     assert.equal(reconciled.plane.observations.length, 0);
     assert.equal(reconciled.plane.transitions.length, 0);
