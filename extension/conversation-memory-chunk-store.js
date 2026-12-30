@@ -948,7 +948,11 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const summaryBuild = buildIncrementalMemorySummaries(previous.summaries || [], claims, {
                     sourceFingerprint, now
                 });
-                const summaries = summaryBuild.summaries;
+                const retainedLegacySummaries = (previous.summaries || []).filter(summary =>
+                    summary.modelVersion !== MEMORY_MODEL_VERSION).map(summary => ({
+                    ...summary, claimIds: summary.claimIds.filter(id => availableClaimIds.has(id))
+                })).filter(summary => summary.claimIds.length);
+                const summaries = [...retainedLegacySummaries, ...summaryBuild.summaries];
                 const nextMemory = {
                     ...previous, schemaVersion: 1, modelVersion: MEMORY_MODEL_VERSION,
                     identity: {
