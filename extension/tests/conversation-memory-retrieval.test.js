@@ -332,8 +332,16 @@ test("retrieval never resurrects an erased ancestor to complete a summary chain"
     });
     assert.equal(result.status, "ok");
     assert.deepEqual(result.claims.map(item => item.claimId), ["claim-retained-descendant"]);
-    assert.deepEqual(result.summaries, [],
-        "the erased ancestor and descendants with broken ancestry must remain excluded");
+    const returnedSummaryIds = new Set(result.summaries.map(item => item.id));
+    assert.ok(!returnedSummaryIds.has("summary-erased-ancestor"));
+    assert.ok(!returnedSummaryIds.has("summary-retained-descendant"),
+        "the stale descendant node must not survive after its parent is erased");
+    for (const summary of result.summaries) {
+        assert.ok(!summary.claimIds.includes("claim-erased-ancestor"));
+        if (summary.parentId) assert.ok(returnedSummaryIds.has(summary.parentId));
+    }
+    assert.ok(result.summaries.some(item => item.claimIds.includes("claim-retained-descendant")),
+        "a fresh summary for retained evidence may be rebuilt without the erased ancestor");
 });
 
 test("conflict groups are excluded atomically when the complete group exceeds the item budget", async () => {
