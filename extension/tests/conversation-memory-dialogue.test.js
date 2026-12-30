@@ -136,9 +136,9 @@ test("malformed dialogue schema and invalid source bounds fail closed", async ()
     assert.equal(validateDialoguePlane(added.plane, identity).valid, true);
     const corrupt = structuredClone(added.plane);
     corrupt.archive[0].source.endOffset = corrupt.archive[0].source.sourceLength + 1;
-    assert.equal(validateDialoguePlane(corrupt, groupIdentity).valid, false);
+    assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
     corrupt.archive[0].isVerbatim = false;
-    assert.equal(validateDialoguePlane(corrupt, groupIdentity).valid, false);
+    assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
 });
 
 test("classification never creates witness, disclosure or character-knowledge grants", async () => {
@@ -327,7 +327,7 @@ test("bounded multi-message groups require contiguous members and persist as one
     assert.equal(validateDialoguePlane(saved.record.memory.dialoguePlane, groupIdentity).valid, true);
     const corrupt = structuredClone(saved.record.memory.dialoguePlane);
     corrupt.candidates.pop();
-    assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
+    assert.equal(validateDialoguePlane(corrupt, groupIdentity).valid, false);
     const revision = saved.record.revision;
     const retried = await persistDialogueGroup(store, groupIdentity, group, { getCurrentSources: async () => [first, second] });
     assert.equal(retried.status, "unchanged");
