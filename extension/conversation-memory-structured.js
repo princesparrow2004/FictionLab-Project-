@@ -213,7 +213,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
         const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
         const stableClaimId = "memory-claim:" + await sha256Hex(JSON.stringify({
-            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\\s+/g, " "),
+            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
             subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
             reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
             certainty: proposal.certainty, polarity: proposal.polarity,
@@ -228,7 +228,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         seen.add(stableClaimId);
         accepted.push({
             modelVersion: MEMORY_MODEL_VERSION,
-            id: proposal.id,
+            id: stableClaimId,
             kind: proposal.kind,
             text: proposal.text.trim(),
             subject: subjectResolution.name,
