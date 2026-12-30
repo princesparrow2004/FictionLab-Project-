@@ -156,16 +156,19 @@ test("review-required observations cannot be promoted into knows transitions", a
 
 test("merged cross-chunk claims preserve canonical earlier observation evidence without weakening chunk admission", async () => {
     const earlier = source("m-merged-observation", "Mira opened the vault.", 0);
-    const later = source("m-merged-transition", "Mira believes the vault is safe.", 1);
-    const localClaim = claim("event-merged-observation", [[ref(earlier)]]);
+    const companion = source("m-merged-observation-companion", "Mira also saw the silver key.", 1);
+    const later = source("m-merged-transition", "Mira believes the vault is safe.", 2);
+    const earlierGroup = [ref(earlier), ref(companion)];
+    const localClaim = claim("event-merged-observation", [earlierGroup]);
     const admitted = await validateProposedKnowledgeRecords({
-        observations: [observation(localClaim.id, earlier)],
+        observations: [observation(localClaim.id, earlier, "saw", [earlierGroup])],
         disclosures: [], knowledgeTransitions: []
-    }, [localClaim], identity, [earlier, later], [owned(earlier)]);
+    }, [localClaim], identity, [earlier, companion, later], [owned(earlier), owned(companion)]);
     assert.equal(admitted.accepted.observations.length, 1);
 
     const mergedClaim = claim(localClaim.id, [[
         { ...ref(earlier), ownerChunkId: "chunk-earlier" },
+        { ...ref(companion), ownerChunkId: "chunk-earlier" },
         { ...ref(later), ownerChunkId: "chunk-later" }
     ]]);
     const persistedPlane = {
@@ -173,29 +176,45 @@ test("merged cross-chunk claims preserve canonical earlier observation evidence 
         observations: admitted.accepted.observations
     };
     const finalValidation = validateKnowledgePlane(persistedPlane, [mergedClaim], identity,
-        [earlier, later], [owned(earlier), owned(later)]);
+        [earlier, companion, later], [owned(earlier), owned(companion), owned(later)]);
     assert.equal(finalValidation.valid, true, JSON.stringify(finalValidation.errors));
 
-    const unrelated = source("m-unrelated-observation", "Mira opened the vault.", 2);
+    const partialPlane = {
+        ...persistedPlane,
+        observations: [{
+            ...admitted.accepted.observations[0],
+            supportGroups: [[ref(earlier)]],
+            chronology: {
+                firstSourceOrdinal: 0, firstSourceOffset: 0,
+                lastSourceOrdinal: 0, lastSourceOffset: earlier.text.length
+            }
+        }]
+    };
+    const partialValidation = validateKnowledgePlane(partialPlane, [mergedClaim], identity,
+        [earlier, companion, later], [owned(earlier), owned(companion), owned(later)]);
+    assert.equal(partialValidation.valid, false,
+        "a proper subset of one owner's original conjunctive support group must be rejected");
+
+    const unrelated = source("m-unrelated-observation", "Mira opened the vault.", 3);
     const forgedPlane = {
         ...persistedPlane,
         observations: [{
             ...admitted.accepted.observations[0],
             supportGroups: [[ref(unrelated)]],
             chronology: {
-                firstSourceOrdinal: 2, firstSourceOffset: 0,
-                lastSourceOrdinal: 2, lastSourceOffset: unrelated.text.length
+                firstSourceOrdinal: 3, firstSourceOffset: 0,
+                lastSourceOrdinal: 3, lastSourceOffset: unrelated.text.length
             }
         }]
     };
     const forgedValidation = validateKnowledgePlane(forgedPlane, [mergedClaim], identity,
-        [earlier, later, unrelated], [owned(earlier), owned(later), owned(unrelated)]);
+        [earlier, companion, later, unrelated], [owned(earlier), owned(companion), owned(later), owned(unrelated)]);
     assert.equal(forgedValidation.valid, false,
         "evidence outside every merged claim support group must remain rejected");
 
     const durableChunkValidation = validateKnowledgeChunkRecords({
         observations: admitted.accepted.observations, disclosures: [], transitions: []
-    }, [mergedClaim], identity, [earlier, later], [owned(earlier), owned(later)]);
+    }, [mergedClaim], identity, [earlier, companion, later], [owned(earlier), owned(companion), owned(later)]);
     assert.equal(durableChunkValidation.valid, false,
         "the durable chunk boundary must still require exact chunk-local claim support");
 });
