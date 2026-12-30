@@ -165,6 +165,12 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         if (!boundedString(proposal.sceneKey, 120) || !boundedString(proposal.chapterKey, 120)) {
             errors.push("Stable sceneKey and chapterKey are required.");
         }
+        for (const key of ["arcKey", "volumeKey"]) {
+            if (proposal[key] !== null && proposal[key] !== undefined && !boundedString(proposal[key], 120)) {
+                errors.push("Optional hierarchy grouping key is malformed.");
+            }
+        }
+        if (proposal.volumeKey && !proposal.arcKey) errors.push("A volume grouping requires an arc grouping.");
         if (proposal.subject !== null && proposal.subject !== undefined && !boundedString(proposal.subject, 240, true)) {
             errors.push("Claim subject is malformed.");
         }
@@ -281,6 +287,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             certainty: proposal.certainty, polarity: proposal.polarity,
             eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
             sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
+            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
+            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
             relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
         }));
         if (seen.has(stableClaimId)) {
@@ -331,6 +339,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             temporalQualifier: proposal.temporalQualifier == null ? null : proposal.temporalQualifier.trim(),
             sceneKey: proposal.sceneKey.trim(),
             chapterKey: proposal.chapterKey.trim(),
+            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
+            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
+            groupingStatus: proposal.arcKey || proposal.volumeKey ? "model-proposed" : "not-proposed",
             relation: {
                 type: relation.type,
                 targetClaimId: relation.targetClaimId == null ? null : relation.targetClaimId
@@ -362,11 +373,41 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
     const chronological = (a, b) => a.firstSourceOrdinal - b.firstSourceOrdinal ||
         a.firstSourceOffset - b.firstSourceOffset || a.id.localeCompare(b.id);
     const specs = [];
-    const chapterParentByClaim = new Map();
+    const chapterByClaim = new Map();
+    const chapters = new Map();
+    for (const claim of structured) {
+        const items = chapters.get(claim.chapterKey) || [];
+        items.push(claim); chapters.set(claim.chapterKey, items);
+    }
+    const chapterArc = new Map();
+    for (const [key, items] of chapters) {
+        const assignments = [...new Set(items.map(item => item.arcKey).filter(Boolean))].sort();
+        chapterArc.set(key, assignments.length === 1 ? assignments[0] : null);
+    }
+    const arcClaims = new Map();
+    for (const [chapterKey, items] of chapters) {
+        const arcKey = chapterArc.get(chapterKey);
+        if (!arcKey) continue;
+        const group = arcClaims.get(arcKey) || [];
+        group.push(...items.filter(item => item.arcKey === arcKey));
+        arcClaims.set(arcKey, group);
+    }
+    const arcVolume = new Map();
+    for (const [key, items] of arcClaims) {
+        const assignments = [...new Set(items.map(item => item.volumeKey).filter(Boolean))].sort();
+        arcVolume.set(key, assignments.length === 1 ? assignments[0] : null);
+    }
+    const volumeClaims = new Map();
+    for (const [arcKey, items] of arcClaims) {
+        const volumeKey = arcVolume.get(arcKey);
+        if (!volumeKey) continue;
+        const group = volumeClaims.get(volumeKey) || [];
+        group.push(...items.filter(item => item.volumeKey === volumeKey));
+        volumeClaims.set(volumeKey, group);
+    }
 
-    function emitParts(kind, key, items, limit, parentId = null, firstPart = 0) {
-        const parts = [];
-        let part = [], length = 0;
+    function emitParts(kind, key, items, limit, parentId = null, metadata = {}) {
+        const parts = []; let part = [], length = 0;
         const renderLine = claim => {
             const speakers = claim.attribution?.sourceSpeakers || [];
             const attribution = speakers.length ? "[" + speakers.join(", ") + "] " : "";
@@ -383,81 +424,86 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
         };
         const flush = () => {
             if (!part.length) return;
-            const partIndex = firstPart + parts.length;
+            const partIndex = parts.length;
             const id = summaryId(kind, key, partIndex);
             const text = part.map(renderLine).join("\n");
             const sourceRanges = uniqueSourceRanges(part);
             const claimIds = part.map(claim => claim.id);
-            const contentHash = JSON.stringify({ text, sourceRanges, parentId });
+            const contentHash = JSON.stringify({ text, sourceRanges, parentId, kind, key, partIndex });
             const old = previous.get(id);
             const unchanged = old?.contentHash === contentHash && (old?.parentId || null) === parentId;
             const timestamp = options.now?.() || new Date().toISOString();
             const summary = {
-                id, kind, key, part: partIndex, boundaryStatus: "model-proposed",
-                chapterKey: kind === "chapter" ? key : part[0].chapterKey,
+                id, kind, key, groupingKey: key, part: partIndex, partIndex,
+                boundaryStatus: metadata.boundaryStatus || "model-proposed",
+                chapterKey: kind === "chapter" ? key : (metadata.chapterKey || null),
                 sceneKey: kind === "scene" ? key : null,
+                arcKey: metadata.arcKey || (kind === "arc" ? key : null),
+                volumeKey: metadata.volumeKey || (kind === "volume" ? key : null),
                 parentId, text, claimIds, sourceRanges,
                 sourceFingerprint: options.sourceFingerprint || "",
-                modelVersion: MEMORY_MODEL_VERSION, contentHash,
+                modelVersion: MEMORY_MODEL_VERSION, schemaVersion: 1, contentHash,
                 revision: unchanged ? old.revision || 1 : (old?.revision || 0) + 1,
                 createdAt: old?.createdAt || timestamp,
                 updatedAt: unchanged ? old.updatedAt : timestamp
             };
-            parts.push(summary);
-            specs.push(summary);
-            if (kind === "chapter") for (const claim of part) chapterParentByClaim.set(claim.id, id);
-            part = [];
-            length = 0;
+            parts.push(summary); specs.push(summary);
+            if (kind === "chapter") for (const claim of part) chapterByClaim.set(claim.id, id);
+            part = []; length = 0;
         };
         for (const claim of items) {
             const rendered = renderLine(claim);
-            const line = rendered.length > limit ? "[Long " + kind + " claim " + claim.id + "]" : rendered;
+            const line = rendered.length > limit
+                ? "[Claim " + claim.id + " exceeds the summary display limit; source evidence remains available.]"
+                : rendered;
             const added = line.length + (part.length ? 1 : 0);
             if (part.length && length + added > limit) flush();
-            part.push(claim);
-            length += line.length + (part.length > 1 ? 1 : 0);
+            part.push(claim); length += line.length + (part.length > 1 ? 1 : 0);
         }
-        flush();
-        return parts;
+        flush(); return parts;
     }
 
-    const chapters = new Map();
-    for (const claim of structured) {
-        const items = chapters.get(claim.chapterKey) || [];
-        items.push(claim);
-        chapters.set(claim.chapterKey, items);
+    // Volume records are emitted first so their stable IDs can be assigned as arc parents.
+    const volumeParent = new Map();
+    for (const [key, items] of [...volumeClaims].sort(([a],[b]) => a.localeCompare(b))) {
+        const emitted = emitParts("volume", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS,
+            null, { boundaryStatus: "model-proposed", volumeKey: key });
+        for (const claim of items) if (emitted.length) volumeParent.set(claim.arcKey, emitted[0].id);
     }
-    for (const [key, items] of [...chapters].sort(([a], [b]) => a.localeCompare(b))) {
-        emitParts("chapter", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS);
+    const arcParent = new Map();
+    for (const [key, items] of [...arcClaims].sort(([a],[b]) => a.localeCompare(b))) {
+        const volumeKey = arcVolume.get(key);
+        const parentId = volumeKey ? volumeParent.get(key) || null : null;
+        const emitted = emitParts("arc", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS,
+            parentId, { boundaryStatus: "model-proposed", arcKey: key, volumeKey });
+        if (emitted.length) arcParent.set(key, emitted[0].id);
     }
-
+    for (const [key, items] of [...chapters].sort(([a],[b]) => a.localeCompare(b))) {
+        const arcKey = chapterArc.get(key);
+        const parentId = arcKey ? arcParent.get(arcKey) || null : null;
+        const emitted = emitParts("chapter", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS,
+            parentId, { boundaryStatus: arcKey ? "model-proposed" : "unassigned",
+                arcKey, volumeKey: arcKey ? arcVolume.get(arcKey) : null });
+        for (const claim of items) if (emitted.length) chapterByClaim.set(claim.id, emitted[0].id);
+    }
     const scenes = new Map();
     for (const claim of structured) {
-        const items = scenes.get(claim.sceneKey) || [];
-        items.push(claim);
-        scenes.set(claim.sceneKey, items);
+        const items = scenes.get(claim.sceneKey) || []; items.push(claim); scenes.set(claim.sceneKey, items);
     }
-    for (const [key, sceneClaims] of [...scenes].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [key, sceneClaims] of [...scenes].sort(([a],[b]) => a.localeCompare(b))) {
         const byParent = new Map();
         for (const claim of sceneClaims) {
-            const parentId = chapterParentByClaim.get(claim.id);
+            const parentId = chapterByClaim.get(claim.id);
             if (!parentId) continue;
-            const items = byParent.get(parentId) || [];
-            items.push(claim);
-            byParent.set(parentId, items);
+            const items = byParent.get(parentId) || []; items.push(claim); byParent.set(parentId, items);
         }
-        const parentGroups = [...byParent].sort((a, b) => chronological(
-            a[1].slice().sort(chronological)[0], b[1].slice().sort(chronological)[0]));
-        let nextPart = 0;
+        const parentGroups = [...byParent].sort((a,b) => chronological(a[1].slice().sort(chronological)[0],b[1].slice().sort(chronological)[0]));
         for (const [parentId, items] of parentGroups) {
-            const emitted = emitParts("scene", key, items.sort(chronological), MAX_SCENE_SUMMARY_CHARACTERS,
-                parentId, nextPart);
-            nextPart += emitted.length;
+            emitParts("scene", key, items.sort(chronological), MAX_SCENE_SUMMARY_CHARACTERS,
+                parentId, { boundaryStatus: "model-proposed" });
         }
     }
-
-    const summaries = specs.sort((a, b) => a.kind.localeCompare(b.kind) ||
-        a.key.localeCompare(b.key) || a.part - b.part);
+    const summaries = specs.sort((a,b) => a.kind.localeCompare(b.kind) || a.key.localeCompare(b.key) || a.partIndex-b.partIndex);
     const ids = new Set(summaries.map(item => item.id));
     const removedIds = [...previous.keys()].filter(id =>
         (previous.get(id)?.modelVersion === MEMORY_MODEL_VERSION || id.startsWith("memory-summary:")) && !ids.has(id));
@@ -467,7 +513,6 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
     }).map(item => item.id);
     return { summaries, changedIds, removedIds };
 }
-
 
 /**
  * Combines independently owned, fully validated chunk support groups. Groups
@@ -489,7 +534,7 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 continue;
             }
             const sameMeaning = ["kind", "text", "subjectCandidate", "reportedSpeakerCandidate", "certainty",
-                "polarity", "eventTime", "temporalQualifier", "sceneKey", "chapterKey"].every(key =>
+                "polarity", "eventTime", "temporalQualifier", "sceneKey", "chapterKey", "arcKey", "volumeKey"].every(key =>
                 (current[key] ?? null) === (claim[key] ?? null)) &&
                 JSON.stringify(current.relation) === JSON.stringify(claim.relation);
             if (!sameMeaning ||
