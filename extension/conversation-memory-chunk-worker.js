@@ -32,7 +32,9 @@ function chunkSourceSubset(sources, chunk) {
 }
 function sourceTextMap(sources) {
     return new Map(sources.map(source => [source.messageId, {
-        text: source.text, role: source.role ?? "", speaker: source.speaker ?? ""
+        text: source.text, role: source.role ?? "", speaker: source.speaker ?? "",
+        speakerId: source.speakerId ?? null, speakerStatus: source.speakerStatus ?? "unresolved-host-identity",
+        recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || []
     }]));
 }
 
@@ -113,7 +115,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const context = getContext(identity);
         const resolved = resolveConversationMemoryIdentity(context || {});
         if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return null;
-        const captured = await collectConversationSources(context.chat, identity);
+        const captured = await collectConversationSources(context.chat, identity, context);
         if (stopped) return null;
         const obsolete = await jobs.invalidateObsoletePipelines(identity, MEMORY_CHUNK_PIPELINE_VERSION, "extract");
         if (stopped) return null;
@@ -321,7 +323,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 await invalidateSession(session, "");
                 return;
             }
-            const live = await collectConversationSources(liveContext.chat, identity);
+            const live = await collectConversationSources(liveContext.chat, identity, liveContext);
             if (live.sourceFingerprint !== parentLease.sourceFingerprint) {
                 await invalidateSession(session, live.sourceFingerprint);
                 return;
@@ -376,7 +378,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 await invalidateSession(session, "");
                 return;
             }
-            const finalSources = await collectConversationSources(context.chat, session.identity);
+            const finalSources = await collectConversationSources(context.chat, session.identity, context);
             if (stopped || session.lost) return;
             if (finalSources.sourceFingerprint !== session.job.sourceFingerprint) {
                 await invalidateSession(session, finalSources.sourceFingerprint);
