@@ -1,5 +1,6 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { validateConversationMemoryManifest } from "./conversation-memory-chunk-planner.js";
+import { validateConversationMemory } from "./conversation-memory.js";
 
 const ACTIVE_GENERATIONS = new Set(["planned", "running", "ready_to_publish"]);
 const TERMINAL_GENERATIONS = new Set(["completed", "cancelled", "stale", "failed"]);
@@ -711,6 +712,244 @@ export function createConversationMemoryChunkStore(options = {}) {
         return result;
     }
 
+
+    /**
+     * Gate 4 publication barrier. The complete source/manifest preflight happens
+     * before opening the transaction; every mutable authority and revision is
+     * re-read in the single transaction that writes memory and completes the
+     * parent/generation. Chunk result payloads are scrubbed in that same commit.
+     */
+    async function publishGeneration(identity, parentLease, generationId, {
+        pipelineVersion, sourceFingerprint, sourceTexts
+    } = {}) {
+        if (!validIdentity(identity) || typeof generationId !== "string" ||
+            !parentLease || typeof parentLease.jobId !== "string" ||
+            typeof parentLease.leaseToken !== "string" || !parentLease.leaseToken ||
+            typeof pipelineVersion !== "string" || !pipelineVersion ||
+            typeof sourceFingerprint !== "string" || !sourceFingerprint ||
+            !(sourceTexts instanceof Map)) {
+            return { status: "invalid-request", memory: null };
+        }
+
+        // Validate immutable manifest semantics outside the transaction. Its
+        // canonical hash is checked again against the transaction's generation.
+        const before = await getGeneration(identity, generationId);
+        if (before.status !== "valid") return { status: before.status, memory: null };
+        if (!await validateConversationMemoryManifest(before.generation.manifest)) {
+            fail("invalid-manifest", "Generation manifest failed semantic validation.");
+        }
+        const db = await openDatabase();
+        const tx = db.transaction([
+            "conversationMemoryJobs", "conversationMemoryGenerations",
+            "conversationMemoryChunks", "conversationMemories", "memoryErasureLedger"
+        ], "readwrite");
+        const done = transactionDone(tx);
+        const jobStore = tx.objectStore("conversationMemoryJobs");
+        const generationStore = tx.objectStore("conversationMemoryGenerations");
+        const chunkStore = tx.objectStore("conversationMemoryChunks");
+        const memoryStore = tx.objectStore("conversationMemories");
+        const ledgerStore = tx.objectStore("memoryErasureLedger");
+        const requests = [
+            jobStore.get(parentLease.jobId),
+            generationStore.get(generationId),
+            chunkStore.index("byGeneration").getAll(generationId),
+            memoryStore.get(identity.storageKey),
+            ledgerStore.get(identity.storageKey)
+        ];
+        let received = 0, failure = null;
+        let result = { status: "publication-rejected", memory: null };
+        const abort = error => {
+            if (failure) return;
+            failure = error;
+            try { tx.abort(); } catch {}
+        };
+        let parent, generation, chunks, memoryEnvelope, ledger;
+        const check = () => {
+            if (++received !== requests.length || failure) return;
+            try {
+                const currentTime = timestampMs(now);
+                if (!validGeneration(generation, identity) ||
+                    generation.manifestHash !== before.generation.manifestHash ||
+                    generation.parentJobId !== parentLease.jobId ||
+                    generation.sourceFingerprint !== sourceFingerprint ||
+                    generation.manifest.sourceFingerprint !== sourceFingerprint ||
+                    generation.pipelineVersion !== pipelineVersion ||
+                    generation.expectedChunkCount !== generation.manifest.chunks.length ||
+                    !["planned", "running", "ready_to_publish"].includes(generation.status)) {
+                    result = { status: "generation-invalid", memory: null };
+                    return;
+                }
+                if (!validParentLease(parent, identity, parentLease, currentTime) ||
+                    parent.sourceFingerprint !== sourceFingerprint ||
+                    parent.pipelineVersion !== pipelineVersion ||
+                    parent.kind !== "extract") {
+                    result = { status: "parent-lease-lost", memory: null };
+                    return;
+                }
+                if (!validChunkSet(chunks, generation)) {
+                    result = { status: "corrupt-chunk-set", memory: null };
+                    return;
+                }
+                const ordered = [...chunks].sort((a, b) => a.ordinal - b.ordinal);
+                if (ordered.length !== generation.expectedChunkCount ||
+                    ordered.some((chunk, ordinal) => chunk.ordinal !== ordinal || chunk.status !== "completed" ||
+                        !Array.isArray(chunk.resultClaims))) {
+                    result = { status: "completion-barrier-failed", memory: null };
+                    return;
+                }
+                if (memoryEnvelope && !(
+                    sameIdentity(memoryEnvelope, identity) && memoryEnvelope.schemaVersion === 1 &&
+                    Number.isSafeInteger(memoryEnvelope.revision) && memoryEnvelope.revision > 0 &&
+                    validateConversationMemory(memoryEnvelope.memory, identity).valid
+                )) {
+                    abort(Object.assign(new Error("Existing memory record is corrupt; publication was aborted."), { code: "corrupt-memory" }));
+                    return;
+                }
+                if (ledger && !(sameIdentity(ledger, identity) && ledger.schemaVersion === 1 &&
+                    Number.isSafeInteger(ledger.revision) && ledger.revision > 0 &&
+                    Array.isArray(ledger.tombstones) && ledger.tombstones.every(item =>
+                        item && typeof item.claimHash === "string" && item.claimHash &&
+                        Array.isArray(item.sourceHashes) && item.sourceHashes.every(hash => typeof hash === "string") &&
+                        (item.evidenceHashes === undefined || (Array.isArray(item.evidenceHashes) &&
+                            item.evidenceHashes.every(hash => typeof hash === "string")))))) {
+                    abort(Object.assign(new Error("Existing erasure ledger is corrupt; publication was aborted."), { code: "corrupt-ledger" }));
+                    return;
+                }
+                const memoryRevision = memoryEnvelope?.revision || 0;
+                const ledgerRevision = ledger?.revision || 0;
+                if (memoryRevision !== generation.baseMemoryRevision) {
+                    result = { status: "memory-revision-conflict", memory: null };
+                    return;
+                }
+                if (ledgerRevision !== generation.baseErasureLedgerRevision) {
+                    result = { status: "erasure-ledger-conflict", memory: null };
+                    return;
+                }
+
+                const tombstones = ledger?.tombstones || [];
+                const erasedClaims = new Set(tombstones.map(item => item.claimHash));
+                const erasedEvidence = new Set(tombstones.flatMap(item => item.evidenceHashes || []));
+                const isErased = claim => {
+                    const normalized = String(claim?.text || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+                    if (erasedClaims.has(sha256Sync(JSON.stringify({ text: normalized })))) return true;
+                    return (claim?.supportGroups || []).flat().some(ref => {
+                        const quote = typeof ref?.evidenceQuote === "string" ? ref.evidenceQuote : "";
+                        const normalizedQuote = quote.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+                        return erasedEvidence.has(sha256Sync(normalizedQuote));
+                    });
+                };
+
+                const chunkClaims = [];
+                const seenChunkClaimIds = new Set();
+                for (const chunk of ordered) {
+                    const validated = validateClaims(chunk.resultClaims, generation, chunk, sourceTexts);
+                    for (const claim of validated) {
+                        if (seenChunkClaimIds.has(claim.id)) {
+                            result = { status: "duplicate-claim-id", memory: null };
+                            return;
+                        }
+                        seenChunkClaimIds.add(claim.id);
+                        if (!isErased(claim)) chunkClaims.push(claim);
+                    }
+                }
+
+                const previous = memoryEnvelope?.memory || {
+                    schemaVersion: 1,
+                    identity: {
+                        scopeKind: identity.scopeKind, scopeId: identity.scopeId,
+                        chatId: identity.chatId, branchId: identity.branchId
+                    },
+                    sourceFingerprint: "", claims: [], summaries: [], updatedAt: null, pendingGeneration: null
+                };
+                // Manual claims survive source revisions. Automatically grounded
+                // claims survive only when they were grounded against this exact
+                // source snapshot. Contradictions remain separate claim records.
+                const retained = (previous.claims || []).filter(claim =>
+                    (previous.sourceFingerprint === sourceFingerprint || claim.groundingStatus === "manual") &&
+                    !isErased(claim));
+                const byId = new Map(retained.map(claim => [claim.id, claim]));
+                for (const claim of chunkClaims) {
+                    const existing = byId.get(claim.id);
+                    if (!existing) {
+                        byId.set(claim.id, claim);
+                        continue;
+                    }
+                    if (existing.groundingStatus === "manual") continue;
+                    if (existing.kind !== claim.kind || existing.text !== claim.text) {
+                        result = { status: "duplicate-claim-id", memory: null };
+                        return;
+                    }
+                }
+                const claims = [...byId.values()];
+                const claimIds = new Set(claims.map(claim => claim.id));
+                const summaries = previous.sourceFingerprint === sourceFingerprint
+                    ? (previous.summaries || []).map(summary => ({
+                        ...summary, claimIds: summary.claimIds.filter(id => claimIds.has(id))
+                    })).filter(summary => summary.claimIds.length)
+                    : [];
+                const nextMemory = {
+                    ...previous, schemaVersion: 1,
+                    identity: {
+                        scopeKind: identity.scopeKind, scopeId: identity.scopeId,
+                        chatId: identity.chatId, branchId: identity.branchId
+                    },
+                    sourceFingerprint, claims, summaries,
+                    pendingGeneration: null, updatedAt: now()
+                };
+                const validation = validateConversationMemory(nextMemory, identity);
+                if (!validation.valid) {
+                    abort(Object.assign(new Error("Merged memory failed schema validation."), { code: "invalid-memory" }));
+                    return;
+                }
+                const committed = {
+                    ...identityFields(identity), schemaVersion: 1,
+                    revision: memoryRevision + 1, memory: structuredClone(nextMemory), updatedAt: now()
+                };
+                const timestamp = now();
+                memoryStore.put(committed);
+                generationStore.put({
+                    ...generation, status: "completed", completedAt: timestamp,
+                    updatedAt: timestamp, terminalReasonCode: null
+                });
+                jobStore.put({
+                    ...parent, status: "completed", leaseToken: null, leaseUntil: null,
+                    leaseOwner: null, nextRunAt: null, lastErrorCode: null,
+                    completedAt: timestamp, updatedAt: timestamp
+                });
+                for (const chunk of ordered) {
+                    chunkStore.put({
+                        generationId: chunk.generationId, chunkId: chunk.chunkId,
+                        ordinal: chunk.ordinal, planHash: chunk.planHash,
+                        ownedRanges: structuredClone(chunk.ownedRanges),
+                        contextRanges: structuredClone(chunk.contextRanges),
+                        status: "completed", attempts: chunk.attempts, maxAttempts: chunk.maxAttempts,
+                        leaseOwner: null, leaseToken: null, leaseUntil: null, nextRunAt: null,
+                        resultClaims: null, lastErrorCode: null,
+                        createdAt: chunk.createdAt, updatedAt: timestamp
+                    });
+                }
+                result = { status: "published", memory: structuredClone(committed) };
+            } catch (error) {
+                abort(error);
+            }
+        };
+        requests.forEach(request => {
+            request.onsuccess = () => {
+                const index = requests.indexOf(request);
+                if (index === 0) parent = request.result;
+                else if (index === 1) generation = request.result;
+                else if (index === 2) chunks = request.result || [];
+                else if (index === 3) memoryEnvelope = request.result || null;
+                else ledger = request.result || null;
+                check();
+            };
+            request.onerror = event => abort(event.target?.error || new Error("Publication barrier read failed."));
+        });
+        try { await done; }
+        catch (error) { throw failure || error; }
+        return result;
+    }
+
     async function markReadyToPublish(identity, parentLease, generationId) {
         if (!validIdentity(identity) || typeof generationId !== "string" || !parentLease) {
             return { status: "invalid-request", generation: null };
@@ -878,6 +1117,7 @@ export function createConversationMemoryChunkStore(options = {}) {
     return Object.freeze({
         openDatabase, createGeneration, getGeneration, listChunks, claimChunk,
         writeChunkResult, renewChunkLease, failChunk, invalidateGenerations,
-        recoverExpiredChunks, fenceGeneration, fenceParentGenerations, markReadyToPublish, cleanupGeneration
+        recoverExpiredChunks, fenceGeneration, fenceParentGenerations, publishGeneration,
+        markReadyToPublish, cleanupGeneration
     });
 }
