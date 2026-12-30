@@ -161,7 +161,7 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
         "subject", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
         "chapterKey", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
     const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
-        "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker"]);
+        "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus", "recipientId"]);
     const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
     const ownedByMessage = new Map();
     for (const range of chunk.ownedRanges) {
@@ -185,6 +185,15 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                 !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 claim.attribution.subject !== (claim.subject == null ? null : claim.subject) ||
+                (claim.subjectCharacterId != null && typeof claim.subjectCharacterId !== "string") ||
+                !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence"].includes(claim.subjectAttributionStatus) ||
+                claim.attribution.subjectCharacterId !== (claim.subjectCharacterId || null) ||
+                !Array.isArray(claim.attribution.speakerCharacterIds) ||
+                claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
+                !Array.isArray(claim.attribution.mentionedCharacterIds) ||
+                claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
+                !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
+                claim.sourceContentStatus !== "source-attested-truth-not-established" ||
                 (claim.subject != null && (typeof claim.subject !== "string" || claim.subject.length > 240)) ||
                 (claim.eventTime != null && (typeof claim.eventTime !== "string" || claim.eventTime.length > 80)) ||
                 (claim.temporalQualifier != null && (typeof claim.temporalQualifier !== "string" || claim.temporalQualifier.length > 120)) ||
@@ -218,6 +227,8 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                     range.chatId === ref.chatId && range.branchId === ref.branchId) ||
                     typeof sourceText !== "string" || sourceText.length !== source.length ||
                     typeof role !== "string" || typeof speaker !== "string" ||
+                    (supplied.speakerId != null && typeof supplied.speakerId !== "string") ||
+                    !Array.isArray(supplied.characterRegistry) ||
                     sha256Sync(JSON.stringify({ role, speaker, speakerId: supplied.speakerId ?? null,
                         attributionHash: JSON.stringify({ characterRegistry: supplied.characterRegistry || [],
                             speakerId: supplied.speakerId ?? null,
@@ -229,7 +240,10 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                     ? ranges.some(range => range.sourceHash === ref.sourceHash && ref.start >= range.start && ref.end <= range.end &&
                         sourceText.slice(ref.start, ref.end) === ref.evidenceQuote &&
                         ref.sourceOrdinal === generation.manifest.sources.findIndex(item => item.messageId === ref.messageId) &&
-                        ref.sourceRole === role && ref.sourceSpeaker === (speaker || (role === "user" ? "user" : role === "assistant" ? "assistant" : "system")))
+                        ref.sourceRole === role && ref.sourceSpeaker === (speaker || (role === "user" ? "user" : role === "assistant" ? "assistant" : "system")) &&
+                        ref.sourceSpeakerId === (supplied.speakerId || (role === "user" ? "host:user" : role === "system" ? "host:system" : null)) &&
+                        ref.sourceSpeakerStatus === (supplied.speakerStatus || "unresolved-host-identity") &&
+                        ref.recipientId === (supplied.recipientId || null))
                     : ranges.some(range => {
                     if (range.sourceHash !== ref.sourceHash) return false;
                     let offset = sourceText.indexOf(ref.evidenceQuote, range.start);
