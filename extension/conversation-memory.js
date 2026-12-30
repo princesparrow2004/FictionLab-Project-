@@ -586,13 +586,32 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     const erased = memory.claims.filter(claim => selected.has(claim.id));
     const retained = memory.claims.filter(claim => !selected.has(claim.id));
     const erasedHashes = await Promise.all(erased.map(hashMemoryClaim));
-    const tombstones = await Promise.all(erased.map(async (claim, index) => ({
+    const claimTombstones = await Promise.all(erased.map(async (claim, index) => ({
         claimHash: erasedHashes[index],
         sourceHashes: [...new Set(claim.supportGroups.flat().map(ref => ref.sourceHash))],
         evidenceHashes: [...new Set(await Promise.all(claim.supportGroups.flat()
             .map(ref => ref.evidenceQuote).filter(quote => typeof quote === "string" && quote.trim())
             .map(hashEvidenceQuote)))]
     })));
+    const dialogueIds = new Set([...selected].filter(id => typeof id === "string" && id.startsWith("dialogue:"))
+        .map(id => id.slice("dialogue:".length)));
+    const dialogueEntries = memory.dialoguePlane
+        ? [...memory.dialoguePlane.candidates, ...memory.dialoguePlane.archive]
+            .filter(item => dialogueIds.has(item.entryId))
+        : [];
+    const dialoguePlane = memory.dialoguePlane && dialogueEntries.length
+        ? {
+            ...memory.dialoguePlane,
+            candidates: memory.dialoguePlane.candidates.filter(item => !dialogueIds.has(item.entryId)),
+            archive: memory.dialoguePlane.archive.filter(item => !dialogueIds.has(item.entryId)),
+            revision: memory.dialoguePlane.revision + 1
+        }
+        : memory.dialoguePlane;
+    const dialogueTombstones = dialogueEntries.map(item => ({
+        claimHash: "dialogue-entry:" + item.entryId,
+        sourceHashes: [item.source.sourceHash],
+        evidenceHashes: []
+    }));
     const survivingIds = new Set(retained.map(claim => claim.id));
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
         ? [
@@ -606,11 +625,11 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
         : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         memory: {
-            ...memory, claims: retained,
-            summaries,
+            ...memory, claims: retained, summaries,
+            ...(dialoguePlane ? { dialoguePlane } : {}),
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
-        tombstones
+        tombstones: [...claimTombstones, ...dialogueTombstones]
     };
 }
 
