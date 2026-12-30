@@ -1,10 +1,7 @@
 const PLANNER_VERSION = "r4b-structured-planner-v2";
 const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
-const PROMPT_PREFIX = "Extract structured, durable conversation memories from the supplied source ranges. Return JSON only.\n" +
-    "Each claim must use kind fact|event|decision|promise|relationship|goal|unresolved_thread; text; subject (string or null); certainty explicit|reported|inferred|uncertain; polarity affirmative|negative|mixed|unknown; eventTime and temporalQualifier (string or null); stable sceneKey and chapterKey; relation {type:none|correction|contradiction|update,targetClaimId:string|null}; and supportGroups.\n" +
-    "Each evidence ref must contain messageId, sourceHash, chatId, branchId, evidenceQuote, start and end. start/end are absolute UTF-16 offsets in the original message, and evidenceQuote must equal message.text.slice(start,end). Cite only text wholly inside the supplied ownedStart/ownedEnd.\n" +
-    "Use priorClaims only to identify explicit corrections, contradictions or updates; targetClaimId must be one of their IDs. Preserve opposing claims, uncertainty, chronology and user corrections. Speaker attribution is derived from source messages. Use stable sceneKey/chapterKey values consistently.\n";
-const PROMPT_SUFFIX = "\nDo not output summaries or source text outside the claims array. An empty claims array is valid.";
+const PROMPT_PREFIX = "Return JSON claims: id,kind,text,subject,certainty,polarity,eventTime,temporalQualifier,sceneKey,chapterKey,relation,supportGroups. Kinds=fact,event,decision,promise,relationship,goal,unresolved_thread.\\n";
+const PROMPT_SUFFIX = "\\nEvidence refs: messageId,sourceHash,chatId,branchId,evidenceQuote,start,end. Absolute UTF-16 exact slices inside owned ranges. Speakers from host metadata; preserve chronology, uncertainty, conflicts; corrections link priorClaims.";
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 function canonical(value) {
@@ -154,7 +151,7 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
         typeof sourceFingerprint !== "string" || !sourceFingerprint) fail("invalid-identity", "Chat identity and source fingerprint are required.");
     validateSources(sources, identity);
     const maxPromptCharacters = options.maxPromptCharacters ?? DEFAULT_MAX_PROMPT_CHARACTERS;
-    if (!Number.isSafeInteger(maxPromptCharacters) || maxPromptCharacters < PROMPT_PREFIX.length + PROMPT_SUFFIX.length + 2) {
+    if (!Number.isSafeInteger(maxPromptCharacters) || maxPromptCharacters < 100) {
         fail("invalid-limit", "Prompt character limit is invalid.");
     }
     const plannerVersion = options.plannerVersion ?? PLANNER_VERSION;
