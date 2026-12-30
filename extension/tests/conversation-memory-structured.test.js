@@ -1050,7 +1050,7 @@ test("cross-chunk acquisition resolves against an earlier validated observation 
         observations: [{
             claimId, characterCandidate: "Mira", mode: "saw",
             scope: "the silver key", limitations: [],
-            supportGroups: [{ messageId: earlier.messageId, evidenceQuote: earlier.text }]
+            supportGroups: [[{ messageId: earlier.messageId, evidenceQuote: earlier.text }]]
         }],
         disclosures: [], knowledgeTransitions: []
     }, [earlierClaim], identity, [earlier, later], [owned(earlier)]);
@@ -1065,7 +1065,7 @@ test("cross-chunk acquisition resolves against an earlier validated observation 
                 kind: "observation", characterCandidate: "Mira",
                 supportGroups: [{ messageId: earlier.messageId, evidenceQuote: earlier.text }]
             },
-            supportGroups: [{ messageId: later.messageId, evidenceQuote: later.text }]
+            supportGroups: [[{ messageId: later.messageId, evidenceQuote: later.text }]]
         }]
     }, [laterClaim], identity, [earlier, later], [owned(later)]);
     assert.equal(proposedTransition.rejected.length, 0,
