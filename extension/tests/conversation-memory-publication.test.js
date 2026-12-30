@@ -8,6 +8,8 @@ import { planConversationMemoryChunks } from "../conversation-memory-chunk-plann
 import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 import { sha256Hex } from "../runtime-contract.js";
 import { validateProposedKnowledgeRecords, validateKnowledgeChunkRecords } from "../conversation-memory-knowledge.js";
+import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
+import { createConversationMemoryChunkWorker } from "../conversation-memory-chunk-worker.js";
 
 const PIPELINE = "r4b-chunk-2";
 
@@ -446,4 +448,90 @@ test("duplicate claim IDs across chunks are rejected without partial publication
     const h = await makeHarness({ duplicateClaimIds: true });
     assert.equal((await publish(h)).status, "cross-chunk-claim-conflict");
     assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+});
+
+
+test("real profile adapter and chunk worker validate and atomically publish provider knowledge", async t => {
+    const indexedDB = new IDBFactory();
+    const context = {
+        chatId: "provider-worker-chat", characterId: 0,
+        characters: [{ avatar: "mira.png", name: "Mira" }],
+        chatMetadata: { integrity: "provider-worker-branch" },
+        chat: [{
+            name: "Mira", mes: "Mira opened the vault.", is_user: false,
+            extra: { fictionlabMemorySourceId: "provider-worker-source" }
+        }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const canonical = async () => (await collectConversationSources(context.chat, identity, context)).sources;
+    const memory = createConversationMemoryStore({ indexedDB, getCanonicalSources: canonical });
+    const jobs = createConversationMemoryJobStore({ indexedDB });
+    const chunks = createConversationMemoryChunkStore({ indexedDB });
+    const profile = {
+        id: "memory-profile", name: "Memory", api: "openai", model: "gpt-4.1-mini",
+        apiMap: { selected: "openai", source: "openai" }
+    };
+    let providerCalls = 0;
+    const adapter = createMemoryProfileAdapter({
+        getContext: () => ({
+            ...context,
+            extensionSettings: { disabledExtensions: [], connectionManager: {}, fictionlab: {} }
+        }),
+        loadService: async () => ({
+            ConnectionManagerRequestService: {
+                getSupportedProfiles: () => [profile],
+                getProfile: () => profile,
+                validateProfile: value => value.apiMap,
+                sendRequest: async () => {
+                    providerCalls++;
+                    return { content: JSON.stringify({
+                        claims: [{
+                            id: "provider-claim-1", kind: "event", text: "Mira opened the vault.",
+                            subject: "Mira", certainty: "explicit", polarity: "affirmative",
+                            eventTime: null, temporalQualifier: null,
+                            sceneKey: "scene-one", chapterKey: "chapter-one",
+                            relation: { type: "none", targetClaimId: null },
+                            supportGroups: [[{
+                                messageId: "provider-worker-source",
+                                evidenceQuote: "Mira opened the vault."
+                            }]]
+                        }],
+                        observations: [{
+                            claimId: "provider-claim-1", characterCandidate: "Mira", mode: "saw",
+                            scope: "Mira opened the vault", limitations: [],
+                            supportGroups: [[{
+                                messageId: "provider-worker-source",
+                                evidenceQuote: "Mira opened the vault."
+                            }]]
+                        }],
+                        disclosures: [],
+                        knowledgeTransitions: []
+                    }) };
+                }
+            }
+        })
+    });
+    await adapter.selectProfile("memory-profile");
+    const worker = createConversationMemoryChunkWorker({
+        getContext: () => context, store: memory, jobs, chunkStore: chunks,
+        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000
+    });
+    t.after(() => worker.stop());
+    await worker.wake(identity);
+    await worker.flush();
+
+    assert.equal(providerCalls, 1, "the real adapter must dispatch exactly one structured provider request");
+    const saved = await memory.read(identity);
+    assert.equal(saved.status, "valid");
+    assert.equal(saved.record.memory.claims.length, 1);
+    assert.equal(saved.record.memory.knowledgePlane.observations.length, 1);
+    assert.equal(saved.record.memory.knowledgePlane.disclosures.length, 0);
+    assert.equal(saved.record.memory.knowledgePlane.transitions.length, 0);
+    assert.equal(saved.record.memory.knowledgePlane.observations[0].claimId, saved.record.memory.claims[0].id,
+        "provider-local claim references must be replaced by the accepted stable claim ID");
+    const listed = await jobs.list(identity);
+    assert.equal(listed.jobs.length, 1);
+    assert.equal(listed.jobs[0].status, "completed");
+    const generation = await chunks.getGeneration(identity, listed.jobs[0].generationId || "");
+    if (generation.status === "valid") assert.equal(generation.generation.status, "completed");
 });
