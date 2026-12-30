@@ -1156,13 +1156,13 @@ export function createConversationMemoryChunkStore(options = {}) {
                     if (!tombstone || typeof tombstone !== "object") continue;
                     const sources = Array.isArray(tombstone.sourceHashes) ? tombstone.sourceHashes : [];
                     const evidence = Array.isArray(tombstone.evidenceHashes) ? tombstone.evidenceHashes : [];
-                    if (tombstone.knowledgeScope === "source" &&
-                        tombstone.claimHash === "knowledge-source:" + sha256Sync(sources.join("\u0000"))) {
-                        for (const hash of sources) erasedSources.add(hash);
+                    if (tombstone.knowledgeScope === "source") {
+                        for (const hash of sources) if (typeof hash === "string" &&
+                            tombstone.claimHash === "knowledge-source:" + sha256Sync(hash)) erasedSources.add(hash);
                     }
-                    if (tombstone.knowledgeScope === "evidence" &&
-                        tombstone.claimHash === "knowledge-evidence:" + sha256Sync(evidence.join("\u0000"))) {
-                        for (const hash of evidence) erasedEvidence.add(hash);
+                    if (tombstone.knowledgeScope === "evidence") {
+                        for (const hash of evidence) if (typeof hash === "string" &&
+                            tombstone.claimHash === "knowledge-evidence:" + sha256Sync(hash)) erasedEvidence.add(hash);
                     }
                 }
                 const erasedKnowledge = record => erasedRecordHashes.has("knowledge-record:" + sha256Sync(record.id)) ||
