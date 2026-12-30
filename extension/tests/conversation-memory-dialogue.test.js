@@ -12,8 +12,8 @@ const identity = resolveConversationMemoryIdentity({
     chatId: "dialogue-test-chat", characterId: 0, characters: [{ avatar: "dialogue-test.png" }],
     chatMetadata: { integrity: "dialogue-test-branch" }
 });
-const source = text => ({
-    messageId: "message-1", sourceHash: "source-revision-1", sourceOrdinal: 0, chatId: identity.chatId, branchId: identity.branchId, text,
+const source = (text, owner = identity) => ({
+    messageId: "message-1", sourceHash: "source-revision-1", sourceOrdinal: 0, chatId: owner.chatId, branchId: owner.branchId, text,
     role: "assistant", speaker: "Mira", speakerId: "character:mira", speakerStatus: "unique-host-name"
 });
 const classify = (text, extra = {}) => {
@@ -188,35 +188,40 @@ test("persistent erasure tombstones filter dialogue excerpts sharing erased sour
 });
 
 test("dialogue erasure atomically scrubs memory and backups and survives restore", async () => {
+    const eraseIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-erasure-chat", characterId: 0,
+        characters: [{ avatar: "dialogue-erasure.png" }], chatMetadata: { integrity: "dialogue-erasure-branch" } });
     const store = createConversationMemoryStore({ indexedDB, maxBackups: 2 });
-    const memory = createEmptyConversationMemory(identity);
-    const result = await classify("I promise I will return.");
+    const memory = createEmptyConversationMemory(eraseIdentity);
+    const original = source("I promise I will return.", eraseIdentity);
+    const result = await classifyDialogueUnit({ identity: eraseIdentity, source: original, startOffset: 0, endOffset: original.text.length });
     const added = await addDialogueCandidate(memory.dialoguePlane, result);
     memory.dialoguePlane = added.plane;
-    await store.write(identity, memory, 0);
-    const backup = await store.createBackup(identity);
-    const erased = await eraseDialogueEntries(store, identity, [result.candidate.entryId]);
+    await store.write(eraseIdentity, memory, 0);
+    const backup = await store.createBackup(eraseIdentity);
+    const erased = await eraseDialogueEntries(store, eraseIdentity, [result.candidate.entryId]);
     assert.equal(erased.status, "erased");
-    const current = await store.read(identity);
+    const current = await store.read(eraseIdentity);
     assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
-    const backups = await store.listBackups(identity);
+    const backups = await store.listBackups(eraseIdentity);
     assert.equal(backups.backups[0].memory.dialoguePlane.archive.length, 0);
-    await store.restoreBackup(identity, backup.backupId);
-    const restored = await store.read(identity);
+    await store.restoreBackup(eraseIdentity, backup.backupId);
+    const restored = await store.read(eraseIdentity);
     assert.equal(restored.record.memory.dialoguePlane.archive.length, 0);
 });
 
 test("reclassification racing with permanent erasure cannot resurrect an archived excerpt", async () => {
+    const raceIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-race-chat", characterId: 0,
+        characters: [{ avatar: "dialogue-race.png" }], chatMetadata: { integrity: "dialogue-race-branch" } });
     const store = createConversationMemoryStore({ indexedDB, maxBackups: 2 });
-    const original = source("You can use the blue door.");
-    const first = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
-    const memory = createEmptyConversationMemory(identity);
+    const original = source("You can use the blue door.", raceIdentity);
+    const first = await classifyDialogueUnit({ identity: raceIdentity, source: original, startOffset: 0, endOffset: original.text.length });
+    const memory = createEmptyConversationMemory(raceIdentity);
     memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, first)).plane;
-    await store.write(identity, memory, 0);
+    await store.write(raceIdentity, memory, 0);
     const racingStore = {
         read: store.read.bind(store),
         write: async (...args) => {
-            await eraseDialogueEntries(store, identity, [first.candidate.entryId]);
+            await eraseDialogueEntries(store, raceIdentity, [first.candidate.entryId]);
             return store.write(...args);
         }
     };
@@ -224,7 +229,7 @@ test("reclassification racing with permanent erasure cannot resurrect an archive
         sources: new Map([[original.messageId, original]]),
         contextSources: [{ messageId: "callback", sourceHash: "cb", text: "Remember when you said that exact phrase?" }]
     }));
-    const current = await store.read(identity);
+    const current = await store.read(raceIdentity);
     assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
     assert.equal(current.record.memory.dialoguePlane.candidates.length, 0);
 });
