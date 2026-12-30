@@ -682,8 +682,8 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             const refs = Array.isArray(item.supportGroups) ? item.supportGroups.flat() : [];
             if (item.providerCharacterId !== claim?.reportedSpeakerCharacterId ||
                 !claim?.reportedSpeakerStatus?.startsWith("resolved-from-host-registry") ||
-                item.recipientCharacterIds.some(id => !refs.some(ref => ref.recipientId === id)) ||
-                (item.deliveryStatus === "addressed-only" && !item.recipientCharacterIds.some(id => refs.some(ref => ref.recipientId === id))) ||
+                (!Array.isArray(item.recipientCharacterIds) || item.recipientCharacterIds.some(id => !refs.some(ref => ref.recipientId === id))) ||
+                (item.deliveryStatus === "addressed-only" && (!Array.isArray(item.recipientCharacterIds) || !item.recipientCharacterIds.some(id => refs.some(ref => ref.recipientId === id)))) ||
                 (sourceMap && !refs.every(ref => {
                     const registry = uniqueRegistry(sourceMap.get(ref.messageId));
                     return registry?.byId.has(item.providerCharacterId) &&
