@@ -90,7 +90,7 @@ test("later callback promotes exact earlier wording from its original source", a
     let plane = (await addDialogueCandidate(createEmptyDialoguePlane(identity), first)).plane;
     const result = await reclassifyDialogueCandidate(plane, first.candidate.entryId, {
         identity, sources: new Map([[original.messageId, original]]),
-        contextSources: [{ messageId: "callback", sourceHash: "callback-hash",
+        contextSources: [{ messageId: "callback", sourceHash: "callback-hash", chatId: identity.chatId, branchId: identity.branchId, sourceOrdinal: 1,
             text: "Remember when you said, 'You can use the blue door'? That was our code phrase." }]
     });
     assert.equal(result.status, "reclassified");
@@ -227,7 +227,7 @@ test("reclassification racing with permanent erasure cannot resurrect an archive
     };
     await assert.rejects(() => persistDialogueReclassification(racingStore, raceIdentity, first.candidate.entryId, {
         sources: new Map([[original.messageId, original]]),
-        contextSources: [{ messageId: "callback", sourceHash: "cb", text: "Remember when you said that exact phrase?" }]
+        contextSources: [{ messageId: "callback", sourceHash: "cb", chatId: raceIdentity.chatId, branchId: raceIdentity.branchId, sourceOrdinal: 1, text: "Remember when you said that exact phrase?" }]
     }));
     const current = await store.read(raceIdentity);
     assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
