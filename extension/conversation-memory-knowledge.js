@@ -4,7 +4,7 @@ export const KNOWLEDGE_PLANE_SCHEMA_VERSION = 1;
 export const KNOWLEDGE_LIMITS = Object.freeze({
     maxObservations: 2000, maxDisclosures: 2000, maxTransitions: 4000,
     maxSupportGroups: 40, maxRefsPerGroup: 40, maxRecipients: 40,
-    maxScopeLength: 1200, maxLimitationLength: 320, maxStringLength: 240, maxGenerationBytes: 8_000_000
+    maxScopeLength: 1200, maxLimitationLength: 320, maxStringLength: 240, maxEvidenceQuoteLength: 2000, maxGenerationBytes: 8_000_000
 });
 
 const OBSERVATION_MODES = new Set(["saw", "heard", "overheard", "read", "participated", "explicitly-narrated"]);
@@ -140,42 +140,70 @@ function ownedRangeIndex(ownedRanges, identity, sources) {
     }
     return byId;
 }
-function validateSupportGroups(groups, identity, sources, owned) {
+function validateSupportGroups(groups, identity, sources, owned, persisted = false) {
     if (!Array.isArray(groups) || groups.length < 1 || groups.length > KNOWLEDGE_LIMITS.maxSupportGroups) {
         return { valid: false, groups: [], error: "support-groups-invalid" };
     }
     const normalized = [];
+    const proposalKeys = new Set(["messageId", "evidenceQuote"]);
+    const persistedKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "start", "end",
+        "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus",
+        "recipientId", "evidenceQuote"]);
     for (const group of groups) {
-        // Alternatives are an atomic set: one malformed group invalidates every
-        // alternative, rather than allowing a valid sibling to rescue the record.
         if (!Array.isArray(group) || group.length < 1 || group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup) {
             return { valid: false, groups: [], error: "support-group-invalid" };
         }
         const refs = [], seen = new Set();
         for (const proposed of group) {
+            const allowed = persisted ? persistedKeys : proposalKeys;
             if (!proposed || typeof proposed !== "object" || Array.isArray(proposed) ||
-                !bounded(proposed.messageId, 300) || !Number.isSafeInteger(proposed.start) ||
-                !Number.isSafeInteger(proposed.end) || typeof proposed.evidenceQuote !== "string" ||
-                !proposed.evidenceQuote.length || hasUnpairedSurrogate(proposed.evidenceQuote)) {
+                Object.keys(proposed).some(key => !allowed.has(key)) ||
+                !bounded(proposed.messageId, 300) || typeof proposed.evidenceQuote !== "string" ||
+                !proposed.evidenceQuote.length || proposed.evidenceQuote.length > KNOWLEDGE_LIMITS.maxEvidenceQuoteLength ||
+                hasUnpairedSurrogate(proposed.evidenceQuote)) {
                 return { valid: false, groups: [], error: "support-reference-invalid" };
             }
             const source = sources.get(proposed.messageId);
-            const key = proposed.messageId + ":" + proposed.start + ":" + proposed.end;
-            if (!source || seen.has(key) || proposed.start < 0 || proposed.end <= proposed.start ||
-                proposed.end > source.text.length || !isUtf16Boundary(source.text, proposed.start) ||
-                !isUtf16Boundary(source.text, proposed.end) ||
-                source.text.slice(proposed.start, proposed.end) !== proposed.evidenceQuote) {
-                return { valid: false, groups: [], error: "support-reference-invalid-or-noncanonical" };
-            }
             const ranges = owned.get(proposed.messageId) || [];
-            if (!ranges.some(range => proposed.start >= range.start && proposed.end <= range.end)) {
-                return { valid: false, groups: [], error: "support-reference-outside-owned-range" };
+            if (!source || !ranges.length) return { valid: false, groups: [], error: "support-reference-outside-owned-range" };
+            let start, end;
+            if (persisted) {
+                start = proposed.start;
+                end = proposed.end;
+                if (!bounded(proposed.sourceHash, 300) || proposed.sourceHash !== source.sourceHash ||
+                    proposed.chatId !== identity.chatId || proposed.branchId !== identity.branchId ||
+                    proposed.sourceOrdinal !== source.sourceOrdinal || !Number.isSafeInteger(start) ||
+                    !Number.isSafeInteger(end) || start < 0 || end <= start || end > source.text.length ||
+                    !isUtf16Boundary(source.text, start) || !isUtf16Boundary(source.text, end) ||
+                    source.text.slice(start, end) !== proposed.evidenceQuote ||
+                    !ranges.some(range => start >= range.start && end <= range.end)) {
+                    return { valid: false, groups: [], error: "persisted-support-reference-invalid" };
+                }
+            } else {
+                // Provider offsets are never authoritative or persisted. Resolve an
+                // exact quote to one unique occurrence inside the chunk-owned ranges.
+                const matches = [];
+                for (const range of ranges) {
+                    let offset = source.text.indexOf(proposed.evidenceQuote, range.start);
+                    while (offset !== -1 && offset + proposed.evidenceQuote.length <= range.end) {
+                        if (isUtf16Boundary(source.text, offset) &&
+                            isUtf16Boundary(source.text, offset + proposed.evidenceQuote.length)) {
+                            matches.push({ start: offset, end: offset + proposed.evidenceQuote.length });
+                            if (matches.length > 1) return { valid: false, groups: [], error: "support-reference-ambiguous-exact-quote" };
+                        }
+                        offset = source.text.indexOf(proposed.evidenceQuote, offset + 1);
+                    }
+                }
+                if (matches.length !== 1) return { valid: false, groups: [], error: "support-reference-missing-or-ambiguous" };
+                ({ start, end } = matches[0]);
             }
+            const key = proposed.messageId + ":" + start + ":" + end;
+            if (seen.has(key)) return { valid: false, groups: [], error: "support-reference-duplicate" };
             seen.add(key);
             refs.push({
                 messageId: source.messageId, sourceHash: source.sourceHash,
                 chatId: identity.chatId, branchId: identity.branchId,
-                start: proposed.start, end: proposed.end, sourceOrdinal: source.sourceOrdinal,
+                start, end, sourceOrdinal: source.sourceOrdinal,
                 sourceRole: typeof source.role === "string" ? source.role : "unknown",
                 sourceSpeaker: typeof source.speaker === "string" ? source.speaker : "",
                 sourceSpeakerId: typeof source.speakerId === "string" ? source.speakerId : null,
@@ -302,7 +330,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
                 new Set(item.limitations).size !== item.limitations.length))) {
             reject("observation", index, "observation-shape-or-event-reference-invalid"); continue;
         }
-        const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
+        const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned, true);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
         if (!checked.groups.flat().some(ref => ref.evidenceQuote.includes(item.scope))) {
             reject("observation", index, "perceived-scope-not-exactly-source-supported"); continue;
@@ -466,8 +494,8 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
             continue;
         }
         ids.add(item.id);
-        const transitionGroups = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
-        const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity, sourceMap, owned);
+        const transitionGroups = validateSupportGroups(item.supportGroups, identity, sourceMap, owned, true);
+        const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity, sourceMap, owned, true);
         if (!transitionGroups.valid || !acquisitionGroups.valid ||
             !exactClaimSupport(claim, transitionGroups.groups) || !exactClaimSupport(claim, acquisitionGroups.groups)) {
             errors.push("Chunk transition evidence is invalid or not linked to its accepted claim.");
