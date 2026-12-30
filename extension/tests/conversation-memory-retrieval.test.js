@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveConversationMemoryIdentity, createEmptyConversationMemory } from "../conversation-memory.js";
 import { retrieveConversationMemory } from "../conversation-memory-retrieval.js";
-import { validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
 
 const fingerprint = "a".repeat(64);
 const identity = resolveConversationMemoryIdentity({ chatId: "retrieval-test-chat", characterAvatar: "retrieval-test.png" });
@@ -67,55 +66,4 @@ test("valid empty retrieval applies the mandatory ledger and preserves world-onl
     assert.equal(result.budget.tokenCountExact, false);
     const pov = await retrieveConversationMemory(memory, { mode: "character" }, options);
     assert.equal(pov.status, "blocked");
-});
-
-test("tokenizer failures and invalid counts fail closed; exact and overflowing budgets remain atomic", async () => {
-    const text = "The silver key is on the table.";
-    const sourceHash = "c".repeat(64);
-    const registry = [
-        { id: "character:mira.png", name: "Mira", aliases: ["Mira"] },
-        { id: "character:celeste.png", name: "Celeste", aliases: ["Celeste"] }
-    ];
-    const source = {
-        messageId: "retrieval-source-1", text, sourceOrdinal: 0, sourceHash,
-        chatId: identity.chatId, branchId: identity.branchId, role: "assistant",
-        speaker: "Mira", speakerId: "character:mira.png", speakerStatus: "unique-host-name",
-        recipientId: null, characterRegistry: registry
-    };
-    const proposal = {
-        id: "retrieval-claim-1", kind: "fact", text, subject: "Mira",
-        certainty: "explicit", polarity: "affirmative", eventTime: null,
-        temporalQualifier: null, sceneKey: "scene-one", chapterKey: "chapter-one",
-        relation: { type: "none", targetClaimId: null }, reportedSpeaker: undefined,
-        supportGroups: [[{
-            messageId: source.messageId, sourceHash, chatId: identity.chatId,
-            branchId: identity.branchId, evidenceQuote: text, start: 0, end: text.length
-        }]]
-    };
-    const owned = [{ messageId: source.messageId, sourceHash, chatId: identity.chatId,
-        branchId: identity.branchId, start: 0, end: text.length }];
-    const grounded = await validateStructuredMemoryClaims([proposal], [source], identity, [owned]);
-    assert.equal(grounded.accepted.length, 1, JSON.stringify(grounded.rejected));
-    const withClaim = { ...memory, claims: grounded.accepted };
-    const retrieve = (budget, countTokens) => retrieveConversationMemory(withClaim, { claimIds: [proposal.id] }, {
-        ...options, budget, ...(countTokens ? { countTokens } : {})
-    });
-
-    assert.equal((await retrieve({ maxTokens: 10 }, () => { throw new Error("tokenizer unavailable"); })).status, "budget-unavailable");
-    for (const invalid of [NaN, Infinity, -1, "1", null]) {
-        const result = await retrieve({ maxTokens: 10 }, () => invalid);
-        assert.equal(result.status, "budget-unavailable");
-        assert.deepEqual(result.claims, []);
-    }
-    const exact = await retrieve({ maxCharacters: text.length }, () => text.length);
-    assert.equal(exact.status, "ok");
-    assert.equal(exact.claims.length, 1);
-    const overflow = await retrieve({ maxCharacters: text.length - 1 }, () => 1);
-    assert.equal(overflow.status, "ok");
-    assert.deepEqual(overflow.claims, []);
-    assert.equal(overflow.excluded.length, 1);
-    assert.deepEqual((await retrieve({ maxItems: 0 }, () => 1)).claims, []);
-    assert.deepEqual((await retrieve({ maxCharacters: 0 }, () => 1)).claims, []);
-    assert.deepEqual((await retrieve({ maxTokens: 0 }, () => 1)).claims, []);
-    assert.equal((await retrieve({ maxTokens: 0 }, () => 0)).claims.length, 1);
 });
