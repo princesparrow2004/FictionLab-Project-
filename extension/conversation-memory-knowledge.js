@@ -216,7 +216,9 @@ function exactClaimSupport(claim, groups) {
     return groups.flat().every(ref => known.has([ref.messageId, ref.sourceHash, ref.chatId, ref.branchId, ref.start, ref.end, ref.evidenceQuote].join("\u0000")));
 }
 function validRecordId(id) { return bounded(id, 180) && /^[a-z0-9][a-z0-9:_-]{7,179}$/i.test(id); }
-function recordEvidenceHash(ref) { return sha256Hex(ref.evidenceQuote); }
+function recordEvidenceHash(ref) {
+    return sha256Hex(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase());
+}
 function sourcePosition(ordinal, offset) {
     return Number.isSafeInteger(ordinal) && ordinal >= 0 && Number.isSafeInteger(offset) && offset >= 0;
 }
@@ -445,7 +447,15 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             !OBSERVATION_STATUSES.has(item.admissionStatus) || item.admissionStatus === "deterministically-established") {
             errors.push("Observation record is malformed or asserts unsupported deterministic admission.");
         }
-        if (item) { checkCommon(item, claim, "observation"); observations.set(item.id, item); }
+        if (item) {
+            checkCommon(item, claim, "observation");
+            if (sourceMap && (!item.supportGroups.flat().every(ref => uniqueRegistry(sourceMap.get(ref.messageId))?.byId.has(item.characterId)) ||
+                !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(item.scope)) ||
+                item.limitations.some(value => !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(value))))) {
+                errors.push("Observation identity or perceived scope is not supported by its canonical evidence.");
+            }
+            observations.set(item.id, item);
+        }
     }
     for (const item of plane.disclosures) {
         const claim = claims.get(item?.claimId);
@@ -458,7 +468,22 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             item.admissionStatus === "deterministically-established") {
             errors.push("Disclosure record is malformed.");
         }
-        if (item) { checkCommon(item, claim, "disclosure"); disclosures.set(item.id, item); }
+        if (item) {
+            checkCommon(item, claim, "disclosure");
+            const refs = item.supportGroups.flat();
+            if (item.providerCharacterId !== claim?.reportedSpeakerCharacterId ||
+                !claim?.reportedSpeakerStatus?.startsWith("resolved-from-host-registry") ||
+                item.recipientCharacterIds.some(id => !refs.some(ref => ref.recipientId === id)) ||
+                (item.deliveryStatus === "addressed-only" && !item.recipientCharacterIds.some(id => refs.some(ref => ref.recipientId === id))) ||
+                (sourceMap && !refs.every(ref => {
+                    const registry = uniqueRegistry(sourceMap.get(ref.messageId));
+                    return registry?.byId.has(item.providerCharacterId) &&
+                        item.recipientCharacterIds.every(id => registry.byId.has(id));
+                }))) {
+                errors.push("Disclosure provider or recipient identity is not source-grounded.");
+            }
+            disclosures.set(item.id, item);
+        }
     }
     const previousByCharacterClaim = new Map();
     for (const item of plane.transitions) {
