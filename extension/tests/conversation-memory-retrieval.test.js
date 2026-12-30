@@ -250,11 +250,13 @@ test("retrieval includes the complete summary ancestor chain for a selected desc
     });
     const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
     localMemory.claims.push(
-        retrievalClaim("claim-parent-chain", localIdentity, "The parent chapter claim."),
+        retrievalClaim("claim-grandparent-chain", localIdentity, "The root chapter claim."),
+        retrievalClaim("claim-parent-chain", localIdentity, "The parent section claim."),
         retrievalClaim("claim-child-chain", localIdentity, "The selected child scene claim.")
     );
     localMemory.summaries.push(
-        { id: "summary-parent-chain", kind: "chapter", claimIds: ["claim-parent-chain"] },
+        { id: "summary-grandparent-chain", kind: "chapter", claimIds: ["claim-grandparent-chain"] },
+        { id: "summary-parent-chain", kind: "section", parentId: "summary-grandparent-chain", claimIds: ["claim-parent-chain"] },
         { id: "summary-child-chain", kind: "scene", parentId: "summary-parent-chain", claimIds: ["claim-child-chain"] }
     );
     const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-child-chain"] }, {
@@ -271,6 +273,9 @@ test("retrieval includes the complete summary ancestor chain for a selected desc
     const selectedChild = result.summaries.find(item => item.id === "summary-child-chain");
     assert.ok(selectedChild);
     assert.ok(returnedSummaryIds.has(selectedChild.parentId));
+    const selectedParent = result.summaries.find(item => item.id === "summary-parent-chain");
+    assert.ok(selectedParent);
+    assert.ok(returnedSummaryIds.has(selectedParent.parentId));
 });
 
 test("conflict groups are excluded atomically when the complete group exceeds the item budget", async () => {
