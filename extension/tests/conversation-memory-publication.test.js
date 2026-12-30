@@ -532,7 +532,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal(grounded.rejected.length, 0, "provider claim fixture must satisfy structured extraction: " + JSON.stringify(grounded.rejected));
     const proposed = await validateProposedKnowledgeRecords({
         observations: [{
-            claimId: "provider-claim-1", characterCandidate: "Mira", mode: "saw",
+            claimId: grounded.accepted[0].id, characterCandidate: "Mira", mode: "saw",
             scope: "Mira opened the vault", limitations: [],
             supportGroups: [[{ messageId: "provider-worker-source", evidenceQuote: "Mira opened the vault." }]]
         }],
