@@ -333,7 +333,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
         claims.push(result.accepted[0]);
     }
     const now = () => "2026-12-30T00:00:00.000Z";
-    const first = buildIncrementalMemorySummaries([], claims, { now });
+    const first = buildIncrementalMemorySummaries([], claims, { now, sourceFingerprint: "hierarchy-fingerprint" });
     const repeated = buildIncrementalMemorySummaries([], claims, { now });
     assert.deepEqual(first.summaries.map(item => ({
         id: item.id, parentId: item.parentId, claimIds: item.claimIds, contentHash: item.contentHash
@@ -452,7 +452,7 @@ test("structured claims pass the chunk-store barrier and publish traceable scene
         assert.equal(written.status, "updated");
     }
     const published = await chunks.publishGeneration(resolved, claimed.job, created.generation.generationId, {
-        pipelineVersion: "r4b-chunk-1", sourceFingerprint: captured.sourceFingerprint, sourceTexts
+        pipelineVersion: "r4b-chunk-2", sourceFingerprint: captured.sourceFingerprint, sourceTexts
     });
     assert.equal(published.status, "published");
     const persisted = await memory.read(resolved);
