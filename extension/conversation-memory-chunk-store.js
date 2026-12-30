@@ -174,8 +174,11 @@ function allPersistedCharacters(sourceTexts) {
     return [...registry.values()];
 }
 function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported = false, claimText = null) {
-    const values = sourceTexts instanceof Map ? [...sourceTexts.values()] : Object.values(sourceTexts || {});
-    const sourceMap = new Map(values.filter(value => value?.messageId).map(value => [value.messageId, value]));
+    const sourceMap = new Map();
+    for (const ref of refs || []) {
+        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts?.[ref.messageId];
+        if (supplied) sourceMap.set(ref.messageId, { ...supplied, messageId: ref.messageId });
+    }
     return resolveCharacterRole(candidate, refs, sourceMap, requireReported ? "reported-speaker" : "subject", claimText);
 }
 function validatePersistedAttribution(claim, refs, sourceTexts) {
