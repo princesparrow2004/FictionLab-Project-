@@ -41,6 +41,7 @@ function quoteMentions(quote, alias) {
     return normalize(quote).includes(normalize(alias));
 }
 function resolveAcrossSupportGroups(candidate, groups, sourceMap, role, claimText = null) {
+    if (typeof candidate !== "string" || !candidate.trim()) return { id: null, name: null, status: "unresolved", evidence: [] };
     const results = (groups || []).map(group => resolveCharacterRole(candidate, group, sourceMap, role, claimText));
     const resolved = results.filter(result => result.id);
     if (!resolved.length) {
@@ -228,6 +229,13 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const first = orderedRefs[0];
         const subjectResolution = resolveAcrossSupportGroups(proposal.subject, validGroups, sourceMap, "subject", proposal.text);
         const reportedResolution = resolveAcrossSupportGroups(proposal.reportedSpeaker, validGroups, sourceMap, "reported-speaker");
+        if (!subjectResolution.id && reportedResolution.id && proposal.subject?.trim().toLocaleLowerCase() === proposal.reportedSpeaker?.trim().toLocaleLowerCase() &&
+            /\\b(?:promis(?:e|ed|es)|vow(?:ed|s)?|threaten(?:ed|s)?|confess(?:ed|es)?|admit(?:ted|s)?|warn(?:ed|s)?)\\b/i.test(proposal.text)) {
+            subjectResolution.id = reportedResolution.id;
+            subjectResolution.name = reportedResolution.name;
+            subjectResolution.status = "resolved-from-host-registry-and-role-evidence";
+            subjectResolution.evidence = reportedResolution.evidence;
+        }
         const speakerIds = [...new Set(orderedRefs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
         const recipientIds = [...new Set(orderedRefs.map(ref => ref.recipientId).filter(Boolean))];
         const mentioned = new Set();
