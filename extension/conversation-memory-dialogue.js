@@ -193,3 +193,23 @@ export async function persistDialogueReclassification(store, identity, entryId, 
     if (changed.status !== "reclassified") return changed;
     return { status: "reclassified", record: await store.write(identity, { ...current.record.memory, dialoguePlane: changed.plane }, current.record.revision) };
 }
+
+/** Drop stale/deleted source revisions during canonical memory reconciliation. */
+export function reconcileDialoguePlaneSources(plane, currentSources, identity) {
+    if (!plane) return plane;
+    const sources = new Map((currentSources || []).map(source => [source.messageId, source]));
+    const retain = item => {
+        const source = sources.get(item.source.messageId);
+        if (!source || source.sourceHash !== item.source.sourceHash ||
+            source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
+            source.text.length !== item.source.sourceLength ||
+            item.source.endOffset > source.text.length) return false;
+        return item.verbatimText === undefined ||
+            (item.isVerbatim === true &&
+                source.text.slice(item.source.startOffset, item.source.endOffset) === item.verbatimText);
+    };
+    const candidates = plane.candidates.filter(retain);
+    const archive = plane.archive.filter(retain);
+    if (candidates.length === plane.candidates.length && archive.length === plane.archive.length) return plane;
+    return { ...plane, candidates, archive, revision: plane.revision + 1 };
+}
