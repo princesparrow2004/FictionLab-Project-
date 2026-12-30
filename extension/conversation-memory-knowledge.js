@@ -355,45 +355,45 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         if (seen.has(id)) { reject("disclosure", index, "duplicate-record"); continue; }
         seen.add(id); disclosures.push({ id, ...record });
     }
-    const observationById = new Map(observations.map(item => [item.id, item]));
-    const disclosureById = new Map(disclosures.map(item => [item.id, item]));
     for (let index = 0; index < rawTransitions.length; index++) {
         const item = rawTransitions[index], claim = claims.get(item?.claimId);
         const acquisition = item?.acquisition;
-        const acquired = acquisition?.kind === "observation" ? observations[acquisition.recordIndex] :
-            acquisition?.kind === "disclosure" ? disclosures[acquisition.recordIndex] : null;
-        if (!item || !claim || !TRANSITION_STATES.has(item.state) || !acquired ||
-            acquired.claimId !== claim.id || !["observation", "disclosure"].includes(acquisition.kind) ||
-            !Number.isSafeInteger(acquisition.recordIndex) || acquisition.recordIndex < 0) {
-            reject("transition", index, "transition-acquisition-path-invalid"); continue;
+        if (!item || !claim || !TRANSITION_STATES.has(item.state) || !acquisition ||
+            !["observation", "disclosure"].includes(acquisition.kind) ||
+            !bounded(acquisition.characterCandidate, 240)) {
+            reject("transition", index, "transition-acquisition-descriptor-invalid"); continue;
         }
+        const acquiredSupport = validateSupportGroups(acquisition.supportGroups, identity, sourceMap, owned);
+        if (!acquiredSupport.valid || !exactClaimSupport(claim, acquiredSupport.groups)) {
+            reject("transition", index, acquiredSupport.error || "acquisition-support-not-linked-to-claim"); continue;
+        }
+        const acquiredIdentity = acquisition.kind === "observation"
+            ? resolveCandidate(acquisition.characterCandidate, acquiredSupport.groups, sourceMap)
+            : resolveRecipientCandidate(acquisition.characterCandidate, acquiredSupport.groups, sourceMap);
+        if (!acquiredIdentity.id) { reject("transition", index, "acquisition-character-identity-unresolved"); continue; }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
-        if (!checked.valid) { reject("transition", index, checked.error || "transition-support-invalid"); continue; }
-        const acquiredCharacter = acquisition.kind === "observation" ? acquired.characterId :
-            acquired.recipientCharacterIds.length === 1 ? acquired.recipientCharacterIds[0] : null;
+        if (!checked.valid || !exactClaimSupport(claim, checked.groups)) {
+            reject("transition", index, checked.error || "transition-support-not-linked-to-claim"); continue;
+        }
         const character = item.characterCandidate == null
-            ? { id: acquiredCharacter }
+            ? { id: acquiredIdentity.id }
             : resolveCandidate(item.characterCandidate, checked.groups, sourceMap);
-        if (!character.id || character.id !== acquiredCharacter) { reject("transition", index, "transition-character-does-not-match-acquisition"); continue; }
+        if (!character.id || character.id !== acquiredIdentity.id) {
+            reject("transition", index, "transition-character-does-not-match-acquisition"); continue;
+        }
         const position = chronology(checked.groups);
-        const effectivePosition = { ordinal: position.firstSourceOrdinal, offset: checked.groups.flat()
-            .filter(ref => ref.sourceOrdinal === position.firstSourceOrdinal).reduce((min, ref) => Math.min(min, ref.start), Number.MAX_SAFE_INTEGER) };
-        const acquisitionPosition = acquisition.kind === "observation"
-            ? { ordinal: acquired.chronology.lastSourceOrdinal, offset: acquired.chronology.lastSourceOffset }
-            : { ordinal: acquired.chronology.lastSourceOrdinal, offset: acquired.chronology.lastSourceOffset };
-        if (effectivePosition.ordinal < acquisitionPosition.ordinal ||
-            (effectivePosition.ordinal === acquisitionPosition.ordinal && effectivePosition.offset < acquisitionPosition.offset)) {
+        const effectivePosition = { ordinal: position.firstSourceOrdinal, offset: position.firstSourceOffset };
+        const acquisitionChronology = chronology(acquiredSupport.groups);
+        if (effectivePosition.ordinal < acquisitionChronology.lastSourceOrdinal ||
+            (effectivePosition.ordinal === acquisitionChronology.lastSourceOrdinal &&
+                effectivePosition.offset < acquisitionChronology.lastSourceOffset)) {
             reject("transition", index, "transition-backdates-acquisition"); continue;
         }
-        let admissionStatus = "source-grounded-review-required", reasonCode = "model-semantics-review-required";
         if (item.state === "knows") {
-            const deterministic = acquisition.kind === "observation"
-                ? acquired.admissionStatus === "deterministically-established"
-                : acquired.admissionStatus === "deterministically-established" &&
-                    ["delivered", "read-confirmed"].includes(acquired.deliveryStatus);
-            if (!deterministic) { reject("transition", index, "knows-requires-deterministic-acquisition"); continue; }
-            admissionStatus = "deterministically-established"; reasonCode = "validated-observation";
-        } else if (item.state === "mistaken") {
+            reject("transition", index, "knows-requires-trusted-deterministic-acquisition"); continue;
+        }
+        let admissionStatus = "source-grounded-review-required", reasonCode = "model-semantics-review-required";
+        if (item.state === "mistaken") {
             const contradiction = claim.relation && ["contradiction", "correction"].includes(claim.relation.type) &&
                 claims.has(claim.relation.targetClaimId);
             if (!contradiction) { reject("transition", index, "mistaken-requires-grounded-contradiction"); continue; }
@@ -402,10 +402,13 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         } else if (item.state === "unknown") {
             admissionStatus = "unresolved"; reasonCode = "unknown-grants-no-permission";
         }
+        const acquisitionDescriptor = {
+            kind: acquisition.kind, claimId: claim.id, characterId: acquiredIdentity.id,
+            supportGroups: acquiredSupport.groups
+        };
         const record = {
             claimId: claim.id, characterId: character.id, state: item.state,
-            acquisition: { kind: acquisition.kind, recordId: acquired.id },
-            supportGroups: checked.groups, chronology: chronology(checked.groups),
+            acquisitionDescriptor, supportGroups: checked.groups, chronology: chronology(checked.groups),
             effectivePosition, admissionStatus, reasonCode
         };
         const id = await stableKey("knowledge-transition:", record);
@@ -413,6 +416,71 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         seen.add(id); transitions.push({ id, ...record });
     }
     return { accepted: { observations, disclosures, transitions }, rejected };
+}
+
+/**
+ * Resolves chunk-local acquisition descriptors against the complete persisted
+ * candidate set. Matching is structural and exact; no ordering or first-match
+ * behavior is used. A failure rejects the entire resolution batch.
+ */
+export function resolveKnowledgeAcquisitionReferences(observations, disclosures, transitions, {
+    maxCandidates = KNOWLEDGE_LIMITS.maxObservations + KNOWLEDGE_LIMITS.maxDisclosures
+} = {}) {
+    const fail = reason => ({ valid: false, reason, transitions: [] });
+    if (!Array.isArray(observations) || !Array.isArray(disclosures) || !Array.isArray(transitions) ||
+        !Number.isSafeInteger(maxCandidates) || maxCandidates < 1 ||
+        observations.length + disclosures.length > maxCandidates ||
+        observations.length > KNOWLEDGE_LIMITS.maxObservations ||
+        disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
+        transitions.length > KNOWLEDGE_LIMITS.maxTransitions) return fail("candidate-bound-exceeded");
+    const candidates = [...observations.map(record => ({ kind: "observation", record })),
+        ...disclosures.map(record => ({ kind: "disclosure", record }))];
+    const ids = new Set();
+    for (const { record } of candidates) {
+        if (!record || !validRecordId(record.id) || ids.has(record.id) ||
+            !bounded(record.claimId, 300) || !bounded(record.characterId || record.providerCharacterId, 300) ||
+            !Array.isArray(record.supportGroups) || !record.chronology ||
+            !sourcePosition(record.chronology.lastSourceOrdinal, record.chronology.lastSourceOffset)) {
+            return fail("malformed-or-duplicate-candidate");
+        }
+        ids.add(record.id);
+    }
+    const groupSetKey = groups => {
+        if (!Array.isArray(groups) || !groups.length || groups.length > KNOWLEDGE_LIMITS.maxSupportGroups) return null;
+        const keys = groups.map(supportGroupKey);
+        return keys.some(key => key === null) || new Set(keys).size !== keys.length
+            ? null : JSON.stringify(keys.sort());
+    };
+    const resolved = [];
+    for (const transition of transitions) {
+        const descriptor = transition?.acquisitionDescriptor;
+        if (!transition || !validRecordId(transition.id) || !descriptor ||
+            !["observation", "disclosure"].includes(descriptor.kind) ||
+            !bounded(descriptor.claimId, 300) || !bounded(descriptor.characterId, 300)) {
+            return fail("malformed-acquisition-descriptor");
+        }
+        const wanted = groupSetKey(descriptor.supportGroups);
+        if (!wanted) return fail("malformed-acquisition-evidence");
+        const matches = candidates.filter(({ kind, record }) => {
+            const characterId = kind === "observation" ? record.characterId :
+                (Array.isArray(record.recipientCharacterIds) && record.recipientCharacterIds.length === 1
+                    ? record.recipientCharacterIds[0] : null);
+            return kind === descriptor.kind && record.claimId === descriptor.claimId &&
+                characterId === descriptor.characterId && groupSetKey(record.supportGroups) === wanted;
+        });
+        if (matches.length !== 1) return fail(matches.length ? "ambiguous-acquisition-reference" : "missing-acquisition-reference");
+        const acquired = matches[0].record;
+        if (transition.claimId !== acquired.claimId || transition.characterId !== descriptor.characterId ||
+            !transition.effectivePosition ||
+            !sourcePosition(transition.effectivePosition.ordinal, transition.effectivePosition.offset) ||
+            transition.effectivePosition.ordinal < acquired.chronology.lastSourceOrdinal ||
+            (transition.effectivePosition.ordinal === acquired.chronology.lastSourceOrdinal &&
+                transition.effectivePosition.offset < acquired.chronology.lastSourceOffset)) {
+            return fail("invalid-acquisition-chronology");
+        }
+        resolved.push({ ...transition, acquisition: { kind: descriptor.kind, recordId: acquired.id } });
+    }
+    return { valid: true, reason: null, transitions: resolved };
 }
 
 /** Strict structural and referential validation; optional source inputs enable full current-revision evidence checks. */
