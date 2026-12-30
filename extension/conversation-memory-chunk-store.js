@@ -247,10 +247,12 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
             const refs = claim.supportGroups.flat().slice().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
             const first = refs[0];
-            const speakers = [...new Set(refs.map(ref => ref.sourceSpeaker))];
+            const speakers = [...new Set(refs.map(ref => ref.sourceSpeaker))].sort();
+            const attributedSpeakers = [...claim.attribution.sourceSpeakers].sort();
             if (!first || claim.firstSourceOrdinal !== first.sourceOrdinal ||
                 claim.firstSourceOffset !== first.start ||
-                JSON.stringify([...claim.attribution.sourceSpeakers]) !== JSON.stringify(speakers)) {
+                JSON.stringify(attributedSpeakers) !== JSON.stringify(speakers) ||
+                (claim.relation.type === "none" && claim.relation.targetClaimId != null)) {
                 fail("invalid-chunk-result", "Structured claim chronology or speaker attribution does not match its evidence.");
             }
         }
