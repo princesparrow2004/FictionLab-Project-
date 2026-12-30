@@ -336,7 +336,7 @@ test("character and token budgets exclude an oversized conflict group atomically
             ["claim-budget-first", "claim-budget-second"]);
     };
     await run({ maxCharacters: 30 });
-    await run({ maxTokens: 5 }, async text => text.trim().split(/\\s+/).length);
+    await run({ maxTokens: 5 }, async text => text.trim().split(/\s+/).length);
 });
 
 test("tokenizer exceptions fail closed for non-empty retrieval", async () => {
