@@ -267,8 +267,16 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
             const before=text.slice(paragraph.start,q.start), after=text.slice(q.end,paragraph.end);
             const prefix=attrPrefixTag(before), trailing=attrTrailingTag(after), beat=attrActionBeat(before);
             const boundVerb=before.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:said|says|asked|asks|told|replied|whispered|called|shouted|reminded|answered)\s+(?:the\s+)?(?:girl|boy|woman|man|guard|soldier|stranger|child|doctor|teacher|[A-Z][\p{L}'’-]{1,50})[^.!?]*[,;:]\s*$/u);
-            const prefixTags=[...before.matchAll(/\[([^\]]+)\]\s*(?:\([^)]*\))?\s*:/gu)].map(match=>match[1].trim());
-            const conflict=new Set(prefixTags.map(name=>name.toLocaleLowerCase())).size>1 || !q.closed;
+            const prefixContext=text.slice(previousEnd,q.start);
+            const prefixTags=[...prefixContext.matchAll(/\[([^\]]+)\]\s*(?:\([^)]*\))?\s*:/gu)].map(match=>match[1].trim())
+                .concat([...prefixContext.matchAll(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s*:/gu)].map(match=>match[1].trim()));
+            const distinctTags=new Set(prefixTags.map(name=>name.toLocaleLowerCase()));
+            const namedConflict=(prefix && trailing?.name && !/^(she|he|they)$/iu.test(trailing.name) &&
+                attrNorm(prefix).toLocaleLowerCase()!==attrNorm(trailing.name).toLocaleLowerCase()) ||
+                (beat && trailing?.name && !/^(she|he|they)$/iu.test(trailing.name) &&
+                attrNorm(beat).toLocaleLowerCase()!==attrNorm(trailing.name).toLocaleLowerCase()) ||
+                (prefix && beat && attrNorm(prefix).toLocaleLowerCase()!==attrNorm(beat).toLocaleLowerCase());
+            const conflict=distinctTags.size>1 || namedConflict || !q.closed;
             let label=conflict?null:(prefix || trailing?.name || beat || boundVerb?.[1] || null);
             if(label && /^(she|he|they)$/iu.test(label)){
                 const people=attrPeople(text.slice(0,q.start),characterRegistry);
