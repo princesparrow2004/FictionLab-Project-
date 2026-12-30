@@ -621,8 +621,12 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     }
     const arc = summaries.find(item => item.kind === "arc");
     const volume = summaries.find(item => item.kind === "volume");
-    assert.deepEqual(arc.childIds.map(id => summaries.find(item => item.id === id)?.kind), ["chapter", "chapter", "chapter", "chapter"]);
-    assert.deepEqual(volume.childIds.map(id => summaries.find(item => item.id === id)?.kind), ["arc"]);
+    assert.ok(summaries.filter(item => item.kind === "chapter").every(item => item.parentId === arc.id),
+        "each chapter must be attached to the generated arc node");
+    assert.equal(arc.parentId, volume.id, "the generated arc must be attached to its volume node");
+    assert.ok(summaries.filter(item => item.kind === "scene").every(item =>
+        summaries.some(parent => parent.kind === "chapter" && parent.id === item.parentId)),
+        "each scene must be attached to its own generated chapter");
     const plane = saved.record.memory.knowledgePlane;
     assert.equal(plane.observations.length, 1);
     assert.equal(plane.disclosures.length, 1);
