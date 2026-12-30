@@ -1153,8 +1153,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                     const byId = new Map();
                     for (const record of records) {
                         if (!record || !availableAfterMerge.has(record.claimId)) continue;
-                        const existing = byId.get(record.id);
-                        if (existing && JSON.stringify(existing) !== JSON.stringify(record)) return null;
+                        if (byId.has(record.id)) return null;
                         byId.set(record.id, record);
                     }
                     return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
