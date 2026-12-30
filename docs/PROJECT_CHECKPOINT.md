@@ -823,9 +823,9 @@ Every future audit or implementation prompt must require the following:
 - Preserve the existing knowledge-plane validators and their fail-closed behavior; do not weaken them to manufacture a successful admission path.
 - Continue to preserve world/event facts and separately grounded beliefs, suspicions, reports and contradictions with their provenance. These must never be silently upgraded to trusted `knows`.
 - Gossip, rumours, news, broadcasts and external documents do not grant NPC knowledge. Addressing a character or mentioning them does not establish that they received or perceived the information. No transitive knowledge propagation is allowed.
-- This deferral does not block remaining R4B narrative-fidelity work. It does mean character-specific trusted knowledge admission, character-POV knowledge permissions and any claim that NPCs can be deterministically granted `knows` remain unimplemented and unaccepted.
+- Phase R4B's authorized non-deferred implementation scope is complete. This deferral means character-specific trusted knowledge admission, character-POV knowledge permissions and any claim that NPCs can be deterministically granted `knows` remain unimplemented and unaccepted; the acquisition stage is separate and post-R4C.
 - Revisit only through a separately scoped acquisition design, explicit invariants, adversarial regression coverage and independent acceptance. Until then, `knows` remains fail-closed.
-- The dialogue archive capacity/reconciliation correction is implemented and verified at the cumulative baseline above. Next work remains within R4B: continue the independent narrative-fidelity audit. R4C follows remaining R4B acceptance; trusted character-knowledge acquisition is a separate post-R4C stage.
+- The dialogue archive capacity/reconciliation correction and the remaining authorized non-deferred R4B implementation scope are complete at the baseline above. Proceed to R4C; trusted character-knowledge acquisition remains a separate post-R4C stage.
 
 **Documentation-only decision record.** No production knowledge validators, schema, prompt path or runtime behavior were changed by this deferral.
 
