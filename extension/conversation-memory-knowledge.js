@@ -508,6 +508,8 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
         const transitionGroups = validateSupportGroups(item.supportGroups, identity, sourceMap, owned, true);
         const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity, sourceMap, descriptorOwned, true);
         if (!transitionGroups.valid || !acquisitionGroups.valid ||
+            JSON.stringify(transitionGroups.groups) !== JSON.stringify(item.supportGroups) ||
+            JSON.stringify(acquisitionGroups.groups) !== JSON.stringify(descriptor.supportGroups) ||
             !exactClaimSupport(claim, transitionGroups.groups) || !exactClaimSupport(claim, acquisitionGroups.groups)) {
             errors.push("Chunk transition evidence is invalid or not linked to its accepted claim.");
             continue;
