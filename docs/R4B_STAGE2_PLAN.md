@@ -1,6 +1,6 @@
 # R4B Stage 2 — Durable chunked extraction and publication
 
-**Status:** Gates 1–3 implemented and independently audited; Gate 3 approved. Gate 4 completion barrier and atomic publication remain unimplemented.  
+**Status:** Gates 1–4 implemented and independently audited; Gate 4 approved on the exact tested tree. R4B Stage 2 automated work is complete.  
 **Baseline:** `813ca89762d4dac6d34b5bac78e0a6836461b0fe` on `main`. Preserve `backup/pre-r3-prompt-assembler` at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.  
 **Scope:** Replace the one-request extraction path with deterministic, restart-safe chunk processing. Do not start R5. Live SillyTavern/provider/Android verification remains deferred until all R1–R6 implementation is complete.
 
@@ -10,7 +10,7 @@ The shared IndexedDB schema is v5. The additive v4→v5 migration and the `conve
 
 Gates 1 and 2 were previously accepted. Gate 3 was independently approved after worker-level deterministic coverage for bounded concurrency, retry retention, cancellation with an abort-ignoring provider, shutdown during asynchronous preparation, multi-chat fairness/identity isolation, and replacement-worker restart/resume against shared IndexedDB-backed stores. Final exact-SHA verification is recorded in `docs/PROJECT_CHECKPOINT.md`.
 
-**Gate 4 is the remaining R4B Stage 2 implementation gate.** Current `markReadyToPublish()` only transitions the parent and generation to `ready_to_publish`; the chunk worker then closes the session. It does not merge chunk claims into conversation memory or atomically complete publication across generation, chunks, parent job, memory and erasure ledger. Do not treat `ready_to_publish` as completed publication. Gate 4 must close this gap with the transaction and failure invariants in Section 5 below.
+**Gate 4 implementation and independent audit are complete.** Production publication is performed by `publishGeneration()` in one IndexedDB readwrite transaction spanning `conversationMemoryJobs`, `conversationMemoryGenerations`, `conversationMemoryChunks`, `conversationMemories` and `memoryErasureLedger`. The transaction re-reads and fences the parent lease, generation, exact chunk set, memory revision and erasure-ledger revision; applies current tombstones; validates evidence against owned source ranges; atomically writes memory and terminal lifecycle state; and scrubs intermediate claims. `markReadyToPublish()` remains a compatibility/lifecycle helper and is not treated as successful publication by the production worker.
 
 ## Architecture
 
@@ -139,3 +139,15 @@ Tests assert persisted IndexedDB state and provider-call counts, not only in-mem
 5. **Integrated audit:** focused/full tests; inspect diffs, exact-SHA CI jobs/logs, migration and privacy invariants.
 
 Do not advance while focused and full checks for the current gate are incomplete. Builder owns production implementation; auditor owns architecture, acceptance criteria, test design, test files and independent verification. Production source/workflow changes still require explicit user authorization. Live host/device testing remains deferred until R1–R6 are complete.
+
+## Gate 4 — independent completion-barrier and publication audit (2026-12-30)
+
+- **Reviewed production implementation:** `6a02cab2a3db270ba830f64b48b469a3da8a4335` on `main`. Reviewed the live `conversation-memory-chunk-store.js`, `conversation-memory-chunk-worker.js`, and `conversation-memory-jobs.js` implementations and the full change set from the Gate 3 verified tree.
+- **Completion barrier:** publication rejects invalid generation/manifest identity, source fingerprint or pipeline mismatches; missing, duplicate, unexpected or malformed chunks; ordinal/manifest mismatches; incomplete chunks; and residual child lease/retry authority. Every claim is validated against the manifest's source hashes and exact owned ranges. Duplicate claim IDs fail closed.
+- **Atomicity and revision fencing:** a single five-store IndexedDB readwrite transaction re-reads the parent, generation, full chunk set, current memory and erasure ledger. It checks the live parent lease and captured memory/ledger revisions before any writes. Memory, parent completion, generation completion and chunk-result scrubbing commit together; an abort preserves the prior memory and recoverable chunk results.
+- **Erasure and preservation:** current claim/evidence tombstones suppress extracted claims at publication. Existing manual claims are retained across source revisions; automatically grounded claims are retained only for the same source fingerprint; supported contradictions remain separate. Summaries are filtered to surviving claim IDs.
+- **Restart and concurrency:** the worker revalidates the available transcript snapshot before entering publication. A replacement worker can reclaim an expired parent and reuse completed chunks. Concurrent publication attempts commit once; the completed state makes subsequent calls idempotent. The unavoidable transcript/IndexedDB cross-system race is explicitly documented and is not represented as cross-database atomicity.
+- **Auditor-owned test strengthening:** commit `1c4b23c05073612504e79761fcf4c460687da751` changes the injected transaction-failure test to throw on the generation write *after* the memory write has been queued, proving rollback of an earlier write rather than only failure before the first write.
+- **Exact-SHA CI:** run [#680](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52700413108) checked out exact SHA `1c4b23c05073612504e79761fcf4c460687da751`; all jobs and steps succeeded. Gate 3 chunk-worker regressions 6/6; Gate 4 publication regressions 13/13; focused Conversation Memory 107/107; focused R4 integration 144/144; focused R3 suites 16/16, 1/1, 32/32 and 8/8; complete extension suite 474/474; configured JavaScript syntax checks passed. Zero failures, cancellations or skips. GitHub Actions only; no local execution is claimed.
+- **Backup:** `backup/pre-r3-prompt-assembler` remains exactly `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
+- **Decision:** Gate 4 independently approved. R4B Stage 2 is complete. R4B as a whole still has separately listed work; do not start R5 ahead of R4C/build-plan sequencing. Live SillyTavern/provider/Android testing remains deferred until all R1–R6 implementation is complete.
