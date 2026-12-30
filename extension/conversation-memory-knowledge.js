@@ -460,6 +460,7 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
             !REASON_CODES.has(item.reasonCode) || !item.chronology ||
             !sourcePosition(item.chronology.firstSourceOrdinal, item.chronology.firstSourceOffset) ||
             !sourcePosition(item.chronology.lastSourceOrdinal, item.chronology.lastSourceOffset) ||
+            !item.chronology || !sourcePosition(item.chronology.firstSourceOrdinal, item.chronology.firstSourceOffset) ||
             !item.effectivePosition || !sourcePosition(item.effectivePosition.ordinal, item.effectivePosition.offset)) {
             errors.push("Chunk transition is malformed or asserts unsupported admission.");
             continue;
@@ -652,7 +653,8 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
         }
         if (item) {
             checkCommon(item, claim, "observation");
-            if (sourceMap && (!item.supportGroups.flat().every(ref => uniqueRegistry(sourceMap.get(ref.messageId))?.byId.has(item.characterId)) ||
+            if (sourceMap && Array.isArray(item.supportGroups) && Array.isArray(item.limitations) &&
+                (!item.supportGroups.flat().every(ref => uniqueRegistry(sourceMap.get(ref.messageId))?.byId.has(item.characterId)) ||
                 !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(item.scope)) ||
                 item.limitations.some(value => !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(value))))) {
                 errors.push("Observation identity or perceived scope is not supported by its canonical evidence.");
@@ -709,7 +711,8 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             errors.push("Knowledge transition has a dangling or invalid acquisition path.");
         } else {
             const acquiredCharacter = acquisition.kind === "observation" ? acquired.characterId :
-                acquired.recipientCharacterIds.length === 1 ? acquired.recipientCharacterIds[0] : null;
+                Array.isArray(acquired.recipientCharacterIds) && acquired.recipientCharacterIds.length === 1
+                    ? acquired.recipientCharacterIds[0] : null;
             if (acquiredCharacter !== item.characterId ||
                 item.effectivePosition.ordinal !== item.chronology.firstSourceOrdinal ||
                 item.effectivePosition.offset !== item.chronology.firstSourceOffset ||
