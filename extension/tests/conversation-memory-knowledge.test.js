@@ -473,7 +473,7 @@ test("explicit evidence scope marker cannot erase when its digest does not bind 
 
 
 test("disclosures bind one explicit host recipient and addressed-only delivery cannot grant knows", async () => {
-    const src = source("m-disclosure", "Mira told Celeste the vault is open.", 4, {
+    const src = source("m-disclosure", "Mira told Celeste the vault is open.", 0, {
         recipientId: "character:celeste.png"
     });
     const ownedRanges = [owned(src)];
