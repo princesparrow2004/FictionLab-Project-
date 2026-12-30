@@ -507,6 +507,7 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         baseErasureLedgerRevision: ledger.record?.revision || 0,
         structuredSchemaVersion: 2
     });
+    assert.ok(captured.sources.every(item => item.characterRegistry.some(character => character.name === "Mira")));
     const sourceTexts = new Map(captured.sources.map(item => [item.messageId, {
         text: item.text, role: item.role, speaker: item.speaker,
         speakerId: item.speakerId, speakerStatus: item.speakerStatus,
