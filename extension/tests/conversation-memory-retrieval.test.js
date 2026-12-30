@@ -328,3 +328,24 @@ test("malformed and inaccessible own knowledgePlane values cannot affect retriev
         assert.deepEqual(result.claims, []);
     }
 });
+
+test("retrieval does not resolve knowledgePlane through the ordinary prototype chain", async () => {
+    const prior = Object.getOwnPropertyDescriptor(Object.prototype, "knowledgePlane");
+    assert.equal(prior, undefined, "test requires an uncontaminated Object.prototype");
+    let getterCalls = 0;
+    Object.defineProperty(Object.prototype, "knowledgePlane", {
+        configurable: true,
+        get() {
+            getterCalls++;
+            throw new Error("prototype-chain knowledgePlane access is forbidden");
+        }
+    });
+    try {
+        const result = await retrieveConversationMemory(memory, {}, options);
+        assert.equal(result.status, "ok");
+        assert.deepEqual(result.claims, []);
+        assert.equal(getterCalls, 0);
+    } finally {
+        delete Object.prototype.knowledgePlane;
+    }
+});
