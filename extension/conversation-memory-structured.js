@@ -251,7 +251,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
                 addresseeStatus: recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved",
                 mentionedCharacterIds: [...mentioned].sort(),
-                participantCharacterIds: [...mentioned].sort(), participantStatus: "mentioned-not-witnessed",
+                participantCharacterIds: [], participantStatus: "unresolved",
                 witnessCharacterIds: []
             },
             reportedSpeakerCandidate,
@@ -259,7 +259,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             reportedSpeakerStatus: reportedResolution.status,
             addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
             mentionedCharacterIds: [...mentioned].sort(),
-            participantCharacterIds: [...mentioned].sort(), participantAttributionStatus: "mentioned-not-witnessed",
+            participantCharacterIds: [], participantAttributionStatus: "unresolved",
             witnessCharacterIds: [],
             sourceContentStatus: "source-attested-truth-not-established",
             certainty: proposal.certainty,
@@ -481,7 +481,7 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                             ? "reported-speech-not-established" : "unresolved"),
                 addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
                 mentionedCharacterIds: mentioned,
-                participantCharacterIds: mentioned, participantAttributionStatus: "mentioned-not-witnessed",
+                participantCharacterIds: [], participantAttributionStatus: "unresolved",
                 attribution: {
                     ...current.attribution,
                     sourceSpeakers,
@@ -503,7 +503,7 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                     addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
                     addresseeStatus: recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved",
                     mentionedCharacterIds: mentioned,
-                    participantCharacterIds: mentioned, participantStatus: "mentioned-not-witnessed",
+                    participantCharacterIds: [], participantStatus: "unresolved",
                     witnessCharacterIds: []
                 },
                 supportGroups: combinedGroups,
