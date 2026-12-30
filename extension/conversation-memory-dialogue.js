@@ -102,7 +102,11 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
         return { status: "invalid-source", candidate: null };
     }
     const exact = source.text.slice(startOffset, endOffset);
-    const contextText = contextSources.slice(-6).map(item => String(item?.text || "").slice(0, 1200)).join("\n");
+    const groundedContext = contextSources.filter(item => item && item.chatId === identity.chatId &&
+        item.branchId === identity.branchId && typeof item.messageId === "string" &&
+        typeof item.sourceHash === "string" && Number.isSafeInteger(item.sourceOrdinal) &&
+        typeof item.text === "string").sort((a, b) => a.sourceOrdinal - b.sourceOrdinal).slice(-6);
+    const contextText = groundedContext.map(item => item.text.slice(0, 1200)).join("\n");
     const deterministic = classify(exact, contextText);
     const proposalValid = modelProposal && ["critical", "high", "contextual", "routine"].includes(modelProposal.tier);
     const uncertain = proposalValid && modelProposal.tier !== deterministic.tier;
@@ -131,7 +135,7 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
         ...(archive ? { verbatimText: exact } : {}),
         classification: {
             version: 1, source: classificationSource, matchedRuleIds: deterministic.matchedRuleIds,
-            contextualFeatures: contextSources.slice(-6).map(item => ({
+            contextualFeatures: groundedContext.map(item => ({
                 messageId: item?.messageId || null, sourceHash: item?.sourceHash || null,
                 feature: rules.callback.test(item?.text || "") ? "later-callback" : "adjacent-context"
             })),
