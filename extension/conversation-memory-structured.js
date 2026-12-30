@@ -102,7 +102,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         sourceOrdinal: Number.isSafeInteger(source.sourceOrdinal) ? source.sourceOrdinal : index }]));
     const priorIds = new Set((Array.isArray(priorClaims) ? priorClaims : [])
         .filter(claim => claim && typeof claim.id === "string").map(claim => claim.id));
-    const accepted = [], rejected = [], seen = new Set();
+    const accepted = [], rejected = [], seen = new Set(), providerIds = new Set();
     for (let index = 0; index < proposals.length; index++) {
         const proposal = proposals[index];
         const errors = [];
@@ -110,7 +110,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             rejected.push(reject(index, null, "Claim must be an object."));
             continue;
         }
-        if (!boundedString(proposal.id, 160) || seen.has(proposal.id)) errors.push("Claim ID is missing or duplicated.");
+        if (!boundedString(proposal.id, 160) || providerIds.has(proposal.id)) errors.push("Claim ID is missing or duplicated.");
         if (!MEMORY_CLAIM_KINDS.includes(proposal.kind)) errors.push("Claim kind is not a supported memory type.");
         if (!boundedString(proposal.text, MAX_CLAIM_TEXT)) errors.push("Claim text is missing or exceeds its bound.");
         if (!CERTAINTY.has(proposal.certainty)) errors.push("Claim certainty is missing or invalid.");
@@ -121,6 +121,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         if (proposal.subject !== null && proposal.subject !== undefined && !boundedString(proposal.subject, 240, true)) {
             errors.push("Claim subject is malformed.");
         }
+        if (proposal.reportedSpeaker !== null && proposal.reportedSpeaker !== undefined &&
+            !boundedString(proposal.reportedSpeaker, 240, true)) errors.push("Reported speaker candidate is malformed.");
         if (proposal.eventTime !== null && proposal.eventTime !== undefined && !boundedString(proposal.eventTime, 80, true)) {
             errors.push("Claim eventTime is malformed.");
         }
@@ -143,7 +145,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             rejected.push({ index, id: proposal.id, errors });
             continue;
         }
-        const validGroups = [];
+        providerIds.add(proposal.id);\n        const validGroups = [];
         const sourceSpeakers = new Set();
         for (let groupIndex = 0; groupIndex < proposal.supportGroups.length; groupIndex++) {
             const group = proposal.supportGroups[groupIndex];
@@ -484,9 +486,17 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                     speakerIdentityStatuses: union(current.attribution?.speakerIdentityStatuses || [],
                         claim.attribution?.speakerIdentityStatuses || []),
                     subject, subjectCharacterId,
-                    subjectStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" : "unresolved",
+                    subjectStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" :
+                        (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
+                            current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
+                                ? "not-mentioned-in-evidence" : "unresolved"),
                     reportedSpeakerCharacterId,
-                    reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" : "unresolved",
+                    reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" :
+                        (current.reportedSpeakerStatus === "ambiguous" || claim.reportedSpeakerStatus === "ambiguous" ? "ambiguous" :
+                            current.reportedSpeakerStatus === "not-mentioned-in-evidence" || claim.reportedSpeakerStatus === "not-mentioned-in-evidence"
+                                ? "not-mentioned-in-evidence" :
+                            current.reportedSpeakerStatus === "reported-speech-not-established" || claim.reportedSpeakerStatus === "reported-speech-not-established"
+                                ? "reported-speech-not-established" : "unresolved"),
                     addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
                     addresseeStatus: recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved",
                     mentionedCharacterIds: mentioned,
