@@ -721,6 +721,46 @@ test("postposed direct-speech dialogue tags resolve the character performing the
 });
 
 
+test("passive speech recipients are not reported speakers while active requesters remain speakers", async () => {
+    for (const evidence of [
+        "Mira was asked to say the key is missing.",
+        "Mira was told that Celeste took the key.",
+        "Mira has been told the key is missing."
+    ]) {
+        const { claim } = await validateRoleCase(evidence, "Mira said the key was missing.", "Mira", "Mira",
+            "role-passive-reported-" + evidence.length);
+        assert.equal(claim.reportedSpeakerCharacterId, null, evidence);
+        assert.equal(claim.subjectCharacterId, null, evidence);
+    }
+    const active = await validateRoleCase("Celeste asked Mira to say the key is missing.",
+        "Mira said the key was missing.", "Celeste", "Celeste", "role-active-requester");
+    assert.equal(active.claim.reportedSpeakerCharacterId, "character:celeste.png");
+    assert.equal(active.claim.subjectCharacterId, null);
+    const recipient = await validateRoleCase("Celeste asked Mira to say the key is missing.",
+        "Mira said the key was missing.", "Mira", "Mira", "role-active-recipient");
+    assert.equal(recipient.claim.reportedSpeakerCharacterId, null);
+    const direct = await validateRoleCase("Mira said the key was missing.",
+        "Mira said the key was missing.", "Mira", "Mira", "role-active-speech");
+    assert.equal(direct.claim.reportedSpeakerCharacterId, "character:mira.png");
+});
+
+test("passive speech agents cannot inherit infinitive actors, while active recipients can", async () => {
+    for (const candidate of ["Celeste", "Mira"]) {
+        const { claim } = await validateRoleCase("Mira was told by Celeste to return the key.",
+            "Celeste returned the key.", candidate, null, "role-passive-infinitive-" + candidate);
+        assert.equal(claim.subjectCharacterId, null, candidate);
+    }
+    const activeAgent = await validateRoleCase("Celeste told Mira to return the key.",
+        "Celeste returned the key.", "Celeste", null, "role-active-infinitive-agent");
+    assert.equal(activeAgent.claim.subjectCharacterId, null);
+    const activeRecipient = await validateRoleCase("Celeste told Mira to return the key.",
+        "Mira returned the key.", "Mira", null, "role-active-infinitive-recipient");
+    assert.equal(activeRecipient.claim.subjectCharacterId, "character:mira.png");
+    const established = await validateRoleCase("The key was taken by Mira.",
+        "Mira took the key.", "Mira", null, "role-explicit-passive-agent-preserved");
+    assert.equal(established.claim.subjectCharacterId, "character:mira.png");
+});
+
 test("perception complements distinguish listener, reported speaker and embedded actor", async () => {
     const heard = await validateRoleCase("Mira heard Celeste say the key was missing.", "Mira took the key.", "Mira", "Mira", "role-heard-mira");
     assert.equal(heard.claim.subjectCharacterId, null);
@@ -823,6 +863,30 @@ test("bounded predicate recognition preserves supported inflections, irregular f
     ]) {
         const { claim } = await validateRoleCase(evidence, claimText, "Mira", null, "role-verb-form-" + evidence.length);
         assert.equal(claim.subjectCharacterId, "character:mira.png", evidence);
+    }
+});
+
+test("consonant-y predicates recognize only regular -ies and -ied inflections", async () => {
+    for (const [evidence, claimText] of [
+        ["Mira carries the key.", "Mira carried the key."],
+        ["Mira tries the lock.", "Mira tried the lock."],
+        ["Mira denies the claim.", "Mira denied the claim."]
+    ]) {
+        const { claim } = await validateRoleCase(evidence, claimText, "Mira", null,
+            "role-consonant-y-positive-" + evidence.length);
+        assert.equal(claim.subjectCharacterId, "character:mira.png", evidence);
+    }
+    for (const [evidence, claimText] of [
+        ["Mira carrys the key.", "Mira carried the key."],
+        ["Mira carryed the key.", "Mira carried the key."],
+        ["Mira trys the lock.", "Mira tried the lock."],
+        ["Mira tryed the lock.", "Mira tried the lock."],
+        ["Mira denys the claim.", "Mira denied the claim."],
+        ["Mira denyed the claim.", "Mira denied the claim."]
+    ]) {
+        const { claim } = await validateRoleCase(evidence, claimText, "Mira", null,
+            "role-consonant-y-negative-" + evidence.length + evidence.charCodeAt(5));
+        assert.equal(claim.subjectCharacterId, null, evidence);
     }
 });
 
