@@ -100,7 +100,8 @@ async function makeHarness(options = {}) {
             }]]
         };
         const written = await chunks.writeChunkResult(identity, claimed.job, created.generation.generationId,
-            next.chunk.chunkId, next.chunk.leaseToken, [claim], sourceTexts);
+            next.chunk.chunkId, next.chunk.leaseToken, [claim], sourceTexts,
+            { observations: [], disclosures: [], transitions: [] });
         assert.equal(written.status, "updated");
     }
     return {
