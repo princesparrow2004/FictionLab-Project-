@@ -135,7 +135,7 @@ async function makeHarness(options = {}) {
                 }],
                 disclosures: [], knowledgeTransitions: []
             }, [claim], identity, knowledgeSources, next.chunk.ownedRanges);
-            assert.equal(checked.rejected.length, 0);
+            assert.equal(checked.rejected.length, 0, JSON.stringify(checked.rejected));
             assert.equal(checked.accepted.observations.length, 1);
             knowledge = checked.accepted;
         } else if (options.crossChunkAcquisition && next.chunk.ordinal === 1) {
