@@ -342,8 +342,8 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
             length = 0;
         };
         for (const claim of items) {
-            const line = renderLine(claim);
-            if (line.length > limit) continue;
+            const rendered = renderLine(claim);
+            const line = rendered.length > limit ? "[Long " + kind + " claim " + claim.id + "]" : rendered;
             const added = line.length + (part.length ? 1 : 0);
             if (part.length && length + added > limit) flush();
             part.push(claim);
