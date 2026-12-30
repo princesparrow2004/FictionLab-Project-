@@ -574,3 +574,35 @@ test("corrupt authoritative IndexedDB erasure ledger fails closed without return
     assert.deepEqual(result.claims, []);
     assert.deepEqual(result.summaries, []);
 });
+
+
+test("invalid tokenizer counts fail closed instead of using character estimates", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-invalid-token-count-chat",
+        characterAvatar: "retrieval-invalid-token-count.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(retrievalClaim("claim-invalid-token-count", localIdentity));
+    for (const invalidCount of [NaN, Infinity, -1, "1", null]) {
+        const result = await retrieveConversationMemory(localMemory, {
+            claimIds: ["claim-invalid-token-count"]
+        }, {
+            identity: localIdentity, sourceFingerprint: fingerprint,
+            erasureLedger: retrievalLedger(localIdentity),
+            budget: { maxTokens: 10 },
+            countTokens: async () => invalidCount
+        });
+        assert.equal(result.status, "budget-unavailable", String(invalidCount));
+        assert.deepEqual(result.claims, []);
+        assert.deepEqual(result.summaries, []);
+    }
+});
+
+test("non-empty POV character identifiers are blocked even when world mode is requested", async () => {
+    const result = await retrieveConversationMemory(memory, {
+        mode: "world", povCharacterIds: ["character-pov"]
+    }, options);
+    assert.equal(result.status, "blocked");
+    assert.deepEqual(result.claims, []);
+    assert.deepEqual(result.summaries, []);
+});
