@@ -45,7 +45,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
     }
     const rangesBySource = new Map();
     for (const range of ownedRanges) {
-        if (!range || typeof range.messageId !== "string" || !range.messageId ||
+        const source = sources.find(item => item?.messageId === range?.messageId);
+        if (!range || typeof range.messageId !== "string" || !range.messageId || !source ||
+            range.sourceHash !== source.sourceHash || range.end > source.text.length ||
             !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
             range.start < 0 || range.end <= range.start || range.chatId !== identity.chatId ||
             range.branchId !== identity.branchId || typeof range.sourceHash !== "string") {
@@ -222,7 +224,9 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
                         ? "[" + claim.certainty + "] " : claim.certainty === "reported" ? "[reported] " : "";
                     const relation = claim.relation?.type && claim.relation.type !== "none"
                         ? "[" + claim.relation.type + "] " : "";
-                    return attribution + qualifier + relation + claim.text;
+                    const temporal = claim.eventTime || claim.temporalQualifier
+                        ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "";
+                    return attribution + qualifier + temporal + relation + claim.text;
                 });
                 const text = lines.join("\n");
                 const sourceRanges = uniqueSourceRanges(part);
@@ -247,6 +251,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
                 const speakers = claim.attribution?.sourceSpeakers || [];
                 const line = (speakers.length ? "[" + speakers.join(", ") + "] " : "") +
                     (claim.certainty === "uncertain" || claim.certainty === "inferred" ? "[" + claim.certainty + "] " : "") +
+                    (claim.eventTime || claim.temporalQualifier ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "") +
                     (claim.relation?.type && claim.relation.type !== "none" ? "[" + claim.relation.type + "] " : "") +
                     claim.text;
                 const added = line.length + (part.length ? 1 : 0);
