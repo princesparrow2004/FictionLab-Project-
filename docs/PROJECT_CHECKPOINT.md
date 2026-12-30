@@ -5,6 +5,13 @@
 > **Update rule:** After every repository audit or implementation stage, verify the live `main` HEAD, inspect the relevant source/tests and exact-commit CI, then update this file. Never trust a prior checkpoint or implementation report without rechecking it. If this file conflicts with the repository, the repository and verified evidence win.
 
 ## Current verified baseline
+## R4B dialogue capacity reconciliation correction — 2026-12-31
+
+- **Implementation and regression-test commit:** `22602fb6f9f8f946c8cdd3eae31211d92bff64d4` on `main`, based on the requested `f0182ef47a760328123fce6e32b8790f3a3e5145`. Changes are limited to dialogue reconciliation, production runtime diagnostic propagation, dialogue/runtime regression tests, and this checkpoint documentation.
+- **Behavior:** grouped dialogue remains all-or-nothing; failed group insertion does not mark sources handled; individual and group capacity rejections create durable source-hash/ordinal/range review items; successful retries clear their review items; stale source revisions are discarded rather than retried; mismatched chat identities are rejected; erasure removes matching review items. Runtime callers receive `capacity-review-required` plus diagnostics even when the successfully reconciled portion is saved. Capacity limits, classification semantics, and the deferred/fail-closed character-knowledge policy are unchanged.
+- **Exact-SHA GitHub Actions:** push run [#1294](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52861349642), run ID `52861349642`, job ID `163643399570`. `head_sha` and the logged checkout SHA both equal `22602fb6f9f8f946c8cdd3eae31211d92bff64d4`. Every workflow step succeeded.
+- **Test evidence:** focused R3 16/16, 1/1, 32/32, 8/8; chunk worker 7/7; structured extraction/summaries 53/53; hierarchy 7/7; atomic publication 17/17; Conversation Memory/dialogue/runtime 215/215; R4 integration 162/162; complete extension suite 697/697. Across all summaries: failures 0, cancellations 0, skips 0, todos 0. Configured JavaScript syntax checks passed. Runtime: Node.js v22.24.0 / npm 10.9.9. Verification was performed in GitHub Actions only; no local tests or local syntax checks were run.
+
 
 - **Repository:** `princesparrow2004/FictionLab-Project-`
 - **Branch:** `main`
