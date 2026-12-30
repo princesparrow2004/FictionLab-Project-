@@ -40,7 +40,7 @@ function quoteMentions(quote, alias) {
     try { return new RegExp("(^|[^\\p{L}\\p{N}_])" + escapeRegExp(alias) + "($|[^\\p{L}\\p{N}_])", "iu").test(quote); }
     catch { return quote.toLocaleLowerCase().includes(alias.toLocaleLowerCase()); }
 }
-function characterResolution(candidate, refs, sourceMap, requireReportedSpeech = false) {
+function characterResolution(candidate, refs, sourceMap, requireReportedSpeech = false, claimText = null) {
     if (!boundedString(candidate, 240)) return { id: null, name: null, status: "unresolved" };
     const registries = refs.map(ref => sourceMap.get(ref.messageId)?.characterRegistry || []);
     const all = new Map();
@@ -56,6 +56,10 @@ function characterResolution(candidate, refs, sourceMap, requireReportedSpeech =
     const supported = refs.some(ref => quoteMentions(ref.evidenceQuote, character.name) ||
         character.aliases.some(alias => quoteMentions(ref.evidenceQuote, alias)));
     if (!supported) return { id: null, name: null, status: "not-mentioned-in-evidence" };
+    if (!requireReportedSpeech && typeof claimText === "string" &&
+        ![character.name, ...character.aliases].filter(Boolean).some(alias => quoteMentions(claimText, alias))) {
+        return { id: null, name: null, status: "not-named-in-claim" };
+    }
     if (requireReportedSpeech) {
         const reported = refs.some(ref => {
             const quote = ref.evidenceQuote;
@@ -72,7 +76,7 @@ export function reconcileStructuredClaimAttribution(claim, sources) {
     if (claim?.attribution?.schemaVersion !== 2) return claim;
     const sourceMap = new Map((Array.isArray(sources) ? sources : []).map(source => [source.messageId, source]));
     const refs = (claim.supportGroups || []).flat();
-    const subject = characterResolution(claim.subjectCandidate, refs, sourceMap);
+    const subject = characterResolution(claim.subjectCandidate, refs, sourceMap, false, claim.text);
     const reported = characterResolution(claim.reportedSpeakerCandidate, refs, sourceMap, true);
     const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
     const speakerCharacterIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
@@ -237,7 +241,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const orderedRefs = validGroups.flat().sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
         const first = orderedRefs[0];
-        const subjectResolution = characterResolution(proposal.subject, orderedRefs, sourceMap);
+        const subjectResolution = characterResolution(proposal.subject, orderedRefs, sourceMap, false, proposal.text);
         const reportedResolution = characterResolution(proposal.reportedSpeaker, orderedRefs, sourceMap, true);
         const speakerIds = [...new Set(orderedRefs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
         const recipientIds = [...new Set(orderedRefs.map(ref => ref.recipientId).filter(Boolean))];
@@ -506,7 +510,8 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 subjectAttributionStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" :
                     (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
                         current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
-                            ? "not-mentioned-in-evidence" : "unresolved"),
+                            ? "not-mentioned-in-evidence" : current.subjectAttributionStatus === "not-named-in-claim" ||
+                                claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" : "unresolved"),
                 reportedSpeakerCharacterId,
                 reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" :
                     (current.reportedSpeakerStatus === "ambiguous" || claim.reportedSpeakerStatus === "ambiguous" ? "ambiguous" :
@@ -527,7 +532,8 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                     subjectStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" :
                         (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
                             current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
-                                ? "not-mentioned-in-evidence" : "unresolved"),
+                                ? "not-mentioned-in-evidence" : current.subjectAttributionStatus === "not-named-in-claim" ||
+                                    claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" : "unresolved"),
                     reportedSpeakerCharacterId,
                     reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" :
                         (current.reportedSpeakerStatus === "ambiguous" || claim.reportedSpeakerStatus === "ambiguous" ? "ambiguous" :
