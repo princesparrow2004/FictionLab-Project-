@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries } from "./conversation-memory-structured.js";
 
 export const CONVERSATION_MEMORY_SCHEMA_VERSION = 1;
 export const MEMORY_SOURCE_ID_FIELD = "fictionlabMemorySourceId";
@@ -130,6 +131,7 @@ export function createEmptyConversationMemory(identity) {
     if (!identity?.valid) throw new Error(identity?.error || "Conversation memory identity unavailable.");
     return {
         schemaVersion: CONVERSATION_MEMORY_SCHEMA_VERSION,
+        modelVersion: MEMORY_MODEL_VERSION,
         identity: {
             scopeKind: identity.scopeKind, scopeId: identity.scopeId,
             chatId: identity.chatId, branchId: identity.branchId
@@ -146,6 +148,7 @@ export function validateConversationMemory(memory, identity) {
     const errors = [];
     if (!memory || typeof memory !== "object" || Array.isArray(memory)) return { valid: false, errors: ["Memory document must be an object."] };
     if (memory.schemaVersion !== CONVERSATION_MEMORY_SCHEMA_VERSION) errors.push("Unsupported conversation-memory schema version.");
+    if (memory.modelVersion !== undefined && ![1, MEMORY_MODEL_VERSION].includes(memory.modelVersion)) errors.push("Unsupported structured memory model version.");
     if (!identity?.valid) errors.push(identity?.error || "Conversation memory identity unavailable.");
     const expected = identity?.valid ? {
         scopeKind: identity.scopeKind, scopeId: identity.scopeId,
@@ -164,6 +167,20 @@ export function validateConversationMemory(memory, identity) {
             !Array.isArray(claim.supportGroups) || !claim.supportGroups.length) {
             errors.push("A memory claim has an invalid ID, kind, text, or source-support structure.");
             continue;
+        }
+        if (claim.modelVersion === MEMORY_MODEL_VERSION) {
+            if (!MEMORY_CLAIM_KINDS.includes(claim.kind) ||
+                !["explicit", "reported", "inferred", "uncertain"].includes(claim.certainty) ||
+                !["affirmative", "negative", "mixed", "unknown"].includes(claim.polarity) ||
+                typeof claim.sceneKey !== "string" || !claim.sceneKey || claim.sceneKey.length > 120 ||
+                typeof claim.chapterKey !== "string" || !claim.chapterKey || claim.chapterKey.length > 120 ||
+                !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
+                !claim.relation || !["none", "correction", "contradiction", "update"].includes(claim.relation.type) ||
+                !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)) {
+                errors.push("A structured memory claim has invalid type, attribution, chronology or relationship metadata.");
+            }
+        } else if (memory.modelVersion === MEMORY_MODEL_VERSION && claim.groundingStatus === "verified" && claim.legacyUnstructured !== true && claim.groundingStatus !== "manual") {
+            errors.push("A verified claim in the structured memory model must use the structured claim schema.");
         }
         if (claim.groundingStatus !== undefined &&
             !["verified", "manual", "legacy-unverified"].includes(claim.groundingStatus)) {
@@ -186,7 +203,15 @@ export function validateConversationMemory(memory, identity) {
     for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
         if (!summary || typeof summary.id !== "string" || !summary.id ||
             !["scene", "chapter"].includes(summary.kind) || !Array.isArray(summary.claimIds) ||
-            summary.claimIds.some(id => !ids.has(id))) {
+            summary.claimIds.some(id => !ids.has(id)) ||
+            (summary.modelVersion === MEMORY_MODEL_VERSION &&
+                (typeof summary.text !== "string" || summary.text.length > 10000 ||
+                    !Array.isArray(summary.sourceRanges) || summary.sourceRanges.some(range =>
+                        !range || typeof range.messageId !== "string" || !range.messageId ||
+                        typeof range.sourceHash !== "string" || !range.sourceHash ||
+                        range.chatId !== identity.chatId || range.branchId !== identity.branchId ||
+                        !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+                        range.start < 0 || range.end <= range.start || !Number.isSafeInteger(range.sourceOrdinal))))) {
             errors.push("A memory summary contains invalid or dangling claim references.");
         }
     }
@@ -250,7 +275,7 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         }
     }
     const survivingIds = new Set(nextClaims.map(claim => claim.id));
-    const summaries = [];
+    let summaries = [];
     const summariesToRegenerate = [];
     for (const summary of memory.summaries) {
         const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
@@ -259,9 +284,16 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         summaries.push({ ...summary, claimIds });
     }
     const sourceChanged = options.sourceFingerprint !== undefined && options.sourceFingerprint !== memory.sourceFingerprint;
+    if (memory.modelVersion === MEMORY_MODEL_VERSION) {
+        const rebuilt = buildIncrementalMemorySummaries(memory.summaries, nextClaims, {
+            sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, now: options.now
+        });
+        summaries = rebuilt.summaries;
+        summariesToRegenerate.push(...new Set([...rebuilt.changedIds, ...rebuilt.removedIds]));
+    }
     return {
         memory: {
-            ...memory, claims: nextClaims, summaries,
+            ...memory, modelVersion: memory.modelVersion || 1, claims: nextClaims, summaries,
             sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint,
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
@@ -381,12 +413,13 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
             .map(hashEvidenceQuote)))]
     })));
     const survivingIds = new Set(retained.map(claim => claim.id));
+    const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
+        ? buildIncrementalMemorySummaries(memory.summaries, retained, { now: options.now }).summaries
+        : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         memory: {
             ...memory, claims: retained,
-            summaries: memory.summaries.map(summary => ({
-                ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id))
-            })).filter(summary => summary.claimIds.length),
+            summaries,
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
         tombstones
@@ -404,11 +437,12 @@ export async function applyMemoryErasureLedger(memory, ledger) {
     const retained = memory.claims.filter((claim, index) =>
         !erased.has(hashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
     const ids = new Set(retained.map(claim => claim.id));
+    const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
+        ? buildIncrementalMemorySummaries(memory.summaries, retained).summaries
+        : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         ...memory, claims: retained,
-        summaries: memory.summaries.map(summary => ({
-            ...summary, claimIds: summary.claimIds.filter(id => ids.has(id))
-        })).filter(summary => summary.claimIds.length)
+        summaries
     };
 }
 
@@ -426,6 +460,7 @@ export function markMemoryClaimManuallyReviewed(claim, options = {}) {
 export function buildMemorySummaryText(memory, summaryId) {
     const summary = memory.summaries.find(item => item.id === summaryId);
     if (!summary) return "";
+    if (summary.modelVersion === MEMORY_MODEL_VERSION && typeof summary.text === "string") return summary.text;
     const claims = new Map(memory.claims
         .filter(claim => claim.groundingStatus === "verified" || claim.groundingStatus === "manual")
         .map(claim => [claim.id, claim]));
