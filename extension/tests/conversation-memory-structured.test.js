@@ -1063,7 +1063,7 @@ test("cross-chunk acquisition resolves against an earlier validated observation 
             claimId, characterCandidate: "Mira", state: "believes",
             acquisition: {
                 kind: "observation", characterCandidate: "Mira",
-                supportGroups: [{ messageId: earlier.messageId, evidenceQuote: earlier.text }]
+                supportGroups: [[{ messageId: earlier.messageId, evidenceQuote: earlier.text }]]
             },
             supportGroups: [[{ messageId: later.messageId, evidenceQuote: later.text }]]
         }]
