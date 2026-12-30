@@ -1007,10 +1007,12 @@ export function createConversationMemoryChunkStore(options = {}) {
                         continue;
                     }
                     if (existing.groundingStatus === "manual") continue;
-                    if (existing.kind !== claim.kind || existing.text !== claim.text) {
-                        result = { status: "duplicate-claim-id", memory: null };
+                    const merged = mergeStructuredChunkClaims([[existing], [claim]]);
+                    if (merged.conflicts.length || merged.claims.length !== 1) {
+                        result = { status: "cross-chunk-claim-conflict", memory: null };
                         return;
                     }
+                    byId.set(claim.id, merged.claims[0]);
                 }
                 const claims = [...byId.values()];
                 const availableClaimIds = new Set(claims.map(claim => claim.id));
