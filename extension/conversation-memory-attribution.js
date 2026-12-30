@@ -285,10 +285,11 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
                 const people=attrPeople(text.slice(0,q.start),characterRegistry);
                 label=people.length===1 && /^[A-Z][\p{L}'’-]{1,40}$/u.test(people[0])?people[0]:null;
             }
-            if(!label && !parent && carried && !conflict){
-                const intervening=text.slice(previousEnd,q.start);
-                const introduced=attrPeople(intervening,characterRegistry);
-                if(!introduced.length || introduced.every(person=>attrNorm(person).toLocaleLowerCase()===attrNorm(carried).toLocaleLowerCase())) label=carried;
+            if(!label && !parent && carried && !conflict && i>0 && local[i-1].closed){
+                // Only an explicitly connected interrupted utterance may resume.
+                const continuation=text.slice(previousEnd,q.start).match(/^\s*(?:\[([^\]]+)\]|([A-Z][\p{L}'’-]{1,50}))\s+(?:said|says|asked|asks|told|replied|whispered|muttered|called|shouted|answered)\b[^.!?]*,\s*$/u);
+                const resumed=continuation && (continuation[1]||continuation[2]);
+                if(resumed && attrNorm(resumed).toLocaleLowerCase()===attrNorm(carried).toLocaleLowerCase()) label=carried;
             }
             if(parent) label=null;
             const content=text.slice(q.start+1,Math.max(q.start+1,q.end-(q.closed?1:0)));

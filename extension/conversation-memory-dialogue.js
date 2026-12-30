@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { parseDialogueAttributions, attributionIdentityAllowsCallback } from "./conversation-memory-attribution.js";
 
 export const DIALOGUE_ARCHIVE_SCHEMA_VERSION = 1;
 export const DIALOGUE_CLASSIFIER_VERSION = 1;
@@ -427,11 +428,35 @@ function textLinksCandidate(text, phraseTokens) {
     }
     return false;
 }
-function callbackNamesCandidate(contextSources, exact, candidateOrdinal) {
+function attributedQuoteForSlice(source, startOffset, endOffset, exact) {
+    if (!source || typeof source.text !== "string") return { explicit: false, record: null, ambiguous: false };
+    const records = parseDialogueAttributions(source.text, { characterRegistry: source.characterRegistry || [] })
+        .filter(record => !record.nested && record.mode === "direct" &&
+            record.start < endOffset && record.end > startOffset &&
+            sameTokens(linkTokens(record.text), linkTokens(exact)));
+    if (records.length > 1) return { explicit: true, record: null, ambiguous: true };
+    const record = records[0] || null;
+    return { explicit: Boolean(record?.speaker), record, ambiguous: false };
+}
+function callbackAttributionAllowsCandidate(candidateSource, startOffset, endOffset, exact, callbackSource) {
+    const candidate = attributedQuoteForSlice(candidateSource, startOffset, endOffset, exact);
+    const callbackRecords = parseDialogueAttributions(callbackSource.text, {
+        characterRegistry: callbackSource.characterRegistry || []
+    }).filter(record => !record.nested && record.mode === "direct" &&
+        sameTokens(linkTokens(record.text), linkTokens(exact)));
+    if (candidate.ambiguous || callbackRecords.length > 1) return false;
+    const callback = callbackRecords[0] || null;
+    const callbackExplicit = Boolean(callback?.speaker);
+    if (!candidate.explicit && !callbackExplicit) return true;
+    if (!candidate.explicit || !callbackExplicit || !candidate.record || !callback) return false;
+    return attributionIdentityAllowsCallback(candidate.record, callback);
+}
+function callbackNamesCandidate(contextSources, exact, candidateOrdinal, candidateSource, startOffset, endOffset) {
     if (!isDistinctiveCallbackPhrase(exact) || !Number.isSafeInteger(candidateOrdinal)) return false;
     const phraseTokens = linkTokens(exact);
     return contextSources.some(item => Number.isSafeInteger(item?.sourceOrdinal) && item.sourceOrdinal > candidateOrdinal &&
-        typeof item.text === "string" && textLinksCandidate(item.text, phraseTokens));
+        typeof item.text === "string" && textLinksCandidate(item.text, phraseTokens) &&
+        callbackAttributionAllowsCandidate(candidateSource, startOffset, endOffset, exact, item));
 }
 function candidateMatchesCurrentSource(candidate, sources, identity) {
     const source = sources instanceof Map ? sources.get(candidate?.source?.messageId) :
@@ -567,7 +592,7 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
     if (!resolvedContext.valid) return { status: "invalid-source", candidate: null };
     const groundedContext = resolvedContext.items;
     const contextText = groundedContext.map(item => item.text.slice(0, 1200)).join("\n");
-    const callbackLinked = callbackNamesCandidate(groundedContext, exact, source.sourceOrdinal);
+    const callbackLinked = callbackNamesCandidate(groundedContext, exact, source.sourceOrdinal, source, startOffset, endOffset);
     const deterministic = classify(exact, callbackLinked ? contextText : contextText.replace(/\b(?:what you said (?:earlier|before)|your exact words|you promised me|remember when you said|that phrase you used)\b/ig, ""));
     if (callbackLinked && !deterministic.matchedRuleIds.includes("high.later-callback")) deterministic.matchedRuleIds.push("high.later-callback");
     if (callbackLinked && !["critical", "high"].includes(deterministic.tier)) deterministic.tier = "high";
@@ -601,7 +626,7 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
             contextualFeatures: groundedContext.map(item => ({
                 messageId: item?.messageId || null, sourceHash: item?.sourceHash || null,
                 sourceOrdinal: item?.sourceOrdinal ?? null,
-                feature: callbackLinked && callbackNamesCandidate([item], exact, source.sourceOrdinal) ? "candidate-specific-later-callback" : "adjacent-context"
+                feature: callbackLinked && callbackNamesCandidate([item], exact, source.sourceOrdinal, source, startOffset, endOffset) ? "candidate-specific-later-callback" : "adjacent-context"
             })),
             rationale: rationale.slice(0, 320), evaluationRevision,
             modelProposal: proposalValid ? { tier: modelProposal.tier, status: uncertain ? "uncorroborated" : "corroborated" } : null

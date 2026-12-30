@@ -421,7 +421,7 @@ const msg = (owner, messageId, sourceOrdinal, text, sourceHash = "hash-" + messa
     ({ ...source(text, owner), messageId, sourceOrdinal, sourceHash });
 const legacyClaim = (owner, id, messageId) => ({ id, kind: "fact", text: "Claim " + id,
     supportGroups: [[{ messageId, sourceHash: "claim-hash-" + id, chatId: owner.chatId, branchId: owner.branchId }]] });
-const unit = (owner, item, extra = {}) => classifyDialogueUnit({ identity: owner, source: item, startOffset: 0, endOffset: item.text.length, ...extra });
+const unit = (owner, item, extra = {}) => classifyDialogueUnit({ identity: owner, source: item, startOffset: item.startOffset ?? 0, endOffset: item.endOffset ?? item.text.length, ...extra });
 const allEntries = memory => [...(memory?.dialoguePlane?.candidates || []), ...(memory?.dialoguePlane?.archive || [])];
 const withEntry = (memory, entry) => {
     const next = structuredClone(memory);
@@ -1024,6 +1024,50 @@ test("model proposals cannot bypass callback linkage and a linked callback never
 });
 
 // ---------------------------------------------------------------------------
+
+test("runtime callback promotion requires matching independently resolved speaker identities", async () => {
+    const registry=[{id:"mara-id",name:"Mara",aliases:["M"]},{id:"tobin-id",name:"Tobin",aliases:[]}];
+    const candidate=msg(identity,"speaker-candidate",0,'[Mara]: "You can use the blue door."');
+    candidate.characterRegistry=registry;
+    const start=candidate.text.indexOf('"'), end=candidate.text.lastIndexOf('"')+1;
+    const matching=msg(identity,"speaker-callback",1,"Remember when you said 'You can use the blue door,' Mara asked.");
+    matching.characterRegistry=registry;
+    const accepted=await callbackCase("attributed-match",{candidates:[{...candidate,startOffset:start,endOffset:end}],callback:matching});
+    assertPromoted(accepted,'"You can use the blue door."',"matching speaker identity");
+    const different=msg(identity,"speaker-callback",1,"Remember when you said 'You can use the blue door,' Tobin asked.");
+    different.characterRegistry=registry;
+    const rejected=await callbackCase("attributed-different",{candidates:[{...candidate,startOffset:start,endOffset:end}],callback:different});
+    assertNotPromoted(rejected,"different known callback speaker");
+});
+test("runtime callback promotion fails closed when an explicitly attributed candidate has an unknown callback speaker", async () => {
+    const registry=[{id:"mara-id",name:"Mara",aliases:[]}];
+    const candidate=msg(identity,"speaker-candidate",0,'[Mara]: "You can use the blue door."');
+    candidate.characterRegistry=registry;
+    const start=candidate.text.indexOf('"'), end=candidate.text.lastIndexOf('"')+1;
+    const callback=msg(identity,"speaker-callback",1,"Remember when you said 'You can use the blue door'?");
+    callback.characterRegistry=registry;
+    const result=await callbackCase("attributed-unknown",{candidates:[{...candidate,startOffset:start,endOffset:end}],callback});
+    assertNotPromoted(result,"unknown callback speaker");
+});
+test("legacy unattributed direct callbacks remain eligible when neither side asserts a speaker identity", async () => {
+    const candidate=msg(identity,"legacy-candidate",0,"You can use the blue door.");
+    const callback=msg(identity,"legacy-callback",1,"Remember when you said 'You can use the blue door'? That was our code.");
+    const result=await callbackCase("legacy-unattributed",{candidates:[candidate],callback});
+    assertPromoted(result,"You can use the blue door.","legacy unattributed direct callback");
+});
+test("multiple explicitly attributed speakers in one callback message cannot cross-link candidates", async () => {
+    const registry=[{id:"mara-id",name:"Mara",aliases:[]},{id:"tobin-id",name:"Tobin",aliases:[]}];
+    const mara=msg(identity,"multi-mara",0,'[Mara]: "You can use the blue door."');
+    const tobin=msg(identity,"multi-tobin",1,'[Tobin]: "Meet me behind the station."');
+    mara.characterRegistry=registry;tobin.characterRegistry=registry;
+    const start=mara.text.indexOf('"'),end=mara.text.lastIndexOf('"')+1;
+    const callback=msg(identity,"multi-callback",2,"Remember when you said 'You can use the blue door,' Mara asked. Remember when you said 'Meet me behind the station,' Tobin asked.");
+    callback.characterRegistry=registry;
+    const result=await callbackCase("multi-speaker-isolation",{candidates:[{...mara,startOffset:start,endOffset:end},tobin],callback,targetIndex:0});
+    assertPromoted(result,'"You can use the blue door."',"Mara callback only promotes Mara candidate");
+    assert.equal(result.others[0],"contextual");
+});
+
 // Concurrency.
 // ---------------------------------------------------------------------------
 test("competing dialogue writers from the same revision: one commits, the stale writer cannot overwrite it", async () => {
@@ -1279,6 +1323,31 @@ test("explicit unique aliases resolve IDs, while duplicate registry aliases rema
 });
 
 
+
+test("independent adjacent quotations do not inherit the preceding speaker", () => {
+    const records=attribution('"Wait," Mara said. "No."');
+    assert.equal(records.length,2);
+    knownSpeaker(records[0],"Mara");
+    assert.equal(records[1].status,"unknown");
+    assert.equal(records[1].speaker,null);
+});
+test("a competing action beat identifies only its own single named subject", () => {
+    const records=attribution('"Wait," Mara said. Tobin looked away. "No."');
+    assert.equal(records.length,2);
+    knownSpeaker(records[0],"Mara");
+    knownSpeaker(records[1],"Tobin");
+    const ambiguous=attribution('"Wait," Mara said. Tobin and Ilse looked away. "No."');
+    assert.equal(ambiguous[1].status,"unknown");
+});
+test("action beats separated from the quotation by a paragraph break do not identify its speaker", () => {
+    const records=attribution('"Wait," Mara said.\n\nTobin looked away.\n\n"No."');
+    assert.equal(records.length,2);
+    knownSpeaker(records[0],"Mara");
+    assert.equal(records[1].status,"unknown");
+});
+test("colon-less parenthetical action roleplay tags identify their explicit speaker", () => {
+    knownSpeaker(firstAttribution('[Julian] (crossing his arms) "Move."'),"Julian");
+});
 test("attribution rejects action beats with competing subjects", () => {
     const record=firstAttribution('Tobin shrugged, Mara looked away. "Fine."');
     assert.equal(record.status,"unknown");
