@@ -225,7 +225,7 @@ test("reclassification racing with permanent erasure cannot resurrect an archive
             return store.write(...args);
         }
     };
-    await assert.rejects(() => persistDialogueReclassification(racingStore, identity, first.candidate.entryId, {
+    await assert.rejects(() => persistDialogueReclassification(racingStore, raceIdentity, first.candidate.entryId, {
         sources: new Map([[original.messageId, original]]),
         contextSources: [{ messageId: "callback", sourceHash: "cb", text: "Remember when you said that exact phrase?" }]
     }));
