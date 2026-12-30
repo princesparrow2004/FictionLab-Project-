@@ -5,8 +5,9 @@ import { collectConversationSources, resolveConversationMemoryIdentity } from ".
 import { IDBFactory } from "fake-indexeddb";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
+import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
 
-function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000, readGate, onReadStarted } = {}) {
+function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000, readGate, onReadStarted, memoryRecordFactory } = {}) {
     const contexts = new Map();
     const context = {
         chatId: "chunk-worker-chat", characterId: 0, characters: [{ avatar: "chunk-worker.png" }],
@@ -36,7 +37,8 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
         },
         async claimNext(id, options) {
             if (jobsByIdentity.has(id.storageKey)) return { status: "empty", job: null };
-            const captured = await collectConversationSources(contexts.get(id.storageKey).chat, id);
+            const liveContext = contexts.get(id.storageKey);
+            const captured = await collectConversationSources(liveContext.chat, id, liveContext);
             const job = { jobId: "chunk-job-" + id.storageKey, leaseToken: "parent-token-" + id.storageKey,
                 sourceFingerprint: captured.sourceFingerprint, status: "running", kind: options.kind,
                 pipelineVersion: options.pipelineVersion };
@@ -136,7 +138,9 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
     };
     const worker = createConversationMemoryChunkWorker({
         getContext: id => contexts.get(id.storageKey),
-        store: { async read() { onReadStarted?.(); if (readGate) await readGate; return { status: "missing" }; }, async readLedger() { return { status: "missing", record: null }; } },
+        store: { async read() { onReadStarted?.(); if (readGate) await readGate;
+            return memoryRecordFactory ? await memoryRecordFactory(context, identity) : { status: "missing" };
+        }, async readLedger() { return { status: "missing", record: null }; } },
         jobs, chunkStore, profileAdapter, concurrency, leaseMs: 90000, timeoutMs: 60000
     });
     return {
@@ -153,6 +157,35 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
         get writes() { return writes; }
     };
 }
+
+
+test("worker sends only changed source ranges to the provider after a restart", async t => {
+    let seededCoverage = [];
+    const h = makeHarness({
+        messageCount: 2, messageLength: 40,
+        memoryRecordFactory: async (context, id) => {
+            const prior = await collectConversationSources(context.chat, id, context);
+            const planned = await planConversationMemoryChunks(prior.sources, id, prior.sourceFingerprint, {
+                maxPromptCharacters: 500
+            });
+            seededCoverage = planned.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
+                ...range, schemaHash: planned.manifest.schemaHash, plannerVersion: planned.manifest.plannerVersion
+            }));
+            context.chat[1].mes = "Edited source message: the silver key is missing.";
+            return { status: "valid", record: { revision: 7, memory: { claims: [], extractionCoverage: seededCoverage } } };
+        },
+        provider: async () => ({ status: "success", claims: [] })
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.ok(seededCoverage.length > 0);
+    assert.equal(h.providerCalls.length, 1);
+    assert.ok(h.providerCalls.every(call => call.ownedRanges.every(range =>
+        range.messageId === "chunk-worker-message-1")));
+    assert.ok(h.providerCalls.some(call => call.prompt.includes("Edited source message: the silver key is missing.")));
+    assert.ok(h.providerCalls.every(call => !call.prompt.includes("0:" + "x".repeat(40))));
+});
 
 test("chunk worker issues independent provider requests concurrently within its configured bound", async t => {
     let release;
