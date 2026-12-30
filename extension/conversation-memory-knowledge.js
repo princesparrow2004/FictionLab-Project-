@@ -212,9 +212,12 @@ function claimMap(claims) {
     return map;
 }
 function exactClaimSupport(claim, groups) {
-    const refs = (claim?.supportGroups || []).flat();
-    const known = new Set(refs.map(ref => [ref.messageId, ref.sourceHash, ref.chatId, ref.branchId, ref.start, ref.end, ref.evidenceQuote].join("\u0000")));
-    return groups.flat().every(ref => known.has([ref.messageId, ref.sourceHash, ref.chatId, ref.branchId, ref.start, ref.end, ref.evidenceQuote].join("\u0000")));
+    if (!Array.isArray(claim?.supportGroups) || !Array.isArray(groups)) return false;
+    const refs = claim.supportGroups.flat();
+    const known = new Set(refs.filter(Boolean).map(ref =>
+        [ref.messageId, ref.sourceHash, ref.chatId, ref.branchId, ref.start, ref.end, ref.evidenceQuote].join("\u0000")));
+    return groups.flat().every(ref => ref && known.has(
+        [ref.messageId, ref.sourceHash, ref.chatId, ref.branchId, ref.start, ref.end, ref.evidenceQuote].join("\u0000")));
 }
 function validRecordId(id) { return bounded(id, 180) && /^[a-z0-9][a-z0-9:_-]{7,179}$/i.test(id); }
 function recordEvidenceHash(ref) {
