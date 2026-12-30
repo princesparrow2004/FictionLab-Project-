@@ -11,7 +11,8 @@ const ledger = {
     scopeId: identity.scopeId, chatId: identity.chatId, branchId: identity.branchId,
     schemaVersion: 1, revision: 0, tombstones: [], updatedAt: null
 };
-const options = { identity, sourceFingerprint: fingerprint, erasureLedger: ledger };
+const erasureLedgerStore = { readLedger: async () => ({ status: "valid", record: ledger }) };
+const options = { identity, sourceFingerprint: fingerprint, erasureLedger: ledger, erasureLedgerStore };
 
 test("retrieval rejects absent, empty, malformed, and mismatched current fingerprints", async () => {
     for (const value of [undefined, "", "not-a-hash", "b".repeat(64)]) {
@@ -66,4 +67,28 @@ test("valid empty retrieval applies the mandatory ledger and preserves world-onl
     assert.equal(result.budget.tokenCountExact, false);
     const pov = await retrieveConversationMemory(memory, { mode: "character" }, options);
     assert.equal(pov.status, "blocked");
+});
+
+
+test("retrieval allow-lists only the exact world mode before selection", async () => {
+    for (const mode of ["character", "group", "CHARACTER", "World", "world-only", "pov", "", null, 7, {}]) {
+        const result = await retrieveConversationMemory(memory, { mode }, options);
+        assert.ok(["blocked", "invalid-request"].includes(result.status), String(mode));
+        assert.deepEqual(result.claims, []);
+    }
+    assert.equal((await retrieveConversationMemory(memory, { mode: "world" }, options)).status, "ok");
+});
+
+test("retrieval never falls back to a supplied ledger when the current store read fails", async () => {
+    const staleStore = { readLedger: async () => ({ status: "unavailable", record: null }) };
+    const result = await retrieveConversationMemory(memory, {}, { ...options, erasureLedgerStore: staleStore });
+    assert.equal(result.status, "erasure-ledger-unavailable");
+    assert.deepEqual(result.claims, []);
+});
+
+test("retrieval rejects a caller ledger that differs from the current canonical ledger", async () => {
+    const stale = { ...ledger, revision: 2, tombstones: [{ claimHash: "b".repeat(64), sourceHashes: [], evidenceHashes: [] }] };
+    const result = await retrieveConversationMemory(memory, {}, { ...options, erasureLedger: stale });
+    assert.equal(result.status, "erasure-ledger-unavailable");
+    assert.deepEqual(result.claims, []);
 });
