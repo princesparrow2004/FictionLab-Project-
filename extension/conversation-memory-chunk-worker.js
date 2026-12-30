@@ -179,7 +179,10 @@ export function createConversationMemoryChunkWorker(options = {}) {
         let created;
         try {
             created = await chunkStore.createGeneration(identity, job, planned.manifest, {
-                baseMemoryRevision, baseErasureLedgerRevision, structuredSchemaVersion: 2
+                baseMemoryRevision, baseErasureLedgerRevision,
+                baseMemorySnapshot: memoryRead.status === "valid" ? memoryRead.record : null,
+                baseErasureLedgerSnapshot: ledgerRead.status === "valid" ? ledgerRead.record : null,
+                structuredSchemaVersion: 2
             });
         } catch (error) {
             if (stopped) return null;

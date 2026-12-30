@@ -457,7 +457,7 @@ export function createConversationMemoryChunkStore(options = {}) {
     }
 
     async function createGeneration(identity, parentLease, manifest, {
-        baseMemoryRevision = 0, baseErasureLedgerRevision = 0, maxChunkAttempts = defaultMaxAttempts,
+        baseMemoryRevision = 0, baseErasureLedgerRevision = 0, baseMemorySnapshot, baseErasureLedgerSnapshot, maxChunkAttempts = defaultMaxAttempts,
         structuredSchemaVersion = null
     } = {}) {
         if (!validIdentity(identity)) fail("identity-unavailable", "A valid chat identity is required.");
@@ -535,6 +535,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                 ...identityFields(identity), generationId, parentJobId: parent.jobId,
                 sourceFingerprint: manifest.sourceFingerprint, pipelineVersion: parent.pipelineVersion,
                 structuredSchemaVersion, baseMemoryRevision, baseErasureLedgerRevision,
+                baseMemoryHash: baseMemorySnapshot === undefined ? null : sha256Sync(canonical(baseMemorySnapshot)),
+                baseErasureLedgerHash: baseErasureLedgerSnapshot === undefined ? null : sha256Sync(canonical(baseErasureLedgerSnapshot)),
                 manifest: structuredClone(manifest), manifestHash: manifest.manifestHash,
                 expectedChunkCount: manifest.expectedChunkCount, status: "planned",
                 createdAt: timestamp, updatedAt: timestamp, completedAt: null,
@@ -1067,11 +1069,13 @@ export function createConversationMemoryChunkStore(options = {}) {
                 }
                 const memoryRevision = memoryEnvelope?.revision || 0;
                 const ledgerRevision = ledger?.revision || 0;
-                if (memoryRevision !== generation.baseMemoryRevision) {
+                if (memoryRevision !== generation.baseMemoryRevision ||
+                    (generation.baseMemoryHash && generation.baseMemoryHash !== sha256Sync(canonical(memoryEnvelope || null)))) {
                     result = { status: "memory-revision-conflict", memory: null };
                     return;
                 }
-                if (ledgerRevision !== generation.baseErasureLedgerRevision) {
+                if (ledgerRevision !== generation.baseErasureLedgerRevision ||
+                    (generation.baseErasureLedgerHash && generation.baseErasureLedgerHash !== sha256Sync(canonical(ledger || null)))) {
                     result = { status: "erasure-ledger-conflict", memory: null };
                     return;
                 }
