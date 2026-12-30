@@ -1,5 +1,6 @@
 import { validateGroundedMemoryClaims } from "./conversation-memory.js";
 import { validateStructuredMemoryClaims } from "./conversation-memory-structured.js";
+import { validateProposedKnowledgeRecords, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
 
 export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
 
@@ -125,8 +126,14 @@ function parseStructuredResponse(result) {
     let parsed;
     try { parsed = JSON.parse(cleaned); }
     catch { throw Object.assign(new Error("Memory provider response was not valid JSON."), { code: "invalid-response" }); }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.claims)) {
-        throw Object.assign(new Error("Memory provider response must be an object containing a claims array."), { code: "invalid-response" });
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        !Array.isArray(parsed.claims) || !Array.isArray(parsed.observations) ||
+        !Array.isArray(parsed.disclosures) || !Array.isArray(parsed.knowledgeTransitions) ||
+        parsed.claims.length > 4000 ||
+        parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations ||
+        parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
+        parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions) {
+        throw Object.assign(new Error("Memory provider response must contain bounded claims, observations, disclosures and knowledgeTransitions arrays."), { code: "invalid-response" });
     }
     return parsed;
 }
@@ -349,9 +356,18 @@ export function createMemoryProfileAdapter({
                     ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
                 if (grounded.rejected.length || grounded.accepted.length !== parsed.claims.length) {
-                    throw Object.assign(new Error("Memory response failed source/evidence validation; no claims were accepted."), { code: "invalid-response", rejected: grounded.rejected });
+                    throw Object.assign(new Error("Memory response failed source/evidence validation; no claims were accepted."), { code: "invalid-response" });
                 }
-                return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted };
+                const knowledge = await validateProposedKnowledgeRecords({
+                    observations: parsed.observations,
+                    disclosures: parsed.disclosures,
+                    knowledgeTransitions: parsed.knowledgeTransitions
+                }, grounded.accepted, identity, sources, ownedRanges);
+                if (knowledge.rejected.length) {
+                    throw Object.assign(new Error("Memory response failed complete knowledge-plane validation."), { code: "invalid-response" });
+                }
+                return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted,
+                    knowledge: knowledge.accepted };
             } catch (error) {
                 const status = errorStatus(error, timedOut, signal);
                 return { status, error: "Memory provider request failed.", code: status };
