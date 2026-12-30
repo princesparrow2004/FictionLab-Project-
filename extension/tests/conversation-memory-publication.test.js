@@ -677,16 +677,19 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal(committedMemory.record.revision, 1);
     assert.ok(committedMemory.record.memory.claims.length > 0);
     assert.ok(committedMemory.record.memory.summaries.length > 0);
-    const publishedMemorySnapshot = structuredClone(committedMemory.record);
+    const publishedEnvelopeTx = db.transaction("conversationMemories", "readonly");
+    const publishedEnvelope = await new Promise((resolve, reject) => {
+        const request = publishedEnvelopeTx.objectStore("conversationMemories").get(identity.storageKey);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+    });
+    await transactionDone(publishedEnvelopeTx);
+    assert.ok(publishedEnvelope);
+    const publishedMemorySnapshot = structuredClone(publishedEnvelope);
     const publishedDependenciesSnapshot = structuredClone({
-        claims: committedMemory.record.memory.claims.map(claim => ({
-            id: claim.id, supportGroups: claim.supportGroups, dependencyIds: claim.dependencyIds ?? null
-        })),
-        summaries: committedMemory.record.memory.summaries.map(summary => ({
-            id: summary.id, parentId: summary.parentId, childIds: summary.childIds,
-            claimIds: summary.claimIds, sourceRanges: summary.sourceRanges
-        })),
-        knowledgePlane: committedMemory.record.memory.knowledgePlane
+        claims: publishedEnvelope.memory.claims,
+        summaries: publishedEnvelope.memory.summaries,
+        knowledgePlane: publishedEnvelope.memory.knowledgePlane
     });
     const generationSnapshot = structuredClone(generationRows);
     const completedChunkSnapshot = structuredClone(chunkRows);
@@ -728,17 +731,19 @@ test("real profile adapter and chunk worker validate and atomically publish prov
 
     const afterFailure = await memory.read(identity);
     assert.equal(afterFailure.status, "valid");
-    assert.deepEqual(afterFailure.record, publishedMemorySnapshot,
-        "the complete previously published non-empty memory record must remain byte-for-byte equivalent");
+    const finalEnvelopeTx = finalDb.transaction("conversationMemories", "readonly");
+    const finalEnvelope = await new Promise((resolve, reject) => {
+        const request = finalEnvelopeTx.objectStore("conversationMemories").get(identity.storageKey);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+    });
+    await transactionDone(finalEnvelopeTx);
+    assert.deepEqual(finalEnvelope, publishedMemorySnapshot,
+        "the complete previously published non-empty IndexedDB memory envelope must remain unchanged");
     assert.deepEqual({
-        claims: afterFailure.record.memory.claims.map(claim => ({
-            id: claim.id, supportGroups: claim.supportGroups, dependencyIds: claim.dependencyIds ?? null
-        })),
-        summaries: afterFailure.record.memory.summaries.map(summary => ({
-            id: summary.id, parentId: summary.parentId, childIds: summary.childIds,
-            claimIds: summary.claimIds, sourceRanges: summary.sourceRanges
-        })),
-        knowledgePlane: afterFailure.record.memory.knowledgePlane
+        claims: finalEnvelope.memory.claims,
+        summaries: finalEnvelope.memory.summaries,
+        knowledgePlane: finalEnvelope.memory.knowledgePlane
     }, publishedDependenciesSnapshot, "published claim, hierarchy, and knowledge dependency records must remain unchanged");
 
     const finalDb = await chunks.openDatabase();
