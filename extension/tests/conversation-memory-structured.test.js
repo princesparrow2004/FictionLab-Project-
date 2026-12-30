@@ -556,7 +556,11 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         assert.equal(extracted.rejected.length, 0);
         assert.equal(extracted.accepted.length, 1);
         assert.equal(extracted.accepted[0].subjectCandidate, "Mira");
-        assert.equal(extracted.accepted[0].subjectCharacterId, "character:mira.png");
+        assert.equal(extracted.accepted[0].subjectCharacterId, "character:mira.png", JSON.stringify({
+            subject: extracted.accepted[0].subject, status: extracted.accepted[0].subjectAttributionStatus,
+            quoteStart: quote.slice(0, 100), quoteLength: quote.length,
+            registry: source.characterRegistry
+        }));
         const written = await chunks.writeChunkResult(resolved, parent.job, generation.generation.generationId,
             lease.chunk.chunkId, lease.chunk.leaseToken, extracted.accepted, sourceTexts);
         assert.equal(written.status, "updated");
