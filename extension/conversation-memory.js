@@ -182,8 +182,6 @@ export function validateConversationMemory(memory, identity) {
                 !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)) {
                 errors.push("A structured memory claim has invalid type, attribution, chronology or relationship metadata.");
             }
-        } else if (memory.modelVersion === MEMORY_MODEL_VERSION && claim.groundingStatus === "verified" && claim.legacyUnstructured !== true && claim.groundingStatus !== "manual") {
-            errors.push("A verified claim in the structured memory model must use the structured claim schema.");
         }
         if (claim.groundingStatus !== undefined &&
             !["verified", "manual", "legacy-unverified"].includes(claim.groundingStatus)) {
@@ -309,10 +307,14 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     }
     const sourceChanged = options.sourceFingerprint !== undefined && options.sourceFingerprint !== memory.sourceFingerprint;
     if (memory.modelVersion === MEMORY_MODEL_VERSION) {
+        const legacySummaries = summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION);
         const rebuilt = buildIncrementalMemorySummaries(memory.summaries, nextClaims, {
             sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, now: options.now
         });
-        summaries = rebuilt.summaries;
+        const retainedLegacy = legacySummaries.map(summary => ({
+            ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id))
+        })).filter(summary => summary.claimIds.length);
+        summaries = [...retainedLegacy, ...rebuilt.summaries];
         summariesToRegenerate.push(...new Set([...rebuilt.changedIds, ...rebuilt.removedIds]));
     }
     return {
@@ -438,7 +440,14 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     })));
     const survivingIds = new Set(retained.map(claim => claim.id));
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
-        ? buildIncrementalMemorySummaries(memory.summaries, retained, { sourceFingerprint: memory.sourceFingerprint, now: options.now }).summaries
+        ? [
+            ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
+                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id)) }))
+                .filter(summary => summary.claimIds.length),
+            ...buildIncrementalMemorySummaries(memory.summaries, retained, {
+                sourceFingerprint: memory.sourceFingerprint, now: options.now
+            }).summaries
+        ]
         : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         memory: {
@@ -462,7 +471,14 @@ export async function applyMemoryErasureLedger(memory, ledger) {
         !erased.has(hashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
     const ids = new Set(retained.map(claim => claim.id));
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
-        ? buildIncrementalMemorySummaries(memory.summaries, retained, { sourceFingerprint: memory.sourceFingerprint }).summaries
+        ? [
+            ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
+                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) }))
+                .filter(summary => summary.claimIds.length),
+            ...buildIncrementalMemorySummaries(memory.summaries, retained, {
+                sourceFingerprint: memory.sourceFingerprint
+            }).summaries
+        ]
         : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         ...memory, claims: retained,
