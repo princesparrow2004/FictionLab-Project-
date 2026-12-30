@@ -529,7 +529,27 @@ test("real profile adapter and chunk worker validate and atomically publish prov
 
     assert.equal(providerCalls, 1, "the real adapter must dispatch exactly one structured provider request");
     const saved = await memory.read(identity);
-    assert.equal(saved.status, "valid", "worker errors: " + JSON.stringify(workerErrors) + "; jobs: " + JSON.stringify(await jobs.list(identity)));
+    const db = await chunks.openDatabase();
+    const diagnosticTx = db.transaction(["conversationMemoryGenerations", "conversationMemoryChunks"], "readonly");
+    const generationRows = await new Promise((resolve, reject) => {
+        const request = diagnosticTx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+    const chunkRows = [];
+    for (const generation of generationRows) {
+        const rows = await new Promise((resolve, reject) => {
+            const request = diagnosticTx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generation.generationId);
+            request.onsuccess = () => resolve(request.result || []);
+            request.onerror = () => reject(request.error);
+        });
+        chunkRows.push(...rows);
+    }
+    await transactionDone(diagnosticTx);
+    assert.equal(saved.status, "valid", "worker errors: " + JSON.stringify(workerErrors) +
+        "; jobs: " + JSON.stringify(await jobs.list(identity)) +
+        "; generations: " + JSON.stringify(generationRows) +
+        "; chunks: " + JSON.stringify(chunkRows));
     assert.equal(saved.record.memory.claims.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.observations.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.disclosures.length, 0);
