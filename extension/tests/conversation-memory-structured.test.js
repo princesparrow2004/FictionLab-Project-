@@ -473,7 +473,8 @@ test("structured claims pass the chunk-store barrier and publish traceable scene
         const grounded = await validateStructuredMemoryClaims([proposal], captured.sources, resolved, lease.chunk.ownedRanges, []);
         assert.equal(grounded.rejected.length, 0);
         const written = await chunks.writeChunkResult(resolved, claimed.job, created.generation.generationId,
-            lease.chunk.chunkId, lease.chunk.leaseToken, grounded.accepted, sourceTexts);
+            lease.chunk.chunkId, lease.chunk.leaseToken, grounded.accepted, sourceTexts,
+            { observations: [], disclosures: [], transitions: [] });
         assert.equal(written.status, "updated");
     }
     const published = await chunks.publishGeneration(resolved, claimed.job, created.generation.generationId, {
@@ -559,7 +560,8 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         assert.equal(extracted.accepted[0].subjectCandidate, "Mira");
         assert.equal(extracted.accepted[0].subjectCharacterId, "character:mira.png");
         const written = await chunks.writeChunkResult(resolved, parent.job, generation.generation.generationId,
-            lease.chunk.chunkId, lease.chunk.leaseToken, extracted.accepted, sourceTexts);
+            lease.chunk.chunkId, lease.chunk.leaseToken, extracted.accepted, sourceTexts,
+            { observations: [], disclosures: [], transitions: [] });
         assert.equal(written.status, "updated");
         if (index === 0) {
             const early = await chunks.publishGeneration(resolved, parent.job, generation.generation.generationId, {
@@ -1052,7 +1054,7 @@ test("cross-chunk acquisition resolves against an earlier validated observation 
         }],
         disclosures: [], knowledgeTransitions: []
     }, [earlierClaim], identity, [earlier, later], [owned(earlier)]);
-    assert.equal(acquired.rejected.length, 0);
+    assert.equal(acquired.rejected.length, 0, JSON.stringify(acquired.rejected));
     assert.equal(acquired.accepted.observations.length, 1);
 
     const proposedTransition = await validateProposedKnowledgeRecords({
