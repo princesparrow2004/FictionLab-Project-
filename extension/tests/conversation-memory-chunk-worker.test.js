@@ -163,19 +163,19 @@ test("worker sends only changed source ranges to the provider after a restart", 
     let seededCoverage = [];
     const h = makeHarness({
         messageCount: 2, messageLength: 40,
-        memoryRecordFactory: async (context, id) => {
-            const prior = await collectConversationSources(context.chat, id, context);
-            const planned = await planConversationMemoryChunks(prior.sources, id, prior.sourceFingerprint, {
-                maxPromptCharacters: 500
-            });
-            seededCoverage = planned.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
-                ...range, schemaHash: planned.manifest.schemaHash, plannerVersion: planned.manifest.plannerVersion
-            }));
-            context.chat[1].mes = "Edited source message: the silver key is missing.";
-            return { status: "valid", record: { revision: 7, memory: { claims: [], extractionCoverage: seededCoverage } } };
-        },
+        memoryRecordFactory: async () => ({
+            status: "valid", record: { revision: 7, memory: { claims: [], extractionCoverage: seededCoverage } }
+        }),
         provider: async () => ({ status: "success", claims: [] })
     });
+    const prior = await collectConversationSources(h.context.chat, h.identity, h.context);
+    const planned = await planConversationMemoryChunks(prior.sources, h.identity, prior.sourceFingerprint, {
+        maxPromptCharacters: 500
+    });
+    seededCoverage = planned.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
+        ...range, schemaHash: planned.manifest.schemaHash, plannerVersion: planned.manifest.plannerVersion
+    }));
+    h.context.chat[1].mes = "Edited source message: the silver key is missing.";
     t.after(() => h.worker.stop());
     await h.worker.wake(h.identity);
     await h.worker.flush();
