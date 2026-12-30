@@ -1055,17 +1055,25 @@ test("legacy unattributed direct callbacks remain eligible when neither side ass
     const result=await callbackCase("legacy-unattributed",{candidates:[candidate],callback});
     assertPromoted(result,"You can use the blue door.","legacy unattributed direct callback");
 });
-test("multiple explicitly attributed speakers in one callback message cannot cross-link candidates", async () => {
+test("a callback from one of two named speakers cannot promote the other speaker's identical candidate", async () => {
     const registry=[{id:"mara-id",name:"Mara",aliases:[]},{id:"tobin-id",name:"Tobin",aliases:[]}];
+    const phrase='"You can use the blue door."';
     const mara=msg(identity,"multi-mara",0,'[Mara]: "You can use the blue door."');
-    const tobin=msg(identity,"multi-tobin",1,'[Tobin]: "Meet me behind the station."');
+    const tobin=msg(identity,"multi-tobin",1,'[Tobin]: "You can use the blue door."');
     mara.characterRegistry=registry;tobin.characterRegistry=registry;
-    const start=mara.text.indexOf('"'),end=mara.text.lastIndexOf('"')+1;
-    const callback=msg(identity,"multi-callback",2,"Remember when you said 'You can use the blue door,' Mara asked.\n\n[Tobin]: \"I remember the station.\"");
+    const maraStart=mara.text.indexOf('"'),maraEnd=mara.text.lastIndexOf('"')+1;
+    const tobinStart=tobin.text.indexOf('"'),tobinEnd=tobin.text.lastIndexOf('"')+1;
+    const callback=msg(identity,"multi-callback",2,"Remember when you said 'You can use the blue door,' Mara asked.");
     callback.characterRegistry=registry;
-    const result=await callbackCase("multi-speaker-isolation",{candidates:[{...mara,startOffset:start,endOffset:end},tobin],callback,targetIndex:0});
-    assertPromoted(result,'"You can use the blue door."',"Mara callback only promotes Mara candidate");
-    assert.equal(result.others[0],"contextual");
+    const result=await callbackCase("multi-speaker-isolation",{
+        candidates:[
+            {...mara,startOffset:maraStart,endOffset:maraEnd},
+            {...tobin,startOffset:tobinStart,endOffset:tobinEnd}
+        ],
+        callback,targetIndex:0
+    });
+    assertPromoted(result,phrase,"Mara callback promotes Mara candidate");
+    assert.equal(result.others[0],"contextual","identical Tobin candidate remains unpromoted");
 });
 
 // Concurrency.
