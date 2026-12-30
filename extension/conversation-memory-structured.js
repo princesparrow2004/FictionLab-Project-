@@ -503,7 +503,9 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                     (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
                         current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
                             ? "not-mentioned-in-evidence" : current.subjectAttributionStatus === "not-named-in-claim" ||
-                                claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" : "unresolved"),
+                                claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" :
+                            current.subjectAttributionStatus === "role-not-established" || claim.subjectAttributionStatus === "role-not-established"
+                                ? "role-not-established" : "unresolved"),
                 reportedSpeakerCharacterId,
                 reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-role-evidence" :
                     (current.reportedSpeakerStatus === "ambiguous" || claim.reportedSpeakerStatus === "ambiguous" ? "ambiguous" :
