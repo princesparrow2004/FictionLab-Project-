@@ -694,7 +694,8 @@ export async function applyKnowledgeErasureLedger(plane, ledger) {
     // binds every supplied content hash. Never infer broad scope from record tombstones.
     const erasedSourceHashes = new Set();
     const erasedEvidenceHashes = new Set();
-    const validContentHash = value => typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
+    const validContentHash = value => typeof value === "string" && value.length > 0 &&
+        value.length <= 300 && value.trim() === value;
     const matchesTypedDigest = async (claimHash, prefix, hash) =>
         validContentHash(hash) && typeof claimHash === "string" &&
         claimHash === prefix + await sha256Hex(hash);
