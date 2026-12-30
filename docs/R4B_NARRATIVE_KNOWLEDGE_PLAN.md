@@ -8,7 +8,7 @@ FictionLab must remember not only what happened, but also **who said what, who w
 
 1. Preserve selected important dialogue verbatim, including exact wording and source location. A paraphrase is never labelled or rendered as a quotation.
 2. Separate story/world events from each character's knowledge, beliefs, suspicions and misconceptions.
-3. A character learns information only through a source-backed information channel: direct observation, hearing/overhearing, reading, being told, or a clearly marked inference. Trusted admission additionally requires host-controlled evidence that the character actually had access to the relevant information; a model's assertion, an address/mention, scene membership, gossip, a news item, or the existence of an external source is not access evidence.
+3. Candidate information channels include direct observation, hearing/overhearing, reading, being told, or a clearly marked inference. Recording a source-backed channel does not currently grant trusted character knowledge: `knows` admission is disabled and fail-closed. A future acquisition contract must establish actual character access; a model's assertion, an address/mention, scene membership, gossip, a news item, or the existence of an external source is not access evidence.
 4. Knowledge is actor-specific, branch-specific and time-ordered. It is never copied to all characters because it exists in global memory.
 5. Preserve competing accounts, uncertainty, corrections, lies and mistaken beliefs. Do not silently resolve them into one canonical truth.
 6. Preserve canonical chat messages and their visible order. Derived memory never edits or deletes the transcript.
@@ -103,8 +103,8 @@ For every important event, record observation and disclosure separately.
 - Whether the disclosure was complete, partial, misleading, denied or contradicted.
 - A character may learn only the disclosed scope, not all information held by the provider.
 - A disclosure to one group member does not automatically disclose to every group member.
-- Rumours, gossip and second-hand reports do not propagate knowledge merely because they appear in world memory or a summary. They may be represented as world events/reports, but no recipient gains trusted knowledge from them unless an explicit in-story communication is present and the host confirms that recipient's access; absent that proof, knowledge remains ungranted. News, broadcasts, documents and other external sources follow the same rule: existence or publication is not evidence that an NPC received or read them.
-- No automatic transitive propagation: a recipient of a report does not become a broadcaster to other characters without a separate, host-confirmed acquisition path.
+- Rumours, gossip and second-hand reports do not propagate character knowledge merely because they appear in world memory or a summary. They may be represented as world events/reports. Under the current deferred/fail-closed policy, no recipient gains trusted `knows` from them or from any other source. News, broadcasts, documents and other external sources likewise never grant NPC knowledge by their existence or publication.
+- No automatic transitive propagation: a recipient of a report does not become a broadcaster to other characters. Trusted `knows` remains disabled for all recipients until a separate acquisition contract is accepted.
 
 ### Knowledge propagation rules
 
