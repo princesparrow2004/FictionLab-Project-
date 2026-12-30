@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { MEMORY_MODEL_VERSION } from "./conversation-memory-structured.js";
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 const fail=m=>{throw Object.assign(new Error(m),{code:"invalid-response"});};
 const rangeKey=r=>JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end]);
@@ -27,7 +28,7 @@ export function validateGeneratedHierarchyRecord(raw,expected,identity,claims,ch
  sourceRanges:raw.sourceRanges.map(r=>({...permitted.get(rangeKey(r))})),summary:raw.summary.trim(),chronology:{...raw.chronology},
  unresolvedThreads:[...raw.unresolvedThreads],uncertainty:[...raw.uncertainty],speakerAttribution:raw.speakerAttribution,
  contradictions:raw.contradictions,dialogueReferences:raw.dialogueReferences,sourceFingerprint:fingerprint,
- chatId:identity.chatId,branchId:identity.branchId,pipelineVersion:expected.pipelineVersion,schemaVersion:1};
+ chatId:identity.chatId,branchId:identity.branchId,pipelineVersion:expected.pipelineVersion,modelVersion:MEMORY_MODEL_VERSION,schemaVersion:1};
 }
 export async function buildModelGeneratedHierarchy({claims,identity,sourceFingerprint,profileAdapter,signal,previousSummaries=[],pipelineVersion="r4b-hierarchy-1"}={}){
  if(!identity?.valid||!Array.isArray(claims)||!profileAdapter?.requestHierarchy||typeof sourceFingerprint!=="string")return{status:"unavailable",summaries:[]};
