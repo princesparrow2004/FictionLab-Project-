@@ -130,7 +130,7 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
             maximumActive = Math.max(maximumActive, active);
             providerCalls.push(args);
             try {
-                return await (provider ? provider(args, providerCalls.length) : Promise.resolve({ status: "success", claims: [] }));
+                return await (provider ? provider(args, providerCalls.length) : Promise.resolve({ status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } }));
             } finally {
                 active--;
             }
@@ -166,7 +166,7 @@ test("worker sends only changed source ranges to the provider after a restart", 
         memoryRecordFactory: async () => ({
             status: "valid", record: { revision: 7, memory: { claims: [], extractionCoverage: seededCoverage } }
         }),
-        provider: async () => ({ status: "success", claims: [] })
+        provider: async () => ({ status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } })
     });
     const prior = await collectConversationSources(h.context.chat, h.identity, h.context);
     const planned = await planConversationMemoryChunks(prior.sources, h.identity, prior.sourceFingerprint, {
@@ -197,7 +197,7 @@ test("chunk worker issues independent provider requests concurrently within its 
         provider: async () => {
             if (h.providerCalls.length === 2) markTwoStarted();
             await gate;
-            return { status: "success", claims: [] };
+            return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
         }
     });
     t.after(() => h.worker.stop());
@@ -226,7 +226,7 @@ test("chunk worker retains completed chunks and retries only the incomplete chun
                 failedOnce = true;
                 return { status: "network-error" };
             }
-            return { status: "success", claims: [] };
+            return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
         }
     });
     t.after(() => h.worker.stop());
@@ -251,7 +251,7 @@ test("chunk worker fences a provider result when cancellation occurs and provide
         provider: async () => {
             startedResolve();
             await gate; // Deliberately ignores AbortSignal.
-            return { status: "success", claims: [] };
+            return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
         }
     });
     t.after(() => h.worker.stop());
@@ -306,7 +306,7 @@ test("one busy chat cannot starve another chat and chunk work stays identity-iso
                 await firstGate;
             }
             if (args.identity.storageKey !== h.identity.storageKey) markSecondChatStarted();
-            return { status: "success", claims: [] };
+            return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
         }
     });
     t.after(() => h.worker.stop());
@@ -382,15 +382,15 @@ test("a replacement worker resumes persisted chunks without repeating completed 
             generationId = args.generationId;
             if (providerCallCount === 1) {
                 firstChunkId = args.chunkId;
-                return { status: "success", claims: [] };
+                return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
             }
             if (providerCallCount === 2) {
                 secondChunkId = args.chunkId;
                 markOldRequestStarted();
                 await oldRequestGate; // Simulate a provider that ignores shutdown abort.
-                return { status: "success", claims: [] };
+                return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
             }
-            return { status: "success", claims: [] };
+            return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
         }
     };
     const createWorker = () => createConversationMemoryChunkWorker({
