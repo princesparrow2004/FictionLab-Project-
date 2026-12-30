@@ -420,7 +420,7 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     })));
     const survivingIds = new Set(retained.map(claim => claim.id));
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
-        ? buildIncrementalMemorySummaries(memory.summaries, retained, { now: options.now }).summaries
+        ? buildIncrementalMemorySummaries(memory.summaries, retained, { sourceFingerprint: memory.sourceFingerprint, now: options.now }).summaries
         : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         memory: {
@@ -444,7 +444,7 @@ export async function applyMemoryErasureLedger(memory, ledger) {
         !erased.has(hashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
     const ids = new Set(retained.map(claim => claim.id));
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
-        ? buildIncrementalMemorySummaries(memory.summaries, retained).summaries
+        ? buildIncrementalMemorySummaries(memory.summaries, retained, { sourceFingerprint: memory.sourceFingerprint }).summaries
         : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
     return {
         ...memory, claims: retained,
