@@ -7,7 +7,8 @@ import {
     validateKnowledgePlane,
     reconcileKnowledgePlane,
     eraseKnowledgeRecords,
-    applyKnowledgeErasureLedger
+    applyKnowledgeErasureLedger,
+    resolveKnowledgeAcquisitionReferences
 } from "../conversation-memory-knowledge.js";
 
 const identity = {
@@ -159,10 +160,14 @@ test("reconciliation removes transitions when their acquisition evidence disappe
     }, [laterClaim], identity, [first, later], [owned(later)]);
     assert.equal(earlierResult.accepted.observations.length, 1);
     assert.equal(laterResult.accepted.transitions.length, 1);
+    const resolution = resolveKnowledgeAcquisitionReferences(
+        earlierResult.accepted.observations, [], laterResult.accepted.transitions
+    );
+    assert.equal(resolution.valid, true);
     const plane = {
         ...planeWith(),
         observations: earlierResult.accepted.observations,
-        transitions: laterResult.accepted.transitions
+        transitions: resolution.transitions
     };
     const reconciled = reconcileKnowledgePlane(plane, [earlierClaim], [{ ...later, sourceOrdinal: 0 }], identity);
     assert.equal(reconciled.invalid, false);
