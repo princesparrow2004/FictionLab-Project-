@@ -117,7 +117,7 @@ function buildSamplerPayload(family, settings) {
     return payload;
 }
 
-function parseStructuredResponse(result) {
+function parseStructuredResponse(result, requireKnowledge = true) {
     const raw = typeof result === "string" ? result : result?.content;
     if (typeof raw !== "string" || !raw.trim() || raw.length > 4_000_000) {
         throw Object.assign(new Error("Memory provider returned an empty, non-text or oversized response."), { code: "invalid-response" });
@@ -126,14 +126,20 @@ function parseStructuredResponse(result) {
     let parsed;
     try { parsed = JSON.parse(cleaned); }
     catch { throw Object.assign(new Error("Memory provider response was not valid JSON."), { code: "invalid-response" }); }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
-        !Array.isArray(parsed.claims) || !Array.isArray(parsed.observations) ||
-        !Array.isArray(parsed.disclosures) || !Array.isArray(parsed.knowledgeTransitions) ||
+    const knowledgeKeys = ["observations", "disclosures", "knowledgeTransitions"];
+    const hasKnowledgeFields = parsed && knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.claims) ||
+        (requireKnowledge || hasKnowledgeFields) && knowledgeKeys.some(key => !Array.isArray(parsed[key])) ||
         parsed.claims.length > 2000 ||
-        parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations ||
-        parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
-        parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions) {
-        throw Object.assign(new Error("Memory provider response must contain bounded claims, observations, disclosures and knowledgeTransitions arrays."), { code: "invalid-response" });
+        (Array.isArray(parsed.observations) && parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations) ||
+        (Array.isArray(parsed.disclosures) && parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures) ||
+        (Array.isArray(parsed.knowledgeTransitions) && parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions)) {
+        throw Object.assign(new Error("Memory provider response must contain bounded claims and, for structured chunks, complete knowledge arrays."), { code: "invalid-response" });
+    }
+    if (!hasKnowledgeFields) {
+        parsed.observations = [];
+        parsed.disclosures = [];
+        parsed.knowledgeTransitions = [];
     }
     return parsed;
 }
@@ -368,7 +374,7 @@ export function createMemoryProfileAdapter({
                     timeout,
                     aborted
                 ]);
-                const parsed = parseStructuredResponse(response);
+                const parsed = parseStructuredResponse(response, structured);
                 const grounded = structured
                     ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
