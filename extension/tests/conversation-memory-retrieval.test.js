@@ -72,17 +72,21 @@ test("valid empty retrieval applies the mandatory ledger and preserves world-onl
 test("tokenizer failures and invalid counts fail closed; exact and overflowing budgets remain atomic", async () => {
     const text = "The silver key is on the table.";
     const sourceHash = "c".repeat(64);
+    const registry = [
+        { id: "character:mira.png", name: "Mira", aliases: ["Mira"] },
+        { id: "character:celeste.png", name: "Celeste", aliases: ["Celeste"] }
+    ];
     const source = {
         messageId: "retrieval-source-1", text, sourceOrdinal: 0, sourceHash,
-        chatId: identity.chatId, branchId: identity.branchId, role: "user",
-        speaker: "user", speakerId: "host:user", speakerStatus: "host-role",
-        recipientId: null, characterRegistry: []
+        chatId: identity.chatId, branchId: identity.branchId, role: "assistant",
+        speaker: "Mira", speakerId: "character:mira.png", speakerStatus: "unique-host-name",
+        recipientId: null, characterRegistry: registry
     };
     const proposal = {
-        id: "retrieval-claim-1", kind: "fact", text, subject: null,
+        id: "retrieval-claim-1", kind: "fact", text, subject: "Mira",
         certainty: "explicit", polarity: "affirmative", eventTime: null,
         temporalQualifier: null, sceneKey: "scene-one", chapterKey: "chapter-one",
-        relation: { type: "none", targetClaimId: null },
+        relation: { type: "none", targetClaimId: null }, reportedSpeaker: undefined,
         supportGroups: [[{
             messageId: source.messageId, sourceHash, chatId: identity.chatId,
             branchId: identity.branchId, evidenceQuote: text, start: 0, end: text.length
