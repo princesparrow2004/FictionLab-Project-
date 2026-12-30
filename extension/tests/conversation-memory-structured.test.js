@@ -332,7 +332,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
         assert.equal(result.rejected.length, 0);
         const persistedClaim = result.accepted[0];
         persistedClaim.supportGroups = persistedClaim.supportGroups.map(group => group.map(ref => ({
-            ...ref, ownerChunkId: "hierarchy-owner-" + index
+            ...ref, ownerChunkId: "hierarchy-owner-" + index, evidenceHash: "test-evidence-hash"
         })));
         claims.push(persistedClaim);
     }
