@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-    validateStructuredMemoryClaims, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, MEMORY_MODEL_VERSION
+    validateStructuredMemoryClaims, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, reconcileStructuredClaimAttribution, MEMORY_MODEL_VERSION
 } from "../conversation-memory-structured.js";
 import {
     createEmptyConversationMemory, resolveConversationMemoryIdentity,
@@ -578,4 +578,136 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
     assert.equal(claim.supportGroups[0].length, 2);
     assert.equal(new Set(claim.supportGroups[0].map(ref => ref.ownerChunkId)).size, 2);
     assert.equal(validateConversationMemory(persisted, resolved).valid, true);
+});
+
+
+function roleCase(text, claimText, subject, reportedSpeaker = null, id = "role-case") {
+    const src = source(id, text, 0);
+    return { src, proposal: proposal(src, { text: claimText, subject, reportedSpeaker }) };
+}
+async function validateRoleCase(text, claimText, subject, reportedSpeaker = null, id = "role-case") {
+    const { src, proposal: item } = roleCase(text, claimText, subject, reportedSpeaker, id);
+    const result = await validateStructuredMemoryClaims([item], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0);
+    return { src, claim: result.accepted[0] };
+}
+
+test("role attribution rejects a mentioned listener as the actor", async () => {
+    const { claim } = await validateRoleCase('Mira listened while Celeste said "Celeste stole the key."', "Mira stole the key.", "Mira");
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
+});
+test("role attribution rejects a character in a separate subordinate clause", async () => {
+    const { claim } = await validateRoleCase("Mira told Celeste that Celeste stole the key.", "Mira stole the key.", "Mira");
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
+});
+test("role attribution distinguishes an actor from the recipient", async () => {
+    const { claim } = await validateRoleCase("Mira gave Celeste the key.", "Mira gave Celeste the key.", "Mira");
+    assert.equal(claim.subjectCharacterId, "character:mira.png");
+    const recipient = await validateRoleCase("Mira gave Celeste the key.", "Celeste received the key.", "Celeste");
+    assert.equal(recipient.claim.subjectCharacterId, null);
+});
+test("role attribution recognizes the explicit agent of a passive construction", async () => {
+    const { claim } = await validateRoleCase("The key was taken by Mira.", "Mira took the key.", "Mira");
+    assert.equal(claim.subjectCharacterId, "character:mira.png");
+});
+test("reported speaker is distinguished from a listener", async () => {
+    const { claim } = await validateRoleCase('Mira listened while Celeste said "I took the key."', "Celeste said she took the key.", "Celeste", "Mira");
+    assert.equal(claim.reportedSpeakerCharacterId, null);
+    assert.equal(claim.reportedSpeakerStatus, "reported-speech-not-established");
+});
+test("multiple speech verbs are attributed to their grammatical speakers", async () => {
+    const { claim } = await validateRoleCase("Mira said the key was safe; Celeste replied that it was not.", "Mira said the key was safe.", "Mira", "Mira");
+    assert.equal(claim.reportedSpeakerCharacterId, "character:mira.png");
+    const second = await validateRoleCase("Mira said the key was safe; Celeste replied that it was not.", "Celeste replied that the key was not safe.", "Celeste", "Celeste");
+    assert.equal(second.claim.reportedSpeakerCharacterId, "character:celeste.png");
+});
+test("candidate name and speech verb in separate evidence references cannot combine", async () => {
+    const a = source("role-name-ref", "Mira waited outside.", 0);
+    const b = source("role-verb-ref", "Celeste said the key was missing.", 1);
+    const item = proposal(a, { reportedSpeaker: "Mira", supportGroups: [[
+        { messageId: a.messageId, sourceHash: a.sourceHash, chatId: a.chatId, branchId: a.branchId, evidenceQuote: a.text, start: 0, end: a.text.length },
+        { messageId: b.messageId, sourceHash: b.sourceHash, chatId: b.chatId, branchId: b.branchId, evidenceQuote: b.text, start: 0, end: b.text.length }
+    ]] });
+    const result = await validateStructuredMemoryClaims([item], [a, b], identity, [owned(a), owned(b)]);
+    assert.equal(result.accepted[0].reportedSpeakerCharacterId, null);
+});
+test("alternative support groups cannot jointly establish a reported speaker", async () => {
+    const a = source("role-alt-name", "Mira waited outside.", 0);
+    const b = source("role-alt-verb", "Celeste said the key was missing.", 1);
+    const item = proposal(a, { reportedSpeaker: "Mira", supportGroups: [[
+        { messageId: a.messageId, sourceHash: a.sourceHash, chatId: a.chatId, branchId: a.branchId, evidenceQuote: a.text, start: 0, end: a.text.length }
+    ], [
+        { messageId: b.messageId, sourceHash: b.sourceHash, chatId: b.chatId, branchId: b.branchId, evidenceQuote: b.text, start: 0, end: b.text.length }
+    ]] });
+    const result = await validateStructuredMemoryClaims([item], [a, b], identity, [owned(a), owned(b)]);
+    assert.equal(result.accepted[0].reportedSpeakerCharacterId, null);
+});
+test("ambiguous aliases and absent host identities remain unresolved", async () => {
+    const registry = [{ id: "character:a.png", name: "Alex A", aliases: ["Alex"] },
+        { id: "character:b.png", name: "Alex B", aliases: ["Alex"] }];
+    const src = source("role-ambiguous", "Alex took the key.", 0, "assistant", "Unknown", registry);
+    const result = await validateStructuredMemoryClaims([proposal(src, { subject: "Alex", text: "Alex took the key." })],
+        [src], identity, [owned(src)]);
+    assert.equal(result.accepted[0].subjectCharacterId, null);
+    assert.equal(result.accepted[0].subjectAttributionStatus, "ambiguous");
+});
+test("candidate named in the claim but unsupported in the evidence role stays unresolved", async () => {
+    const { claim } = await validateRoleCase("Celeste took the key while Mira watched.", "Mira took the key.", "Mira");
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
+});
+test("source edit invalidates a previously resolved subject role", async () => {
+    const { src, claim } = await validateRoleCase("Mira took the key.", "Mira took the key.", "Mira", null, "role-edit");
+    assert.equal(claim.subjectCharacterId, "character:mira.png");
+    const changed = { ...src, text: "Mira listened while Celeste took the key.", sourceHash: "edited-role-hash" };
+    const editedClaim = { ...claim, supportGroups: [[{ ...claim.supportGroups[0][0],
+        sourceHash: changed.sourceHash, evidenceQuote: changed.text, start: 0, end: changed.text.length }]] };
+    const reconciled = reconcileStructuredClaimAttribution(editedClaim, [changed]);
+    assert.equal(reconciled.subjectCharacterId, null);
+    assert.equal(reconciled.subjectAttributionStatus, "role-not-established");
+});
+test("reconciliation does not re-promote unsupported subject or reported speaker candidates", async () => {
+    const { src, claim } = await validateRoleCase('Mira listened while Celeste said "I took the key."', "Mira took the key.", "Mira", "Mira", "role-reconcile");
+    const reconciled = reconcileStructuredClaimAttribution(claim, [src]);
+    assert.equal(reconciled.subjectCharacterId, null);
+    assert.equal(reconciled.reportedSpeakerCharacterId, null);
+});
+test("cross-chunk merge cannot promote a role proposed by only one chunk", () => {
+    const base = { id: "role-merge", kind: "fact", text: "Mira took the key.", subjectCandidate: "Mira",
+        certainty: "explicit", polarity: "affirmative", sceneKey: "s", chapterKey: "c",
+        relation: { type: "none", targetClaimId: null }, supportGroups: [[{ messageId: "a" }]],
+        subject: null, subjectCharacterId: null, subjectAttributionStatus: "role-not-established",
+        reportedSpeakerCandidate: null, reportedSpeakerCharacterId: null, reportedSpeakerStatus: "unresolved",
+        attribution: { schemaVersion: 2, sourceSpeakers: [], speakerCharacterIds: [], mentionedCharacterIds: [],
+            speakerIdentityStatuses: [], witnessCharacterIds: [] } };
+    const valid = { ...base, subject: "Mira", subjectCharacterId: "character:mira.png",
+        subjectAttributionStatus: "resolved-from-host-registry-and-role-evidence",
+        supportGroups: [[{ messageId: "b" }]] };
+    const merged = mergeStructuredChunkClaims([[base], [valid]]);
+    assert.equal(merged.conflicts.length, 0);
+    assert.equal(merged.claims[0].subjectCharacterId, null);
+    assert.equal(merged.claims[0].subjectAttributionStatus, "role-not-established");
+});
+test("valid role attribution survives a multi-chunk merge only when both chunks support it", () => {
+    const base = { id: "role-merge-valid", kind: "fact", text: "Mira took the key.", subjectCandidate: "Mira",
+        certainty: "explicit", polarity: "affirmative", sceneKey: "s", chapterKey: "c",
+        relation: { type: "none", targetClaimId: null }, supportGroups: [[{ messageId: "a" }]],
+        subject: "Mira", subjectCharacterId: "character:mira.png",
+        subjectAttributionStatus: "resolved-from-host-registry-and-role-evidence",
+        reportedSpeakerCandidate: null, reportedSpeakerCharacterId: null, reportedSpeakerStatus: "unresolved",
+        attribution: { schemaVersion: 2, subjectEvidence: [{ messageId: "a" }], sourceSpeakers: [],
+            speakerCharacterIds: [], mentionedCharacterIds: [], speakerIdentityStatuses: [], witnessCharacterIds: [] } };
+    const second = { ...base, supportGroups: [[{ messageId: "b" }]],
+        attribution: { ...base.attribution, subjectEvidence: [{ messageId: "b" }] } };
+    const merged = mergeStructuredChunkClaims([[base], [second]]);
+    assert.equal(merged.conflicts.length, 0);
+    assert.equal(merged.claims[0].subjectCharacterId, "character:mira.png");
+    assert.equal(merged.claims[0].subjectAttributionStatus, "resolved-from-host-registry-and-role-evidence");
+});
+test("unrecognized or ambiguous role syntax remains explicitly unresolved", async () => {
+    const { claim } = await validateRoleCase("Perhaps Mira, Celeste, and the key were involved somehow.", "Mira took the key.", "Mira");
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
 });
