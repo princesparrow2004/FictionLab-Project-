@@ -228,6 +228,16 @@ export function validateConversationMemory(memory, identity) {
                 (claim.attribution.schemaVersion !== undefined && (claim.attribution.schemaVersion !== 2 ||
                     !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence"].includes(claim.subjectAttributionStatus) ||
                     (claim.subjectCharacterId != null && typeof claim.subjectCharacterId !== "string") ||
+                    !Array.isArray(claim.attribution.speakerIdentityStatuses) ||
+                    claim.attribution.speakerIdentityStatuses.some(value => typeof value !== "string") ||
+                    (claim.reportedSpeakerCharacterId != null && typeof claim.reportedSpeakerCharacterId !== "string") ||
+                    (claim.addresseeCharacterId != null && typeof claim.addresseeCharacterId !== "string") ||
+                    (claim.subjectCandidate != null && typeof claim.subjectCandidate !== "string") ||
+                    (claim.reportedSpeakerCandidate != null && typeof claim.reportedSpeakerCandidate !== "string") ||
+                    claim.attribution.reportedSpeakerCharacterId !== (claim.reportedSpeakerCharacterId || null) ||
+                    claim.attribution.reportedSpeakerStatus !== claim.reportedSpeakerStatus ||
+                    claim.attribution.addresseeCharacterId !== (claim.addresseeCharacterId || null) ||
+                    !["host-recipient-metadata", "unresolved"].includes(claim.attribution.addresseeStatus) ||
                     claim.attribution.subjectCharacterId !== (claim.subjectCharacterId || null) ||
                     !Array.isArray(claim.attribution.speakerCharacterIds) ||
                     claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
