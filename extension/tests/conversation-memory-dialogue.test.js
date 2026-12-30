@@ -302,7 +302,7 @@ test("UTF-16 offsets cannot split surrogate pairs and malformed excerpts fail va
     const result = await classify("I promise I will return.");
     const added = await addDialogueCandidate(createEmptyDialoguePlane(identity), result);
     const corrupt = structuredClone(added.plane);
-    corrupt.archive[0].verbatimText = "\\uD83D";
+    corrupt.archive[0].verbatimText = "\uD83D";
     assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
 });
 test("bounded multi-message groups require contiguous members and persist as one CAS write", async () => {
