@@ -1,5 +1,6 @@
-import { validateConversationMemory, applyMemoryErasureLedger } from "./conversation-memory.js";
-import { MEMORY_MODEL_VERSION } from "./conversation-memory-structured.js";
+import { validateConversationMemory } from "./conversation-memory.js";
+import { MEMORY_MODEL_VERSION, buildIncrementalMemorySummaries } from "./conversation-memory-structured.js";
+import { sha256Hex } from "./runtime-contract.js";
 import {
     readAuthoritativeErasureLedger, verifyAuthoritativeErasureLedgerRevision
 } from "./conversation-memory-store.js";
@@ -86,6 +87,79 @@ function validLedger(ledger, identity) {
         return true;
     });
 }
+function normalizeErasureText(value) {
+    return String(value || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
+}
+async function worldClaimHash(claim) {
+    return sha256Hex(JSON.stringify({ text: normalizeErasureText(claim?.text) }));
+}
+async function worldEvidenceHash(quote) {
+    return sha256Hex(normalizeErasureText(quote));
+}
+
+/** Explicit claims-and-summaries projection; never touch knowledgePlane. */
+async function projectWorldMemory(memory, ledger) {
+    const erasedClaims = new Set(ledger.tombstones.map(item => item.claimHash));
+    const erasedEvidence = new Set(ledger.tombstones.flatMap(item => item.evidenceHashes || []));
+    const claimHashes = await Promise.all(memory.claims.map(worldClaimHash));
+    const evidenceHashes = await Promise.all(memory.claims.map(async claim => {
+        const hashes = [];
+        for (const group of claim.supportGroups) for (const ref of group) {
+            if (typeof ref.evidenceQuote === "string" && ref.evidenceQuote.trim()) {
+                hashes.push(await worldEvidenceHash(ref.evidenceQuote));
+            }
+        }
+        return hashes;
+    }));
+    const claims = memory.claims.filter((claim, index) =>
+        !erasedClaims.has(claimHashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
+    const retainedIds = new Set(claims.map(claim => claim.id));
+    const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
+        ? buildIncrementalMemorySummaries(memory.summaries, claims, {
+            sourceFingerprint: memory.sourceFingerprint
+        }).summaries
+        : memory.summaries.map(summary => ({
+            id: summary.id, kind: summary.kind, parentId: summary.parentId,
+            claimIds: summary.claimIds.filter(id => retainedIds.has(id))
+        })).filter(summary => summary.claimIds.length);
+    // Construct a new plain object from selected fields only. Do not spread,
+    // clone, enumerate, serialize, or pass the original memory to a validator.
+    const projection = {
+        schemaVersion: memory.schemaVersion,
+        modelVersion: memory.modelVersion,
+        identity: {
+            scopeKind: memory.identity.scopeKind, scopeId: memory.identity.scopeId,
+            chatId: memory.identity.chatId, branchId: memory.identity.branchId
+        },
+        sourceFingerprint: memory.sourceFingerprint,
+        claims,
+        summaries
+    };
+    if (Object.prototype.hasOwnProperty.call(memory, "extractionCoverage")) {
+        projection.extractionCoverage = memory.extractionCoverage;
+    }
+    let currentClaims = projection.claims;
+    let currentIds = new Set(currentClaims.map(claim => claim.id));
+    while (true) {
+        const next = currentClaims.filter(claim =>
+            !claim.relation?.targetClaimId || currentIds.has(claim.relation.targetClaimId));
+        if (next.length === currentClaims.length) break;
+        currentClaims = next;
+        currentIds = new Set(currentClaims.map(claim => claim.id));
+    }
+    projection.claims = currentClaims;
+    let keptSummaries = projection.summaries.filter(summary =>
+        summary.claimIds.every(id => currentIds.has(id)));
+    while (true) {
+        const keptIds = new Set(keptSummaries.map(summary => summary.id));
+        const next = keptSummaries.filter(summary => !summary.parentId || keptIds.has(summary.parentId));
+        if (next.length === keptSummaries.length) break;
+        keptSummaries = next;
+    }
+    projection.summaries = keptSummaries;
+    return projection;
+}
+
 function validateRequest(query, options) {
     if (!plainObject(query) || !plainObject(options)) return false;
     const lists = ["claimIds", "threadIds", "entityIds", "activeEntityIds", "activeCharacterIds",
@@ -165,37 +239,11 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     }
     let snapshot;
     try {
-        snapshot = await applyMemoryErasureLedger(memory, ledgerRead.record);
+        snapshot = await projectWorldMemory(memory, ledgerRead.record);
     } catch {
-        return empty("erasure-ledger-unavailable", "erasure-ledger-application-failed");
+        return empty("erasure-ledger-unavailable", "world-erasure-projection-failed");
     }
-    // Drop claims whose relation targets were erased, including transitive
-    // dependants. Their summaries are removed as whole units below so stale
-    // text or hierarchy references cannot resurrect erased material.
-    let retainedIds = new Set((snapshot.claims || []).map(claim => claim.id));
-    let claimsChanged = true;
-    while (claimsChanged) {
-        claimsChanged = false;
-        const next = (snapshot.claims || []).filter(claim =>
-            !claim.relation?.targetClaimId || retainedIds.has(claim.relation.targetClaimId));
-        if (next.length !== retainedIds.size) {
-            retainedIds = new Set(next.map(claim => claim.id));
-            snapshot = { ...snapshot, claims: next };
-            claimsChanged = true;
-        }
-    }
-    const summaryCandidates = (snapshot.summaries || []).filter(summary =>
-        Array.isArray(summary.claimIds) && summary.claimIds.length > 0 &&
-        summary.claimIds.every(id => retainedIds.has(id)));
-    const eligibleSummaryIds = new Set(summaryCandidates.map(summary => summary.id));
-    let keptSummaries = summaryCandidates.filter(summary => !summary.parentId || eligibleSummaryIds.has(summary.parentId));
-    let previousLength = -1;
-    while (previousLength !== keptSummaries.length) {
-        previousLength = keptSummaries.length;
-        const keptIds = new Set(keptSummaries.map(summary => summary.id));
-        keptSummaries = keptSummaries.filter(summary => !summary.parentId || keptIds.has(summary.parentId));
-    }
-    snapshot = { ...snapshot, summaries: keptSummaries };
+    // Only the explicit world projection reaches the full schema validator.
     const checked = validateConversationMemory(snapshot, identity);
     if (!checked.valid) return empty("invalid-snapshot", "memory-validation-failed");
 
