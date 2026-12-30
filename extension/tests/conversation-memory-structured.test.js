@@ -513,6 +513,7 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         speakerId: item.speakerId, speakerStatus: item.speakerStatus,
         recipientId: item.recipientId, characterRegistry: item.characterRegistry
     }]));
+    assert.ok([...sourceTexts.values()].every(item => item.characterRegistry.some(character => character.name === "Mira")));
     for (let index = 0; index < planned.chunks.length; index++) {
         const lease = await chunks.claimChunk(resolved, parent.job, generation.generation.generationId, {
             owner: "cross-chunk-owner-" + index, leaseMs: 12000
@@ -535,6 +536,8 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         }], captured.sources, resolved, lease.chunk.ownedRanges);
         assert.equal(extracted.rejected.length, 0);
         assert.equal(extracted.accepted.length, 1);
+        assert.equal(extracted.accepted[0].subjectCandidate, "Mira");
+        assert.equal(extracted.accepted[0].subjectCharacterId, "character:mira.png");
         const written = await chunks.writeChunkResult(resolved, parent.job, generation.generation.generationId,
             lease.chunk.chunkId, lease.chunk.leaseToken, extracted.accepted, sourceTexts);
         assert.equal(written.status, "updated");
