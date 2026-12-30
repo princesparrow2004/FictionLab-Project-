@@ -1,0 +1,252 @@
+export const MEMORY_MODEL_VERSION = 2;
+export const MEMORY_CLAIM_KINDS = Object.freeze([
+    "fact", "event", "decision", "promise", "relationship", "goal", "unresolved_thread"
+]);
+const CERTAINTY = new Set(["explicit", "reported", "inferred", "uncertain"]);
+const POLARITY = new Set(["affirmative", "negative", "mixed", "unknown"]);
+const RELATIONS = new Set(["none", "correction", "contradiction", "update"]);
+const MAX_CLAIM_TEXT = 2000;
+const MAX_SCENE_SUMMARY_CHARACTERS = 4000;
+const MAX_CHAPTER_SUMMARY_CHARACTERS = 10000;
+
+function reject(index, id, message) {
+    return { index, id, errors: [message] };
+}
+function boundedString(value, max, allowEmpty = false) {
+    return typeof value === "string" && value.length <= max && (allowEmpty || Boolean(value.trim()));
+}
+function summaryId(kind, key, part) {
+    return "memory-summary:" + kind + ":" + encodeURIComponent(key).slice(0, 120) + ":" + part;
+}
+function uniqueSourceRanges(claims) {
+    const ranges = new Map();
+    for (const claim of claims) for (const group of claim.supportGroups || []) for (const ref of group) {
+        if (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end)) continue;
+        const value = {
+            messageId: ref.messageId, sourceHash: ref.sourceHash,
+            chatId: ref.chatId, branchId: ref.branchId,
+            start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal
+        };
+        ranges.set(JSON.stringify(value), value);
+    }
+    return [...ranges.values()].sort((a, b) =>
+        a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
+}
+
+/**
+ * Strict structured-output gate for the chunked R4B pipeline. Evidence offsets
+ * are absolute UTF-16 offsets into the immutable message revision and must be
+ * wholly inside the chunk's owned ranges. Speaker attribution is derived from
+ * the source message metadata, never invented by the provider.
+ */
+export async function validateStructuredMemoryClaims(proposals, sources, identity, ownedRanges, priorClaims = []) {
+    if (!identity?.valid || !Array.isArray(proposals) || !Array.isArray(sources) || !Array.isArray(ownedRanges)) {
+        return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Structured claims require a valid identity, source snapshot and owned ranges."] }] };
+    }
+    const sourceMap = new Map(sources.map((source, index) => [source.messageId, { ...source,
+        sourceOrdinal: Number.isSafeInteger(source.messageIndex) ? source.messageIndex : index }]));
+    const priorIds = new Set((Array.isArray(priorClaims) ? priorClaims : [])
+        .filter(claim => claim && typeof claim.id === "string").map(claim => claim.id));
+    const accepted = [], rejected = [], seen = new Set();
+    for (let index = 0; index < proposals.length; index++) {
+        const proposal = proposals[index];
+        const errors = [];
+        if (!proposal || typeof proposal !== "object" || Array.isArray(proposal)) {
+            rejected.push(reject(index, null, "Claim must be an object."));
+            continue;
+        }
+        if (!boundedString(proposal.id, 160) || seen.has(proposal.id)) errors.push("Claim ID is missing or duplicated.");
+        if (!MEMORY_CLAIM_KINDS.includes(proposal.kind)) errors.push("Claim kind is not a supported memory type.");
+        if (!boundedString(proposal.text, MAX_CLAIM_TEXT)) errors.push("Claim text is missing or exceeds its bound.");
+        if (!CERTAINTY.has(proposal.certainty)) errors.push("Claim certainty is missing or invalid.");
+        if (!POLARITY.has(proposal.polarity)) errors.push("Claim polarity is missing or invalid.");
+        if (!boundedString(proposal.sceneKey, 120) || !boundedString(proposal.chapterKey, 120)) {
+            errors.push("Stable sceneKey and chapterKey are required.");
+        }
+        if (proposal.subject !== null && proposal.subject !== undefined && !boundedString(proposal.subject, 240, true)) {
+            errors.push("Claim subject is malformed.");
+        }
+        if (proposal.eventTime !== null && proposal.eventTime !== undefined && !boundedString(proposal.eventTime, 80, true)) {
+            errors.push("Claim eventTime is malformed.");
+        }
+        if (proposal.temporalQualifier !== null && proposal.temporalQualifier !== undefined &&
+            !boundedString(proposal.temporalQualifier, 120, true)) errors.push("Claim temporal qualifier is malformed.");
+        const relation = proposal.relation;
+        if (!relation || typeof relation !== "object" || Array.isArray(relation) ||
+            !RELATIONS.has(relation.type) ||
+            (relation.targetClaimId !== null && relation.targetClaimId !== undefined &&
+                (!boundedString(relation.targetClaimId, 160) || !priorIds.has(relation.targetClaimId))) ||
+            (relation.type === "none" && relation.targetClaimId != null)) {
+            errors.push("Claim correction/contradiction relationship is malformed or targets an unknown prior claim.");
+        }
+        if (!Array.isArray(proposal.supportGroups) || !proposal.supportGroups.length || proposal.supportGroups.length > 40) {
+            errors.push("Claim requires one or more bounded evidence support groups.");
+        }
+        if (errors.length) {
+            rejected.push({ index, id: proposal.id, errors });
+            continue;
+        }
+        const validGroups = [];
+        const sourceSpeakers = new Set();
+        for (let groupIndex = 0; groupIndex < proposal.supportGroups.length; groupIndex++) {
+            const group = proposal.supportGroups[groupIndex];
+            const groupErrors = [], refs = [];
+            if (!Array.isArray(group) || !group.length || group.length > 40) {
+                rejected.push({ index, id: proposal.id, errors: ["Evidence support group is malformed."] });
+                continue;
+            }
+            for (const ref of group) {
+                if (!ref || typeof ref !== "object" || Array.isArray(ref)) {
+                    groupErrors.push("Evidence reference is malformed.");
+                    continue;
+                }
+                const source = sourceMap.get(ref.messageId);
+                if (!source || source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
+                    ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                    ref.sourceHash !== source.sourceHash || !boundedString(ref.evidenceQuote, 12000) ||
+                    !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+                    ref.start < 0 || ref.end <= ref.start || ref.end > source.text.length ||
+                    source.text.slice(ref.start, ref.end) !== ref.evidenceQuote) {
+                    groupErrors.push("Evidence must identify an exact quote and absolute source-message range in the current revision.");
+                    continue;
+                }
+                const owned = ownedRanges.some(range => range.messageId === ref.messageId &&
+                    range.sourceHash === ref.sourceHash && range.chatId === ref.chatId &&
+                    range.branchId === ref.branchId && ref.start >= range.start && ref.end <= range.end);
+                if (!owned) {
+                    groupErrors.push("Evidence range is outside this chunk's owned source ranges.");
+                    continue;
+                }
+                const speaker = source.speaker || (source.role === "user" ? "user" :
+                    source.role === "assistant" ? "assistant" : "system");
+                sourceSpeakers.add(speaker);
+                refs.push({
+                    messageId: source.messageId, sourceHash: source.sourceHash,
+                    chatId: identity.chatId, branchId: identity.branchId,
+                    start: ref.start, end: ref.end, sourceOrdinal: source.sourceOrdinal,
+                    sourceRole: source.role || "unknown", sourceSpeaker: speaker,
+                    evidenceQuote: ref.evidenceQuote,
+                    evidenceHash: null
+                });
+            }
+            if (!groupErrors.length && refs.length === group.length) validGroups.push(refs);
+            else rejected.push({ index, id: proposal.id, errors: groupErrors.length ? groupErrors : ["Evidence group is incomplete."] });
+        }
+        if (!validGroups.length) {
+            if (!rejected.some(item => item.index === index)) rejected.push(reject(index, proposal.id, "No complete evidence group passed structured grounding."));
+            continue;
+        }
+        const orderedRefs = validGroups.flat().sort((a, b) =>
+            a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
+        const first = orderedRefs[0];
+        seen.add(proposal.id);
+        accepted.push({
+            modelVersion: MEMORY_MODEL_VERSION,
+            id: proposal.id,
+            kind: proposal.kind,
+            text: proposal.text.trim(),
+            subject: proposal.subject == null ? null : proposal.subject.trim(),
+            attribution: { sourceSpeakers: [...sourceSpeakers], subject: proposal.subject == null ? null : proposal.subject.trim() },
+            certainty: proposal.certainty,
+            polarity: proposal.polarity,
+            eventTime: proposal.eventTime == null ? null : proposal.eventTime.trim(),
+            temporalQualifier: proposal.temporalQualifier == null ? null : proposal.temporalQualifier.trim(),
+            sceneKey: proposal.sceneKey.trim(),
+            chapterKey: proposal.chapterKey.trim(),
+            relation: {
+                type: relation.type,
+                targetClaimId: relation.targetClaimId == null ? null : relation.targetClaimId
+            },
+            firstSourceOrdinal: first.sourceOrdinal,
+            firstSourceOffset: first.start,
+            supportGroups: validGroups,
+            groundingStatus: "verified"
+        });
+    }
+    return { accepted, rejected };
+}
+
+/**
+ * Deterministically derives bounded scene and chapter summaries from validated
+ * structured claims. Each summary is traceable to claim IDs and exact original
+ * message ranges. Unchanged summary content keeps its revision; changed groups
+ * alone receive a new revision. Contradictions/corrections are retained in
+ * source chronology rather than collapsed into a single asserted fact.
+ */
+export function buildIncrementalMemorySummaries(previousSummaries, claims, options = {}) {
+    const previous = new Map((Array.isArray(previousSummaries) ? previousSummaries : [])
+        .filter(item => item && typeof item.id === "string").map(item => [item.id, item]));
+    const structured = (Array.isArray(claims) ? claims : []).filter(claim =>
+        claim?.modelVersion === MEMORY_MODEL_VERSION && typeof claim.sceneKey === "string" &&
+        typeof claim.chapterKey === "string" && Array.isArray(claim.supportGroups) &&
+        claim.supportGroups.some(group => group.some(ref =>
+            Number.isSafeInteger(ref.start) && Number.isSafeInteger(ref.end))));
+    const specs = [];
+    const makeGroups = (kind, keyField, limit) => {
+        const groups = new Map();
+        for (const claim of structured) {
+            const key = claim[keyField];
+            const list = groups.get(key) || [];
+            list.push(claim);
+            groups.set(key, list);
+        }
+        for (const [key, items] of groups) {
+            items.sort((a, b) => a.firstSourceOrdinal - b.firstSourceOrdinal ||
+                a.firstSourceOffset - b.firstSourceOffset || a.id.localeCompare(b.id));
+            let part = [], length = 0, partIndex = 0;
+            const flush = () => {
+                if (!part.length) return;
+                const id = summaryId(kind, key, partIndex++);
+                const lines = part.map(claim => {
+                    const speakers = claim.attribution?.sourceSpeakers || [];
+                    const attribution = speakers.length ? "[" + speakers.join(", ") + "] " : "";
+                    const qualifier = claim.certainty === "uncertain" || claim.certainty === "inferred"
+                        ? "[" + claim.certainty + "] " : claim.certainty === "reported" ? "[reported] " : "";
+                    const relation = claim.relation?.type && claim.relation.type !== "none"
+                        ? "[" + claim.relation.type + "] " : "";
+                    return attribution + qualifier + relation + claim.text;
+                });
+                const text = lines.join("\n");
+                const sourceRanges = uniqueSourceRanges(part);
+                const contentHash = JSON.stringify({ text, sourceRanges });
+                const old = previous.get(id);
+                specs.push({
+                    id, kind, key, part: partIndex - 1,
+                    chapterKey: kind === "chapter" ? key : part[0].chapterKey,
+                    sceneKey: kind === "scene" ? key : null,
+                    parentId: kind === "scene" ? summaryId("chapter", part[0].chapterKey, 0) : null,
+                    text, claimIds: part.map(claim => claim.id), sourceRanges,
+                    sourceFingerprint: options.sourceFingerprint || "",
+                    modelVersion: MEMORY_MODEL_VERSION,
+                    contentHash,
+                    revision: old?.contentHash === contentHash ? old.revision || 1 : (old?.revision || 0) + 1,
+                    createdAt: old?.createdAt || options.now?.() || new Date().toISOString(),
+                    updatedAt: old?.contentHash === contentHash ? old.updatedAt : (options.now?.() || new Date().toISOString())
+                });
+                part = []; length = 0;
+            };
+            for (const claim of items) {
+                const speakers = claim.attribution?.sourceSpeakers || [];
+                const line = (speakers.length ? "[" + speakers.join(", ") + "] " : "") +
+                    (claim.certainty === "uncertain" || claim.certainty === "inferred" ? "[" + claim.certainty + "] " : "") +
+                    (claim.relation?.type && claim.relation.type !== "none" ? "[" + claim.relation.type + "] " : "") +
+                    claim.text;
+                const added = line.length + (part.length ? 1 : 0);
+                if (part.length && length + added > limit) flush();
+                if (line.length > limit) continue;
+                part.push(claim);
+                length += line.length + (part.length > 1 ? 1 : 0);
+            }
+            flush();
+        }
+    };
+    makeGroups("scene", "sceneKey", MAX_SCENE_SUMMARY_CHARACTERS);
+    makeGroups("chapter", "chapterKey", MAX_CHAPTER_SUMMARY_CHARACTERS);
+    const summaries = specs.sort((a, b) => a.kind.localeCompare(b.kind) ||
+        a.key.localeCompare(b.key) || a.part - b.part);
+    const ids = new Set(summaries.map(item => item.id));
+    const removedIds = [...previous.keys()].filter(id =>
+        (previous.get(id)?.modelVersion === MEMORY_MODEL_VERSION || id.startsWith("memory-summary:")) && !ids.has(id));
+    const changedIds = summaries.filter(item => previous.get(item.id)?.contentHash !== item.contentHash).map(item => item.id);
+    return { summaries, changedIds, removedIds };
+}
