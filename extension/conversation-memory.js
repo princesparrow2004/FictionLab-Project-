@@ -112,9 +112,10 @@ function buildCharacterRegistry(characters) {
             ...(Array.isArray(character.alternate_names) ? character.alternate_names : [])]
             .filter(value => typeof value === "string" && value.trim()).map(value => value.trim()))];
         const existing = byId.get(id);
+        const names = [...new Set([existing?.name, name].filter(Boolean))].sort((a, b) => a.localeCompare(b));
         byId.set(id, {
-            id, name: existing?.name || name,
-            aliases: [...new Set([...(existing?.aliases || []), ...aliases])]
+            id, name: names[0] || "",
+            aliases: [...new Set([...(existing?.aliases || []), ...aliases])].sort((a, b) => a.localeCompare(b))
         });
     }
     return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -158,7 +159,9 @@ export async function collectConversationSources(chat, identity, options = {}) {
         const text = typeof message.mes === "string" ? message.mes : "";
         const speaker = typeof message.name === "string" ? message.name : "";
         const hostSpeaker = resolveHostSpeaker(message, role, identity, characterRegistry, options);
-        const recipient = message?.extra?.recipient_character_id ?? message?.recipient_character_id ?? null;
+        const recipient = message?.extra?.recipient_character_id ?? message?.extra?.recipientCharacterId ??
+            message?.extra?.target_character_id ?? message?.recipient_character_id ??
+            message?.recipientCharacterId ?? message?.target_character_id ?? null;
         const recipientId = typeof recipient === "string" && characterRegistry.some(item =>
             item.id === recipient || item.id === "character:" + recipient) ?
             (characterRegistry.find(item => item.id === recipient || item.id === "character:" + recipient)?.id || null) : null;
