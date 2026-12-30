@@ -149,3 +149,20 @@ Existing tests and fixtures with legacy verified claims must continue to pass. D
 **Gate 2C — independent audit:** inspect live source/diff and all exact-SHA CI jobs/logs; verify no prompt/POV path consumes unresolved knowledge. Slice 2 is not accepted until this gate passes.
 
 Builder owns production implementation. Auditor owns architecture, test design, test files, checkpoint and independent verification. Work on `main` only; preserve the backup branch unchanged. No Slice 3/R4C/R5 or live host/device testing until this slice and subsequent planned gates are accepted.
+
+
+## Live implementation preflight and Gate 2B handoff (2026-12-30)
+
+The original “no persisted knowledge plane” finding above is a historical finding from the plan's initial baseline, not a description of the current tree. A fresh preflight at `9c736ab80e907f6157cb3679905190077255fc75` found a partial Gate 2A implementation: `conversation-memory-knowledge.js` provides schema/pure validation/reconciliation/erasure helpers; `conversation-memory.js` creates and structurally validates the plane and includes claim erasure/ledger filtering. The existing pure-validator test file is `extension/tests/conversation-memory-knowledge.test.js`.
+
+The same preflight confirmed that production integration is still absent: the chunk worker accepts and persists claims only; the chunk-store merge/publication path publishes claims only; `reconcileConversationMemory()` does not invoke `reconcileKnowledgePlane()`; and no lifecycle path creates or publishes observations, disclosures or transitions. The current five-store publication barrier is the required single commit point and must be extended rather than bypassed.
+
+**Gate 2A status:** the current checkpoint contains no independent Gate 2A acceptance record. The pure implementation and passing general CI do not substitute for that audit. Do not represent Gate 2A as accepted until the auditor records an explicit decision.
+
+**Admission constraint:** the current proposal validator emits observations only as `source-grounded-review-required`, disclosures only as `addressed-only` or `unresolved`, and rejects `knows` without deterministically established acquisition/delivery. The persisted validator disallows deterministically established observations/disclosures. No trusted deterministic delivery/read receipt or sensory-observation signal has been established in the host contract. Gate 2B must preserve this fail-closed behavior; provider assertions, recipient metadata, scene presence, group membership or speaker labels cannot be promoted into proof. A future trusted acquisition mechanism must be separately justified and tested before any `knows` permission is admitted. Until then, knowledge records remain review-required/addressed-only/unresolved and are not POV permissions.
+
+**Gate 2B implementation handoff:** see [R4B Slice 2 Gate 2B production integration handoff](R4B_SLICE2_GATE2B_HANDOFF.md). It defines the production file boundary, provider response shape, chunk-local and cross-chunk reference rules, atomic publication, reconciliation, erasure/backup/restore, concurrency/privacy invariants, 40 adversarial regression cases and exact-SHA GitHub Actions verification.
+
+**Verified preflight evidence:** live `main` was `9c736ab80e907f6157cb3679905190077255fc75`; protected backup remained `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`. Exact-SHA Actions run [#988](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52797925700), run ID `52797925700`, job ID `163427691449`, checked out that exact SHA and passed 644/644 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. This verifies the baseline only; it does not accept Gate 2A or Gate 2B.
+
+**Status:** Gate 2B has an auditor-authored implementation contract but no production implementation or acceptance. Gate 2C remains outstanding. Slice 2, Slice 3, R4C and R5 remain incomplete/out of scope as specified above.
