@@ -1241,23 +1241,23 @@ export function createConversationMemoryChunkStore(options = {}) {
                 // Apply the captured erasure ledger to the complete candidate set.
                 const erasedRecordHashes = new Set(tombstones.map(item => item.claimHash)
                     .filter(value => typeof value === "string" && value.startsWith("knowledge-record:")));
-                const erasedSources = new Set(), erasedEvidence = new Set();
+                const knowledgeErasedSources = new Set(), knowledgeErasedEvidence = new Set();
                 for (const tombstone of tombstones) {
                     if (!tombstone || typeof tombstone !== "object") continue;
                     const sources = Array.isArray(tombstone.sourceHashes) ? tombstone.sourceHashes : [];
                     const evidence = Array.isArray(tombstone.evidenceHashes) ? tombstone.evidenceHashes : [];
                     if (tombstone.knowledgeScope === "source") {
                         for (const hash of sources) if (typeof hash === "string" &&
-                            tombstone.claimHash === "knowledge-source:" + sha256Sync(hash)) erasedSources.add(hash);
+                            tombstone.claimHash === "knowledge-source:" + sha256Sync(hash)) knowledgeErasedSources.add(hash);
                     }
                     if (tombstone.knowledgeScope === "evidence") {
                         for (const hash of evidence) if (typeof hash === "string" &&
-                            tombstone.claimHash === "knowledge-evidence:" + sha256Sync(hash)) erasedEvidence.add(hash);
+                            tombstone.claimHash === "knowledge-evidence:" + sha256Sync(hash)) knowledgeErasedEvidence.add(hash);
                     }
                 }
                 const erasedKnowledge = record => erasedRecordHashes.has("knowledge-record:" + sha256Sync(record.id)) ||
-                    record.supportGroups.flat().some(ref => erasedSources.has(ref.sourceHash) ||
-                        erasedEvidence.has(sha256Sync(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase())));
+                    record.supportGroups.flat().some(ref => knowledgeErasedSources.has(ref.sourceHash) ||
+                        knowledgeErasedEvidence.has(sha256Sync(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase())));
                 const keptObservations = observations.filter(record => !erasedKnowledge(record));
                 const keptDisclosures = disclosures.filter(record => !erasedKnowledge(record));
                 const keptIds = new Set([...keptObservations, ...keptDisclosures].map(record => record.id));
@@ -1266,8 +1266,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                     if (record.acquisition) return keptIds.has(record.acquisition.recordId);
                     const descriptor = record.acquisitionDescriptor;
                     if (!descriptor) return true; // Resolver rejects malformed descriptors atomically.
-                    if (descriptor.supportGroups.flat().some(ref => erasedSources.has(ref.sourceHash) ||
-                        erasedEvidence.has(sha256Sync(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase())))) return false;
+                    if (descriptor.supportGroups.flat().some(ref => knowledgeErasedSources.has(ref.sourceHash) ||
+                        knowledgeErasedEvidence.has(sha256Sync(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase())))) return false;
                     const candidates = descriptor.kind === "observation" ? observations : disclosures;
                     const matches = candidates.filter(candidate => {
                         const characterId = descriptor.kind === "observation" ? candidate.characterId :
