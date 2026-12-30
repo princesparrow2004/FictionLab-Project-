@@ -93,6 +93,7 @@ test("ambiguous character aliases fail closed instead of selecting an identity",
 
 test("review-required observations cannot be promoted into knows transitions", async () => {
     const src = source("m-3", "Mira opened the vault.", 0);
+    const later = source("m-3-later", "Mira now believes the vault is safe.", 1);
     const acceptedClaim = claim("event-vault-0003", [[ref(src)]]);
     const result = await validateProposedKnowledgeRecords({
         observations: [observation(acceptedClaim.id, src)],
@@ -100,9 +101,9 @@ test("review-required observations cannot be promoted into knows transitions", a
         knowledgeTransitions: [{
             claimId: acceptedClaim.id, state: "knows",
             acquisition: { kind: "observation", recordIndex: 0 },
-            supportGroups: [[ref(src)]], characterCandidate: "Mira"
+            supportGroups: [[ref(later)]], characterCandidate: "Mira"
         }]
-    }, [acceptedClaim], identity, [src], [owned(src)]);
+    }, [acceptedClaim], identity, [src, later], [owned(src), owned(later)]);
     assert.equal(result.accepted.observations.length, 1);
     assert.equal(result.accepted.observations[0].admissionStatus, "source-grounded-review-required");
     assert.equal(result.accepted.transitions.length, 0);
