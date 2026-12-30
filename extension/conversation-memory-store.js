@@ -7,6 +7,66 @@ import {
     dialogueEntryKey, dialoguePublicationDelta, quarantineDialogueEntries, verifyDialoguePublication
 } from "./conversation-memory-dialogue.js";
 
+// Only the module-owned singleton below is eligible to serve retrieval's
+// authoritative ledger. Factory-created stores (including stores backed by
+// caller-injected IndexedDB) remain useful for isolated workflows and tests,
+// but never acquire production authority.
+let productionConversationMemoryStore = null;
+const PRODUCTION_STORE_INSTANCES = new WeakSet();
+
+/**
+ * Retrieval authority is deliberately not a factory option. This module owns
+ * one lazy store over the platform's global IndexedDB; only that exact
+ * module-created instance is admitted by the private WeakSet. Public factory
+ * instances may use injected IndexedDB for other workflows and tests, but
+ * cannot be passed to retrieval as an authority proof.
+ */
+function getProductionConversationMemoryStore() {
+    if (productionConversationMemoryStore && PRODUCTION_STORE_INSTANCES.has(productionConversationMemoryStore)) {
+        return productionConversationMemoryStore;
+    }
+    const platformIndexedDB = globalThis.indexedDB;
+    if (!platformIndexedDB || typeof platformIndexedDB.open !== "function") return null;
+    const store = createConversationMemoryStore({ indexedDB: platformIndexedDB });
+    PRODUCTION_STORE_INSTANCES.add(store);
+    productionConversationMemoryStore = store;
+    return store;
+}
+
+export async function readAuthoritativeErasureLedger(identity) {
+    const store = getProductionConversationMemoryStore();
+    if (!store || !PRODUCTION_STORE_INSTANCES.has(store)) {
+        return { status: "unavailable", record: null, error: "Platform IndexedDB is unavailable." };
+    }
+    return store.readLedger(identity);
+}
+
+export async function verifyAuthoritativeErasureLedgerRevision(identity, expectedLedger) {
+    const expectedRevision = expectedLedger?.revision;
+    if (!expectedLedger || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        return { status: "invalid-revision", revision: null };
+    }
+    const store = getProductionConversationMemoryStore();
+    if (!store || !PRODUCTION_STORE_INSTANCES.has(store)) {
+        return { status: "unavailable", revision: null };
+    }
+    const current = await store.readLedger(identity);
+    if (!current || !["valid", "missing"].includes(current.status) ||
+        !Number.isSafeInteger(current.record?.revision) || current.record.revision < expectedRevision) {
+        return { status: "unavailable", revision: current?.record?.revision ?? null };
+    }
+    if (current.record.revision > expectedRevision) {
+        return { status: "advanced", revision: current.record.revision };
+    }
+    // Equal revisions must identify equal canonical ledger state. This also
+    // fails closed if an out-of-contract writer mutates tombstones without
+    // advancing the revision.
+    if (JSON.stringify(current.record) !== JSON.stringify(expectedLedger)) {
+        return { status: "inconsistent", revision: current.record.revision };
+    }
+    return { status: "stable", revision: current.record.revision };
+}
+
 function requestResult(request) {
     return new Promise((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
