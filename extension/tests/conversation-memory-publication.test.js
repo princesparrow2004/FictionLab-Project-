@@ -530,7 +530,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                         }) };
                     }
                     const sources = [
-                        ["provider-worker-source", "Mira told Celeste the vault is open. The eastern lamps remain lit."],
+                        ["provider-worker-source", context.chat[0].mes],
                         ["provider-worker-source-later", "Mira says Celeste believes the vault is open."],
                         ["provider-worker-source-third", "Celeste entered the eastern archive."],
                         ["provider-worker-source-fourth", "Mira sealed the archive door."]
