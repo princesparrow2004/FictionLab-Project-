@@ -159,10 +159,14 @@ test("chunk worker issues independent provider requests concurrently within its 
     });
     t.after(() => h.worker.stop());
     await h.worker.wake(h.identity);
-    await twoStarted;
-    assert.equal(h.maximumActive, 2);
+    const overlapped = await Promise.race([
+        twoStarted.then(() => true),
+        new Promise(resolve => setTimeout(() => resolve(false), 2000))
+    ]);
     release();
     await h.worker.flush();
+    assert.equal(overlapped, true, "the second chunk must start before the first provider request finishes");
+    assert.equal(h.maximumActive, 2);
     assert.ok(h.providerCalls.length >= 2, "fixture must produce multiple planned chunks");
     assert.equal(h.writes, h.providerCalls.length);
     assert.ok(h.providerCalls.every(call => call.generationId && call.chunkId && call.chunkLeaseToken));
