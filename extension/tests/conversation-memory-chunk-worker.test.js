@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createConversationMemoryChunkWorker } from "../conversation-memory-chunk-worker.js";
 import { collectConversationSources, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 
-function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000 } = {}) {
+function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000, readGate, onReadStarted } = {}) {
     const contexts = new Map();
     const context = {
         chatId: "chunk-worker-chat", characterId: 0, characters: [{ avatar: "chunk-worker.png" }],
@@ -133,7 +133,7 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
     };
     const worker = createConversationMemoryChunkWorker({
         getContext: id => contexts.get(id.storageKey),
-        store: { async read() { return { status: "missing" }; }, async readLedger() { return { status: "missing", record: null }; } },
+        store: { async read() { onReadStarted?.(); if (readGate) await readGate; return { status: "missing" }; }, async readLedger() { return { status: "missing", record: null }; } },
         jobs, chunkStore, profileAdapter, concurrency, leaseMs: 90000, timeoutMs: 60000
     });
     return {
@@ -156,7 +156,7 @@ test("chunk worker issues independent provider requests concurrently within its 
     h.worker.stop();
 });
 
-test("chunk worker retains completed chunks and retries only the incomplete chunk", async () => {
+test("chunk worker retains completed chunks and retries only the incomplete chunk", async t => {
     let failedOnce = false;
     const h = makeHarness({
         concurrency: 2,
@@ -179,7 +179,7 @@ test("chunk worker retains completed chunks and retries only the incomplete chun
     h.worker.stop();
 });
 
-test("chunk worker fences a provider result when cancellation occurs and provider ignores abort", async () => {
+test("chunk worker fences a provider result when cancellation occurs and provider ignores abort", async t => {
     let release;
     let startedResolve;
     const started = new Promise(resolve => { startedResolve = resolve; });
@@ -201,4 +201,25 @@ test("chunk worker fences a provider result when cancellation occurs and provide
     assert.equal(h.writes, 0);
     assert.equal(h.chunks().some(chunk => chunk.status === "completed"), false);
     h.worker.stop();
+});
+
+test("stop during asynchronous session preparation prevents provider work", async t => {
+    let releaseRead;
+    let markReadStarted;
+    const readStarted = new Promise(resolve => { markReadStarted = resolve; });
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    const h = makeHarness({
+        messageCount: 1,
+        readGate,
+        onReadStarted: markReadStarted
+    });
+    t.after(() => h.worker.stop());
+    const waking = h.worker.wake(h.identity);
+    await readStarted;
+    h.worker.stop();
+    releaseRead();
+    await waking;
+    await h.worker.flush();
+    assert.equal(h.providerCalls.length, 0, "stop must fence a session that finishes preparing after shutdown");
+    assert.equal(h.writes, 0);
 });
