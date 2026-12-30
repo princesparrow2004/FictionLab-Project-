@@ -8,7 +8,7 @@ import { planConversationMemoryChunks } from "../conversation-memory-chunk-plann
 import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 import { sha256Hex } from "../runtime-contract.js";
 
-const PIPELINE = "r4b-chunk-1";
+const PIPELINE = "r4b-structured-1";
 
 function transactionDone(tx) {
     return new Promise((resolve, reject) => {
@@ -89,12 +89,19 @@ async function makeHarness(options = {}) {
         const quote = source.text.slice(range.start, Math.min(range.end, range.start + 12));
         const claim = {
             id: options.duplicateClaimIds ? "duplicate-claim" : "chunk-claim-" + next.chunk.ordinal,
-            kind: "fact", text: options.contradictory && next.chunk.ordinal < 2
+            modelVersion: 2, kind: "fact", text: options.contradictory && next.chunk.ordinal < 2
                 ? (next.chunk.ordinal === 0 ? "Mira returned the key." : "Mira did not return the key.")
                 : "Extracted fact for chunk " + next.chunk.ordinal,
+            subject: null, attribution: { sourceSpeakers: ["user"], subject: null },
+            certainty: "explicit", polarity: "affirmative", eventTime: null, temporalQualifier: null,
+            sceneKey: "scene-main", chapterKey: "chapter-main",
+            relation: { type: "none", targetClaimId: null },
+            firstSourceOrdinal: source.sourceOrdinal, firstSourceOffset: range.start,
             supportGroups: [[{
                 messageId: source.messageId, sourceHash: source.sourceHash,
-                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: quote
+                chatId: identity.chatId, branchId: identity.branchId,
+                start: range.start, end: range.start + quote.length, sourceOrdinal: source.sourceOrdinal,
+                sourceRole: source.role, sourceSpeaker: "user", evidenceQuote: quote
             }]]
         };
         const written = await chunks.writeChunkResult(identity, claimed.job, created.generation.generationId,
