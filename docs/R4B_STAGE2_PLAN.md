@@ -1,12 +1,16 @@
 # R4B Stage 2 — Durable chunked extraction and publication
 
-**Status:** Auditor-authored specification; design only, not implemented.  
+**Status:** Gates 1–3 implemented and independently audited; Gate 3 approved. Gate 4 completion barrier and atomic publication remain unimplemented.  
 **Baseline:** `813ca89762d4dac6d34b5bac78e0a6836461b0fe` on `main`. Preserve `backup/pre-r3-prompt-assembler` at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.  
 **Scope:** Replace the one-request extraction path with deterministic, restart-safe chunk processing. Do not start R5. Live SillyTavern/provider/Android verification remains deferred until all R1–R6 implementation is complete.
 
-## Verified baseline
+## Verified implementation state
 
-The shared IndexedDB schema is v4. Existing stores include blueprints, playthrough state, conversation memories, erasure ledger, backups and parent jobs. The worker captures/fingerprints the complete source range, sends one provider request, rejects serialized source above 60,000 characters, revalidates source/memory/erasure revisions and publishes through the atomic job-fenced store path. Parent jobs already support durable enqueue/deduplication, leases, retries, cancellation, invalidation and expired-lease recovery. Stage 2 extends these mechanisms; the parent lease alone cannot coordinate independent chunk workers.
+The shared IndexedDB schema is v5. The additive v4→v5 migration and the `conversationMemoryGenerations` / `conversationMemoryChunks` stores are implemented. Existing stores and parent-job records remain in place. The deterministic planner, per-chunk leases and result validation, bounded independent provider requests, retry-only-incomplete behavior, recovery, cancellation fencing and worker shutdown handling are implemented.
+
+Gates 1 and 2 were previously accepted. Gate 3 was independently approved after worker-level deterministic coverage for bounded concurrency, retry retention, cancellation with an abort-ignoring provider, shutdown during asynchronous preparation, multi-chat fairness/identity isolation, and replacement-worker restart/resume against shared IndexedDB-backed stores. Final exact-SHA verification is recorded in `docs/PROJECT_CHECKPOINT.md`.
+
+**Gate 4 is the remaining R4B Stage 2 implementation gate.** Current `markReadyToPublish()` only transitions the parent and generation to `ready_to_publish`; the chunk worker then closes the session. It does not merge chunk claims into conversation memory or atomically complete publication across generation, chunks, parent job, memory and erasure ledger. Do not treat `ready_to_publish` as completed publication. Gate 4 must close this gap with the transaction and failure invariants in Section 5 below.
 
 ## Architecture
 
