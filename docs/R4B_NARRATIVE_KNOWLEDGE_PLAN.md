@@ -140,6 +140,10 @@ Provider output is a proposal, never authority.
 - Scene/chapter/arc summaries are derived navigation layers over validated claims, dialogue and knowledge records. They are never the sole source of truth.
 - Keep a global/world summary separate from each character's knowledge-aware perspective summary.
 - A world summary may describe a secret event with an explicit visibility label, but must not be injected into a character-perspective prompt unless that character has a valid knowledge path.
+- Visibility and circulation annotations are separate from character-knowledge state and from audience size. `public` means broadly accessible/common-world information, not that more than a threshold number of characters know it; it can be public even when only one character has encountered it. `private` means access is restricted to a defined context/circle, not that only two people know it; a private fact may be shared with dozens or hundreds while remaining non-public. Never infer either scope from participant count, mention count, group size or number of recorded recipients.
+- `rumor` identifies an informally circulating, potentially unverified report and its grounded origin/channel. It is not a synonym for private or public and does not prove that every member of the origin group received it. Preserve the distinction between the underlying event, the report, its truth status and its circulation.
+- Candidate compact prompt annotations (illustrative syntax, not a committed storage schema): `[public]`, `[private | participants: … | location: …]`, and `[rumor | origin: …]`. Attach scope to the individual claim/event/report, never indiscriminately to a mixed-scope scene/chapter summary. Omit or mark unresolved any field not supported by validated evidence; do not fabricate participants, witnesses, locations, audience or origin.
+- These annotations describe accessibility/context and narrative circulation only. They do not grant trusted `knows`, prove that a specific NPC encountered the information, or bypass the deferred/fail-closed knowledge validators. The narrative model may simulate plausible rumor/disclosure developments, but a hypothetical spread must remain hypothetical until represented as a source-grounded narrative event; it must not silently become historical fact or a trusted knowledge transition. Public availability likewise does not mean universal awareness.
 - Character summaries include only claims/quotes available to that character by the requested story time. Distinguish knows, believes, suspects and mistaken.
 - Preserve important verbatim quotes as linked excerpts; summaries may paraphrase surrounding context but cannot rewrite quote content.
 - Hierarchical consolidation must preserve claim IDs, dialogue IDs, witness/disclosure paths, source ranges, contradiction relations and temporal order. Never flatten away the knowledge boundary.
@@ -150,6 +154,12 @@ Provider output is a proposal, never authority.
 ## 6. R4C prompt reconstruction firewall
 
 For every generation, resolve the intended viewpoint before selecting memory:
+
+R4C must keep three independent dimensions separate: (a) visibility/access scope (`public` or `private`), (b) report/circulation character (including `rumor` and its origin), and (c) each character's epistemic state. These are not interchangeable and none is derivable from audience/participant counts. A private fact can have a large authorized circle; public availability can coexist with an individual character's ignorance. Rumour origin is not proof of receipt by every person in that origin group.
+
+Compact scope annotations are prompt-rendering hints over individually validated claims, not a new knowledge ledger or authority mechanism. Example forms are `[public]`, `[private | participants: Julian, Marcus | location: Locked Study]`, and `[rumor | origin: Dorm B]`. The labels must be backed by source-grounded classification; participants/location/origin fields are emitted only when validated. Do not infer private/public from headcount, infer participants from mentions, or infer witnesses from scene presence. A single summary containing claims with different scopes must retain per-claim boundaries or omit the aggregate annotation.
+
+The narrative model may reason about plausible future rumor/disclosure spread and propose story developments, but must distinguish possibility from an established event. Do not treat an unplayed hypothetical as already circulated, and do not write model-proposed spread into trusted `knows` state. Gossip, news, broadcasts and documents remain unable to grant trusted knowledge while admission is deferred/fail-closed. Any future character-awareness feature requires its own separately accepted design; scope tags alone are not that feature.
 
 1. Determine whether the generation is narrator/author-level, single-character POV, or group/ensemble POV. Use explicit host/extension identity and configured POV; do not guess from display names.
 2. Snapshot chat, branch, target character(s), story time, memory generation, knowledge ledger, dialogue archive, settings and retrieval inputs.
@@ -190,6 +200,9 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 - [ ] Group-chat membership does not broadcast private knowledge to all members.
 - [ ] Narrator-only facts and internal monologue do not leak into character POV.
 - [ ] Lies, rumours, uncertainty, mistaken beliefs, corrections and contradictory accounts remain attributed and time-ordered.
+- [ ] Public/private scope is independent of audience size: public does not require a minimum number of knowers, and private may have any supported restricted-circle size.
+- [ ] Rumour origin/circulation is distinct from truth and individual receipt; no group-wide awareness is inferred from an origin label.
+- [ ] Scope annotations are per-claim, source-grounded prompt hints and never grant trusted `knows`; hypothetical propagation is not recorded as an established event.
 - [ ] Character POV prompt reconstruction cannot access another character's private knowledge without an evidenced transfer.
 - [ ] Group/ensemble POV preserves per-character knowledge boundaries.
 - [ ] Viewpoint changes invalidate prompt caches and cannot reuse an omniscient context in character POV.
