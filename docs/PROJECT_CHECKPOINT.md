@@ -452,3 +452,15 @@ Every future audit or implementation prompt must require the following:
 - **Backup:** `backup/pre-r3-prompt-assembler` remains at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
 - **Scope:** no workflow changes, R4C, R5, or live host/device testing.
 - **Acceptance:** implementation and automated verification only. No independent audit approval is claimed.
+
+
+## R4B Builder correction — vocatives, predicates and support-group integrity (2026-12-30)
+
+- **Base:** \`dce9946f350bc55399a08a82e477c05a8864db32\`. Work remains on \`main\`; backup \`backup/pre-r3-prompt-assembler\` must remain at \`a269b3c16aa1c09efc79e5d09001d4e43442b3b4\`.
+- **Vocatives and imperatives:** clause-initial candidate names followed by a comma are treated as vocatives, not grammatical subjects or reported speakers. Quoted imperatives do not transfer actor status to the addressee; the enclosing dialogue tag may still establish the actual speaker.
+- **Predicate evidence:** claim predicates are now selected only from a bounded explicit verb lexicon and recognized inflections/irregular forms. Arbitrary nouns and other non-predicate words cannot establish a role. Unknown predicate forms fail closed. Existing supported auxiliaries, negation, adverbs, embedded complements, coordinated predicates and explicit passive agents remain covered by regression cases.
+- **Support-group contract:** support groups are alternatives (OR); every reference within a group is conjunctive (AND) and must independently establish the same host-registry identity and requested grammatical role. Initial extraction and persisted validation use the same per-reference role contract. Persisted validation explicitly checks each reference before accepting a group; flattened references remain limited to independent metadata aggregation and are not used as role evidence.
+- **Regression coverage:** added vocative/imperative and dialogue-tag cases; noun-only, object-only and unrelated-subject negatives; regular and irregular verb forms; auxiliary, negation and adverb cases; same-group mention-only and unrelated-clause rejection; independently valid conjunctive references; alternative-group independence; conflicting host IDs; and a persisted chunk-store rejection test that asserts the chunk lifecycle remains running with no result payload after forged attribution fails validation.
+- **Cross-chunk/source lifecycle:** existing reconciliation and source-edit invalidation tests remain; merge continues to retain role IDs only when independently validated chunk claims agree, while publication revalidates the full conjunctive support group against the current source snapshot and owner ranges.
+- **Verification:** pending exact-SHA GitHub Actions run. GitHub Actions is the only permitted test and syntax-check execution environment. Do not use local test or syntax execution as a substitute. No workflow file is to be modified.
+- **Scope:** no R4C, R5, live SillyTavern/provider/Android/device testing, or independent audit approval.

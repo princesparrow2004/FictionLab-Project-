@@ -174,15 +174,34 @@ function allPersistedCharacters(sourceTexts) {
     return [...registry.values()];
 }
 function resolvePersistedCharacter(candidate, groups, sourceTexts, requireReported = false, claimText = null) {
+    // Groups are alternatives (OR). References inside one group are conjunctive
+    // (AND): every reference must independently establish this identity and role.
     const results = [];
     for (const group of Array.isArray(groups) ? groups : []) {
-        const sourceMap = new Map();
-        for (const ref of group || []) {
-            const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts?.[ref.messageId];
-            if (supplied) sourceMap.set(ref.messageId, { ...supplied, messageId: ref.messageId });
+        if (!Array.isArray(group) || group.length === 0) {
+            results.push({ id: null, name: null, status: "role-not-established", evidence: [] });
+            continue;
         }
-        results.push(resolveCharacterRole(candidate, group, sourceMap,
+        const sourceMap = new Map();
+        for (const ref of group) {
+            const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref?.messageId) : sourceTexts?.[ref?.messageId];
+            if (supplied && typeof ref?.messageId === "string") {
+                sourceMap.set(ref.messageId, { ...supplied, messageId: ref.messageId });
+            }
+        }
+        const perReference = group.map(ref => resolveCharacterRole(candidate, [ref], sourceMap,
             requireReported ? "reported-speaker" : "subject", claimText));
+        const failed = perReference.find(item => !item.id);
+        if (failed) {
+            results.push(failed);
+            continue;
+        }
+        const ids = new Set(perReference.map(item => item.id));
+        if (ids.size !== 1) {
+            results.push({ id: null, name: null, status: "ambiguous", evidence: [] });
+            continue;
+        }
+        results.push({ ...perReference[0], evidence: perReference.flatMap(item => item.evidence) });
     }
     const resolved = results.filter(item => item.id);
     if (!resolved.length) return results.find(item => item.status === "ambiguous") ||
