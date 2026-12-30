@@ -1,4 +1,5 @@
 import { validateGroundedMemoryClaims } from "./conversation-memory.js";
+import { validateStructuredMemoryClaims } from "./conversation-memory-structured.js";
 
 export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
 
@@ -277,7 +278,7 @@ export function createMemoryProfileAdapter({
         return getGenerationSettings();
     }
 
-    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkLeaseToken } = {}) {
+    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkLeaseToken, structured = false, ownedRanges = [], priorClaims = [] } = {}) {
         if (!identity?.valid || typeof identity.chatId !== "string" || typeof sourceFingerprint !== "string" || !Array.isArray(sources)) {
             return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
         }
@@ -344,7 +345,9 @@ export function createMemoryProfileAdapter({
                     aborted
                 ]);
                 const parsed = parseStructuredResponse(response);
-                const grounded = await validateGroundedMemoryClaims(parsed.claims, sources, identity);
+                const grounded = structured
+                    ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
+                    : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
                 if (grounded.rejected.length || grounded.accepted.length !== parsed.claims.length) {
                     throw Object.assign(new Error("Memory response failed source/evidence validation; no claims were accepted."), { code: "invalid-response", rejected: grounded.rejected });
                 }
