@@ -230,7 +230,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const subjectResolution = resolveAcrossSupportGroups(proposal.subject, validGroups, sourceMap, "subject", proposal.text);
         const reportedResolution = resolveAcrossSupportGroups(proposal.reportedSpeaker, validGroups, sourceMap, "reported-speaker");
         if (!subjectResolution.id && reportedResolution.id && proposal.subject?.trim().toLocaleLowerCase() === proposal.reportedSpeaker?.trim().toLocaleLowerCase() &&
-            ["promise", "promised", "promises", "vowed", "threatened", "confessed", "admitted", "warned"].some(word => proposal.text.toLocaleLowerCase().includes(word))
+            ["promise", "promised", "promises", "vowed", "threatened", "confessed", "admitted", "warned"].some(word => proposal.text.toLocaleLowerCase().includes(word))) {
             subjectResolution.id = reportedResolution.id;
             subjectResolution.name = reportedResolution.name;
             subjectResolution.status = "resolved-from-host-registry-and-role-evidence";
