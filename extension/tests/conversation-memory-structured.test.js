@@ -1035,8 +1035,8 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
 
 
 test("cross-chunk acquisition resolves against an earlier validated observation without weakening later chunk claim support", async () => {
-    const earlier = { ...source("cross-acquisition-earlier", "Mira saw the silver key inside the locked room.", 0), characterRegistryTrusted: true };
-    const later = { ...source("cross-acquisition-later", "Mira believes the silver key is missing.", 1), characterRegistryTrusted: true };
+    const earlier = { ...source("cross-acquisition-earlier", "Mira saw the silver key in the vault.", 0), characterRegistryTrusted: true };
+    const later = { ...source("cross-acquisition-later", "Mira believes the silver key is still in the vault.", 1), characterRegistryTrusted: true };
     const claimId = "memory-claim:" + "a".repeat(64);
     const support = item => [[{
         messageId: item.messageId, sourceHash: item.sourceHash,
@@ -1049,7 +1049,7 @@ test("cross-chunk acquisition resolves against an earlier validated observation 
     const acquired = await validateProposedKnowledgeRecords({
         observations: [{
             claimId, characterCandidate: "Mira", mode: "saw",
-            scope: "the silver key", limitations: [],
+            scope: "the silver key in the vault", limitations: [],
             supportGroups: [[{ messageId: earlier.messageId, evidenceQuote: earlier.text }]]
         }],
         disclosures: [], knowledgeTransitions: []
