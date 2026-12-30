@@ -101,21 +101,56 @@ test("ambiguous character aliases fail closed instead of selecting an identity",
 test("review-required observations cannot be promoted into knows transitions", async () => {
     const acquired = source("m-3", "Mira opened the vault.", 0);
     const later = source("m-3-later", "Mira now believes the vault is safe.", 1);
-    const laterClaim = claim("event-vault-0003", [[ref(later)]]);
-    const result = await validateProposedKnowledgeRecords({
-        observations: [],
-        disclosures: [],
-        knowledgeTransitions: [{
-            claimId: laterClaim.id, state: "knows",
-            acquisition: {
-                kind: "observation", characterCandidate: "Mira",
-                supportGroups: proposalGroups([[ref(acquired)]])
-            },
-            supportGroups: proposalGroups([[ref(later)]]), characterCandidate: "Mira"
-        }]
+    const claimId = "event-vault-0003";
+    const earlierClaim = claim(claimId, [[ref(acquired)]]);
+    const laterClaim = claim(claimId, [[ref(later)]]);
+    const earlierResult = await validateProposedKnowledgeRecords({
+        observations: [observation(claimId, acquired)],
+        disclosures: [], knowledgeTransitions: []
+    }, [earlierClaim], identity, [acquired, later], [owned(acquired)]);
+    assert.equal(earlierResult.accepted.observations.length, 1);
+    assert.equal(earlierResult.accepted.observations[0].admissionStatus, "source-grounded-review-required");
+
+    const transitionInput = {
+        claimId, state: "believes",
+        acquisition: {
+            kind: "observation", characterCandidate: "Mira",
+            supportGroups: proposalGroups([[ref(acquired)]])
+        },
+        supportGroups: proposalGroups([[ref(later)]]), characterCandidate: "Mira"
+    };
+    const reviewRequiredPromotion = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [],
+        knowledgeTransitions: [{ ...transitionInput, state: "knows" }]
     }, [laterClaim], identity, [acquired, later], [owned(later)]);
-    assert.equal(result.accepted.transitions.length, 0);
-    assert.ok(result.rejected.some(item => item.reason === "knows-requires-trusted-deterministic-acquisition"));
+    assert.equal(reviewRequiredPromotion.accepted.transitions.length, 0);
+    assert.ok(reviewRequiredPromotion.rejected.some(item =>
+        item.reason === "knows-requires-trusted-deterministic-acquisition"));
+
+    const reviewRequiredBelief = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [], knowledgeTransitions: [transitionInput]
+    }, [laterClaim], identity, [acquired, later], [owned(later)]);
+    assert.equal(reviewRequiredBelief.accepted.transitions.length, 1);
+    const resolution = resolveKnowledgeAcquisitionReferences(
+        earlierResult.accepted.observations, [], reviewRequiredBelief.accepted.transitions);
+    assert.equal(resolution.valid, true);
+
+    const mergedClaim = claim(claimId, [[ref(acquired)], [ref(later)]]);
+    const forgedKnowsPlane = {
+        ...planeWith(),
+        observations: earlierResult.accepted.observations,
+        transitions: [{
+            ...resolution.transitions[0],
+            state: "knows",
+            admissionStatus: "deterministically-established",
+            reasonCode: "validated-observation"
+        }]
+    };
+    const persisted = validateKnowledgePlane(forgedKnowsPlane, [mergedClaim], identity,
+        [acquired, later], [owned(acquired), owned(later)]);
+    assert.equal(persisted.valid, false);
+    assert.ok(persisted.errors.some(error => error.includes("without deterministic acquisition")),
+        "persisted validation must reject a knows transition backed by a review-required observation");
 });
 
 test("record-only erasure does not erase an independent record sharing the same source evidence", async () => {
@@ -169,10 +204,21 @@ test("reconciliation removes transitions when their acquisition evidence disappe
         observations: earlierResult.accepted.observations,
         transitions: resolution.transitions
     };
-    const reconciled = reconcileKnowledgePlane(plane, [earlierClaim], [{ ...later, sourceOrdinal: 0 }], identity);
+    // The acquisition source disappears, but the later transition's own source
+    // remains byte-for-byte identical at its original ordinal.
+    const replacement = source("m-5-replacement", "An unrelated replacement source.", 0);
+    const currentSources = [replacement, later];
+    const laterSupport = resolution.transitions[0].supportGroups[0][0];
+    assert.equal(currentSources[1].sourceOrdinal, laterSupport.sourceOrdinal);
+    assert.equal(currentSources[1].sourceHash, laterSupport.sourceHash);
+    assert.equal(currentSources[1].text.slice(laterSupport.start, laterSupport.end), laterSupport.evidenceQuote);
+    const mergedClaim = claim(earlierClaim.id, [[ref(first)], [ref(later)]]);
+    const reconciled = reconcileKnowledgePlane(plane, [mergedClaim], currentSources, identity);
     assert.equal(reconciled.invalid, false);
     assert.equal(reconciled.plane.observations.length, 0);
     assert.equal(reconciled.plane.transitions.length, 0);
+    assert.deepEqual(reconciled.removedObservationIds, [earlierResult.accepted.observations[0].id]);
+    assert.deepEqual(reconciled.removedTransitionIds, [resolution.transitions[0].id]);
 });
 
 test("malformed persisted knowledge planes fail closed rather than becoming empty", () => {
