@@ -1,5 +1,5 @@
 const SPEECH_VERBS = new Set(["say","says","said","tell","tells","told","ask","asks","asked","reply","replies","replied","answer","answers","answered","whisper","whispers","whispered","shout","shouts","shouted","write","writes","wrote","text","texts","texted","announce","announces","announced","claim","claims","claimed"]);
-const CLAUSE_BREAKS = /\b(?:while|when|because|although|whereas|after|before|since|unless|that|and|but)\b/iu;
+const CLAUSE_BREAKS = /\b(?:while|when|because|although|whereas|after|before|since|unless|that|but)\b/iu;
 const IRREGULAR = new Map([
     ["stole","steal"],["stolen","steal"],["took","take"],["taken","take"],["gave","give"],["given","give"],
     ["went","go"],["gone","go"],["was","be"],["were","be"],["is","be"],["are","be"],["been","be"],
@@ -54,7 +54,17 @@ function hasPredicateAfter(tokens, start, predicates, allowInfinitive = false) {
     let index = start;
     while (index < tokens.length && index < start + 5 && (AUXILIARIES.has(tokens[index]) || SUBJECT_ADVERBS.has(tokens[index]))) index++;
     if (allowInfinitive && tokens[index] === "to") index++;
-    return index < tokens.length && predicates.has(stem(tokens[index]));
+    if (index < tokens.length && predicates.has(stem(tokens[index]))) return true;
+    // A coordinated predicate may share the explicit subject: "Mira opened
+    // the door and took the key". Do not cross a new noun phrase after "and".
+    const conjunction = tokens.indexOf("and", index);
+    if (conjunction >= 0 && conjunction - index <= 6) {
+        let coordinated = conjunction + 1;
+        while (coordinated < tokens.length && (AUXILIARIES.has(tokens[coordinated]) ||
+            SUBJECT_ADVERBS.has(tokens[coordinated]))) coordinated++;
+        return coordinated < tokens.length && predicates.has(stem(tokens[coordinated]));
+    }
+    return false;
 }
 function subjectRoleInClause(clause, aliases, predicates) {
     const tokens = words(clause);

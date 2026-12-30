@@ -770,3 +770,11 @@ test("promise and commitment wording cannot promote a reported speaker into gram
     assert.equal(claim.subjectCharacterId, null);
     assert.equal(claim.reportedSpeakerCharacterId, "character:celeste.png");
 });
+
+
+test("coordinated predicates preserve a shared grammatical subject without crossing to a new subject", async () => {
+    const shared = await validateRoleCase("Mira opened the door and took the key.", "Mira took the key.", "Mira", null, "role-coordinated-shared");
+    assert.equal(shared.claim.subjectCharacterId, "character:mira.png");
+    const distinct = await validateRoleCase("Mira opened the door and Celeste took the key.", "Mira took the key.", "Mira", null, "role-coordinated-distinct");
+    assert.equal(distinct.claim.subjectCharacterId, null);
+});
