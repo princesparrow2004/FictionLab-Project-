@@ -34,7 +34,7 @@ function sourceValid(source, ref, identity) {
 }
 function classify(text, context) {
     const clauses = text.split(/(?<=[.!?])\s+|[\r\n]+/u);
-    const eligible = clauses.filter(clause => !reported.test(clause) && !/^\s*["“‘]/u.test(clause) &&
+    const eligible = clauses.filter(clause => !reported.test(clause) &&
         !hypothetical.test(clause) && !casual.test(clause));
     const matched = [];
     for (const clause of eligible) {
