@@ -7,6 +7,7 @@ import { createConversationMemoryChunkStore } from "../conversation-memory-chunk
 import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
 import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 import { sha256Hex } from "../runtime-contract.js";
+import { validateProposedKnowledgeRecords } from "../conversation-memory-knowledge.js";
 
 const PIPELINE = "r4b-chunk-2";
 
@@ -81,6 +82,19 @@ async function makeHarness(options = {}) {
         speakerId: source.speakerId ?? null, speakerStatus: source.speakerStatus || "unresolved-host-identity",
         recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || []
     }]));
+    const knowledgeRegistry = [{ id: "character:mira.png", name: "Mira", aliases: ["Mira"] }];
+    if (options.crossChunkAcquisition) {
+        for (const source of captured.sources) sourceTexts.set(source.messageId, {
+            ...sourceTexts.get(source.messageId),
+            role: "assistant", speaker: "Mira", speakerId: "character:mira.png",
+            speakerStatus: "unique-host-name", characterRegistry: knowledgeRegistry,
+            characterRegistryTrusted: true
+        });
+    }
+    const knowledgeSources = captured.sources.map((source, index) => ({
+        ...source, ...sourceTexts.get(source.messageId), sourceOrdinal: index, text: source.text
+    }));
+    let firstAcquisitionQuote = null;
     for (const plannedChunk of planned.chunks) {
         const next = await chunks.claimChunk(identity, claimed.job, created.generation.generationId, {
             owner: "publication-chunk-test", leaseMs: 12000
@@ -88,20 +102,69 @@ async function makeHarness(options = {}) {
         assert.equal(next.status, "claimed");
         const range = next.chunk.ownedRanges[0];
         const source = captured.sources.find(item => item.messageId === range.messageId);
-        const quote = source.text.slice(range.start, Math.min(range.end, range.start + 12));
-        const claim = {
-            id: options.duplicateClaimIds ? "duplicate-claim" : "chunk-claim-" + next.chunk.ordinal,
-            kind: "fact", text: options.contradictory && next.chunk.ordinal < 2
-                ? (next.chunk.ordinal === 0 ? "Mira returned the key." : "Mira did not return the key.")
-                : (options.sharedSemanticClaim ? "Mira returned the key." : "Extracted fact for chunk " + next.chunk.ordinal),
-            supportGroups: [[{
-                messageId: source.messageId, sourceHash: source.sourceHash,
-                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: quote
-            }]]
+        let quote;
+        if (options.crossChunkAcquisition) {
+            const match = source.text.indexOf("Mira opened vault segment ", range.start);
+            assert.ok(match >= range.start && match < range.end, "each test chunk must own a unique Mira evidence anchor");
+            const end = Math.min(range.end, match + 34);
+            quote = source.text.slice(match, end);
+        } else {
+            quote = source.text.slice(range.start, Math.min(range.end, range.start + 12));
+        }
+        const evidenceRef = {
+            messageId: source.messageId, sourceHash: source.sourceHash,
+            chatId: identity.chatId, branchId: identity.branchId,
+            start: options.crossChunkAcquisition ? source.text.indexOf(quote, range.start) : range.start,
+            end: (options.crossChunkAcquisition ? source.text.indexOf(quote, range.start) : range.start) + quote.length,
+            sourceOrdinal: 0, sourceRole: options.crossChunkAcquisition ? "assistant" : source.role,
+            sourceSpeaker: options.crossChunkAcquisition ? "Mira" : (source.speaker || ""),
+            sourceSpeakerId: options.crossChunkAcquisition ? "character:mira.png" : (source.speakerId ?? null),
+            sourceSpeakerStatus: options.crossChunkAcquisition ? "unique-host-name" : (source.speakerStatus || "unresolved-host-identity"),
+            recipientId: null, evidenceQuote: quote
         };
+        const claim = {
+            id: options.crossChunkAcquisition ? "event-cross-chunk-publication" :
+                (options.duplicateClaimIds ? "duplicate-claim" : "chunk-claim-" + next.chunk.ordinal),
+            kind: options.crossChunkAcquisition ? "event" : "fact",
+            text: options.crossChunkAcquisition ? "Mira opened the vault." :
+                (options.contradictory && next.chunk.ordinal < 2
+                    ? (next.chunk.ordinal === 0 ? "Mira returned the key." : "Mira did not return the key.")
+                    : (options.sharedSemanticClaim ? "Mira returned the key." : "Extracted fact for chunk " + next.chunk.ordinal)),
+            supportGroups: [[evidenceRef]]
+        };
+        let knowledge = { observations: [], disclosures: [], transitions: [] };
+        if (options.crossChunkAcquisition && next.chunk.ordinal === 0) {
+            firstAcquisitionQuote = quote;
+            const checked = await validateProposedKnowledgeRecords({
+                observations: [{
+                    claimId: claim.id, characterCandidate: "Mira", mode: "saw",
+                    scope: "Mira opened vault", limitations: [],
+                    supportGroups: [[{ messageId: source.messageId, evidenceQuote: quote }]]
+                }],
+                disclosures: [], knowledgeTransitions: []
+            }, [claim], identity, knowledgeSources, next.chunk.ownedRanges);
+            assert.equal(checked.rejected.length, 0);
+            assert.equal(checked.accepted.observations.length, 1);
+            knowledge = checked.accepted;
+        } else if (options.crossChunkAcquisition && next.chunk.ordinal === 1) {
+            assert.ok(firstAcquisitionQuote, "the earlier acquisition candidate must be created before the later transition");
+            const checked = await validateProposedKnowledgeRecords({
+                observations: [], disclosures: [],
+                knowledgeTransitions: [{
+                    claimId: claim.id, state: "believes", characterCandidate: "Mira",
+                    acquisition: {
+                        kind: "observation", characterCandidate: "Mira",
+                        supportGroups: [[{ messageId: source.messageId, evidenceQuote: firstAcquisitionQuote }]]
+                    },
+                    supportGroups: [[{ messageId: source.messageId, evidenceQuote: quote }]]
+                }]
+            }, [claim], identity, knowledgeSources, next.chunk.ownedRanges);
+            assert.equal(checked.rejected.length, 0);
+            assert.equal(checked.accepted.transitions.length, 1);
+            knowledge = checked.accepted;
+        }
         const written = await chunks.writeChunkResult(identity, claimed.job, created.generation.generationId,
-            next.chunk.chunkId, next.chunk.leaseToken, [claim], sourceTexts,
-            { observations: [], disclosures: [], transitions: [] });
+            next.chunk.chunkId, next.chunk.leaseToken, [claim], sourceTexts, knowledge);
         assert.equal(written.status, "updated");
     }
     return {
@@ -152,6 +215,28 @@ test("generation initialization rejects fabricated reused ranges absent from com
     await assert.rejects(h.chunks.createGeneration(h.identity, parent.job, reused.manifest, {
         baseMemoryRevision: 1, baseErasureLedgerRevision: 0
     }), error => error.code === "stale-extraction-coverage");
+});
+
+test("completion barrier resolves an earlier observation into a later cross-chunk transition", async () => {
+    const text = Array.from({ length: 120 }, (_, index) =>
+        "Mira opened vault segment " + String(index).padStart(3, "0") +
+        "; Mira still remembers the silver key and the eastern passage. ").join("");
+    const h = await makeHarness({ manualClaim: false, text, crossChunkAcquisition: true });
+    assert.ok(h.planned.chunks.length >= 2);
+    const result = await publish(h);
+    assert.equal(result.status, "published");
+    const saved = await h.memory.read(h.identity);
+    assert.equal(saved.status, "valid");
+    const plane = saved.record.memory.knowledgePlane;
+    assert.equal(plane.observations.length, 1);
+    assert.equal(plane.transitions.length, 1);
+    assert.deepEqual(plane.transitions[0].acquisition, {
+        kind: "observation", recordId: plane.observations[0].id
+    });
+    assert.equal(plane.transitions[0].state, "believes");
+    assert.equal(Object.hasOwn(plane.transitions[0], "acquisitionDescriptor"), false);
+    const generation = await h.chunks.getGeneration(h.identity, h.generation.generationId);
+    assert.equal(generation.generation.status, "completed");
 });
 
 test("completion barrier atomically publishes every chunk and scrubs intermediate claims", async () => {
