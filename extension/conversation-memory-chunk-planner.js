@@ -1,7 +1,7 @@
 const PLANNER_VERSION = "r4b-structured-planner-v2";
 const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
 const PROMPT_PREFIX = "Return JSON claims: id,kind,text,subject,certainty,polarity,eventTime,temporalQualifier,sceneKey,chapterKey,relation,supportGroups. Kinds=fact,event,decision,promise,relationship,goal,unresolved_thread.\n";
-const PROMPT_SUFFIX = "\\nEvidence refs: messageId,sourceHash,chatId,branchId,evidenceQuote,start,end. Absolute UTF-16 exact slices inside owned ranges. Speakers from host metadata; preserve chronology, uncertainty, conflicts; corrections link priorClaims.";
+const PROMPT_SUFFIX = "\nEvidence refs: messageId,sourceHash,chatId,branchId,evidenceQuote,start,end. Absolute UTF-16 exact slices inside owned ranges. Speakers from host metadata; preserve chronology, uncertainty, conflicts; corrections link priorClaims.";
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 function canonical(value) {
