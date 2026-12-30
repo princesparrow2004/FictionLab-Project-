@@ -6,6 +6,7 @@ import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js
 import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
 import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
 import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
+import { sha256Hex } from "../runtime-contract.js";
 
 const PIPELINE = "r4b-chunk-1";
 
@@ -46,6 +47,20 @@ async function makeHarness(options = {}) {
         });
     }
     await memory.write(identity, initial, 0);
+    if (options.tombstoneFirst) {
+        const claimHash = await sha256Hex(JSON.stringify({ text: "extracted fact for chunk 0" }));
+        const db = await chunks.openDatabase();
+        const tx = db.transaction("memoryErasureLedger", "readwrite");
+        tx.objectStore("memoryErasureLedger").put({
+            storageKey: identity.storageKey, scopeKey: identity.scopeKey,
+            scopeKind: identity.scopeKind, scopeId: identity.scopeId,
+            chatId: identity.chatId, branchId: identity.branchId,
+            schemaVersion: 1, revision: 1,
+            tombstones: [{ claimHash, sourceHashes: [], evidenceHashes: [] }],
+            updatedAt: now()
+        });
+        await transactionDone(tx);
+    }
     const memoryRead = await memory.read(identity);
     const ledgerRead = await memory.readLedger(identity);
     await jobs.enqueue(identity, {
@@ -74,7 +89,9 @@ async function makeHarness(options = {}) {
         const quote = source.text.slice(range.start, Math.min(range.end, range.start + 12));
         const claim = {
             id: options.duplicateClaimIds ? "duplicate-claim" : "chunk-claim-" + next.chunk.ordinal,
-            kind: "fact", text: "Extracted fact for chunk " + next.chunk.ordinal,
+            kind: "fact", text: options.contradictory && next.chunk.ordinal < 2
+                ? (next.chunk.ordinal === 0 ? "Mira returned the key." : "Mira did not return the key.")
+                : "Extracted fact for chunk " + next.chunk.ordinal,
             supportGroups: [[{
                 messageId: source.messageId, sourceHash: source.sourceHash,
                 chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: quote
@@ -91,9 +108,10 @@ async function makeHarness(options = {}) {
     };
 }
 
-async function publish(h, lease = h.claimed) {
+async function publish(h, lease = h.claimed, overrides = {}) {
     return h.chunks.publishGeneration(h.identity, lease, h.generation.generationId, {
-        pipelineVersion: PIPELINE, sourceFingerprint: h.captured.sourceFingerprint,
+        pipelineVersion: overrides.pipelineVersion || PIPELINE,
+        sourceFingerprint: overrides.sourceFingerprint || h.captured.sourceFingerprint,
         sourceTexts: h.sourceTexts
     });
 }
@@ -249,6 +267,47 @@ test("expired parent lease can be reclaimed and completed chunks publish after r
     const result = await publish(h, replacement.job);
     assert.equal(result.status, "published");
     assert.equal((await h.memory.read(h.identity)).record.revision, 2);
+});
+
+test("source fingerprint and pipeline mismatches cannot cross the publication barrier", async () => {
+    const h = await makeHarness();
+    assert.equal((await publish(h, h.claimed, { sourceFingerprint: "changed-source-fingerprint" })).status, "generation-invalid");
+    assert.equal((await publish(h, h.claimed, { pipelineVersion: "obsolete-pipeline" })).status, "generation-invalid");
+    assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+});
+
+test("completed chunks with residual lease authority are rejected", async () => {
+    const h = await makeHarness();
+    const db = await h.chunks.openDatabase();
+    const tx = db.transaction("conversationMemoryChunks", "readwrite");
+    const store = tx.objectStore("conversationMemoryChunks");
+    const first = await new Promise((resolve, reject) => {
+        const request = store.index("byGeneration").getAll(h.generation.generationId);
+        request.onsuccess = () => resolve(request.result[0]);
+        request.onerror = () => reject(request.error);
+    });
+    store.put({ ...first, leaseToken: "stale-chunk-token" });
+    await transactionDone(tx);
+    assert.equal((await publish(h)).status, "completion-barrier-failed");
+    assert.equal((await h.memory.read(h.identity)).record.revision, 1);
+});
+
+test("authoritative erasure tombstones suppress extracted claims during publication", async () => {
+    const h = await makeHarness({ tombstoneFirst: true });
+    const result = await publish(h);
+    assert.equal(result.status, "published");
+    const saved = await h.memory.read(h.identity);
+    assert.ok(!saved.record.memory.claims.some(claim => claim.id === "chunk-claim-0"));
+    assert.ok(saved.record.memory.claims.some(claim => claim.id === "chunk-claim-1"));
+});
+
+test("contradictory supported claims remain separate after atomic publication", async () => {
+    const h = await makeHarness({ contradictory: true });
+    const result = await publish(h);
+    assert.equal(result.status, "published");
+    const claims = (await h.memory.read(h.identity)).record.memory.claims;
+    assert.ok(claims.some(claim => claim.text === "Mira returned the key."));
+    assert.ok(claims.some(claim => claim.text === "Mira did not return the key."));
 });
 
 test("duplicate claim IDs across chunks are rejected without partial publication", async () => {
