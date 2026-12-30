@@ -34,7 +34,8 @@ function sourceTextMap(sources) {
     return new Map(sources.map(source => [source.messageId, {
         text: source.text, role: source.role ?? "", speaker: source.speaker ?? "",
         speakerId: source.speakerId ?? null, speakerStatus: source.speakerStatus ?? "unresolved-host-identity",
-        recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || []
+        recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || [],
+        characterRegistryTrusted: source.characterRegistryTrusted === true
     }]));
 }
 
