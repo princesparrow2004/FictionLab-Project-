@@ -806,7 +806,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const ordered = [...chunks].sort((a, b) => a.ordinal - b.ordinal);
                 if (ordered.length !== generation.expectedChunkCount ||
                     ordered.some((chunk, ordinal) => chunk.ordinal !== ordinal || chunk.status !== "completed" ||
-                        !Array.isArray(chunk.resultClaims))) {
+                        chunk.leaseOwner !== null || chunk.leaseToken !== null || chunk.leaseUntil !== null ||
+                        chunk.nextRunAt !== null || !Array.isArray(chunk.resultClaims))) {
                     result = { status: "completion-barrier-failed", memory: null };
                     return;
                 }
