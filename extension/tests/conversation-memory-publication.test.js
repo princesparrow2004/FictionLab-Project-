@@ -580,11 +580,11 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     await worker.flush();
 
     assert.deepEqual(workerErrors, []);
-    assert.equal(providerCalls, 4, "the real adapter must dispatch extraction plus chapter, arc and volume summary requests");
+    assert.equal(providerCalls, 5, "the real adapter must dispatch extraction plus scene, chapter, arc and volume summary requests");
     const saved = await memory.read(identity);
     assert.equal(saved.status, "valid");
     assert.equal(saved.record.memory.claims.length, 1);
-    assert.deepEqual(saved.record.memory.summaries.map(item => item.kind).sort(), ["arc", "chapter", "volume"]);
+    assert.deepEqual(saved.record.memory.summaries.map(item => item.kind).sort(), ["arc", "chapter", "scene", "volume"]);
     const plane = saved.record.memory.knowledgePlane;
     assert.equal(plane.observations.length, 1);
     assert.equal(plane.disclosures.length, 1);

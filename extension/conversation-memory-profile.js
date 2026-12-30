@@ -454,7 +454,7 @@ export function createMemoryProfileAdapter({
 
 
     async function requestHierarchy({kind,input,identity,sourceFingerprint,signal}={}) {
-        if(!["chapter","arc","volume"].includes(kind)||!identity?.valid||typeof sourceFingerprint!=="string"||!input||typeof input!=="object")return{status:"invalid-request"};
+        if(!["scene","chapter","arc","volume"].includes(kind)||!identity?.valid||typeof sourceFingerprint!=="string"||!input||typeof input!=="object")return{status:"invalid-request"};
         if(signal?.aborted)return{status:"cancelled"};const profileId=getSelection();if(!profileId)return{status:"missing-profile"};
         const key=identity.storageKey+":"+sourceFingerprint+":hierarchy:"+kind+":"+(input.expectedChildIds||input.expectedClaimIds||[]).join(",");
         if(inFlight.has(key))return inFlight.get(key);

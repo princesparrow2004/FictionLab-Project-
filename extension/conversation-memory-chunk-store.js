@@ -1334,7 +1334,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const availableRanges = new Map(claims.flatMap(c=>(c.supportGroups||[]).flat()).map(r=>[JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end]),r]));
                 const hierarchyValid = generatedHierarchy.length<=1000 && generatedHierarchy.every(item =>
                     item && typeof item.id==="string" && item.id.startsWith("memory-summary:") &&
-                    ["chapter","arc","volume"].includes(item.kind) && item.chatId===identity.chatId && item.branchId===identity.branchId &&
+                    ["scene","chapter","arc","volume"].includes(item.kind) && item.chatId===identity.chatId && item.branchId===identity.branchId &&
                     item.sourceFingerprint===sourceFingerprint && item.pipelineVersion===pipelineVersion+"-hierarchy" &&
                     typeof item.summary==="string" && item.summary.length>0 && item.summary.length<=6000 &&
                     Array.isArray(item.claimIds) && item.claimIds.length>0 && item.claimIds.every(id=>availableClaimIds.has(id)) &&
@@ -1343,7 +1343,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                     typeof item.contentHash==="string" && /^[a-f0-9]{64}$/i.test(item.contentHash) &&
                     item.childIds.every(id=>{if(generatedParents.has(id))return false;generatedParents.set(id,item.id);return true;}));
                 if(generatedHierarchy.length&&(!hierarchyValid||generatedHierarchy.some(item=>item.parentId&&generatedParents.get(item.id)!==item.parentId)||
-                    generatedHierarchy.some(item=>item.kind==="chapter"&&item.childIds.length||
+                    generatedHierarchy.some(item=>item.kind==="scene"&&item.childIds.length||
+                        item.kind==="chapter"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="scene")||
                         item.kind==="arc"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="chapter")||
                         item.kind==="volume"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="arc")))){
                     result={status:"invalid-hierarchy",memory:null};return;
