@@ -277,7 +277,7 @@ test("legacy typed source and evidence tombstones without scope markers remain e
     };
     const evidenceHash = await sha256Hex("Mira opened the vault.");
     const evidenceTombstone = {
-        claimHash: "knowledge-evidence:" + evidenceHash,
+        claimHash: "knowledge-evidence:" + await sha256Hex(evidenceHash),
         sourceHashes: [], evidenceHashes: [evidenceHash]
     };
     const sourceResult = await applyKnowledgeErasureLedger(plane, { tombstones: [sourceTombstone] });
