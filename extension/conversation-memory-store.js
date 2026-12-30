@@ -41,8 +41,9 @@ export async function readAuthoritativeErasureLedger(identity) {
     return store.readLedger(identity);
 }
 
-export async function verifyAuthoritativeErasureLedgerRevision(identity, expectedRevision) {
-    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+export async function verifyAuthoritativeErasureLedgerRevision(identity, expectedLedger) {
+    const expectedRevision = expectedLedger?.revision;
+    if (!expectedLedger || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
         return { status: "invalid-revision", revision: null };
     }
     const store = getProductionConversationMemoryStore();
@@ -54,10 +55,16 @@ export async function verifyAuthoritativeErasureLedgerRevision(identity, expecte
         !Number.isSafeInteger(current.record?.revision) || current.record.revision < expectedRevision) {
         return { status: "unavailable", revision: current?.record?.revision ?? null };
     }
-    return {
-        status: current.record.revision === expectedRevision ? "stable" : "advanced",
-        revision: current.record.revision
-    };
+    if (current.record.revision > expectedRevision) {
+        return { status: "advanced", revision: current.record.revision };
+    }
+    // Equal revisions must identify equal canonical ledger state. This also
+    // fails closed if an out-of-contract writer mutates tombstones without
+    // advancing the revision.
+    if (JSON.stringify(current.record) !== JSON.stringify(expectedLedger)) {
+        return { status: "inconsistent", revision: current.record.revision };
+    }
+    return { status: "stable", revision: current.record.revision };
 }
 
 function requestResult(request) {
