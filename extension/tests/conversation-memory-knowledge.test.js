@@ -11,6 +11,7 @@ import {
     applyKnowledgeErasureLedger,
     resolveKnowledgeAcquisitionReferences
 } from "../conversation-memory-knowledge.js";
+import { validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
 
 const identity = {
     valid: true, scopeKind: "character", scopeId: "mira-avatar.png",
@@ -468,4 +469,71 @@ test("explicit evidence scope marker cannot erase when its digest does not bind 
     }] });
     assert.equal(restored.observations.length, 2,
         "an evidence scope marker cannot authorize erasure when its digest does not bind the evidence hash");
+});
+
+
+test("disclosures bind one explicit host recipient and addressed-only delivery cannot grant knows", async () => {
+    const src = source("m-disclosure", "Mira told Celeste the vault is open.", 4, {
+        recipientId: "character:celeste.png"
+    });
+    const ownedRanges = [owned(src)];
+    const extracted = await validateStructuredMemoryClaims([{
+        id: "provider-disclosure-claim", kind: "event", text: src.text,
+        subject: "Mira", reportedSpeaker: "Mira",
+        certainty: "reported", polarity: "affirmative",
+        eventTime: null, temporalQualifier: null,
+        sceneKey: "scene-disclosure", chapterKey: "chapter-disclosure",
+        relation: { type: "none", targetClaimId: null },
+        supportGroups: [[{ messageId: src.messageId, evidenceQuote: src.text }]]
+    }], [src], identity, ownedRanges);
+    assert.equal(extracted.rejected.length, 0, JSON.stringify(extracted.rejected));
+    const acceptedClaim = extracted.accepted[0];
+    assert.equal(acceptedClaim.reportedSpeakerCharacterId, "character:mira.png");
+    const disclosureProposal = {
+        claimId: acceptedClaim.id, providerCandidate: "Mira",
+        recipientCandidates: ["Celeste"], channel: "spoken",
+        supportGroups: proposalGroups([[ref(src)]])
+    };
+    const transitionProposal = {
+        claimId: acceptedClaim.id, characterCandidate: "Celeste", state: "believes",
+        acquisition: {
+            kind: "disclosure", characterCandidate: "Celeste",
+            supportGroups: proposalGroups([[ref(src)]])
+        },
+        supportGroups: proposalGroups([[ref(src)]])
+    };
+    const admitted = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [disclosureProposal],
+        knowledgeTransitions: [transitionProposal]
+    }, [acceptedClaim], identity, [src], ownedRanges);
+    assert.equal(admitted.rejected.length, 0, JSON.stringify(admitted.rejected));
+    assert.equal(admitted.accepted.disclosures.length, 1);
+    assert.equal(admitted.accepted.disclosures[0].providerCharacterId, "character:mira.png");
+    assert.deepEqual(admitted.accepted.disclosures[0].recipientCharacterIds, ["character:celeste.png"]);
+    assert.equal(admitted.accepted.disclosures[0].deliveryStatus, "addressed-only");
+    assert.equal(admitted.accepted.transitions.length, 1);
+    const resolved = resolveKnowledgeAcquisitionReferences([], admitted.accepted.disclosures, admitted.accepted.transitions);
+    assert.equal(resolved.valid, true);
+    const plane = {
+        ...planeWith(), disclosures: admitted.accepted.disclosures,
+        transitions: resolved.transitions
+    };
+    const persisted = validateKnowledgePlane(plane, [acceptedClaim], identity, [src], ownedRanges);
+    assert.equal(persisted.valid, true, JSON.stringify(persisted.errors));
+
+    const forgedKnows = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [disclosureProposal],
+        knowledgeTransitions: [{ ...transitionProposal, state: "knows" }]
+    }, [acceptedClaim], identity, [src], ownedRanges);
+    assert.equal(forgedKnows.accepted.transitions.length, 0);
+    assert.ok(forgedKnows.rejected.some(item =>
+        item.reason === "knows-requires-trusted-deterministic-acquisition"));
+
+    const ambiguousBroadcast = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [{
+            ...disclosureProposal, recipientCandidates: ["Celeste", "Mira"]
+        }], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], ownedRanges);
+    assert.equal(ambiguousBroadcast.accepted.disclosures.length, 0,
+        "one host addressee must not be expanded into a group disclosure");
 });
