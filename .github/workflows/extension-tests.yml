@@ -1,4 +1,5 @@
 name: FictionLab extension tests
+# Gate 3 auditor regressions run independently before the full suite.
 
 on:
   push:
