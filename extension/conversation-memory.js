@@ -263,7 +263,9 @@ export function validateConversationMemory(memory, identity) {
                 !Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length ||
                 !Number.isSafeInteger(summary.revision) || summary.revision < 1 ||
                 typeof summary.contentHash !== "string" ||
-                summary.contentHash !== JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges })) {
+                !([JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges }),
+                    JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId: summary.parentId || null })]
+                    .includes(summary.contentHash))) {
                 invalid = true;
             } else {
                 const supportedRanges = summary.claimIds.flatMap(id => {
@@ -284,6 +286,16 @@ export function validateConversationMemory(memory, identity) {
             }
         }
         if (invalid) errors.push("A memory summary contains invalid, ungrounded or dangling claim/source references.");
+    }
+    const summariesById = new Map((Array.isArray(memory.summaries) ? memory.summaries : [])
+        .filter(summary => summary && typeof summary.id === "string").map(summary => [summary.id, summary]));
+    for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
+        if (!summary || summary.modelVersion !== MEMORY_MODEL_VERSION || summary.kind !== "scene" || !summary.parentId) continue;
+        const parent = summariesById.get(summary.parentId);
+        if (!parent || parent.kind !== "chapter" || parent.chapterKey !== summary.chapterKey ||
+            summary.claimIds.some(id => !parent.claimIds.includes(id))) {
+            errors.push("A scene summary has a dangling, stale or mismatched chapter parent.");
+        }
     }
     if (typeof memory.sourceFingerprint !== "string") errors.push("Memory source fingerprint must be a string.");
     if (memory.pendingGeneration !== null && memory.pendingGeneration !== undefined &&
