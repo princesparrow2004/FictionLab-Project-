@@ -74,5 +74,5 @@ export async function buildModelGeneratedHierarchy({claims,identity,sourceFinger
   for(const [key,children] of [...volumes].sort((a,b)=>Math.min(...a[1].map(x=>x.chronology.startOrdinal))-Math.min(...b[1].map(x=>x.chronology.startOrdinal))||a[0].localeCompare(b[0]))){const parts=partition(children,8,24000,c=>JSON.stringify(c).length);for(let i=0;i<parts.length;i++){const part=parts[i],ids=[...new Set(part.flatMap(c=>c.claimIds))];const v=await make("volume",key+(parts.length>1?":part:"+i:""),part,ids.map(id=>accepted.get(id)));for(const c of part)c.parentId=v.id;summaries.push(v);}}
   for(const s of summaries){s.contentHash=JSON.stringify({text:s.text,sourceRanges:s.sourceRanges,parentId:s.parentId||null});if(previousById.has(s.id)){const old=previousById.get(s.id);s.revision=(old.revision||1)+(old.contentHash===s.contentHash&&old.parentId===s.parentId?0:1);s.createdAt=old.createdAt||s.createdAt;}}
   return{status:"success",summaries};
- }catch(error){return{status:signal?.aborted?"cancelled":error?.code||"invalid-response",summaries:[]};}
+ }catch(error){console.warn("[FictionLab] Hierarchy generation rejected",error?.message||error?.code||"unknown");return{status:signal?.aborted?"cancelled":error?.code||"invalid-response",summaries:[]};}
 }
