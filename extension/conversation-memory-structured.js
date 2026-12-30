@@ -394,3 +394,85 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
     }).map(item => item.id);
     return { summaries, changedIds, removedIds };
 }
+
+
+/**
+ * Combines independently owned, fully validated chunk support groups. Groups
+ * remain alternatives (OR); each group is internally conjunctive (AND). The
+ * caller must run the full generation completion barrier before publication.
+ */
+export function mergeStructuredChunkClaims(chunkClaimSets) {
+    const merged = new Map(), conflicts = [];
+    const union = (...arrays) => [...new Set(arrays.flat().filter(value => typeof value === "string" && value))].sort();
+    for (const claims of Array.isArray(chunkClaimSets) ? chunkClaimSets : []) {
+        if (!Array.isArray(claims)) {
+            conflicts.push({ id: null, reason: "invalid-chunk-claim-set" });
+            continue;
+        }
+        for (const claim of claims) {
+            const current = merged.get(claim.id);
+            if (!current) {
+                merged.set(claim.id, structuredClone(claim));
+                continue;
+            }
+            const sameMeaning = ["kind", "text", "subjectCandidate", "reportedSpeakerCandidate", "certainty",
+                "polarity", "eventTime", "temporalQualifier", "sceneKey", "chapterKey"].every(key =>
+                (current[key] ?? null) === (claim[key] ?? null)) &&
+                JSON.stringify(current.relation) === JSON.stringify(claim.relation);
+            if (!sameMeaning ||
+                (current.subjectCharacterId && claim.subjectCharacterId && current.subjectCharacterId !== claim.subjectCharacterId) ||
+                (current.reportedSpeakerCharacterId && claim.reportedSpeakerCharacterId &&
+                    current.reportedSpeakerCharacterId !== claim.reportedSpeakerCharacterId)) {
+                conflicts.push({ id: claim.id, reason: "conflicting-cross-chunk-claim" });
+                continue;
+            }
+            const groups = new Map();
+            for (const group of [...current.supportGroups, ...claim.supportGroups]) {
+                groups.set(JSON.stringify(group), group);
+            }
+            const speakerIds = union(current.attribution?.speakerCharacterIds || [], claim.attribution?.speakerCharacterIds || []);
+            const sourceSpeakers = union(current.attribution?.sourceSpeakers || [], claim.attribution?.sourceSpeakers || []);
+            const mentioned = union(current.mentionedCharacterIds || [], claim.mentionedCharacterIds || []);
+            const recipientIds = union(
+                current.supportGroups.flat().map(ref => ref.recipientId).filter(Boolean),
+                claim.supportGroups.flat().map(ref => ref.recipientId).filter(Boolean)
+            );
+            const refs = [...groups.values()].flat().sort((a, b) =>
+                a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
+            const subjectCharacterId = current.subjectCharacterId || claim.subjectCharacterId || null;
+            const subject = current.subject || claim.subject || null;
+            const reportedSpeakerCharacterId = current.reportedSpeakerCharacterId || claim.reportedSpeakerCharacterId || null;
+            merged.set(claim.id, {
+                ...current,
+                subject, subjectCharacterId,
+                subjectAttributionStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" :
+                    (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" : "unresolved"),
+                reportedSpeakerCharacterId,
+                reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" :
+                    (current.reportedSpeakerStatus === "reported-speech-not-established" || claim.reportedSpeakerStatus === "reported-speech-not-established"
+                        ? "reported-speech-not-established" : "unresolved"),
+                addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
+                mentionedCharacterIds: mentioned,
+                attribution: {
+                    ...current.attribution,
+                    sourceSpeakers,
+                    speakerCharacterIds: speakerIds,
+                    speakerIdentityStatuses: union(current.attribution?.speakerIdentityStatuses || [],
+                        claim.attribution?.speakerIdentityStatuses || []),
+                    subject, subjectCharacterId,
+                    subjectStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" : "unresolved",
+                    reportedSpeakerCharacterId,
+                    reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" : "unresolved",
+                    addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
+                    addresseeStatus: recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved",
+                    mentionedCharacterIds: mentioned,
+                    witnessCharacterIds: []
+                },
+                supportGroups: [...groups.values()],
+                firstSourceOrdinal: refs[0]?.sourceOrdinal ?? current.firstSourceOrdinal,
+                firstSourceOffset: refs[0]?.start ?? current.firstSourceOffset
+            });
+        }
+    }
+    return { claims: [...merged.values()], conflicts };
+}
