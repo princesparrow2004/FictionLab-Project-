@@ -519,13 +519,22 @@ function classify(text, context) {
 }
 export function createEmptyDialoguePlane(identity) {
     if (!identity?.valid) throw new Error("A valid chat and branch identity is required.");
-    return { schemaVersion: 1, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, identity: Object.fromEntries(KEYS.map(k => [k, identity[k]])), candidates: [], archive: [], revision: 0 };
+    return { schemaVersion: 1, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, identity: Object.fromEntries(KEYS.map(k => [k, identity[k]])), candidates: [], archive: [], reviewItems: [], revision: 0 };
 }
 export function validateDialoguePlane(plane, identity) {
     if (!plane || plane.schemaVersion !== 1 || ![1, DIALOGUE_CLASSIFIER_VERSION].includes(plane.classifierVersion) || !sameIdentity(plane.identity, identity) ||
         !Array.isArray(plane.candidates) || !Array.isArray(plane.archive) || !Number.isSafeInteger(plane.revision) || plane.revision < 0 ||
         plane.candidates.length > DIALOGUE_LIMITS.maxCandidates || plane.archive.length > DIALOGUE_LIMITS.maxArchiveEntries) {
         return { valid: false, errors: ["Dialogue preservation plane identity or schema is invalid."] };
+    }
+    if (plane.reviewItems !== undefined && (!Array.isArray(plane.reviewItems) || plane.reviewItems.length > 2000 ||
+        plane.reviewItems.some(item => !item || !sameIdentity(item, identity) || typeof item.messageId !== "string" ||
+            typeof item.sourceHash !== "string" || !Number.isSafeInteger(item.sourceOrdinal) || item.sourceOrdinal < 0 ||
+            !Number.isSafeInteger(item.startOffset) || !Number.isSafeInteger(item.endOffset) || item.startOffset < 0 ||
+            item.endOffset <= item.startOffset || item.reason !== "capacity-review-required" ||
+            (item.groupId !== undefined && (typeof item.groupId !== "string" || !Number.isSafeInteger(item.memberIndex) ||
+                !Number.isSafeInteger(item.memberCount) || item.memberIndex < 0 || item.memberIndex >= item.memberCount))))) {
+        return { valid: false, errors: ["Dialogue capacity-review diagnostics are malformed."] };
     }
     const ids = new Set();
     for (const item of [...plane.candidates, ...plane.archive]) {
@@ -711,7 +720,8 @@ export function filterDialoguePlaneByErasureLedger(plane, ledger) {
     const entryIds = new Set((ledger?.tombstones || []).map(item => item?.claimHash)
         .filter(hash => typeof hash === "string" && hash.startsWith("dialogue-entry:"))
         .map(hash => hash.slice("dialogue-entry:".length)));
-    return withoutDialogueEntries(plane, item => hashes.has(item.source.sourceHash) || entryIds.has(item.entryId));
+    const next = withoutDialogueEntries(plane, item => hashes.has(item.source.sourceHash) || entryIds.has(item.entryId));
+    return { ...next, reviewItems: (next.reviewItems || []).filter(item => !hashes.has(item.sourceHash)) };
 }
 
 function dialogueEntryKey(item) { return JSON.stringify(item); }
@@ -995,23 +1005,41 @@ export function reconcileDialoguePlaneSources(plane, currentSources, identity) {
 export async function reconcileDialogueSources(plane, identity, sources) {
     if (!identity?.valid || !Array.isArray(sources)) return { status: "invalid-source", plane };
     let next = reconcileDialoguePlaneSources(plane || createEmptyDialoguePlane(identity), sources, identity);
-    if (next.classifierVersion !== DIALOGUE_CLASSIFIER_VERSION) {
-        next = { ...next, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, revision: next.revision + 1 };
-    }
+    if (next.classifierVersion !== DIALOGUE_CLASSIFIER_VERSION) next = { ...next, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, revision: next.revision + 1 };
     const sourceMap = new Map(sources.map(source => [source.messageId, source]));
+    const reviewItems = (Array.isArray(next.reviewItems) ? next.reviewItems : []).filter(item => {
+        const source = sourceMap.get(item.messageId);
+        return source && source.chatId === identity.chatId && source.branchId === identity.branchId &&
+            (source.dialogueSourceHash || source.sourceHash) === item.sourceHash && source.sourceOrdinal === item.sourceOrdinal &&
+            typeof source.text === "string" && Number.isSafeInteger(item.startOffset) && Number.isSafeInteger(item.endOffset) &&
+            item.startOffset >= 0 && item.endOffset > item.startOffset && item.endOffset <= source.text.length;
+    });
+    const reviewKey = item => JSON.stringify([item.messageId, item.sourceHash, item.startOffset, item.endOffset, item.groupId || null]);
+    const reviewKeys = new Set(reviewItems.map(reviewKey));
+    const addReview = (source, startOffset, endOffset, group = null) => {
+        const item = { scopeKind: identity.scopeKind, scopeId: identity.scopeId, chatId: identity.chatId, branchId: identity.branchId,
+            messageId: source.messageId, sourceHash: source.dialogueSourceHash || source.sourceHash, sourceOrdinal: source.sourceOrdinal,
+            startOffset, endOffset, reason: "capacity-review-required",
+            ...(group ? { groupId: group.groupId, memberIndex: group.memberIndex, memberCount: group.memberCount } : {}) };
+        if (!reviewKeys.has(reviewKey(item))) { reviewKeys.add(reviewKey(item)); reviewItems.push(item); }
+    };
+    const clearReview = (source, startOffset, endOffset) => {
+        for (let i = reviewItems.length - 1; i >= 0; i--) {
+            const item = reviewItems[i];
+            if (item.messageId === source.messageId && item.startOffset === startOffset && item.endOffset === endOffset) reviewItems.splice(i, 1);
+        }
+        reviewKeys.clear(); for (const item of reviewItems) reviewKeys.add(reviewKey(item));
+    };
     const grouped = new Map();
     for (const item of [...next.candidates, ...next.archive]) if (item.group) {
-        const members = grouped.get(item.group.groupId) || [];
-        members.push(item);
-        grouped.set(item.group.groupId, members);
+        const members = grouped.get(item.group.groupId) || []; members.push(item); grouped.set(item.group.groupId, members);
     }
     for (const members of grouped.values()) {
         const ordered = members.sort((a, b) => a.group.memberIndex - b.group.memberIndex);
         if (ordered.length !== ordered[0].group.memberCount) continue;
         const units = ordered.map(item => {
             const source = sourceMap.get(item.source.messageId);
-            return source && sourceValid(source, item.source, identity)
-                ? { old: item, source, startOffset: item.source.startOffset, endOffset: item.source.endOffset } : null;
+            return source && sourceValid(source, item.source, identity) ? { old: item, source, startOffset: item.source.startOffset, endOffset: item.source.endOffset } : null;
         });
         if (units.some(item => !item)) continue;
         const results = [];
@@ -1020,91 +1048,82 @@ export async function reconcileDialogueSources(plane, identity, sources) {
             const peerIds = new Set(peers.map(item => item.messageId));
             const later = sources.filter(item => item.sourceOrdinal > unit.old.source.sourceOrdinal && !peerIds.has(item.messageId));
             const contextSources = [...peers, ...later.slice(0, Math.max(0, 6 - peers.length))].sort((a, b) => a.sourceOrdinal - b.sourceOrdinal);
-            const result = await classifyDialogueUnit({
-                identity, source: unit.source, startOffset: unit.startOffset, endOffset: unit.endOffset,
-                contextSources, canonicalSources: sources,
-                evaluationRevision: (unit.old.classification.evaluationRevision || 0) + 1,
-                speakerAttribution: unit.old.source.speakerIdentityStatus === undefined
-                    ? { status: "unknown", speaker: null, speakerId: null, legacySourceRef: unit.old.source }
-                    : { status: unit.old.source.speakerIdentityStatus, speaker: unit.old.source.speakerLabel || null,
-                        speakerId: unit.old.source.speakerCharacterId || null }
-            });
+            const result = await classifyDialogueUnit({ identity, source: unit.source, startOffset: unit.startOffset, endOffset: unit.endOffset,
+                contextSources, canonicalSources: sources, evaluationRevision: (unit.old.classification.evaluationRevision || 0) + 1,
+                speakerAttribution: unit.old.source.speakerIdentityStatus === undefined ?
+                    { status: "unknown", speaker: null, speakerId: null, legacySourceRef: unit.old.source } :
+                    { status: unit.old.source.speakerIdentityStatus, speaker: unit.old.source.speakerLabel || null, speakerId: unit.old.source.speakerCharacterId || null } });
             if (result.status !== "classified") { results.length = 0; break; }
             result.candidate.group = structuredClone(unit.old.group);
             if (unit.old.tier === "critical" && result.candidate.tier !== "critical") results.push({ status: "classified", candidate: structuredClone(unit.old) });
             else if (publicationFields(result.candidate) === publicationFields(unit.old)) results.push({ status: "classified", candidate: structuredClone(unit.old) });
             else results.push(result);
         }
-        if (results.length === ordered.length && results.some((item, index) =>
-            publicationFields(item.candidate) !== publicationFields(ordered[index]))) {
-            const added = await addDialogueGroup(next, results);
-            if (added.status === "stored") next = added.plane;
+        if (results.length === ordered.length && results.some((item, index) => publicationFields(item.candidate) !== publicationFields(ordered[index]))) {
+            const added = await addDialogueGroup(next, results); if (added.status === "stored") next = added.plane;
         }
     }
     for (const old of [...next.candidates, ...next.archive]) {
-        if (old.group) continue;
-        const source = sourceMap.get(old.source.messageId);
+        if (old.group) continue; const source = sourceMap.get(old.source.messageId);
         if (!source || !sourceValid(source, old.source, identity)) continue;
         const later = sources.filter(item => item.sourceOrdinal > old.source.sourceOrdinal).slice(0, 6);
-        const changed = await reclassifyDialogueCandidate(next, old.entryId, {
-            identity, sources: sourceMap, contextSources: later, canonicalSources: sources
-        });
+        const changed = await reclassifyDialogueCandidate(next, old.entryId, { identity, sources: sourceMap, contextSources: later, canonicalSources: sources });
         if (changed.status === "reclassified") next = changed.plane;
     }
-    const existingRanges = new Set([...next.candidates, ...next.archive].map(item =>
-        JSON.stringify([item.source.messageId, item.source.startOffset, item.source.endOffset])));
+    const existingRanges = new Set([...next.candidates, ...next.archive].map(item => JSON.stringify([item.source.messageId, item.source.startOffset, item.source.endOffset])));
     const groupUnits = [];
     for (const source of sources) {
         const ranges = typeof source.text === "string" ? quoteRanges(source.text) : [];
         if (ranges.length !== 1) { groupUnits.push(null); continue; }
         const [startOffset, endOffset] = ranges[0];
         if (existingRanges.has(JSON.stringify([source.messageId, startOffset, endOffset]))) { groupUnits.push(null); continue; }
-        const attribution = parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) })
-            .find(item => !item.nested && item.start === startOffset && item.end === endOffset);
-        groupUnits.push(attribution?.status === "known" && attribution.speakerId
-            ? { source, startOffset, endOffset, speakerId: attribution.speakerId } : null);
+        const attribution = parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) }).find(item => !item.nested && item.start === startOffset && item.end === endOffset);
+        groupUnits.push(attribution?.status === "known" && attribution.speakerId ? { source, startOffset, endOffset, speakerId: attribution.speakerId } : null);
     }
-    const groupedSources = new Set();
+    const groupedSources = new Set(), rejectedGroupSources = new Set();
     for (let index = 0; index < groupUnits.length;) {
-        if (!groupUnits[index]) { index++; continue; }
-        let end = index + 1;
-        while (end < groupUnits.length && end - index < 6 && groupUnits[end] &&
-            groupUnits[end].source.sourceOrdinal === groupUnits[end - 1].source.sourceOrdinal + 1) end++;
+        if (!groupUnits[index]) { index++; continue; } let end = index + 1;
+        while (end < groupUnits.length && end - index < 6 && groupUnits[end] && groupUnits[end].source.sourceOrdinal === groupUnits[end - 1].source.sourceOrdinal + 1) end++;
         const run = groupUnits.slice(index, end);
         if (run.length >= 2 && new Set(run.map(item => item.speakerId)).size >= 2) {
-            const grouped = await classifyDialogueGroup({ identity, units: run });
-            if (grouped.status === "classified" && grouped.candidates.every(item => item.candidate.tier !== "routine")) {
-                const added = await addDialogueGroup(next, grouped.candidates);
-                for (const item of run) groupedSources.add(item.source.messageId);
-                if (["stored", "unchanged"].includes(added.status)) next = added.plane;
+            const groupedResult = await classifyDialogueGroup({ identity, units: run });
+            if (groupedResult.status === "classified" && groupedResult.candidates.every(item => item.candidate.tier !== "routine")) {
+                const added = await addDialogueGroup(next, groupedResult.candidates);
+                if (["stored", "unchanged"].includes(added.status)) {
+                    next = added.plane;
+                    for (const item of run) { groupedSources.add(item.source.messageId); clearReview(item.source, item.startOffset, item.endOffset); }
+                } else if (added.status === "capacity-review-required") {
+                    for (let memberIndex = 0; memberIndex < run.length; memberIndex++) {
+                        const item = run[memberIndex]; rejectedGroupSources.add(item.source.messageId);
+                        addReview(item.source, item.startOffset, item.endOffset, { groupId: groupedResult.groupId, memberIndex, memberCount: run.length });
+                    }
+                }
             }
         }
         index = end;
     }
     for (const source of sources) {
-        if (groupedSources.has(source.messageId) || typeof source.text !== "string" || !source.text.trim()) continue;
+        if (groupedSources.has(source.messageId) || rejectedGroupSources.has(source.messageId) || typeof source.text !== "string" || !source.text.trim()) continue;
         const ranges = quoteRanges(source.text);
-        const spans = ranges.length ? ranges : (source.text.length <= DIALOGUE_LIMITS.maxExcerptLength
-            ? [[0, source.text.length]] : callbackSentenceSpans(source.text).map(item => [item.start, item.end]));
+        const spans = ranges.length ? ranges : (source.text.length <= DIALOGUE_LIMITS.maxExcerptLength ? [[0, source.text.length]] : callbackSentenceSpans(source.text).map(item => [item.start, item.end]));
         for (const [startOffset, endOffset] of spans) {
             if (existingRanges.has(JSON.stringify([source.messageId, startOffset, endOffset]))) continue;
             if (endOffset <= startOffset || endOffset - startOffset > DIALOGUE_LIMITS.maxExcerptLength) continue;
             const later = sources.filter(item => item.sourceOrdinal > source.sourceOrdinal).slice(0, 6);
-            const result = await classifyDialogueUnit({
-                identity, source, startOffset, endOffset,
-                contextSources: later, canonicalSources: sources
-            });
+            const result = await classifyDialogueUnit({ identity, source, startOffset, endOffset, contextSources: later, canonicalSources: sources });
             if (result.status !== "classified" || result.candidate.tier === "routine") continue;
             const added = await addDialogueCandidate(next, result);
-            if (added.status === "stored") {
-                next = added.plane;
-                existingRanges.add(JSON.stringify([source.messageId, startOffset, endOffset]));
-            }
+            if (added.status === "stored") { next = added.plane; existingRanges.add(JSON.stringify([source.messageId, startOffset, endOffset])); clearReview(source, startOffset, endOffset); }
+            else if (added.status === "capacity-review-required") addReview(source, startOffset, endOffset);
         }
     }
-    return { status: "reconciled", plane: next, changed: next.revision !== (plane?.revision || 0) };
+    const reviewChanged = JSON.stringify(next.reviewItems || []) !== JSON.stringify(reviewItems);
+    if (reviewChanged) next = { ...next, reviewItems: structuredClone(reviewItems), revision: next.revision + 1 };
+    else if (!Array.isArray(next.reviewItems)) next = { ...next, reviewItems: structuredClone(reviewItems) };
+    const changed = next.revision !== (plane?.revision || 0);
+    return { status: reviewItems.length ? "capacity-review-required" : "reconciled", plane: next, changed,
+        diagnostics: { capacityReviewRequired: reviewItems.length > 0, omittedCount: reviewItems.length, reviewItems: structuredClone(reviewItems) } };
 }
-
 /** Permanent dialogue erasure delegates to the store's atomic ledger/backup scrub. */
 export async function eraseDialogueEntries(store, identity, entryIds) {
     if (!store || typeof store.eraseClaims !== "function" || !Array.isArray(entryIds) || !entryIds.length) {

@@ -3,6 +3,7 @@ import { indexedDB } from "fake-indexeddb";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import assert from "node:assert/strict";
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
+import { createEmptyDialoguePlane, classifyDialogueUnit } from "../conversation-memory-dialogue.js";
 import {
     resolveConversationMemoryIdentity, createEmptyConversationMemory, collectConversationSources
 } from "../conversation-memory.js";
@@ -956,5 +957,50 @@ test("host author and active character metadata never supply narrative dialogue 
     assert.equal(candidate.source.speakerLabel, null);
     assert.equal(candidate.source.speakerIdentityStatus, "unknown");
     assert.equal(candidate.source.speakerCharacterId, null);
+    runtime.stop();
+});
+
+test("runtime returns and durably saves dialogue capacity-review diagnostics", async () => {
+    const chat = Array.from({ length: 501 }, (_, index) => ({
+        mes: "I promise I will return.", is_user: false,
+        extra: { fictionlabMemorySourceId: "runtime-capacity-" + index }
+    }));
+    const context = makeContext("runtime-dialogue-capacity", chat);
+    const identity = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(chat, identity, context);
+    const first = collected.sources[0];
+    const base = await classifyDialogueUnit({ identity, source: first, startOffset: 0, endOffset: first.text.length });
+    assert.equal(base.status, "classified");
+    const archive = collected.sources.slice(0, 500).map((source, index) => {
+        const candidate = structuredClone(base.candidate);
+        candidate.entryId = "runtime-capacity-entry-" + index;
+        candidate.source.messageId = source.messageId;
+        candidate.source.sourceHash = source.dialogueSourceHash || source.sourceHash;
+        candidate.source.sourceOrdinal = source.sourceOrdinal;
+        candidate.source.sourceLength = source.text.length;
+        candidate.source.startOffset = 0;
+        candidate.source.endOffset = source.text.length;
+        candidate.verbatimText = source.text;
+        return candidate;
+    });
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = collected.sourceFingerprint;
+    memory.dialoguePlane = { ...createEmptyDialoguePlane(identity), archive };
+    const store = createMemoryStore();
+    store.seed(identity, memory);
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    const outcome = await runtime.schedule("capacity-regression");
+    assert.equal(outcome.status, "capacity-review-required");
+    assert.equal(outcome.saveStatus, "saved");
+    assert.equal(outcome.dialogueStatus, "capacity-review-required");
+    assert.equal(outcome.dialogueDiagnostics.capacityReviewRequired, true);
+    assert.equal(outcome.dialogueDiagnostics.omittedCount, 1);
+    assert.equal(outcome.dialogueDiagnostics.reviewItems[0].messageId, collected.sources[500].messageId);
+    const saved = await store.read(identity);
+    assert.equal(saved.status, "valid");
+    assert.equal(saved.record.memory.dialoguePlane.reviewItems.length, 1);
+    assert.equal(saved.record.memory.dialoguePlane.archive.length, 500);
     runtime.stop();
 });

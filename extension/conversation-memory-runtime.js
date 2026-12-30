@@ -83,8 +83,12 @@ export function createConversationMemoryRuntime(options = {}) {
             identity, preserveDeleted, sourceFingerprint: collected.sourceFingerprint, now
         });
         const dialogue = await reconcileDialogueSources(result.memory.dialoguePlane, identity, collected.sources);
+        if (!["reconciled", "capacity-review-required"].includes(dialogue.status)) {
+            return { status: "dialogue-reconciliation-failed", dialogueStatus: dialogue.status, dialogueDiagnostics: dialogue.diagnostics || null };
+        }
         result.memory.dialoguePlane = dialogue.plane;
         const dialogueChanged = dialogue.changed;
+        const dialogueDiagnostics = dialogue.diagnostics || { capacityReviewRequired: false, omittedCount: 0, reviewItems: [] };
         if (!currentEpoch()) return { status: "cancelled" };
         if (!result.needsRegeneration && !dialogueChanged && loaded.status === "valid") {
             const pending = loaded.record.memory.pendingGeneration;
@@ -96,7 +100,9 @@ export function createConversationMemoryRuntime(options = {}) {
                 }
                 worker?.cancelObsolete?.(identity, collected.sourceFingerprint);
             }
-            return { status: "unchanged" };
+            return dialogueDiagnostics.capacityReviewRequired ?
+                { status: "capacity-review-required", dialogueStatus: dialogue.status, dialogueDiagnostics } :
+                { status: "unchanged", dialogueStatus: dialogue.status, dialogueDiagnostics };
         }
 
         if (result.needsRegeneration && collected.sources.length > 0) {
@@ -132,10 +138,12 @@ export function createConversationMemoryRuntime(options = {}) {
             if (result.memory.pendingGeneration?.status === "pending") void worker?.wake?.(identity);
         }
         return {
-            status: "saved", revision: saved.revision,
+            status: dialogueDiagnostics.capacityReviewRequired ? "capacity-review-required" : "saved",
+            saveStatus: "saved", revision: saved.revision,
             removedClaimIds: result.removedClaimIds, changedClaimIds: result.changedClaimIds,
             summariesToRegenerate: result.summariesToRegenerate,
-            pendingGeneration: result.memory.pendingGeneration
+            pendingGeneration: result.memory.pendingGeneration,
+            dialogueStatus: dialogue.status, dialogueDiagnostics
         };
     }
 
