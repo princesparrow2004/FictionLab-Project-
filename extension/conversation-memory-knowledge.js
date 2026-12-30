@@ -309,7 +309,13 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
     const rejected = [], observations = [], disclosures = [], transitions = [];
     const claims = claimMap(acceptedClaims), sourceMap = sourceIndex(sources, identity);
     const owned = sourceMap && ownedRangeIndex(ownedRanges, identity, sourceMap);
-    if (!identity?.valid || !claims || !sourceMap || !owned || !proposals || typeof proposals !== "object" || Array.isArray(proposals)) {
+    const descriptorRanges = sourceMap ? [...sourceMap.values()].filter(source => source.text.length > 0).map(source => ({
+        messageId: source.messageId, chatId: identity.chatId, branchId: identity.branchId,
+        sourceHash: source.sourceHash, start: 0, end: source.text.length
+    })) : [];
+    const descriptorOwned = sourceMap && ownedRangeIndex(descriptorRanges, identity, sourceMap);
+    if (!identity?.valid || !claims || !sourceMap || !owned || !descriptorOwned ||
+        !proposals || typeof proposals !== "object" || Array.isArray(proposals)) {
         return { accepted: { observations, disclosures, transitions }, rejected: [{ index: -1, kind: "batch", reason: "invalid-context" }] };
     }
     const seen = new Set();
@@ -393,7 +399,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
             !bounded(acquisition.characterCandidate, 240)) {
             reject("transition", index, "transition-acquisition-descriptor-invalid"); continue;
         }
-        const acquiredSupport = validateSupportGroups(acquisition.supportGroups, identity, sourceMap, owned);
+        const acquiredSupport = validateSupportGroups(acquisition.supportGroups, identity, sourceMap, descriptorOwned);
         if (!acquiredSupport.valid || !exactClaimSupport(claim, acquiredSupport.groups)) {
             reject("transition", index, acquiredSupport.error || "acquisition-support-not-linked-to-claim"); continue;
         }
@@ -463,6 +469,11 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
     const claims = claimMap(acceptedClaims);
     const sourceMap = sourceIndex(sources, identity);
     const owned = sourceMap && ownedRangeIndex(ownedRanges, identity, sourceMap);
+    const descriptorRanges = sourceMap ? [...sourceMap.values()].filter(source => source.text.length > 0).map(source => ({
+        messageId: source.messageId, chatId: identity.chatId, branchId: identity.branchId,
+        sourceHash: source.sourceHash, start: 0, end: source.text.length
+    })) : [];
+    const descriptorOwned = sourceMap && ownedRangeIndex(descriptorRanges, identity, sourceMap);
     const observationKeys = new Set(["id", "claimId", "characterId", "mode", "scope", "limitations",
         "supportGroups", "chronology", "admissionStatus", "reasonCode"]);
     const disclosureKeys = new Set(["id", "claimId", "providerCharacterId", "recipientCharacterIds", "channel",
@@ -495,7 +506,7 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
         }
         ids.add(item.id);
         const transitionGroups = validateSupportGroups(item.supportGroups, identity, sourceMap, owned, true);
-        const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity, sourceMap, owned, true);
+        const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity, sourceMap, descriptorOwned, true);
         if (!transitionGroups.valid || !acquisitionGroups.valid ||
             !exactClaimSupport(claim, transitionGroups.groups) || !exactClaimSupport(claim, acquisitionGroups.groups)) {
             errors.push("Chunk transition evidence is invalid or not linked to its accepted claim.");
