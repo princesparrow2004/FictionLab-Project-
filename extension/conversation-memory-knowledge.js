@@ -146,16 +146,15 @@ function validateSupportGroups(groups, identity, sources, owned) {
     }
     const normalized = [];
     for (const group of groups) {
-        if (!Array.isArray(group) || group.length < 1 || group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup) {
-            return { valid: false, groups: [], error: "support-group-invalid" };
-        }
+        if (!Array.isArray(group) || group.length < 1 || group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup) continue;
         const refs = [], seen = new Set();
+        let validGroup = true;
         for (const proposed of group) {
             if (!proposed || typeof proposed !== "object" || Array.isArray(proposed) ||
                 !bounded(proposed.messageId, 300) || !Number.isSafeInteger(proposed.start) ||
                 !Number.isSafeInteger(proposed.end) || typeof proposed.evidenceQuote !== "string" ||
                 !proposed.evidenceQuote.length || hasUnpairedSurrogate(proposed.evidenceQuote)) {
-                return { valid: false, groups: [], error: "evidence-reference-invalid" };
+                validGroup = false; break;
             }
             const source = sources.get(proposed.messageId);
             const key = proposed.messageId + ":" + proposed.start + ":" + proposed.end;
@@ -163,11 +162,11 @@ function validateSupportGroups(groups, identity, sources, owned) {
                 proposed.end > source.text.length || !isUtf16Boundary(source.text, proposed.start) ||
                 !isUtf16Boundary(source.text, proposed.end) ||
                 source.text.slice(proposed.start, proposed.end) !== proposed.evidenceQuote) {
-                return { valid: false, groups: [], error: "evidence-not-exact-current-source" };
+                validGroup = false; break;
             }
             const ranges = owned.get(proposed.messageId) || [];
             if (!ranges.some(range => proposed.start >= range.start && proposed.end <= range.end)) {
-                return { valid: false, groups: [], error: "evidence-outside-owned-range" };
+                validGroup = false; break;
             }
             seen.add(key);
             refs.push({
@@ -182,10 +181,14 @@ function validateSupportGroups(groups, identity, sources, owned) {
                 evidenceQuote: proposed.evidenceQuote
             });
         }
-        refs.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
-        normalized.push(refs);
+        if (validGroup && refs.length === group.length) {
+            refs.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
+            normalized.push(refs);
+        }
     }
-    return { valid: true, groups: normalized, error: null };
+    return normalized.length
+        ? { valid: true, groups: normalized, error: null }
+        : { valid: false, groups: [], error: "no-complete-current-owned-evidence-group" };
 }
 function chronology(groups) {
     const refs = groups.flat().slice().sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
@@ -471,10 +474,25 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             const acquiredCharacter = acquisition.kind === "observation" ? acquired.characterId :
                 acquired.recipientCharacterIds.length === 1 ? acquired.recipientCharacterIds[0] : null;
             if (acquiredCharacter !== item.characterId ||
+                item.effectivePosition.ordinal !== item.chronology.firstSourceOrdinal ||
+                item.effectivePosition.offset !== item.chronology.firstSourceOffset ||
                 item.effectivePosition.ordinal < acquired.chronology.lastSourceOrdinal ||
                 (item.effectivePosition.ordinal === acquired.chronology.lastSourceOrdinal &&
                     item.effectivePosition.offset < acquired.chronology.lastSourceOffset)) {
                 errors.push("Knowledge transition character or chronology conflicts with its acquisition.");
+            }
+            if (item.state === "mistaken" && !(claim.relation &&
+                ["contradiction", "correction"].includes(claim.relation.type) && claims.has(claim.relation.targetClaimId))) {
+                errors.push("Mistaken transition lacks a grounded contradictory claim.");
+            }
+            if (item.state === "unaware") errors.push("Unaware transition requires an explicit deterministic evidence rule.");
+            if (item.state === "unknown" && (item.admissionStatus !== "unresolved" ||
+                item.reasonCode !== "unknown-grants-no-permission")) {
+                errors.push("Unknown transition must remain unresolved and grant no permission.");
+            }
+            if (["believes", "suspects", "mistaken"].includes(item.state) &&
+                item.admissionStatus === "deterministically-established") {
+                errors.push("Attributed belief, suspicion or mistake cannot be admitted as world truth.");
             }
             if (item.state === "knows" && (item.admissionStatus !== "deterministically-established" ||
                 (acquisition.kind === "observation" && acquired.admissionStatus !== "deterministically-established") ||
