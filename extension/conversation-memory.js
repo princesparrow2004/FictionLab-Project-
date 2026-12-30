@@ -103,16 +103,21 @@ export function ensureMessageProvenance(chat, options = {}) {
 }
 
 function buildCharacterRegistry(characters) {
-    const registry = [];
+    const byId = new Map();
     for (const character of Array.isArray(characters) ? characters : []) {
         if (!character || typeof character !== "object" || typeof character.avatar !== "string" || !character.avatar.trim()) continue;
+        const id = "character:" + character.avatar;
         const name = typeof character.name === "string" ? character.name.trim() : "";
         const aliases = [...new Set([name, ...(Array.isArray(character.aliases) ? character.aliases : []),
             ...(Array.isArray(character.alternate_names) ? character.alternate_names : [])]
             .filter(value => typeof value === "string" && value.trim()).map(value => value.trim()))];
-        registry.push({ id: "character:" + character.avatar, name, aliases });
+        const existing = byId.get(id);
+        byId.set(id, {
+            id, name: existing?.name || name,
+            aliases: [...new Set([...(existing?.aliases || []), ...aliases])]
+        });
     }
-    return registry.sort((a, b) => a.id.localeCompare(b.id));
+    return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function resolveHostSpeaker(message, role, identity, registry, options) {
