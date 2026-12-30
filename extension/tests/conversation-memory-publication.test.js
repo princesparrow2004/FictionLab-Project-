@@ -7,7 +7,7 @@ import { createConversationMemoryChunkStore } from "../conversation-memory-chunk
 import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
 import { collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity } from "../conversation-memory.js";
 import { sha256Hex } from "../runtime-contract.js";
-import { validateProposedKnowledgeRecords } from "../conversation-memory-knowledge.js";
+import { validateProposedKnowledgeRecords, validateKnowledgeChunkRecords } from "../conversation-memory-knowledge.js";
 
 const PIPELINE = "r4b-chunk-2";
 
@@ -154,6 +154,11 @@ async function makeHarness(options = {}) {
             assert.equal(checked.rejected.length, 0);
             assert.equal(checked.accepted.transitions.length, 1);
             knowledge = checked.accepted;
+        }
+        if (options.crossChunkAcquisition) {
+            const durableCheck = validateKnowledgeChunkRecords(knowledge, [claim], identity,
+                knowledgeSources, next.chunk.ownedRanges);
+            assert.equal(durableCheck.valid, true, JSON.stringify(durableCheck.errors));
         }
         const written = await chunks.writeChunkResult(identity, claimed.job, created.generation.generationId,
             next.chunk.chunkId, next.chunk.leaseToken, [claim], sourceTexts, knowledge);
