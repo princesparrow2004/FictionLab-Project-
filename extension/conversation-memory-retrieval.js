@@ -135,7 +135,8 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     // Every supplied value must match the allow-list exactly; no aliases or
     // case folding are performed at this security boundary.
     if ((query.mode !== undefined && !WORLD_RETRIEVAL_MODES.has(query.mode)) ||
-        (Array.isArray(query.povCharacterIds) && query.povCharacterIds.length)) {
+        (Array.isArray(query.povCharacterIds) && query.povCharacterIds.length) ||
+        (Array.isArray(query.activeCharacterIds) && query.activeCharacterIds.length)) {
         return empty("blocked", "unsupported-retrieval-mode");
     }
     const ledgerStore = options.erasureLedgerStore;
