@@ -243,6 +243,12 @@ export function validateConversationMemory(memory, identity) {
                     claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
                     !Array.isArray(claim.attribution.mentionedCharacterIds) ||
                     claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
+                    !Array.isArray(claim.participantCharacterIds) ||
+                    claim.participantCharacterIds.some(value => typeof value !== "string") ||
+                    claim.participantAttributionStatus !== "mentioned-not-witnessed" ||
+                    !Array.isArray(claim.attribution.participantCharacterIds) ||
+                    claim.attribution.participantCharacterIds.some(value => typeof value !== "string") ||
+                    claim.attribution.participantStatus !== "mentioned-not-witnessed" ||
                     !Array.isArray(claim.attribution.witnessCharacterIds) || claim.attribution.witnessCharacterIds.length !== 0 ||
                     !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
                     claim.sourceContentStatus !== "source-attested-truth-not-established")) ||
