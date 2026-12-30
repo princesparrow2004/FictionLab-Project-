@@ -1257,3 +1257,22 @@ test("restoring a backup with stale knowledge acquisition evidence fails without
     assert.equal(backups.backups[0].memory.knowledgePlane.observations.length, 1,
         "restore rejection must not mutate the source backup");
 });
+
+
+test("legacy memory without a knowledge plane remains readable without implicit migration", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const ctx = context("legacy-knowledge-memory", "legacy-knowledge-branch");
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const store = createConversationMemoryStore({ indexedDB });
+    const legacy = createEmptyConversationMemory(identity);
+    delete legacy.knowledgePlane;
+
+    const validation = validateConversationMemory(legacy, identity);
+    assert.equal(validation.valid, true, JSON.stringify(validation.errors));
+    await store.write(identity, legacy, 0);
+
+    const read = await store.read(identity);
+    assert.equal(read.status, "valid");
+    assert.equal(Object.hasOwn(read.record.memory, "knowledgePlane"), false,
+        "reading a legacy memory document must not silently rewrite it into the new plane schema");
+});
