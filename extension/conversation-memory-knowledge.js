@@ -478,7 +478,8 @@ export function resolveKnowledgeAcquisitionReferences(observations, disclosures,
                 transition.effectivePosition.offset < acquired.chronology.lastSourceOffset)) {
             return fail("invalid-acquisition-chronology");
         }
-        resolved.push({ ...transition, acquisition: { kind: descriptor.kind, recordId: acquired.id } });
+        const { acquisitionDescriptor, ...persistedTransition } = transition;
+        resolved.push({ ...persistedTransition, acquisition: { kind: descriptor.kind, recordId: acquired.id } });
     }
     return { valid: true, reason: null, transitions: resolved };
 }
