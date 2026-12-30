@@ -24,7 +24,7 @@ async function makeHarness(options = {}) {
     const now = () => new Date(clock).toISOString();
     const context = {
         chatId: "publication-chat", characterId: 0,
-        characters: [{ avatar: "publication.png" }],
+        characters: options.crossChunkAcquisition ? [{ avatar: "mira.png", name: "Mira" }] : [{ avatar: "publication.png" }],
         chatMetadata: { integrity: "publication-branch" },
         chat: [{
             mes: options.text || ("Mira promised to return the silver key tomorrow. ").repeat(100),
@@ -82,15 +82,6 @@ async function makeHarness(options = {}) {
         speakerId: source.speakerId ?? null, speakerStatus: source.speakerStatus || "unresolved-host-identity",
         recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || []
     }]));
-    const knowledgeRegistry = [{ id: "character:mira.png", name: "Mira", aliases: ["Mira"] }];
-    if (options.crossChunkAcquisition) {
-        for (const source of captured.sources) sourceTexts.set(source.messageId, {
-            ...sourceTexts.get(source.messageId),
-            role: "assistant", speaker: "Mira", speakerId: "character:mira.png",
-            speakerStatus: "unique-host-name", characterRegistry: knowledgeRegistry,
-            characterRegistryTrusted: true
-        });
-    }
     const knowledgeSources = captured.sources.map((source, index) => ({
         ...source, ...sourceTexts.get(source.messageId), sourceOrdinal: index, text: source.text
     }));
@@ -116,10 +107,10 @@ async function makeHarness(options = {}) {
             chatId: identity.chatId, branchId: identity.branchId,
             start: options.crossChunkAcquisition ? source.text.indexOf(quote, range.start) : range.start,
             end: (options.crossChunkAcquisition ? source.text.indexOf(quote, range.start) : range.start) + quote.length,
-            sourceOrdinal: 0, sourceRole: options.crossChunkAcquisition ? "assistant" : source.role,
-            sourceSpeaker: options.crossChunkAcquisition ? "Mira" : (source.speaker || ""),
-            sourceSpeakerId: options.crossChunkAcquisition ? "character:mira.png" : (source.speakerId ?? null),
-            sourceSpeakerStatus: options.crossChunkAcquisition ? "unique-host-name" : (source.speakerStatus || "unresolved-host-identity"),
+            sourceOrdinal: 0, sourceRole: source.role,
+            sourceSpeaker: source.speaker || "",
+            sourceSpeakerId: source.speakerId ?? null,
+            sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
             recipientId: null, evidenceQuote: quote
         };
         const claim = {
