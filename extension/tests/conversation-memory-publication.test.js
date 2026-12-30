@@ -157,7 +157,13 @@ async function makeHarness(options = {}) {
             knowledge = checked.accepted;
         }
         if (options.crossChunkAcquisition) {
-            const durableCheck = validateKnowledgeChunkRecords(knowledge, [claim], identity,
+            const durableClaim = structuredClone(claim);
+            durableClaim.groundingStatus = "verified";
+            for (const group of durableClaim.supportGroups) for (const ref of group) {
+                ref.evidenceHash = await sha256Hex(ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase());
+                ref.ownerChunkId = next.chunk.chunkId;
+            }
+            const durableCheck = validateKnowledgeChunkRecords(knowledge, [durableClaim], identity,
                 knowledgeSources, next.chunk.ownedRanges);
             assert.equal(durableCheck.valid, true, JSON.stringify(durableCheck.errors));
         }
