@@ -493,8 +493,6 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         const disclosures = basePlane.disclosures.filter(item => survivingClaimIds.has(item.claimId) &&
             validateKnowledgePlane({ ...basePlane, observations: [], disclosures: [item], transitions: [] },
                 nextClaims, identity).valid);
-        const observationIds = new Set(observations.map(item => item.id));
-        const disclosureIds = new Set(disclosures.map(item => item.id));
         const transitions = basePlane.transitions.filter(item => {
             if (!survivingClaimIds.has(item.claimId)) return false;
             const parent = item.acquisition.kind === "observation"
