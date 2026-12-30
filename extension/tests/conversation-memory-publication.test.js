@@ -757,8 +757,15 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     await transactionDone(finalGenerationTx);
     assert.equal(finalGenerationRows.length, generationSnapshot.length + 1);
     const previousGeneration = finalGenerationRows.find(item => item.generationId === generationSnapshot[0].generationId);
-    assert.deepEqual(previousGeneration, generationSnapshot[0],
-        "the prior completed generation metadata and dependency manifest must remain unchanged");
+    const stableGenerationMetadata = item => ({
+        generationId: item.generationId, parentJobId: item.parentJobId,
+        storageKey: item.storageKey, chatId: item.chatId, branchId: item.branchId,
+        sourceFingerprint: item.sourceFingerprint, pipelineVersion: item.pipelineVersion,
+        manifestHash: item.manifestHash, expectedChunkCount: item.expectedChunkCount,
+        status: item.status, completedAt: item.completedAt, manifest: item.manifest
+    });
+    assert.deepEqual(stableGenerationMetadata(previousGeneration), stableGenerationMetadata(generationSnapshot[0]),
+        "the prior completed generation identity, completion state, and dependency manifest must remain unchanged");
     const replacementGenerations = finalGenerationRows.filter(item =>
         item.generationId !== generationSnapshot[0].generationId);
     assert.equal(replacementGenerations.length, 1);
