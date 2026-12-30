@@ -198,6 +198,34 @@ test("an erasure committed during token-budget construction invalidates the retr
 });
 
 
+test("ledger rollback and same-revision state mutation invalidate retrieval", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-ledger-state-chat", characterAvatar: "retrieval-ledger-state.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(retrievalClaim("claim-ledger-state", localIdentity));
+    const initialLedger = retrievalLedger(localIdentity, 2);
+    const rollbackLedger = retrievalLedger(localIdentity, 1);
+    const mutatedLedger = retrievalLedger(localIdentity, 2, [{
+        claimHash: "e".repeat(64), sourceHashes: [], evidenceHashes: []
+    }]);
+    const runAgainstMutation = async nextLedger => {
+        await persistRetrievalLedger(initialLedger);
+        const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-ledger-state"] }, {
+            identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: initialLedger,
+            budget: { maxTokens: 10 },
+            countTokens: async () => {
+                await persistRetrievalLedger(nextLedger);
+                return 1;
+            }
+        });
+        assert.equal(result.status, "erasure-ledger-changed");
+        assert.deepEqual(result.claims, []);
+    };
+    await runAgainstMutation(rollbackLedger);
+    await runAgainstMutation(mutatedLedger);
+});
+
 test("erasing a relation target removes transitive dependants but preserves unrelated claims", async () => {
     const localIdentity = resolveConversationMemoryIdentity({
         chatId: "retrieval-transitive-chat", characterAvatar: "retrieval-transitive.png"
