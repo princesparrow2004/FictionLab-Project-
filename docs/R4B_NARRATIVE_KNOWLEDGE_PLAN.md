@@ -1,6 +1,6 @@
 # R4B Narrative Fidelity and Character-Knowledge Firewall
 
-**Status:** Required architecture and acceptance contract. Not yet implemented or independently accepted. This specification is mandatory for R4B extraction, summary construction, hierarchy, retrieval and R4C prompt reconstruction. It does not authorize skipping existing R4B sequencing or treating the current structured-claim model as complete.
+**Status:** Required architecture and acceptance contract for narrative fidelity. Character `knows` admission is explicitly **DEFERRED / FAIL-CLOSED**: no trusted `knows` transition is admitted until a future, separately designed and accepted deterministic acquisition contract exists. This deferral does not block the remaining R4B dialogue, event, summary, hierarchy and world-retrieval work. This specification remains mandatory for the applicable R4B work and later R4C prompt reconstruction.
 
 ## 1. Objective and non-negotiable invariants
 
@@ -40,7 +40,7 @@ A knowledge assertion is scoped to one stable character identity and one proposi
 - Epistemic state: knows, believes, suspects, mistaken, unaware or unknown. Unaware is allowed only when explicit narrative evidence establishes lack of awareness; absence of a record means unknown, not proof of ignorance.
 - Acquisition channel: witnessed, heard, overheard, read, told, inferred, remembered or other-explicit.
 - Acquisition event/source: exact message IDs/ranges and source hashes, chronological acquisition point, source speaker, information provider and recipient.
-- Trusted acquisition proof: a host-originated, source-snapshot-bound delivery/read confirmation for disclosures, or an equivalent host-originated perception/access confirmation for direct observation. The proof must identify the recipient character, exact source message/event, status and chronology; provider output cannot create or upgrade it.
+- Trusted acquisition proof: reserved for a future deterministic acquisition contract. No currently supported host receipt, perception, exposure, or model-generated assertion is accepted as proof. Until a separately designed and independently accepted mechanism exists, trusted `knows` admission is disabled and all proposed `knows` transitions remain rejected. Provider output cannot create or upgrade proof.
 - Scope and limits: exactly what proposition/detail was learned. Learning that an event occurred does not imply knowledge of every hidden motive, participant, location or consequence.
 - Confidence/certainty, whether the information may be false, and whether the character has since been corrected or has forgotten it (only with explicit evidence).
 - Provenance for every transition. No transition may be created solely because a model says a character would know.
@@ -128,8 +128,8 @@ Provider output is a proposal, never authority.
 - Exact dialogue/evidence must match the exact source slice at the declared offsets. Normalize neither quote text nor offsets before equality validation.
 - Every evidence span must be inside the current chunk's owned ranges, not context overlap. Reject cross-chunk, foreign-branch, stale-hash, ambiguous or fabricated evidence.
 - Require a source-backed information channel for every knowledge transition. If the provider cannot cite how a character learned a fact, store no knowledge assertion for that character.
-- A character name in a quote is not proof that the named character heard it. A message addressed to a character is not proof they read it unless the host supplies delivery/read evidence tied to that exact message and recipient. `addressed-only`, unresolved delivery, provider claims, or inferred receipt cannot admit `knows`.
-- The current source collector's recipient metadata establishes addressing only; until a supported host API/metadata contract supplies trustworthy delivery/read confirmation, disclosures must remain non-trusted and `knows` must remain ungranted. Do not synthesize receipt from message order, group membership, NPC presence, or provider output.
+- A character name in a quote is not proof that the named character heard it. A message addressed to a character is not proof they read it. `addressed-only`, unresolved delivery, provider claims, scene membership, message order, group membership, NPC presence, gossip, news, broadcasts, external documents, and inferred receipt cannot admit `knows`.
+- **Current operational rule:** trusted `knows` admission is disabled and fail-closed. Reject every proposed `knows` transition, including otherwise plausible observations or disclosures, because no accepted deterministic acquisition contract currently exists. Do not synthesize receipt, perception, or exposure evidence. Preserve world/event facts and separately grounded reported beliefs or suspicions without converting them into `knows`. Revisit only through a separately scoped design and acceptance decision; do not block unrelated R4B work on that future capability.
 - Do not trust model-generated speaker labels when host message metadata provides the speaker. If host identity is unavailable, preserve unresolved attribution.
 - Reject malformed, partial, contradictory-schema or partially grounded records atomically at the proposal/group boundary; do not accept a claim after dropping its invalid witness/knowledge evidence.
 - Semantic entailment is a separate gate: exact quote presence proves the words occurred, not that a proposed interpretation or event conclusion follows. Preserve the quote while marking interpretation uncertain or rejecting it.
@@ -183,7 +183,7 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 - [ ] No paraphrase or reconstruction is labelled as a verbatim quote.
 - [ ] Exact quote validation rejects modified punctuation, casing, whitespace, fabricated text, stale offsets and evidence outside owned ranges.
 - [ ] World/event truth and per-character knowledge are stored/retrieved separately.
-- [ ] Every knows/believes/suspects transition has an explicit source-backed acquisition channel and time; trusted `knows` additionally requires host-confirmed recipient access/perception evidence. Without it, no trusted knowledge is admitted.
+- [ ] Belief/suspicion records retain explicit source-backed attribution, scope and time. Trusted `knows` admission is currently deferred and fail-closed: every proposed `knows` transition is rejected until a future acquisition contract is separately designed and accepted.
 - [ ] A character does not know a secret merely because it exists in world memory or a summary.
 - [ ] Witnesses are not inferred from scene presence; sensory/visibility limits are respected.
 - [ ] A disclosure reaches only its evidenced recipients and only the disclosed details.
@@ -207,13 +207,13 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 4. Promise/threat/confession/revelation/instruction/correction tags link to the right event and source.
 5. Secret event witnessed by A and B only: C must not receive it in character POV.
 6. A overhears only part of a conversation: A learns only the supported portion.
-7. A tells B but not C: B learns the disclosed scope only when host delivery/read evidence confirms B's access; C remains without that knowledge. An addressed-only message grants neither trusted knowledge nor implied receipt.
+7. A tells B but not C: under the current fail-closed policy, neither B nor C receives a trusted `knows` grant; the world ledger may preserve the disclosure event and any separately grounded reported belief. Addressed-only metadata never implies receipt.
 8. B lies to C: C may believe the false report; world truth remains separately unresolved/contradictory.
 9. A suspects X: suspicion does not become knowledge or objective fact.
 10. A witnesses an action but cannot observe the hidden motive: motive remains unknown to A.
 11. A character enters/leaves a scene, is behind a closed door, distracted or unable to hear: presence alone grants no witness status.
-12. Group chat with one private side conversation: no automatic propagation to other participants; an explicitly named recipient still requires host delivery/read confirmation.
-13. Narrator-only stage direction/internal monologue: excluded from character knowledge unless later disclosed through a host-confirmed path. Gossip, rumours, news, broadcasts and external documents do not grant NPC knowledge without explicit in-story access evidence.
+12. Group chat with one private side conversation: no automatic propagation to other participants; no participant receives a trusted `knows` grant under the current deferred/fail-closed policy.
+13. Narrator-only stage direction/internal monologue is excluded from character knowledge. Gossip, rumours, news, broadcasts and external documents do not grant NPC knowledge. No later disclosure grants trusted `knows` while admission remains deferred/fail-closed.
 14. Later disclosure: knowledge begins at disclosure time and does not leak into earlier prompt snapshots.
 15. Correction/contradiction: prior belief remains represented historically; later state changes only with grounded evidence.
 16. Ambiguous aliases/pronouns/speaker identities: unresolved identity fails closed.
