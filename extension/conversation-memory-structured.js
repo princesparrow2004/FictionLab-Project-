@@ -44,7 +44,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Structured claims require a valid identity, source snapshot and owned ranges."] }] };
     }
     const sourceMap = new Map(sources.map((source, index) => [source.messageId, { ...source,
-        sourceOrdinal: Number.isSafeInteger(source.messageIndex) ? source.messageIndex : index }]));
+        sourceOrdinal: Number.isSafeInteger(source.sourceOrdinal) ? source.sourceOrdinal : index }]));
     const priorIds = new Set((Array.isArray(priorClaims) ? priorClaims : [])
         .filter(claim => claim && typeof claim.id === "string").map(claim => claim.id));
     const accepted = [], rejected = [], seen = new Set();
