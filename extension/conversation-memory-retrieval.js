@@ -370,12 +370,27 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         usedCharacters += chars;
         if (count) usedTokens += tokens;
     }
-    const summaryIds = [...new Set(selected.flatMap(item => item.summaryIds))];
+    // A selected descendant is not a self-contained hierarchy node. Close
+    // the selected summary set over parent links in the already validated,
+    // erasure-filtered projection. Walking only parentId edges adds ancestors,
+    // never siblings or descendants; using the filtered snapshot means an
+    // erased/invalid ancestor cannot be resurrected here.
+    const summariesById = new Map((snapshot.summaries || []).map(item => [item.id, item]));
+    const includedSummaryIds = new Set();
+    const pendingSummaryIds = selected.flatMap(item => item.summaryIds);
+    while (pendingSummaryIds.length) {
+        const id = pendingSummaryIds.pop();
+        if (includedSummaryIds.has(id)) continue;
+        const summary = summariesById.get(id);
+        if (!summary) continue;
+        includedSummaryIds.add(id);
+        if (summary.parentId) pendingSummaryIds.push(summary.parentId);
+    }
     const result = {
         status: "ok",
         claims: selected,
-        summaries: summaryIds.map(id => (snapshot.summaries || []).find(item => item.id === id))
-            .filter(Boolean).map(item => ({
+        summaries: (snapshot.summaries || []).filter(item => includedSummaryIds.has(item.id))
+            .map(item => ({
                 id: item.id, kind: item.kind, parentId: item.parentId, claimIds: item.claimIds,
                 sourceRanges: item.sourceRanges, revision: item.revision, boundaryStatus: item.boundaryStatus
             })),
