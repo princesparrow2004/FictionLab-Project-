@@ -418,6 +418,68 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
     return { accepted: { observations, disclosures, transitions }, rejected };
 }
 
+/** Validates normalized chunk-local knowledge records again at the durable storage boundary. */
+export function validateKnowledgeChunkRecords(records, acceptedClaims, identity, sources, ownedRanges) {
+    const errors = [];
+    if (!records || !Array.isArray(records.observations) || !Array.isArray(records.disclosures) ||
+        !Array.isArray(records.transitions)) return { valid: false, errors: ["Chunk knowledge arrays are malformed."] };
+    const plane = {
+        schemaVersion: KNOWLEDGE_PLANE_SCHEMA_VERSION, revision: 0,
+        identity: Object.fromEntries(IDENTITY_KEYS.map(key => [key, identity?.[key]])),
+        observations: records.observations, disclosures: records.disclosures, transitions: []
+    };
+    const base = validateKnowledgePlane(plane, acceptedClaims, identity, sources, ownedRanges);
+    if (!base.valid) errors.push(...base.errors);
+    const claims = claimMap(acceptedClaims);
+    const ids = new Set([...records.observations, ...records.disclosures].map(item => item?.id));
+    for (const item of records.transitions) {
+        const claim = claims?.get(item?.claimId), descriptor = item?.acquisitionDescriptor;
+        const allowedKeys = new Set(["id", "claimId", "characterId", "state", "acquisitionDescriptor",
+            "supportGroups", "chronology", "effectivePosition", "admissionStatus", "reasonCode"]);
+        if (!item || Object.keys(item).some(key => !allowedKeys.has(key)) || !validRecordId(item.id) ||
+            ids.has(item.id) || !claim || !bounded(item.characterId, 300) ||
+            !TRANSITION_STATES.has(item.state) || item.state === "knows" || item.state === "unaware" ||
+            !descriptor || !["observation", "disclosure"].includes(descriptor.kind) ||
+            descriptor.claimId !== claim.id || descriptor.characterId !== item.characterId ||
+            !Array.isArray(item.supportGroups) || !Array.isArray(descriptor.supportGroups) ||
+            !ADMISSION_STATUSES.has(item.admissionStatus) || item.admissionStatus === "deterministically-established" ||
+            !REASON_CODES.has(item.reasonCode) || !item.chronology ||
+            !sourcePosition(item.chronology.firstSourceOrdinal, item.chronology.firstSourceOffset) ||
+            !sourcePosition(item.chronology.lastSourceOrdinal, item.chronology.lastSourceOffset) ||
+            !item.effectivePosition || !sourcePosition(item.effectivePosition.ordinal, item.effectivePosition.offset)) {
+            errors.push("Chunk transition is malformed or asserts unsupported admission.");
+            continue;
+        }
+        ids.add(item.id);
+        const transitionGroups = validateSupportGroups(item.supportGroups, identity,
+            sourceIndex(sources, identity), ownedRangeIndex(ownedRanges, identity, sourceIndex(sources, identity)));
+        const acquisitionGroups = validateSupportGroups(descriptor.supportGroups, identity,
+            sourceIndex(sources, identity), ownedRangeIndex(ownedRanges, identity, sourceIndex(sources, identity)));
+        if (!transitionGroups.valid || !acquisitionGroups.valid ||
+            !exactClaimSupport(claim, transitionGroups.groups) || !exactClaimSupport(claim, acquisitionGroups.groups)) {
+            errors.push("Chunk transition evidence is invalid or not linked to its accepted claim.");
+            continue;
+        }
+        const expected = chronology(transitionGroups.groups);
+        const acquired = chronology(acquisitionGroups.groups);
+        if (JSON.stringify(expected) !== JSON.stringify(item.chronology) ||
+            item.effectivePosition.ordinal !== expected.firstSourceOrdinal ||
+            item.effectivePosition.offset !== expected.firstSourceOffset ||
+            item.effectivePosition.ordinal < acquired.lastSourceOrdinal ||
+            (item.effectivePosition.ordinal === acquired.lastSourceOrdinal &&
+                item.effectivePosition.offset < acquired.lastSourceOffset)) {
+            errors.push("Chunk transition chronology is invalid.");
+        }
+        if (item.state === "mistaken" && !(claim.relation &&
+            ["contradiction", "correction"].includes(claim.relation.type) && claims.has(claim.relation.targetClaimId))) {
+            errors.push("Mistaken transition lacks a grounded contradiction.");
+        }
+        if (item.state === "unknown" && (item.admissionStatus !== "unresolved" ||
+            item.reasonCode !== "unknown-grants-no-permission")) errors.push("Unknown transition grants unsupported permission.");
+    }
+    return { valid: errors.length === 0, errors };
+}
+
 /**
  * Resolves chunk-local acquisition descriptors against the complete persisted
  * candidate set. Matching is structural and exact; no ordering or first-match
