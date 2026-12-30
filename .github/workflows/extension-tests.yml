@@ -56,6 +56,9 @@ jobs:
       - name: Run focused R4B chunk worker regressions
         run: node --test tests/conversation-memory-chunk-worker.test.js
         working-directory: extension
+      - name: Run focused R4B atomic publication regressions
+        run: node --test tests/conversation-memory-publication.test.js
+        working-directory: extension
       - name: Run focused Conversation Memory regression suites
         run: node --test tests/conversation-memory.test.js tests/conversation-memory-runtime.test.js tests/conversation-memory-profile.test.js tests/conversation-memory-worker.test.js tests/conversation-memory-indexeddb.test.js
         working-directory: extension
