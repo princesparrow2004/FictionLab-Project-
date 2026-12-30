@@ -554,20 +554,20 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                             [{ messageId: sources[0][0], evidenceQuote: sources[0][1] }],
                             [{ messageId: sources[1][0], evidenceQuote: sources[1][1] }]
                         ] : [[{ messageId, evidenceQuote }]]
-                    }));
+                    })).filter((_claim, index) => context.chat.length <= 4 || index === 4);
                     return { content: JSON.stringify({
                         claims,
-                        observations: [{
+                        observations: context.chat.length > 4 ? [] : [{
                             claimId: "provider-claim-1", characterCandidate: "Mira", mode: "participated",
                             scope: "Mira told Celeste the vault is open.", limitations: [],
                             supportGroups: [[{ messageId: sources[0][0], evidenceQuote: sources[0][1] }]]
                         }],
-                        disclosures: [{
+                        disclosures: context.chat.length > 4 ? [] : [{
                             claimId: "provider-claim-1", providerCandidate: "Mira",
                             recipientCandidates: ["Celeste"], channel: "spoken",
                             supportGroups: [[{ messageId: sources[0][0], evidenceQuote: sources[0][1] }]]
                         }],
-                        knowledgeTransitions: [{
+                        knowledgeTransitions: context.chat.length > 4 ? [] : [{
                             claimId: "provider-claim-1", characterCandidate: "Celeste", state: "believes",
                             acquisition: {
                                 kind: "disclosure", characterCandidate: "Celeste",
