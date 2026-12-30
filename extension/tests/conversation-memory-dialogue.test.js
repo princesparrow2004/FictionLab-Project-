@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { indexedDB } from "fake-indexeddb";
 import {
     createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate,
-    reclassifyDialogueCandidate, validateDialoguePlane, eraseDialogueEntries
+    reclassifyDialogueCandidate, validateDialoguePlane, eraseDialogueEntries, persistDialogueReclassification
 } from "../conversation-memory-dialogue.js";
 import { createEmptyConversationMemory, resolveConversationMemoryIdentity, validateConversationMemory, reconcileConversationMemory, applyMemoryErasureLedger } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
@@ -204,4 +204,27 @@ test("dialogue erasure atomically scrubs memory and backups and survives restore
     await store.restoreBackup(identity, backup.backupId);
     const restored = await store.read(identity);
     assert.equal(restored.record.memory.dialoguePlane.archive.length, 0);
+});
+
+test("reclassification racing with permanent erasure cannot resurrect an archived excerpt", async () => {
+    const store = createConversationMemoryStore({ indexedDB, maxBackups: 2 });
+    const original = source("You can use the blue door.");
+    const first = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
+    const memory = createEmptyConversationMemory(identity);
+    memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, first)).plane;
+    await store.write(identity, memory, 0);
+    const racingStore = {
+        read: store.read.bind(store),
+        write: async (...args) => {
+            await eraseDialogueEntries(store, identity, [first.candidate.entryId]);
+            return store.write(...args);
+        }
+    };
+    await assert.rejects(() => persistDialogueReclassification(racingStore, identity, first.candidate.entryId, {
+        sources: new Map([[original.messageId, original]]),
+        contextSources: [{ messageId: "callback", sourceHash: "cb", text: "Remember when you said that exact phrase?" }]
+    }));
+    const current = await store.read(identity);
+    assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
+    assert.equal(current.record.memory.dialoguePlane.candidates.length, 0);
 });
