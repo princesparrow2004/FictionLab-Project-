@@ -514,113 +514,24 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     });
     await adapter.selectProfile("memory-profile");
     const captured = await collectConversationSources(context.chat, identity, context);
-    const ownedRanges = captured.sources.map(source => ({
-        messageId: source.messageId, sourceHash: source.sourceHash,
-        chatId: identity.chatId, branchId: identity.branchId, start: 0, end: source.text.length
-    }));
-    const providerClaim = {
-        id: "provider-claim-1", kind: "event", text: "Mira opened the vault.",
-        subject: "Mira", certainty: "explicit", polarity: "affirmative",
-        eventTime: null, temporalQualifier: null,
-        sceneKey: "scene-one", chapterKey: "chapter-one",
-        relation: { type: "none", targetClaimId: null },
-        supportGroups: [[{
-            messageId: "provider-worker-source", evidenceQuote: "Mira opened the vault."
-        }]]
-    };
-    const grounded = await validateStructuredMemoryClaims([providerClaim], captured.sources, identity, ownedRanges);
-    assert.equal(grounded.rejected.length, 0, "provider claim fixture must satisfy structured extraction: " + JSON.stringify(grounded.rejected));
-    const proposed = await validateProposedKnowledgeRecords({
-        observations: [{
-            claimId: grounded.accepted[0].id, characterCandidate: "Mira", mode: "saw",
-            scope: "Mira opened the vault", limitations: [],
-            supportGroups: [[{ messageId: "provider-worker-source", evidenceQuote: "Mira opened the vault." }]]
-        }],
-        disclosures: [], knowledgeTransitions: []
-    }, grounded.accepted, identity, captured.sources, ownedRanges);
-    assert.equal(proposed.rejected.length, 0, "provider knowledge fixture must satisfy knowledge admission: " + JSON.stringify(proposed.rejected));
-    const durableFixture = validateKnowledgeChunkRecords(proposed.accepted, grounded.accepted, identity, captured.sources, ownedRanges);
-    assert.equal(durableFixture.valid, true, "knowledge fixture must pass durable chunk validation: " + JSON.stringify(durableFixture.errors));
     await jobs.enqueue(identity, {
         kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
     const workerErrors = [];
-    const adapterResults = [];
-    const chunkTrace = [];
-    const chunkStore = Object.fromEntries(Object.entries(chunks).map(([key, value]) => [key,
-        typeof value !== "function" ? value : async (...args) => {
-            try {
-                if (key === "writeChunkResult") {
-                    chunkTrace.push({
-                        method: key,
-                        claim: args[5]?.[0] ? {
-                            keys: Object.keys(args[5][0]),
-                            supportGroups: args[5][0].supportGroups,
-                            attribution: args[5][0].attribution,
-                            subject: args[5][0].subject,
-                            subjectCharacterId: args[5][0].subjectCharacterId,
-                            subjectAttributionStatus: args[5][0].subjectAttributionStatus,
-                            sourceContentStatus: args[5][0].sourceContentStatus,
-                            firstSourceOrdinal: args[5][0].firstSourceOrdinal,
-                            firstSourceOffset: args[5][0].firstSourceOffset
-                        } : null,
-                        knowledge: args[7]
-                    });
-                }
-                const result = await value.apply(chunks, args);
-                if (["claimChunk", "listChunks", "publishGeneration", "fenceGeneration"].includes(key)) {
-                    chunkTrace.push({ method: key, status: result?.status });
-                }
-                return result;
-            } catch (error) {
-                chunkTrace.push({ method: key, errorCode: error?.code || null, errorMessage: error?.message || "unknown" });
-                throw error;
-            }
-        }
-    ]));
     const worker = createConversationMemoryChunkWorker({
-        getContext: () => context, store: memory, jobs, chunkStore,
-        profileAdapter: {
-            getSelection: () => adapter.getSelection(),
-            requestMemory: async args => {
-                const result = await adapter.requestMemory(args);
-                adapterResults.push({ status: result.status, code: result.code || null });
-                return result;
-            }
-        }, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
+        getContext: () => context, store: memory, jobs, chunkStore: chunks,
+        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
         onError: (_error, metadata) => workerErrors.push(metadata.code)
     });
     t.after(() => worker.stop());
     await worker.wake(identity);
     await worker.flush();
 
+    assert.deepEqual(workerErrors, []);
     assert.equal(providerCalls, 1, "the real adapter must dispatch exactly one structured provider request");
     const saved = await memory.read(identity);
-    const db = await chunks.openDatabase();
-    const generationTx = db.transaction("conversationMemoryGenerations", "readonly");
-    const generationRows = await new Promise((resolve, reject) => {
-        const request = generationTx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
-        request.onsuccess = () => resolve(request.result || []);
-        request.onerror = () => reject(request.error);
-    });
-    await transactionDone(generationTx);
-    const chunkRows = [];
-    for (const generation of generationRows) {
-        const chunkTx = db.transaction("conversationMemoryChunks", "readonly");
-        const rows = await new Promise((resolve, reject) => {
-            const request = chunkTx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generation.generationId);
-            request.onsuccess = () => resolve(request.result || []);
-            request.onerror = () => reject(request.error);
-        });
-        await transactionDone(chunkTx);
-        chunkRows.push(...rows);
-    }
-    assert.equal(saved.status, "valid", "worker errors: " + JSON.stringify(workerErrors) +
-        "; jobs: " + JSON.stringify(await jobs.list(identity)) +
-        "; generations: " + JSON.stringify(generationRows) +
-        "; chunks: " + JSON.stringify(chunkRows) + "; trace: " + JSON.stringify(chunkTrace) +
-        "; adapter results: " + JSON.stringify(adapterResults));
+    assert.equal(saved.status, "valid");
     assert.equal(saved.record.memory.claims.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.observations.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.disclosures.length, 0);
@@ -630,6 +541,29 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const listed = await jobs.list(identity);
     assert.equal(listed.jobs.length, 1);
     assert.equal(listed.jobs[0].status, "completed");
+
+    const db = await chunks.openDatabase();
+    const generationTx = db.transaction("conversationMemoryGenerations", "readonly");
+    const generationRows = await new Promise((resolve, reject) => {
+        const request = generationTx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+    await transactionDone(generationTx);
+    assert.equal(generationRows.length, 1);
+    assert.equal(generationRows[0].status, "completed");
+    const chunkTx = db.transaction("conversationMemoryChunks", "readonly");
+    const chunkRows = await new Promise((resolve, reject) => {
+        const request = chunkTx.objectStore("conversationMemoryChunks").index("byGeneration").getAll(generationRows[0].generationId);
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+    await transactionDone(chunkTx);
+    assert.equal(chunkRows.length, 1);
+    assert.equal(chunkRows[0].status, "completed");
+    assert.equal(chunkRows[0].resultClaims, null);
+    assert.equal(chunkRows[0].resultKnowledge, null,
+        "the atomic publication barrier must scrub intermediate knowledge evidence");
     assert.equal((await memory.read(identity)).record.revision, 1,
-        "the durable publication must replace the initial empty-memory revision exactly once");
+        "the first durable publication must commit exactly one memory revision");
 });
