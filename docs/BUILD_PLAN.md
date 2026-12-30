@@ -348,6 +348,20 @@ Conversation-memory generation must use its own API configuration, independent o
 - [x] The adapter is separate from normal chat generation and cannot block or mutate the normal chat generation path.
 
 
+### Required narrative fidelity and character-knowledge firewall
+
+The detailed normative design, schema responsibilities, R4B acceptance criteria and deterministic test matrix are in [R4B_NARRATIVE_KNOWLEDGE_PLAN.md](R4B_NARRATIVE_KNOWLEDGE_PLAN.md). This is a required cross-cutting contract, not an optional quality enhancement.
+
+- [ ] Preserve consequential dialogue as exact source-backed excerpts with speaker, addressee when grounded, branch, offsets, chronology and verbatim/paraphrase distinction.
+- [ ] Keep world/event memory separate from per-character knowledge, beliefs, suspicions and mistaken beliefs.
+- [ ] Record explicit witness and disclosure paths; do not infer knowledge from scene presence, group membership, narrator text or a character merely being named.
+- [ ] Require source-backed acquisition channel, recipient, scope and story-time for every character-knowledge transition; no implicit/transitive knowledge propagation.
+- [ ] Preserve partial hearing, lies, rumours, contradictions, uncertainty and later corrections without rewriting earlier beliefs.
+- [ ] Keep global/world summaries separate from character-perspective summaries; preserve dialogue, witness and disclosure links through hierarchy and retrieval.
+- [ ] Apply exact quote/source validation, character identity resolution, source revision fencing, branch isolation, erasure tombstones and privacy-safe cleanup to all new records.
+- [ ] Fail closed on ambiguous viewpoint, identity, evidence or knowledge path; do not inject uncertain/private facts into character POV.
+- [ ] Add deterministic tests for secret events, partial witnesses, selective disclosure, lies, suspicion, narrator-only information, group chats, corrections, branch isolation, source edits/erasure and cache/viewpoint changes.
+
 ### Checklist
 - [ ] Define a versioned, per-chat conversation-memory model and keep it separate from source lore and playthrough state.
 - [ ] Generate and update scene/chapter summaries, event records, decisions/promises, relationship changes, and durable conversational facts from chat messages.
@@ -367,6 +381,9 @@ Conversation-memory generation must use its own API configuration, independent o
 - The preserve-memory policy is opt-in and clearly distinguishes hiding/removing a message from erasing its remembered content.
 - An explicit erase request removes the information from all derived memory layers and does not reintroduce it during later regeneration or restore.
 - Per-chat memory never leaks across unrelated chats or branches.
+- Important dialogue remains retrievable verbatim from exact source ranges, and no paraphrase is presented as a quotation.
+- Character knowledge is actor-specific and time-scoped; no character POV receives secret/world facts without an evidenced witness or disclosure path.
+- Group membership, scene presence, narrator text and model inference alone never grant a character knowledge.
 
 ### Required tests
 - [ ] Delete a message that is the sole source of a fact/event; verify all dependent memories are invalidated or regenerated.
@@ -377,6 +394,11 @@ Conversation-memory generation must use its own API configuration, independent o
 - [ ] Edit/truncate a source message and reconcile its dependent memories.
 - [ ] Branch/duplicate chats and verify provenance and memory isolation.
 - [ ] Backup/restore and migration do not resurrect deleted or explicitly erased content.
+- [ ] Exact dialogue excerpts round-trip with punctuation, casing, Unicode, whitespace, speaker, offsets and source revision; altered or fabricated quotes fail validation.
+- [ ] Secret event witnessed by only selected characters remains unavailable to non-witnesses; partial hearing exposes only the heard portion.
+- [ ] Selective disclosure, lies, rumours, suspicions, mistaken beliefs and later corrections preserve recipient scope and chronology.
+- [ ] Narrator-only facts and private group-chat exchanges do not leak into uninformed character POV.
+- [ ] Edits, swipes, branch changes and erasure invalidate dialogue, witness, disclosure, summary, retrieval and prompt-cache descendants.
 - [x] Manual UI persisted-record regression coverage: empty/populated rendering, grounding labels, safe HTML escaping, edits/category metadata, evidence revalidation, explicit manual review, ordinary deletion without a tombstone, confirmed erasure, ledger/backup scrubbing, chat-switch isolation, delayed load/erase handling, revision conflicts, failed writes, corrupt records, and duplicate-operation guards. Summary rebuild tests now inspect persisted records for current, edited, deleted and manually reviewed claims, multiple support messages/groups, chat/branch isolation, no tombstone creation, and failed-write preservation. Existing store tests also cover restore protection and ordinary-write tombstone filtering.
 
 ## Phase 5 — Scenario UI, portraits, assets, and standalone ICA integration
@@ -436,6 +458,8 @@ Conversation-memory generation must use its own API configuration, independent o
 ### Release acceptance criteria
 - Lossless source round-trip passes for all available fixtures.
 - All critical retrieval, prompt, state-isolation, and migration tests pass.
+- Character POV, group POV and omniscient narrator modes pass knowledge-boundary tests; no hidden event, private dialogue or other character's knowledge leaks through summaries, retrieval, caches or fallback context.
+- Important verbatim dialogue and its provenance survive summarisation, hierarchy, retrieval, export and supported migration without being silently paraphrased.
 - No unreported data loss or silent prompt truncation.
 - Extension works without modifying SillyTavern core.
 - Documentation describes supported schema versions and known limitations honestly.
@@ -579,6 +603,11 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 - If state is uncertain or processing fails, include affected raw messages in the prompt and report fallback/omission diagnostics. Never silently drop them.
 - A last-known-valid summary may be retrieved only while its exact source range remains current; it cannot authorize compaction after source mutation.
 - Keep branch context isolated. Preserve attribution, uncertainty, user corrections, pinned context, unresolved threads and competing claims.
+- Resolve narrator, single-character and group/ensemble viewpoint before memory retrieval. Keep the world ledger separate from each character's time-scoped knowledge ledger.
+- Admit character-specific facts and verbatim dialogue only when a validated witness/disclosure/knowledge path proves the target character could know them at that story time; preserve knows/believes/suspects/mistaken distinctions.
+- Never infer that a character witnessed an event from scene presence or group membership. Narrator-only text, internal monologue and private side conversations remain excluded from character POV unless explicitly disclosed.
+- Group POV preserves per-character knowledge attribution; it must not union one member's private knowledge into every other member's context.
+- Viewpoint, target character, story time and knowledge-ledger revision are mandatory prompt-cache dependencies; omniscient narrator cache entries cannot be reused in character POV.
 
 #### Prompt assembly, budgeting and concurrency
 - Use deterministic ordering and separate budgets for fixed instructions, recent raw turns, structured memory, hierarchical summaries and retrieved raw evidence.
@@ -603,6 +632,10 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 - [ ] Concurrent prompt builds/jobs cannot mix branches, revisions, settings or memory generations.
 - [ ] Restart, retry, cancellation and provider failures preserve raw context and last valid memory.
 - [ ] Direct references, ambiguity and contradictory claims retrieve source evidence when needed.
+- [ ] Character POV cannot access another character's private knowledge without an exact, time-valid witness or disclosure path.
+- [ ] Switching viewpoint/target character/story time cannot reuse omniscient or another character's prompt context.
+- [ ] Exact important dialogue is retrievable verbatim with provenance; summaries and hierarchy never rewrite or detach its source.
+- [ ] Partial witness, selective disclosure, lies, mistaken belief, narrator-only text and group-chat privacy fixtures pass.
 - [ ] Truncation is deterministic, reports omissions and preserves fixed instructions and pinned context.
 - [ ] Cache keys/invalidation cover chat, branch, source revision, memory generation, settings and pipeline version.
 - [ ] Diagnostics accurately report every included, summarized, omitted and fallback range.
