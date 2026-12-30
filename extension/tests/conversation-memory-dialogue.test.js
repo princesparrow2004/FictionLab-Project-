@@ -1228,3 +1228,48 @@ test("attribution identity callback gate rejects unknown or conflicting speakers
     assert.equal(attributionIdentityAllowsCallback(firstAttribution('"Move along," a voice called.'),maraResolved),false);
     assert.equal(mara.speakerId,null);
 });
+
+
+test("attribution fails closed on conflicting tags, malformed quotes, unnamed pronoun antecedents and paragraph boundaries", () => {
+    for(const text of [
+        '[Mara]: [Tobin]: "Wait."',
+        'Mara: [Tobin]: "Wait."',
+        '[Mara]: "Wait.',
+        'A girl waited by the window. "I cannot," she said.',
+        '[Mara]: "Hello."\n\n"Goodbye."'
+    ]){
+        const record=firstAttribution(text);
+        assert.equal(record?.status,"unknown",text);
+        assert.equal(record?.speaker,null,text);
+    }
+});
+
+test("attribution ignores host message author and active-card metadata", () => {
+    const [record]=parseDialogueAttributions('"Wait here," Tobin said.',{
+        characterRegistry:[],
+        role:"assistant",
+        speaker:"host:user",
+        speakerId:"host-active-character",
+        speakerStatus:"unique-host-name"
+    });
+    knownSpeaker(record,"Tobin");
+    assert.equal(record.speakerId,null);
+});
+
+test("explicit unique aliases resolve IDs, while duplicate registry aliases remain unresolved", () => {
+    const unique=parseDialogueAttributions('[M]: "Wait."',{
+        characterRegistry:[{id:"character-m",name:"Mara",aliases:["M"]}]
+    })[0];
+    const ambiguous=parseDialogueAttributions('[M]: "Wait."',{
+        characterRegistry:[
+            {id:"character-m",name:"Mara",aliases:["M"]},
+            {id:"character-m2",name:"Mina",aliases:["M"]}
+        ]
+    })[0];
+    assert.equal(unique.status,"known");
+    assert.equal(unique.speaker,"M");
+    assert.equal(unique.speakerId,"character-m");
+    assert.equal(ambiguous.status,"known");
+    assert.equal(ambiguous.speaker,"M");
+    assert.equal(ambiguous.speakerId,null);
+});
