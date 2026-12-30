@@ -131,6 +131,28 @@ async function readRaw(h, storeName, key) {
     return value;
 }
 
+
+test("generation initialization rejects fabricated reused ranges absent from committed coverage", async () => {
+    const h = await makeHarness({ manualClaim: false });
+    await h.jobs.enqueue(h.identity, {
+        kind: "extract", sourceFingerprint: h.captured.sourceFingerprint, pipelineVersion: PIPELINE + "-coverage-check"
+    });
+    const parent = await h.jobs.claimNext(h.identity, {
+        owner: "coverage-check", leaseMs: 12000, kind: "extract", pipelineVersion: PIPELINE + "-coverage-check"
+    });
+    assert.equal(parent.status, "claimed");
+    const fakeCoverage = h.planned.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
+        ...range, schemaHash: h.planned.manifest.schemaHash, plannerVersion: h.planned.manifest.plannerVersion
+    }));
+    const reused = await planConversationMemoryChunks(h.captured.sources, h.identity, h.captured.sourceFingerprint, {
+        maxPromptCharacters: 1800, reusedRanges: fakeCoverage
+    });
+    assert.equal(reused.chunks.length, 0);
+    await assert.rejects(h.chunks.createGeneration(h.identity, parent.job, reused.manifest, {
+        baseMemoryRevision: 1, baseErasureLedgerRevision: 0
+    }), error => error.code === "stale-extraction-coverage");
+});
+
 test("completion barrier atomically publishes every chunk and scrubs intermediate claims", async () => {
     const h = await makeHarness();
     assert.ok(h.planned.chunks.length > 1);
