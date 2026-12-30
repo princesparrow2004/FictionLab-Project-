@@ -183,6 +183,11 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                 typeof claim.sceneKey !== "string" || !claim.sceneKey || claim.sceneKey.length > 120 ||
                 typeof claim.chapterKey !== "string" || !claim.chapterKey || claim.chapterKey.length > 120 ||
                 !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
+                claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
+                claim.attribution.subject !== (claim.subject == null ? null : claim.subject) ||
+                (claim.subject != null && (typeof claim.subject !== "string" || claim.subject.length > 240)) ||
+                (claim.eventTime != null && (typeof claim.eventTime !== "string" || claim.eventTime.length > 80)) ||
+                (claim.temporalQualifier != null && (typeof claim.temporalQualifier !== "string" || claim.temporalQualifier.length > 120)) ||
                 !claim.relation || !["none", "correction", "contradiction", "update"].includes(claim.relation.type) ||
                 (claim.relation.targetClaimId != null && (typeof claim.relation.targetClaimId !== "string" || claim.relation.targetClaimId.length > 160)) ||
                 !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)))) {
@@ -236,6 +241,17 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                 if (ref.evidenceHash !== undefined && ref.evidenceHash !== expectedEvidenceHash) {
                     fail("evidence-hash-mismatch", "Evidence hash does not match the normalized quote.");
                 }
+            }
+        }
+        if (structuredPipeline) {
+            const refs = claim.supportGroups.flat().slice().sort((a, b) =>
+                a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
+            const first = refs[0];
+            const speakers = [...new Set(refs.map(ref => ref.sourceSpeaker))];
+            if (!first || claim.firstSourceOrdinal !== first.sourceOrdinal ||
+                claim.firstSourceOffset !== first.start ||
+                JSON.stringify([...claim.attribution.sourceSpeakers]) !== JSON.stringify(speakers)) {
+                fail("invalid-chunk-result", "Structured claim chronology or speaker attribution does not match its evidence.");
             }
         }
     }
