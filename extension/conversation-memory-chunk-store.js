@@ -1341,6 +1341,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                     ["scene","chapter","arc","volume"].includes(item.kind) && item.chatId===identity.chatId && item.branchId===identity.branchId &&
                     item.sourceFingerprint===sourceFingerprint && item.pipelineVersion===pipelineVersion+"-hierarchy" &&
                     typeof item.summary==="string" && item.summary.length>0 && item.summary.length<=6000 &&
+                    typeof item.text==="string" && item.text===item.summary && item.modelVersion===MEMORY_MODEL_VERSION &&
                     Array.isArray(item.claimIds) && item.claimIds.length>0 && item.claimIds.every(id=>availableClaimIds.has(id)) &&
                     Array.isArray(item.childIds) && item.childIds.every(id=>generatedIds.has(id)) &&
                     Array.isArray(item.sourceRanges) && item.sourceRanges.length>0 && item.sourceRanges.every(r=>availableRanges.has(JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end]))) &&
@@ -1367,7 +1368,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                         typeof c.description==="string"&&c.description.length<=1000&&c.claimIds.some(id=>{
                             const claim=byId.get(id);return claim?.relation?.type==="contradiction"&&c.claimIds.includes(claim.relation.targetClaimId);
                         }))&&
-                    typeof item.contentHash==="string"&&/^[a-f0-9]{64}$/i.test(item.contentHash)&&
+                    typeof item.contentHash==="string"&&
                     JSON.stringify({text:item.text,sourceRanges:item.sourceRanges,parentId:item.parentId||null})===item.contentHash&&
                     item.childIds.every(id=>{if(generatedParents.has(id))return false;generatedParents.set(id,item.id);return true;}));
                 if(generatedHierarchy.length&&(!hierarchyValid||generatedHierarchy.some(item=>item.parentId&&generatedParents.get(item.id)!==item.parentId)||
