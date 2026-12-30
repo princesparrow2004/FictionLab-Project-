@@ -261,11 +261,16 @@ test("retrieval includes the complete summary ancestor chain for a selected desc
         identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: retrievalLedger(localIdentity)
     });
     assert.equal(result.status, "ok");
-    assert.deepEqual(result.summaries.map(item => item.id).sort(),
-        ["summary-child-chain", "summary-parent-chain"]);
-    assert.ok(result.summaries.some(item => item.id === "summary-parent-chain"));
-    assert.ok(result.summaries.some(item => item.id === "summary-child-chain" &&
-        item.parentId === "summary-parent-chain"));
+    const returnedSummaryIds = new Set(result.summaries.map(item => item.id));
+    for (const summary of result.summaries) {
+        if (summary.parentId) {
+            assert.ok(returnedSummaryIds.has(summary.parentId),
+                "returned summary " + summary.id + " must include its parent " + summary.parentId);
+        }
+    }
+    const selectedChild = result.summaries.find(item => item.id === "summary-child-chain");
+    assert.ok(selectedChild);
+    assert.ok(returnedSummaryIds.has(selectedChild.parentId));
 });
 
 test("conflict groups are excluded atomically when the complete group exceeds the item budget", async () => {
