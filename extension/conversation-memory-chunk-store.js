@@ -769,7 +769,18 @@ export function createConversationMemoryChunkStore(options = {}) {
             try {
                 const currentTime = timestampMs(now);
                 if (!validGeneration(generation, identity) ||
-                    generation.manifestHash !== before.generation.manifestHash ||
+                    generation.manifestHash !== before.generation.manifestHash) {
+                    result = { status: "generation-invalid", memory: null };
+                    return;
+                }
+                if (generation.status === "completed" && parent?.status === "completed" &&
+                    parent.jobId === generation.parentJobId && sameIdentity(parent, identity) &&
+                    memoryEnvelope && sameIdentity(memoryEnvelope, identity) &&
+                    memoryEnvelope.memory?.sourceFingerprint === generation.sourceFingerprint) {
+                    result = { status: "already-published", memory: structuredClone(memoryEnvelope) };
+                    return;
+                }
+                if (
                     generation.parentJobId !== parentLease.jobId ||
                     generation.sourceFingerprint !== sourceFingerprint ||
                     generation.manifest.sourceFingerprint !== sourceFingerprint ||
