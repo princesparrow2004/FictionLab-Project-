@@ -37,12 +37,13 @@ test("four-tier boundaries carry deterministic rule explanations", async () => {
 test("lexical false positives, hypothetical and reported speech do not become decisive", async () => {
     for (const line of ["Let's kill time.", "You killed it.", "I swear it's funny.",
         "What if I promised to help?", "She said, \"I will destroy the evidence.\"",
-        "The secret ingredient is cinnamon.", "I don't promise anything."]) {
+        "The secret ingredient is cinnamon.", "I promise it is fine.", "I don't promise anything."]) {
         const result = await classify(line);
         assert.notEqual(result.candidate.tier, "critical", line);
         assert.notEqual(result.candidate.tier, "high", line);
     }
     assert.equal((await classify("I promise I will return the key.")).candidate.tier, "critical");
+    assert.equal((await classify("I killed the guard.")).candidate.tier, "critical");
     assert.equal((await classify("I will kill you if you tell them.")).candidate.tier, "critical");
     assert.equal((await classify("Don't tell anyone. Keep this secret.")).candidate.tier, "high");
     assert.equal((await classify("Actually, I was wrong about the key.")).candidate.tier, "high");
