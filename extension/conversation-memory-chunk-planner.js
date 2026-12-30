@@ -1,7 +1,10 @@
 const PLANNER_VERSION = "r4b-structured-planner-v2";
 const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
-const PROMPT_PREFIX = "Extract evidence-grounded memory claims from these owned source ranges. Return JSON only.\n";
-const PROMPT_SUFFIX = "\nOnly cite verbatim evidence wholly inside an owned range.";
+const PROMPT_PREFIX = "Extract structured, durable conversation memories from the supplied source ranges. Return JSON only.\n" +
+    "Each claim must use kind fact|event|decision|promise|relationship|goal|unresolved_thread; text; subject (string or null); certainty explicit|reported|inferred|uncertain; polarity affirmative|negative|mixed|unknown; eventTime and temporalQualifier (string or null); stable sceneKey and chapterKey; relation {type:none|correction|contradiction|update,targetClaimId:string|null}; and supportGroups.\n" +
+    "Each evidence ref must contain messageId, sourceHash, chatId, branchId, evidenceQuote, start and end. start/end are absolute UTF-16 offsets in the original message, and evidenceQuote must equal message.text.slice(start,end). Cite only text wholly inside the supplied ownedStart/ownedEnd.\n" +
+    "Use priorClaims only to identify explicit corrections, contradictions or updates; targetClaimId must be one of their IDs. Preserve opposing claims, uncertainty, chronology and user corrections. Speaker attribution is derived from source messages. Use stable sceneKey/chapterKey values consistently.\n";
+const PROMPT_SUFFIX = "\nDo not output summaries or source text outside the claims array. An empty claims array is valid.";
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 function canonical(value) {
