@@ -952,7 +952,7 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
         chatId: "persisted-conjunctive-chat", characterId: 0,
         characters: [{ avatar: "persisted-mira.png", name: "Mira" }],
         chatMetadata: { integrity: "persisted-conjunctive-branch" },
-        chat: [{ mes: "Mira promises to return the silver key tomorrow. Mira waited outside.",
+        chat: [{ mes: "Mira promises to return the silver key tomorrow. Mira waited outside. Mira was asked to say the key is missing.",
             name: "Mira", is_user: false, extra: { fictionlabMemorySourceId: "persisted-conjunctive-message" } }]
     };
     const resolved = resolveConversationMemoryIdentity(context);
@@ -976,8 +976,10 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
     });
     const firstQuote = "Mira promises to return the silver key tomorrow.";
     const secondQuote = "Mira waited outside.";
+    const thirdQuote = "Mira was asked to say the key is missing.";
     const firstStart = src.text.indexOf(firstQuote);
     const secondStart = src.text.indexOf(secondQuote);
+    const thirdStart = src.text.indexOf(thirdQuote);
     const sourceTexts = new Map([[src.messageId, { text: src.text, role: src.role, speaker: src.speaker,
         speakerId: src.speakerId, speakerStatus: src.speakerStatus, recipientId: src.recipientId,
         characterRegistry: src.characterRegistry }]]);
@@ -1007,4 +1009,23 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
     const after = await chunks.listChunks(resolved, generation.generation.generationId);
     assert.equal(after.chunks[0].status, "running");
     assert.equal(after.chunks[0].resultClaims, null);
+
+    const reportedProposal = proposal(src, { id: "persisted-passive-reported-speaker",
+        text: "Mira said the key was missing.", quote: thirdQuote, reportedSpeaker: "Mira" });
+    const reportedGrounded = await validateStructuredMemoryClaims([reportedProposal], [src], resolved,
+        lease.chunk.ownedRanges, []);
+    assert.equal(reportedGrounded.rejected.length, 0);
+    const reportedClaim = structuredClone(reportedGrounded.accepted[0]);
+    assert.equal(reportedClaim.reportedSpeakerCharacterId, null);
+    reportedClaim.reportedSpeakerCharacterId = "character:mira.png";
+    reportedClaim.reportedSpeakerStatus = "resolved-from-host-registry-and-role-evidence";
+    reportedClaim.reportedSpeakerAttributionEvidence = [{ messageId: src.messageId, sourceHash: src.sourceHash,
+        start: thirdStart, end: thirdStart + thirdQuote.length, role: "reported-speaker", clause: thirdQuote }];
+    reportedClaim.attribution.reportedSpeakerCharacterId = "character:mira.png";
+    reportedClaim.attribution.reportedSpeakerStatus = "resolved-from-host-registry-and-role-evidence";
+    await assert.rejects(() => chunks.writeChunkResult(resolved, parent.job, generation.generation.generationId,
+        lease.chunk.chunkId, lease.chunk.leaseToken, [reportedClaim], sourceTexts), /Structured claim attribution mismatch/);
+    const afterReported = await chunks.listChunks(resolved, generation.generation.generationId);
+    assert.equal(afterReported.chunks[0].status, "running");
+    assert.equal(afterReported.chunks[0].resultClaims, null);
 });
