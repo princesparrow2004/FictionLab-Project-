@@ -1230,18 +1230,21 @@ test("attribution identity callback gate rejects unknown or conflicting speakers
 });
 
 
-test("attribution fails closed on conflicting tags, malformed quotes, unnamed pronoun antecedents and paragraph boundaries", () => {
+test("attribution fails closed on conflicting tags, malformed quotes and unnamed pronoun antecedents", () => {
     for(const text of [
         '[Mara]: [Tobin]: "Wait."',
         'Mara: [Tobin]: "Wait."',
         '[Mara]: "Wait.',
-        'A girl waited by the window. "I cannot," she said.',
-        '[Mara]: "Hello."\n\n"Goodbye."'
+        'A girl waited by the window. "I cannot," she said.'
     ]){
         const record=firstAttribution(text);
         assert.equal(record?.status,"unknown",text);
         assert.equal(record?.speaker,null,text);
     }
+    const paragraphs=attribution('[Mara]: "Hello."\n\n"Goodbye."');
+    assert.equal(paragraphs[0].speaker,"Mara");
+    assert.equal(paragraphs[1].status,"unknown");
+    assert.equal(paragraphs[1].speaker,null);
 });
 
 test("attribution ignores host message author and active-card metadata", () => {
