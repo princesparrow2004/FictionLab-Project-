@@ -1340,7 +1340,31 @@ export function createConversationMemoryChunkStore(options = {}) {
                     Array.isArray(item.claimIds) && item.claimIds.length>0 && item.claimIds.every(id=>availableClaimIds.has(id)) &&
                     Array.isArray(item.childIds) && item.childIds.every(id=>generatedIds.has(id)) &&
                     Array.isArray(item.sourceRanges) && item.sourceRanges.length>0 && item.sourceRanges.every(r=>availableRanges.has(JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end]))) &&
-                    typeof item.contentHash==="string" && /^[a-f0-9]{64}$/i.test(item.contentHash) &&
+                    item.sourceRanges.every(r=>r.chatId===identity.chatId&&r.branchId===identity.branchId&&r.sourceHash===currentSources.get(r.messageId)?.sourceHash) &&
+                    item.chronology && Number.isSafeInteger(item.chronology.startOrdinal)&&Number.isSafeInteger(item.chronology.endOrdinal)&&
+                    item.chronology.startOrdinal===Math.min(...item.sourceRanges.map(r=>r.sourceOrdinal))&&
+                    item.chronology.endOrdinal===Math.max(...item.sourceRanges.map(r=>r.sourceOrdinal))&&
+                    Array.isArray(item.unresolvedThreads)&&item.unresolvedThreads.length<=100&&item.unresolvedThreads.every(x=>typeof x==="string"&&x.length<=1000)&&
+                    Array.isArray(item.uncertainty)&&item.uncertainty.length<=100&&item.uncertainty.every(x=>typeof x==="string"&&x.length<=1000)&&
+                    Array.isArray(item.speakerAttribution)&&item.speakerAttribution.length<=100&&item.speakerAttribution.every(a=>{
+                        const ref=a?.sourceRange,source=ref&&availableRanges.get(JSON.stringify([ref.messageId,ref.sourceHash,ref.chatId,ref.branchId,ref.start,ref.end]));
+                        return item.claimIds.includes(a?.claimId)&&source&&source.sourceSpeakerStatus==="known"&&
+                            a.speakerId===(source.sourceSpeakerId??null)&&a.speakerLabel===(source.sourceSpeaker||null);
+                    })&&
+                    Array.isArray(item.dialogueReferences)&&item.dialogueReferences.length<=100&&item.dialogueReferences.every(d=>{
+                        const ref=d?.sourceRange,source=ref&&availableRanges.get(JSON.stringify([ref.messageId,ref.sourceHash,ref.chatId,ref.branchId,ref.start,ref.end]));
+                        const claim=byId.get(d?.claimId);
+                        return item.claimIds.includes(d?.claimId)&&source&&typeof d.quote==="string"&&
+                            (claim?.supportGroups||[]).flat().some(r=>r.messageId===source.messageId&&r.sourceHash===source.sourceHash&&
+                                r.start===source.start&&r.end===source.end&&r.evidenceQuote===d.quote);
+                    })&&
+                    Array.isArray(item.contradictions)&&item.contradictions.length<=100&&item.contradictions.every(c=>
+                        Array.isArray(c?.claimIds)&&c.claimIds.length>=2&&c.claimIds.every(id=>item.claimIds.includes(id))&&
+                        typeof c.description==="string"&&c.description.length<=1000&&c.claimIds.some(id=>{
+                            const claim=byId.get(id);return claim?.relation?.type==="contradiction"&&c.claimIds.includes(claim.relation.targetClaimId);
+                        }))&&
+                    typeof item.contentHash==="string"&&/^[a-f0-9]{64}$/i.test(item.contentHash)&&
+                    sha256Sync(JSON.stringify({...item,contentHash:undefined}))===item.contentHash&&
                     item.childIds.every(id=>{if(generatedParents.has(id))return false;generatedParents.set(id,item.id);return true;}));
                 if(generatedHierarchy.length&&(!hierarchyValid||generatedHierarchy.some(item=>item.parentId&&generatedParents.get(item.id)!==item.parentId)||
                     generatedHierarchy.some(item=>item.kind==="scene"&&item.childIds.length||
