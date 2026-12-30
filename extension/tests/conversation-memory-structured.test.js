@@ -288,6 +288,65 @@ test("scene and chapter summaries are bounded and traceable without copying raw 
         Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end) && !("evidenceQuote" in range))));
 });
 
+
+test("chapter parts own deterministic scene parents across splits and boundary changes", async () => {
+    const sources = Array.from({ length: 8 }, (_, index) =>
+        source("hierarchy-" + index, "Mira records event " + index + ".", index));
+    const claims = [];
+    for (let index = 0; index < sources.length; index++) {
+        const result = await validateStructuredMemoryClaims([
+            proposal(sources[index], {
+                id: "hierarchy-provider-" + index,
+                text: "Event " + index + ": " + "x".repeat(1500),
+                sceneKey: "one-scene", chapterKey: "one-chapter"
+            })
+        ], sources, identity, [owned(sources[index])]);
+        assert.equal(result.rejected.length, 0);
+        claims.push(result.accepted[0]);
+    }
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const first = buildIncrementalMemorySummaries([], claims, { now });
+    const repeated = buildIncrementalMemorySummaries([], claims, { now });
+    assert.deepEqual(first.summaries.map(item => ({
+        id: item.id, parentId: item.parentId, claimIds: item.claimIds, contentHash: item.contentHash
+    })), repeated.summaries.map(item => ({
+        id: item.id, parentId: item.parentId, claimIds: item.claimIds, contentHash: item.contentHash
+    })));
+    const chapterParts = first.summaries.filter(item => item.kind === "chapter");
+    const sceneParts = first.summaries.filter(item => item.kind === "scene");
+    assert.equal(chapterParts.length, 2);
+    assert.ok(sceneParts.some(item => item.parentId === chapterParts[0].id));
+    assert.ok(sceneParts.some(item => item.parentId === chapterParts[1].id));
+    for (const scene of sceneParts) {
+        const parent = chapterParts.find(item => item.id === scene.parentId);
+        assert.ok(parent);
+        assert.ok(scene.claimIds.every(id => parent.claimIds.includes(id)));
+    }
+    const changed = claims.map((claim, index) => index < 2
+        ? { ...claim, text: "Expanded event " + index + ": " + "y".repeat(1850) }
+        : claim);
+    const rebuilt = buildIncrementalMemorySummaries(first.summaries, changed, { now });
+    const chaptersAfter = rebuilt.summaries.filter(item => item.kind === "chapter");
+    const scenesAfter = rebuilt.summaries.filter(item => item.kind === "scene");
+    assert.ok(scenesAfter.every(scene => {
+        const parent = chaptersAfter.find(item => item.id === scene.parentId);
+        return parent && scene.claimIds.every(id => parent.claimIds.includes(id));
+    }));
+    assert.ok(rebuilt.changedIds.length > 0);
+    const shortened = buildIncrementalMemorySummaries(rebuilt.summaries, changed.slice(0, 5), { now });
+    assert.ok(shortened.removedIds.length > 0);
+    const shortenedChapters = shortened.summaries.filter(item => item.kind === "chapter");
+    assert.ok(shortened.summaries.filter(item => item.kind === "scene").every(scene => {
+        const parent = shortenedChapters.find(item => item.id === scene.parentId);
+        return parent && scene.claimIds.every(id => parent.claimIds.includes(id));
+    }));
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = "hierarchy-fingerprint";
+    memory.claims = changed.slice(0, 5);
+    memory.summaries = shortened.summaries;
+    assert.equal(validateConversationMemory(memory, identity).valid, true);
+});
+
 test("edited or deleted source revisions invalidate dependent claims and summaries", async () => {
     const src = source("m10", "Mira promises to return the silver key.", 0);
     const grounded = await validateStructuredMemoryClaims([proposal(src)], [src], identity, [owned(src)]);
