@@ -7,9 +7,9 @@ export const DIALOGUE_LIMITS = Object.freeze({ maxExcerptLength: 4000, maxCandid
 const KEYS = ["scopeKind", "scopeId", "chatId", "branchId"];
 const rules = {
     promise: /\b(?:i promise(?: you)?|i swear(?: to you)?)\b/i,
-    confession: /\b(?:i (?:did|have) (?:kill|murder|steal|betray|poison|frame)|i confess(?: that)?|i admit(?: that)?)\b/i,
+    confession: /\b(?:i (?:did|have) (?:kill|murder|steal|betray|poison|frame)|i (?:killed|murdered|stole|betrayed|poisoned|framed)|i confess(?: that)?|i admit(?: that)?)\b/i,
     threat: /\b(?:i(?:'| wi)ll (?:kill|hurt|destroy|burn|expose|ruin)|you(?:'| wi)ll regret|do (?:this|that) or else)\b/i,
-    refusal: /\b(?:i (?:will not|won't|refuse to) (?:sign|go|help|agree|marry|consent|hand over)|i do not consent|you do not have my consent)\b/i,
+    refusal: /\b(?:i (?:will not|won't|refuse to) (?:sign|go|help|agree|marry|consent|hand over)|i do not consent|you do not have my consent|i consent to (?:the operation|the procedure|this marriage|the agreement))\b/i,
     instruction: /\b(?:get out now|run now|call the police|destroy (?:the|that|this) (?:evidence|file|letter)|lock (?:the|that) door)\b/i,
     secret: /\b(?:don't tell (?:anyone|them|him|her)|do not tell (?:anyone|them|him|her)|keep this between us|keep it secret|our secret)\b/i,
     correction: /\b(?:that's not true|that is not true|you were wrong|i was wrong|i lied earlier|i need to correct|actually,? (?:i|we|they))\b/i,
@@ -35,7 +35,8 @@ function sourceValid(source, ref, identity) {
 function classify(text, context) {
     const clauses = text.split(/(?<=[.!?])\s+|[\r\n]+/u);
     const eligible = clauses.filter(clause => !reported.test(clause) &&
-        !hypothetical.test(clause) && !casual.test(clause));
+        !hypothetical.test(clause) && !casual.test(clause) &&
+        !/\bi promise(?:,|\s+)?(?:it's|it is|this is) (?:fine|okay|nothing)\b/i.test(clause));
     const matched = [];
     for (const clause of eligible) {
         if (rules.promise.test(clause)) matched.push("critical.promise");
