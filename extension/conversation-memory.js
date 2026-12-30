@@ -1,5 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
-import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries } from "./conversation-memory-structured.js";
+import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
 
 export const CONVERSATION_MEMORY_SCHEMA_VERSION = 1;
 export const MEMORY_SOURCE_ID_FIELD = "fictionlabMemorySourceId";
@@ -384,6 +384,7 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     if (!checked.valid) throw new Error("Cannot reconcile invalid conversation memory: " + checked.errors.join("; "));
     const current = new Map((currentSources || []).map(source => [source.messageId, source]));
     const preserveDeleted = options.preserveDeleted === true;
+    const sourceOrdinal = new Map((currentSources || []).map((source, index) => [source.messageId, index]));
     const nextClaims = [];
     const removedClaimIds = [];
     const changedClaimIds = [];
@@ -411,8 +412,21 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
             }
         }
         if (retainedGroups.length) {
-            nextClaims.push({ ...claim, supportGroups: retainedGroups, preserved: false });
-            if (retainedGroups.length !== claim.supportGroups.length) changedClaimIds.push(claim.id);
+            const orderedGroups = retainedGroups.map(group => group.map(ref => ({
+                ...ref, sourceOrdinal: sourceOrdinal.get(ref.messageId)
+            })));
+            const orderedRefs = orderedGroups.flat().sort((a, b) =>
+                a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
+            const refreshed = reconcileStructuredClaimAttribution({
+                ...claim, supportGroups: orderedGroups,
+                firstSourceOrdinal: orderedRefs[0]?.sourceOrdinal ?? claim.firstSourceOrdinal,
+                firstSourceOffset: orderedRefs[0]?.start ?? claim.firstSourceOffset
+            }, currentSources || []);
+            nextClaims.push({ ...refreshed, preserved: false });
+            if (retainedGroups.length !== claim.supportGroups.length ||
+                orderedRefs.some((ref, index) => ref.sourceOrdinal !== claim.supportGroups.flat()[index]?.sourceOrdinal)) {
+                changedClaimIds.push(claim.id);
+            }
         } else if (preserveDeleted && deletedOnly && !editedOrTruncated) {
             nextClaims.push({ ...claim, preserved: true });
             changedClaimIds.push(claim.id);
@@ -429,6 +443,14 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         if (claimIds.length !== summary.claimIds.length) summariesToRegenerate.push(summary.id);
         summaries.push({ ...summary, claimIds });
     }
+    const currentSourceMap = new Map((currentSources || []).map(source => [source.messageId, source]));
+    const extractionCoverage = (memory.extractionCoverage || []).filter(range => {
+        const source = currentSourceMap.get(range.messageId);
+        return Boolean(source && source.sourceHash === range.sourceHash &&
+            range.chatId === identity.chatId && range.branchId === identity.branchId &&
+            Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end) &&
+            range.start >= 0 && range.end <= source.text.length && range.end > range.start);
+    });
     const sourceChanged = options.sourceFingerprint !== undefined && options.sourceFingerprint !== memory.sourceFingerprint;
     if (memory.modelVersion === MEMORY_MODEL_VERSION) {
         const legacySummaries = summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION);
@@ -444,7 +466,7 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     return {
         memory: {
             ...memory, modelVersion: memory.modelVersion || 1, claims: nextClaims, summaries,
-            sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint,
+            sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, extractionCoverage,
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
         removedClaimIds, changedClaimIds, summariesToRegenerate, sourceChanged,
