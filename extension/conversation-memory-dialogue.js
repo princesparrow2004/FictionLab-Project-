@@ -6,10 +6,10 @@ export const DIALOGUE_TIERS = Object.freeze(["critical", "high", "contextual", "
 export const DIALOGUE_LIMITS = Object.freeze({ maxExcerptLength: 4000, maxCandidates: 2000, maxArchiveEntries: 500, maxHistory: 12 });
 const KEYS = ["scopeKind", "scopeId", "chatId", "branchId"];
 const rules = {
-    promise: /\b(?:i promise(?: you)?|i swear(?: to you)?)\b/i,
-    confession: /\b(?:i (?:did|have) (?:kill|murder|steal|betray|poison|frame)|i (?:killed|murdered|stole|betrayed|poisoned|framed)|i confess(?: that)?|i admit(?: that)?)\b/i,
-    threat: /\b(?:i(?:'| wi)ll (?:kill|hurt|destroy|burn|expose|ruin)|you(?:'| wi)ll regret|do (?:this|that) or else)\b/i,
-    refusal: /\b(?:i (?:will not|won't|refuse to) (?:sign|go|help|agree|marry|consent|hand over)|i do not consent|you do not have my consent|i consent to (?:the operation|the procedure|this marriage|the agreement))\b/i,
+    promise: /\b(?:i promise(?: you)?|i swear(?: to you)?)\s+(?:(?:that)\s+)?(?:(?:i|we)\s+)?(?:will|won't|will not|must|to)\s+(?:protect|return|keep|tell|reveal|hide|destroy|burn|expose|leave|never|remember|deliver|testify|confess|admit)\b/i,
+    confession: /\b(?:i (?:did|have) (?:kill|murder|steal|betray|poison|frame|sabotage|lie to|hide|cover up)|i (?:killed|murdered|stole|betrayed|poisoned|framed|sabotaged|lied to|hid|covered up)|i (?:confess|admit)(?: that)? i (?:killed|murdered|stole|betrayed|poisoned|framed|sabotaged|lied to|hid|covered up))\b/i,
+    threat: /\b(?:i(?:'ll| will) (?:kill|hurt|destroy|burn|expose|ruin) (?:you|him|her|them|your (?:life|reputation|career|family))|you(?:'ll| will) regret (?:this|that|it)|do (?:this|that) or else)\b/i,
+    refusal: /\b(?:i (?:will not|won't|refuse to) (?:sign|go through with|agree to|marry|consent|hand over|authorize|testify|participate in)|i do not consent|you do not have my consent|i consent to (?:the operation|the procedure|this marriage|the agreement))\b/i,
     instruction: /\b(?:get out now|run now|call the police|destroy (?:the|that|this) (?:evidence|file|letter)|lock (?:the|that) door)\b/i,
     secret: /\b(?:don't tell (?:anyone|them|him|her)|do not tell (?:anyone|them|him|her)|keep this between us|keep it secret|our secret)\b/i,
     correction: /\b(?:that's not true|that is not true|you were wrong|i was wrong|i lied earlier|i need to correct|actually,? (?:i|we|they))\b/i,
@@ -22,21 +22,104 @@ const reported = /\b(?:you said|she said|he said|they said|according to|the word
 const hypothetical = /\b(?:if i were|what if|suppose|imagine|hypothetically|would have|could have|might have)\b/i;
 const casual = /\b(?:kill time|you killed it|that killed me|i swear (?:it's|it was) (?:funny|good))\b/i;
 const routine = /^\s*(?:hello|hi|hey|good morning|good evening|okay|ok|sure|thanks|thank you|bye|yes|no|right|hmm|uh|um)[.!?\s]*$/i;
-const credential = /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)\b/;
+const credentialPatterns = [
+    /\b(?:sk[-_](?:live|test)[-_][A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{24,})\b/i,
+    /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/i, /\bAKIA[A-Z0-9]{16}\b/,
+    /\bAIza[0-9A-Za-z_-]{30,}\b/, /\bglpat-[A-Za-z0-9_-]{20,}\b/i,
+    /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/i, /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=]{20,}/i,
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+    /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?):\/\/[^\s:@/]+:[^\s@/]+@/i,
+    /\b(?:client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token)\s*[:=]\s*["']?[A-Za-z0-9+\/_=-]{16,}/i,
+    /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i
+];
+function containsCredential(value) { return credentialPatterns.some(pattern => pattern.test(value)); }
 
 function sameIdentity(a, b) { return Boolean(a && b && KEYS.every(key => a[key] === b[key])); }
+function isUtf16Boundary(value, offset) {
+    if (offset <= 0 || offset >= value.length) return true;
+    const before = value.charCodeAt(offset - 1), after = value.charCodeAt(offset);
+    return !(before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF);
+}
+function hasUnpairedSurrogate(value) {
+    for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            const next = value.charCodeAt(++i);
+            if (!(next >= 0xDC00 && next <= 0xDFFF)) return true;
+        } else if (code >= 0xDC00 && code <= 0xDFFF) return true;
+    }
+    return false;
+}
+function sameSourceSnapshot(a, b) {
+    return Boolean(a && b && a.messageId === b.messageId && a.sourceHash === b.sourceHash &&
+        a.sourceOrdinal === b.sourceOrdinal && a.chatId === b.chatId && a.branchId === b.branchId &&
+        a.text === b.text && a.role === b.role && a.speaker === b.speaker &&
+        a.speakerId === b.speakerId && a.speakerStatus === b.speakerStatus &&
+        a.recipientId === b.recipientId);
+}
+function resolveCanonicalContext(identity, source, contextSources, canonicalSources) {
+    if (!Array.isArray(contextSources)) return { valid: false, items: [] };
+    if (!contextSources.length) return { valid: true, items: [] };
+    if (contextSources.length > 6 || !Array.isArray(canonicalSources) || canonicalSources.length > 7) {
+        return { valid: false, items: [] };
+    }
+    const byId = new Map(), ordinals = new Set();
+    for (const item of canonicalSources) {
+        if (!item || typeof item.messageId !== "string" || byId.has(item.messageId) ||
+            item.chatId !== identity.chatId || item.branchId !== identity.branchId ||
+            !Number.isSafeInteger(item.sourceOrdinal) || item.sourceOrdinal < 0 || ordinals.has(item.sourceOrdinal) ||
+            typeof item.text !== "string") return { valid: false, items: [] };
+        byId.set(item.messageId, item);
+        ordinals.add(item.sourceOrdinal);
+    }
+    if (!sameSourceSnapshot(byId.get(source.messageId), source)) return { valid: false, items: [] };
+    const verified = [], seen = new Set([source.messageId]);
+    for (const item of contextSources) {
+        const canonical = byId.get(item?.messageId);
+        if (!canonical || seen.has(item.messageId) || !sameSourceSnapshot(canonical, item)) return { valid: false, items: [] };
+        seen.add(item.messageId);
+        verified.push(canonical);
+    }
+    return { valid: true, items: verified.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal).slice(-6) };
+}
+function callbackNamesCandidate(contextSources, exact) {
+    const normalize = value => String(value || "").normalize("NFKC").toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+    const phrase = normalize(exact);
+    if (!phrase) return false;
+    return contextSources.some(item => rules.callback.test(item.text) && normalize(item.text).includes(phrase));
+}
+function candidateMatchesCurrentSource(candidate, sources, identity) {
+    const source = sources instanceof Map ? sources.get(candidate?.source?.messageId) :
+        sources?.find(item => item?.messageId === candidate?.source?.messageId);
+    if (!sourceValid(source, candidate?.source, identity)) return false;
+    const contextValid = (candidate.classification?.contextualFeatures || []).every(feature => {
+        const context = sources instanceof Map ? sources.get(feature.messageId) :
+            sources?.find(item => item?.messageId === feature.messageId);
+        return Boolean(context && context.chatId === identity.chatId && context.branchId === identity.branchId &&
+            context.sourceHash === feature.sourceHash && Number.isSafeInteger(feature.sourceOrdinal) &&
+            context.sourceOrdinal === feature.sourceOrdinal);
+    });
+    if (!contextValid) return false;
+    const exact = source.text.slice(candidate.source.startOffset, candidate.source.endOffset);
+    if (candidate.isVerbatim === true) return candidate.verbatimText === exact && !hasUnpairedSurrogate(exact);
+    return candidate.isVerbatim === false && candidate.verbatimText === undefined;
+}
 function sourceValid(source, ref, identity) {
     return Boolean(source && typeof source.text === "string" && source.chatId === identity.chatId &&
         source.branchId === identity.branchId && sameIdentity(ref, identity) &&
         ref.messageId === source.messageId && ref.sourceHash === source.sourceHash &&
+        Number.isSafeInteger(ref.sourceOrdinal) && ref.sourceOrdinal >= 0 && ref.sourceOrdinal === source.sourceOrdinal &&
         Number.isSafeInteger(ref.startOffset) && Number.isSafeInteger(ref.endOffset) &&
         ref.startOffset >= 0 && ref.endOffset > ref.startOffset && ref.endOffset <= source.text.length &&
+        isUtf16Boundary(source.text, ref.startOffset) && isUtf16Boundary(source.text, ref.endOffset) &&
         ref.sourceLength === source.text.length && ref.offsetUnit === "utf16-code-units" && ref.endBoundary === "exclusive");
 }
 function classify(text, context) {
     const clauses = text.split(/(?<=[.!?])\s+|[\r\n]+/u);
     const eligible = clauses.filter(clause => !reported.test(clause) &&
         !hypothetical.test(clause) && !casual.test(clause) &&
+        !/\bi promise(?: you)?[, ]+(?:i(?:'ll| will) be (?:there|right back|fine)|to (?:call you back|text you|bring (?:coffee|snacks)|buy (?:coffee|lunch)))\b/i.test(clause) &&
         !/\bi promise(?:,|\s+)?(?:it's|it is|this is) (?:fine|okay|nothing)\b/i.test(clause));
     const matched = [];
     for (const clause of eligible) {
@@ -76,6 +159,7 @@ export function validateDialoguePlane(plane, identity) {
             !sameIdentity(item.source, identity) || typeof item.source.messageId !== "string" ||
             typeof item.source.sourceHash !== "string" || !Number.isSafeInteger(item.source.startOffset) ||
             !Number.isSafeInteger(item.source.endOffset) || !Number.isSafeInteger(item.source.sourceLength) ||
+            !Number.isSafeInteger(item.source.sourceOrdinal) || item.source.sourceOrdinal < 0 ||
             item.source.startOffset < 0 || item.source.endOffset <= item.source.startOffset ||
             item.source.endOffset > item.source.sourceLength || item.source.offsetUnit !== "utf16-code-units" ||
             item.source.endBoundary !== "exclusive" || !item.classification ||
@@ -83,31 +167,55 @@ export function validateDialoguePlane(plane, identity) {
             !Array.isArray(item.classification.matchedRuleIds) || typeof item.classification.rationale !== "string" ||
             item.classification.rationale.length > 320) return { valid: false, errors: ["Dialogue record is malformed."] };
         ids.add(item.entryId);
+        if (item.group !== undefined && (!item.group || typeof item.group.groupId !== "string" ||
+            !item.group.groupId.startsWith("dialogue-group:") || !Number.isSafeInteger(item.group.memberIndex) ||
+            !Number.isSafeInteger(item.group.memberCount) || item.group.memberCount < 2 || item.group.memberCount > 6 ||
+            item.group.memberIndex < 0 || item.group.memberIndex >= item.group.memberCount)) {
+            return { valid: false, errors: ["Dialogue group metadata is malformed."] };
+        }
         if (["critical", "high"].includes(item.tier) &&
-            (typeof item.verbatimText !== "string" || item.verbatimText.length > DIALOGUE_LIMITS.maxExcerptLength || item.isVerbatim !== true)) {
+            (typeof item.verbatimText !== "string" || item.verbatimText.length > DIALOGUE_LIMITS.maxExcerptLength || hasUnpairedSurrogate(item.verbatimText) || item.isVerbatim !== true)) {
             return { valid: false, errors: ["Important dialogue lacks a bounded verbatim excerpt."] };
         }
         if (!["critical", "high"].includes(item.tier) && (item.verbatimText !== undefined || item.isVerbatim !== false)) {
             return { valid: false, errors: ["Non-archived dialogue must not duplicate source text."] };
         }
     }
+    const groups = new Map();
+    for (const item of [...plane.candidates, ...plane.archive]) if (item.group) {
+        const members = groups.get(item.group.groupId) || [];
+        members.push(item.group.memberIndex);
+        groups.set(item.group.groupId, members);
+    }
+    for (const [groupId, indices] of groups) {
+        const members = [...plane.candidates, ...plane.archive].filter(item => item.group?.groupId === groupId);
+        if (members.length !== members[0].group.memberCount ||
+            members.some(item => item.group.memberCount !== members[0].group.memberCount) ||
+            new Set(indices).size !== members.length) {
+            return { valid: false, errors: ["Dialogue group is incomplete or duplicated."] };
+        }
+    }
     return { valid: true, errors: [] };
 }
-export async function classifyDialogueUnit({ identity, source, startOffset, endOffset, contextSources = [], modelProposal = null, evaluationRevision = 1 }) {
+export async function classifyDialogueUnit({ identity, source, startOffset, endOffset, contextSources = [], canonicalSources = null, modelProposal = null, evaluationRevision = 1 }) {
     if (!identity?.valid || !source || source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
         typeof source.text !== "string" || typeof source.messageId !== "string" ||
         typeof source.sourceHash !== "string" || !Number.isSafeInteger(source.sourceOrdinal) ||
         !Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) || startOffset < 0 ||
-        endOffset <= startOffset || endOffset > source.text.length || endOffset - startOffset > DIALOGUE_LIMITS.maxExcerptLength) {
+        source.sourceOrdinal < 0 || endOffset <= startOffset || endOffset > source.text.length ||
+        !isUtf16Boundary(source.text, startOffset) || !isUtf16Boundary(source.text, endOffset) ||
+        endOffset - startOffset > DIALOGUE_LIMITS.maxExcerptLength) {
         return { status: "invalid-source", candidate: null };
     }
     const exact = source.text.slice(startOffset, endOffset);
-    const groundedContext = contextSources.filter(item => item && item.chatId === identity.chatId &&
-        item.branchId === identity.branchId && typeof item.messageId === "string" &&
-        typeof item.sourceHash === "string" && Number.isSafeInteger(item.sourceOrdinal) &&
-        typeof item.text === "string").sort((a, b) => a.sourceOrdinal - b.sourceOrdinal).slice(-6);
+    const resolvedContext = resolveCanonicalContext(identity, source, contextSources, canonicalSources);
+    if (!resolvedContext.valid) return { status: "invalid-source", candidate: null };
+    const groundedContext = resolvedContext.items;
     const contextText = groundedContext.map(item => item.text.slice(0, 1200)).join("\n");
-    const deterministic = classify(exact, contextText);
+    const callbackLinked = callbackNamesCandidate(groundedContext, exact);
+    const deterministic = classify(exact, callbackLinked ? contextText : contextText.replace(/\b(?:what you said (?:earlier|before)|your exact words|you promised me|remember when you said|that phrase you used)\b/ig, ""));
+    if (callbackLinked && !deterministic.matchedRuleIds.includes("high.later-callback")) deterministic.matchedRuleIds.push("high.later-callback");
+    if (callbackLinked) deterministic.tier = "high";
     const proposalValid = modelProposal && ["critical", "high", "contextual", "routine"].includes(modelProposal.tier);
     const uncertain = proposalValid && modelProposal.tier !== deterministic.tier;
     let tier = deterministic.tier, classificationSource = "deterministic";
@@ -129,7 +237,7 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
     };
     const entryId = "dialogue:" + await sha256Hex(JSON.stringify(sourceRef));
     const archive = tier === "critical" || tier === "high";
-    if (archive && credential.test(exact)) return { status: "privacy-rejected", candidate: null };
+    if (containsCredential(exact)) return { status: "privacy-rejected", candidate: null };
     return { status: "classified", candidate: {
         entryId, source: sourceRef, tier, isVerbatim: archive,
         ...(archive ? { verbatimText: exact } : {}),
@@ -137,7 +245,8 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
             version: 1, source: classificationSource, matchedRuleIds: deterministic.matchedRuleIds,
             contextualFeatures: groundedContext.map(item => ({
                 messageId: item?.messageId || null, sourceHash: item?.sourceHash || null,
-                feature: rules.callback.test(item?.text || "") ? "later-callback" : "adjacent-context"
+                sourceOrdinal: item?.sourceOrdinal ?? null,
+                feature: callbackLinked && callbackNamesCandidate([item], exact) ? "candidate-specific-later-callback" : "adjacent-context"
             })),
             rationale: rationale.slice(0, 320), evaluationRevision,
             modelProposal: proposalValid ? { tier: modelProposal.tier, status: uncertain ? "uncorroborated" : "corroborated" } : null
@@ -183,20 +292,128 @@ export function filterDialoguePlaneByErasureLedger(plane, ledger) {
     return { ...plane, candidates: plane.candidates.filter(item => !hashes.has(item.source.sourceHash)),
         archive: plane.archive.filter(item => !hashes.has(item.source.sourceHash)) };
 }
-export async function persistDialogueCandidate(store, identity, result) {
+
+/** A bounded exchange is stored as individually sourced members, never as a synthetic quote. */
+export async function classifyDialogueGroup({ identity, units, modelProposal = null, evaluationRevision = 1 } = {}) {
+    if (!identity?.valid || !Array.isArray(units) || units.length < 2 || units.length > 6) {
+        return { status: "invalid-group", candidates: [] };
+    }
+    const sources = units.map(unit => unit?.source);
+    const seen = new Set();
+    let total = 0;
+    for (let index = 0; index < units.length; index++) {
+        const unit = units[index], source = unit?.source;
+        if (!source || typeof source.messageId !== "string" || seen.has(source.messageId) ||
+            source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
+            !Number.isSafeInteger(source.sourceOrdinal) || source.sourceOrdinal < 0 ||
+            (index > 0 && source.sourceOrdinal !== sources[index - 1].sourceOrdinal + 1) ||
+            typeof source.text !== "string" || !Number.isSafeInteger(unit.startOffset) ||
+            !Number.isSafeInteger(unit.endOffset) || unit.startOffset < 0 || unit.endOffset <= unit.startOffset ||
+            unit.endOffset > source.text.length || !isUtf16Boundary(source.text, unit.startOffset) ||
+            !isUtf16Boundary(source.text, unit.endOffset)) return { status: "invalid-group", candidates: [] };
+        seen.add(source.messageId);
+        total += unit.endOffset - unit.startOffset;
+    }
+    if (total > DIALOGUE_LIMITS.maxExcerptLength * 2) return { status: "capacity-review-required", candidates: [] };
+    const groupId = "dialogue-group:" + await sha256Hex(JSON.stringify(units.map(unit => ({
+        messageId: unit.source.messageId, sourceHash: unit.source.sourceHash,
+        startOffset: unit.startOffset, endOffset: unit.endOffset
+    }))));
+    const candidates = [];
+    for (let index = 0; index < units.length; index++) {
+        const unit = units[index];
+        const contextSources = sources.filter((_, memberIndex) => memberIndex !== index);
+        const result = await classifyDialogueUnit({
+            identity, source: unit.source, startOffset: unit.startOffset, endOffset: unit.endOffset,
+            contextSources, canonicalSources: sources, modelProposal, evaluationRevision
+        });
+        if (result.status !== "classified") return { status: result.status, candidates: [] };
+        result.candidate.group = { groupId, memberIndex: index, memberCount: units.length };
+        candidates.push(result);
+    }
+    return { status: "classified", groupId, candidates };
+}
+async function addDialogueGroup(plane, results) {
+    if (!Array.isArray(results) || results.length < 2 || results.length > 6 ||
+        results.some(result => result?.status !== "classified" || !result.candidate?.group)) {
+        return { status: "invalid-group", plane };
+    }
+    const group = results[0].candidate.group;
+    if (!group || group.memberCount !== results.length || results.some((result, index) =>
+        result.candidate.group.groupId !== group.groupId ||
+        result.candidate.group.memberIndex !== index || result.candidate.group.memberCount !== results.length)) {
+        return { status: "invalid-group", plane };
+    }
+    let next = plane, stored = false;
+    for (const result of results) {
+        const added = await addDialogueCandidate(next, result);
+        if (!["stored", "unchanged"].includes(added.status)) return { status: added.status, plane };
+        stored = stored || added.status === "stored";
+        next = added.plane;
+    }
+    return { status: stored ? "stored" : "unchanged", plane: next };
+}
+export async function persistDialogueGroup(store, identity, groupResult, { getCurrentSources, signal } = {}) {
+    if (signal?.aborted) return { status: "cancelled" };
+    if (typeof getCurrentSources !== "function") return { status: "source-snapshot-required" };
+    if (groupResult?.status !== "classified" || !Array.isArray(groupResult.candidates)) return { status: "invalid-group" };
     const current = await store.read(identity);
     if (!["valid", "missing"].includes(current.status)) return { status: current.status };
+    const firstSnapshot = await getCurrentSources();
+    if (signal?.aborted) return { status: "cancelled" };
+    if (!Array.isArray(firstSnapshot) || groupResult.candidates.some(result =>
+        !candidateMatchesCurrentSource(result.candidate, firstSnapshot, identity))) return { status: "invalid-source" };
+    const publicationSnapshot = await getCurrentSources();
+    if (signal?.aborted) return { status: "cancelled" };
+    if (!Array.isArray(publicationSnapshot) || groupResult.candidates.some(result =>
+        !candidateMatchesCurrentSource(result.candidate, publicationSnapshot, identity))) return { status: "stale-source" };
+    const base = current.status === "valid" ? current.record.memory :
+        (await import("./conversation-memory.js")).createEmptyConversationMemory(identity);
+    const added = await addDialogueGroup(base.dialoguePlane || createEmptyDialoguePlane(identity), groupResult.candidates);
+    if (added.status !== "stored") return added;
+    if (signal?.aborted) return { status: "cancelled" };
+    return { status: "stored", record: await store.write(identity, { ...base, dialoguePlane: added.plane }, current.record?.revision || 0) };
+}
+
+export async function persistDialogueCandidate(store, identity, result, { getCurrentSources, signal } = {}) {
+    if (signal?.aborted) return { status: "cancelled" };
+    if (typeof getCurrentSources !== "function") return { status: "source-snapshot-required" };
+    const current = await store.read(identity);
+    if (!["valid", "missing"].includes(current.status)) return { status: current.status };
+    const firstSnapshot = await getCurrentSources();
+    if (signal?.aborted) return { status: "cancelled" };
+    if (!Array.isArray(firstSnapshot) || !result?.candidate ||
+        !candidateMatchesCurrentSource(result.candidate, firstSnapshot, identity)) return { status: "invalid-source" };
+    const publicationSnapshot = await getCurrentSources();
+    if (signal?.aborted) return { status: "cancelled" };
+    if (!Array.isArray(publicationSnapshot) ||
+        !candidateMatchesCurrentSource(result.candidate, publicationSnapshot, identity)) return { status: "stale-source" };
     const base = current.status === "valid" ? current.record.memory :
         (await import("./conversation-memory.js")).createEmptyConversationMemory(identity);
     const added = await addDialogueCandidate(base.dialoguePlane || createEmptyDialoguePlane(identity), result);
     if (added.status !== "stored") return added;
+    if (signal?.aborted) return { status: "cancelled" };
     return { status: "stored", record: await store.write(identity, { ...base, dialoguePlane: added.plane }, current.record?.revision || 0) };
 }
 export async function persistDialogueReclassification(store, identity, entryId, options = {}) {
+    if (options.signal?.aborted) return { status: "cancelled" };
+    if (typeof options.getCurrentSources !== "function") return { status: "source-snapshot-required" };
     const current = await store.read(identity);
     if (current.status !== "valid") return { status: current.status };
-    const changed = await reclassifyDialogueCandidate(current.record.memory.dialoguePlane, entryId, { ...options, identity });
+    const sources = await options.getCurrentSources();
+    if (options.signal?.aborted) return { status: "cancelled" };
+    if (!Array.isArray(sources)) return { status: "invalid-source" };
+    const changed = await reclassifyDialogueCandidate(current.record.memory.dialoguePlane, entryId, {
+        ...options, identity, sources, canonicalSources: sources
+    });
     if (changed.status !== "reclassified") return changed;
+    const publicationSources = await options.getCurrentSources();
+    if (options.signal?.aborted) return { status: "cancelled" };
+    const candidate = [...changed.plane.candidates, ...changed.plane.archive].find(item => item.entryId === entryId);
+    if (options.signal?.aborted) return { status: "cancelled" };
+    if (!Array.isArray(publicationSources) || !candidateMatchesCurrentSource(candidate, publicationSources, identity)) {
+        return { status: "stale-source", plane: current.record.memory.dialoguePlane };
+    }
     return { status: "reclassified", record: await store.write(identity, { ...current.record.memory, dialoguePlane: changed.plane }, current.record.revision) };
 }
 
