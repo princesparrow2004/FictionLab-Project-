@@ -339,9 +339,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             temporalQualifier: proposal.temporalQualifier == null ? null : proposal.temporalQualifier.trim(),
             sceneKey: proposal.sceneKey.trim(),
             chapterKey: proposal.chapterKey.trim(),
-            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
-            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
-            groupingStatus: proposal.arcKey || proposal.volumeKey ? "model-proposed" : "not-proposed",
+            ...(proposal.arcKey != null ? { arcKey: proposal.arcKey.trim(), groupingStatus: "model-proposed" } : {}),
+            ...(proposal.volumeKey != null ? { volumeKey: proposal.volumeKey.trim(), groupingStatus: "model-proposed" } : {}),
             relation: {
                 type: relation.type,
                 targetClaimId: relation.targetClaimId == null ? null : relation.targetClaimId

@@ -159,9 +159,10 @@ Disclosure proposal shape:
 Knowledge transition proposal shape:
 {"claimId":"the matching claims[].id from this same response (temporary reference)","characterCandidate":"character name appearing in cited evidence","state":"believes|suspects|mistaken|unknown","acquisition":{"kind":"observation|disclosure","characterCandidate":"the acquisition character name","supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]},"supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
 
-Every claimId must identify a claim in this same response. The acquisition descriptor may cite exact source evidence from any message in the canonical source snapshot, including earlier chunks; it only identifies a persisted candidate and does not prove acquisition or grant knowledge. Support groups are alternatives (OR); references inside each group are conjunctive (AND). Provide only the source message ID and exact source quote for knowledge evidence. Do not provide offsets; the adapter locates a unique exact occurrence inside chunk-owned ranges. Repeated or ambiguous occurrences are rejected. Do not invent or normalize quotes. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. The adapter derives all identity and provenance fields.
+Every claimId must identify a claim in this same response. The acquisition descriptor may cite exact source evidence from any message in the canonical source snapshot, including earlier chunks; it only identifies a persisted candidate and does not prove acquisition or grant knowledge. Support groups are alternatives (OR); references inside each group are conjunctive (AND). Provide only the source message ID and exact source quote for knowledge evidence. Do not provide offsets; the adapter locates a unique exact occurrence inside chunk-owned ranges. Repeated or ambiguous occurrences are rejected. Do not invent or normalize quotes. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. Optional hierarchy grouping may be proposed on claims with bounded arcKey and volumeKey strings (maximum 120 characters each). A volumeKey requires an arcKey. These are model-proposed organizational boundaries, not facts; do not infer them from timestamps, chapter names, message counts or arbitrary grouping rules. Omit both keys when no explicit grouping proposal is supported. The adapter derives all identity and provenance fields.
 `;
 
+// Keep this stable-ID projection byte-for-byte aligned with validateStructuredMemoryClaims.
 async function mapProviderKnowledgeClaimReferences(knowledge, proposals, acceptedClaims) {
     const providerToStable = new Map();
     const acceptedIds = new Set(acceptedClaims.map(claim => claim.id));
@@ -178,6 +179,8 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
             certainty: proposal.certainty, polarity: proposal.polarity,
             eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
             sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
+            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
+            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
             relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
         }));
         if (typeof proposal.id !== "string" || providerToStable.has(proposal.id) ||
