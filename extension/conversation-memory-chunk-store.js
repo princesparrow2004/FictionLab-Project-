@@ -218,7 +218,11 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                     range.chatId === ref.chatId && range.branchId === ref.branchId) ||
                     typeof sourceText !== "string" || sourceText.length !== source.length ||
                     typeof role !== "string" || typeof speaker !== "string" ||
-                    sha256Sync(JSON.stringify({ role, speaker, text: sourceText })) !== source.sourceHash) {
+                    sha256Sync(JSON.stringify({ role, speaker, speakerId: supplied.speakerId ?? null,
+                        attributionHash: JSON.stringify({ characterRegistry: supplied.characterRegistry || [],
+                            speakerId: supplied.speakerId ?? null,
+                            speakerStatus: supplied.speakerStatus || "unresolved-host-identity",
+                            recipientId: supplied.recipientId ?? null }), text: sourceText })) !== source.sourceHash) {
                     fail("evidence-source-integrity", "Transient evidence source does not match the manifest source hash.");
                 }
                 const contained = structuredPipeline
