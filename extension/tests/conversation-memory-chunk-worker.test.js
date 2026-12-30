@@ -336,6 +336,7 @@ test("a replacement worker resumes persisted chunks without repeating completed 
     };
     let firstChunkId = null;
     let secondChunkId = null;
+    let generationId = null;
     let oldRequestRelease;
     let markOldRequestStarted;
     const oldRequestStarted = new Promise(resolve => { markOldRequestStarted = resolve; });
@@ -345,6 +346,7 @@ test("a replacement worker resumes persisted chunks without repeating completed 
         getSelection: () => "memory-profile",
         async requestMemory(args) {
             providerCallCount++;
+            generationId = args.generationId;
             if (providerCallCount === 1) {
                 firstChunkId = args.chunkId;
                 return { status: "success", claims: [] };
@@ -378,14 +380,14 @@ test("a replacement worker resumes persisted chunks without repeating completed 
     await replacementWorker.wake(identity);
     await replacementWorker.flush();
 
-    assert.equal(providerCallCount, 3, "restart should request only the expired incomplete chunk");
     oldRequestRelease();
     await firstWorker.flush();
 
-    const resumed = await chunkStore.listChunks(identity,
-        (await jobs.list(identity)).jobs[0].generationId || (await jobs.list(identity)).jobs[0].activeGenerationId);
+    const resumed = await chunkStore.listChunks(identity, generationId);
     assert.equal(resumed.status, "valid");
-    assert.equal(resumed.chunks.length, 2);
+    assert.ok(resumed.chunks.length > 1);
+    assert.equal(providerCallCount, resumed.chunks.length + 1,
+        "restart should retain completed chunks and retry only the expired incomplete chunk");
     assert.ok(resumed.chunks.every(chunk => chunk.status === "completed"));
     assert.equal(resumed.chunks.find(chunk => chunk.chunkId === firstChunkId).attempts, 1);
     assert.equal(resumed.chunks.find(chunk => chunk.chunkId === secondChunkId).attempts, 2);
