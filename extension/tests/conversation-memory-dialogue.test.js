@@ -1138,7 +1138,7 @@ test("attribution 08: explicit reported speech identifies reporter and listener"
     assert.equal(record.listener,"Tobin");
 });
 test("attribution 09: nested quotation remains an unverified claim inside the reporter's speech", () => {
-    const records=attribution('"You said you would wait," Tobin reminded her. "You said, \\'I will be right here.\\'"');
+    const records=attribution(\`"You said you would wait," Tobin reminded her. "You said, 'I will be right here.'"\`);
     assert.equal(records.length,3);
     knownSpeaker(records[0],"Tobin");
     knownSpeaker(records[1],"Tobin");
@@ -1199,7 +1199,7 @@ test("attribution rule variants: renamed and reworded synthetic examples retain 
         ['Dara shrugged. "Fine."',"Dara","direct"],
         ['"The map is gone," Venn whispered.',"Venn","direct"],
         ['Sera told Orin that the bridge was closed.',"Sera","reported"],
-        ['"You said you would return," Rowan reminded him. "You said, \\'I will return.\\'"',"Rowan","direct"],
+        [\`"You said you would return," Rowan reminded him. "You said, 'I will return.'"\`,"Rowan","direct"],
         ['Orin never told anyone he was leaving.',null,"negated"],
         ['"If the lights fail, we stop," said Venn.',"Venn","hypothetical"],
         ['The notice read "Keep out."',null,"non-speech"],
