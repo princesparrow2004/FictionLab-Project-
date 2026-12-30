@@ -1,7 +1,8 @@
 const PLANNER_VERSION = "r4b-structured-planner-v2";
 const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
-const PROMPT_PREFIX = "Return JSON claims: id,kind,text,subject,certainty,polarity,eventTime,temporalQualifier,sceneKey,chapterKey,relation,supportGroups. Kinds=fact,event,decision,promise,relationship,goal,unresolved_thread.\n";
-const PROMPT_SUFFIX = "\nEvidence refs: messageId,sourceHash,chatId,branchId,evidenceQuote,start,end. Absolute UTF-16 exact slices inside owned ranges. Speakers from host metadata; preserve chronology, uncertainty, conflicts; corrections link priorClaims.";
+const PROMPT_PREFIX = "Return JSON only.\\n";
+const PROMPT_SUFFIX = "\\nOnly cite verbatim evidence wholly inside an owned range.";
+const STRUCTURED_SCHEMA = "claims:{id,kind,text,subject,certainty,polarity,eventTime,temporalQualifier,sceneKey,chapterKey,relation:{type,targetClaimId},supportGroups}; refs:{messageId,sourceHash,chatId,branchId,evidenceQuote,start,end}; kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; offsets=absolute UTF-16; speaker=host; preserve chronology, uncertainty, corrections and conflicts.";
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 function canonical(value) {
@@ -43,14 +44,8 @@ function jsonStringLength(text, start = 0, end = text.length) {
 }
 
 function rangePromptLength(range, source) {
-    const role = source.role ?? "";
-    const speaker = source.speaker ?? "";
     return '{"messageId":'.length + jsonStringLength(source.messageId) +
         ',"sourceHash":'.length + jsonStringLength(source.sourceHash) +
-        ',"chatId":'.length + jsonStringLength(source.chatId) +
-        ',"branchId":'.length + jsonStringLength(source.branchId) +
-        ',"role":'.length + jsonStringLength(role) +
-        ',"speaker":'.length + jsonStringLength(speaker) +
         ',"text":'.length + jsonStringLength(source.text, range.start, range.end) +
         ',"ownedStart":'.length + String(range.start).length +
         ',"ownedEnd":'.length + String(range.end).length + 1;
@@ -62,14 +57,14 @@ function serializedPromptLength(ranges, sourcesById, identity, fingerprint, prio
     let length = PROMPT_PREFIX.length +
         '{"identity":{"chatId":'.length + jsonStringLength(identity.chatId) +
         ',"branchId":'.length + jsonStringLength(identity.branchId) +
-        '},"sourceFingerprint":'.length + jsonStringLength(fingerprint) +
-        ',"priorClaims":'.length + priorClaimsJson.length +
+        '},"priorClaims":'.length + priorClaimsJson.length +
+        ',"schema":'.length + jsonStringLength(STRUCTURED_SCHEMA) +
         ',"sources":['.length + ']}'.length + PROMPT_SUFFIX.length;
     for (let i = 0; i < ranges.length; i++) {
         const range = ranges[i];
         const source = sourcesById.get(range.messageId);
         if (!source) return Number.POSITIVE_INFINITY;
-        if (i) length++; // comma between source records
+        if (i) length++;
         length += rangePromptLength(range, source);
         if (length > Number.MAX_SAFE_INTEGER) return Number.POSITIVE_INFINITY;
     }
@@ -111,12 +106,11 @@ function promptFor(ranges, sources, identity, fingerprint, priorClaims) {
     const byId = new Map(sources.map(source => [source.messageId, source]));
     const records = ranges.map(range => {
         const source = byId.get(range.messageId);
-        return { messageId: source.messageId, sourceHash: source.sourceHash, chatId: source.chatId,
-            branchId: source.branchId, role: source.role ?? "", speaker: source.speaker ?? "",
+        return { messageId: source.messageId, sourceHash: source.sourceHash,
             text: source.text.slice(range.start, range.end), ownedStart: range.start, ownedEnd: range.end };
     });
     return PROMPT_PREFIX + JSON.stringify({ identity: { chatId: identity.chatId, branchId: identity.branchId },
-        sourceFingerprint: fingerprint, priorClaims, sources: records }) + PROMPT_SUFFIX;
+        priorClaims, schema: STRUCTURED_SCHEMA, sources: records }) + PROMPT_SUFFIX;
 }
 function validateSources(sources, identity) {
     if (!Array.isArray(sources)) fail("invalid-sources", "Sources must be an array.");
