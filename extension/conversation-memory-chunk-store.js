@@ -1219,7 +1219,8 @@ export function createConversationMemoryChunkStore(options = {}) {
                     const byId = new Map();
                     for (const record of records) {
                         if (!record || !availableAfterMerge.has(record.claimId)) continue;
-                        if (byId.has(record.id)) return null;
+                        const existing = byId.get(record.id);
+                        if (existing && JSON.stringify(existing) !== JSON.stringify(record)) return null;
                         byId.set(record.id, record);
                     }
                     return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -1288,9 +1289,13 @@ export function createConversationMemoryChunkStore(options = {}) {
                     result = { status: "knowledge-reference-" + resolved.reason, memory: null };
                     return;
                 }
+                const canonicalRecords = records => JSON.stringify([...records].sort((a, b) => a.id.localeCompare(b.id)));
+                const knowledgeUnchanged = canonicalRecords(reconciledKnowledge.plane.observations) === canonicalRecords(keptObservations) &&
+                    canonicalRecords(reconciledKnowledge.plane.disclosures) === canonicalRecords(keptDisclosures) &&
+                    canonicalRecords(reconciledKnowledge.plane.transitions) === canonicalRecords(resolved.transitions);
                 const knowledgePlane = {
-                    ...previousKnowledge,
-                    revision: previousKnowledge.revision + 1,
+                    ...reconciledKnowledge.plane,
+                    revision: reconciledKnowledge.plane.revision + (knowledgeUnchanged ? 0 : 1),
                     observations: keptObservations,
                     disclosures: keptDisclosures,
                     transitions: resolved.transitions
