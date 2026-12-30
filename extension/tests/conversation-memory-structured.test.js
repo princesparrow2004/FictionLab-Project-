@@ -938,7 +938,7 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
     claim.attribution.subjectCharacterId = "character:mira.png";
     claim.attribution.subjectStatus = "resolved-from-host-registry-and-role-evidence";
     claim.attribution.subjectEvidence = claim.subjectAttributionEvidence;
-    await assert.rejects(() => chunks.writeChunkResult(identity, parent.job, generation.generation.generationId,
+    await assert.rejects(() => chunks.writeChunkResult(resolved, parent.job, generation.generation.generationId,
         lease.chunk.chunkId, lease.chunk.leaseToken, [claim], sourceTexts), /Structured claim attribution mismatch/);
     const after = await chunks.listChunks(resolved, generation.generation.generationId);
     assert.equal(after.chunks[0].status, "running");
