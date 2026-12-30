@@ -801,3 +801,17 @@ Every future audit or implementation prompt must require the following:
 **Regression evidence:** exact-source run [#1280](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52852234586), run ID `52852234586`, job ID `163612496502`, checked out and logged exact SHA `3ec0691a9297cb9ce0d2370488433ba536851f35`. Focused R3 suites 16/16, 1/1, 32/32, 8/8; chunk worker 7/7; structured extraction/summaries 53/53; hierarchy 7/7; atomic publication 17/17; Conversation Memory 208/208; R4 integration 161/161; full suite 690/690; zero failures, skips, cancellations or todos; configured JavaScript syntax checks and every workflow step passed.
 
 **Open boundaries:** large-chat deterministic work-bound measurement remains separately unevidenced; semantic entailment is not claimed beyond implemented validators. The broader R4B narrative-fidelity/character-knowledge plan remains open. Live host/provider/Android acceptance remains deferred until after R1–R6.
+
+
+## R4B trusted character-knowledge admission deferral — 2026-12-31
+
+**Decision: DEFERRED / FAIL-CLOSED.** Trusted character `knows` admission is not being implemented in the current R4B scope. Every proposed `knows` transition remains rejected. The current host/source contract does not provide an accepted deterministic acquisition signal, and no receipt substitute, model-generated proof, scene-presence inference, group-membership inference, message-order inference, or automatic gossip/news propagation is authorized.
+
+- Preserve the existing knowledge-plane validators and their fail-closed behavior; do not weaken them to manufacture a successful admission path.
+- Continue to preserve world/event facts and separately grounded beliefs, suspicions, reports and contradictions with their provenance. These must never be silently upgraded to trusted `knows`.
+- Gossip, rumours, news, broadcasts and external documents do not grant NPC knowledge. Addressing a character or mentioning them does not establish that they received or perceived the information. No transitive knowledge propagation is allowed.
+- This deferral does not block remaining R4B narrative-fidelity work. It does mean character-specific trusted knowledge admission, character-POV knowledge permissions and any claim that NPCs can be deterministically granted `knows` remain unimplemented and unaccepted.
+- Revisit only through a separately scoped acquisition design, explicit invariants, adversarial regression coverage and independent acceptance. Until then, `knows` remains fail-closed.
+- Next work remains within R4B: continue the independent narrative-fidelity audit; re-verify the dialogue archive capacity/reconciliation failure path before changing it. R4C, R5 and R6 remain sequenced after the remaining R4B acceptance.
+
+**Documentation-only decision record.** No production knowledge validators, schema, prompt path or runtime behavior were changed by this deferral.
