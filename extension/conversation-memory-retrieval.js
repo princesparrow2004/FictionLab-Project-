@@ -59,6 +59,7 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     const explicitEntities = new Set([...(query.entityIds || []), ...(query.activeEntityIds || []),
         ...(query.activeCharacterIds || [])]);
     const exactTerms = terms(query.terms || query.text || "");
+    const exactPhrase = normalize(query.phrase || query.text || "");
     const currentChapter = query.currentChapterKey || null;
     const recentChapters = new Set(query.recentChapterKeys || []);
     const relevantArcs = new Set(query.arcKeys || []);
@@ -79,7 +80,8 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         if (entityMatch) { tier=Math.min(tier,1); reasons.push("exact-entity-identity"); }
         const haystack = normalize([claim.text,claim.subject,claim.sceneKey,claim.chapterKey,claim.arcKey,claim.volumeKey].join(" "));
         const matched = exactTerms.filter(term => haystack.split(" ").includes(term));
-        if (matched.length) { tier=Math.min(tier,2); reasons.push("exact-normalized-terms:"+matched.join(",")); }
+        const phraseMatch = Boolean(exactPhrase && (" " + haystack + " ").includes(" " + exactPhrase + " "));
+        if (matched.length || phraseMatch) { tier=Math.min(tier,2); reasons.push(phraseMatch ? "exact-normalized-phrase" : "exact-normalized-terms:"+matched.join(",")); }
         if (currentChapter && claim.chapterKey===currentChapter) { tier=Math.min(tier,3); reasons.push("current-chapter"); }
         else if (recentChapters.has(claim.chapterKey)) { tier=Math.min(tier,3); reasons.push("recent-chapter"); }
         if (claim.arcKey && relevantArcs.has(claim.arcKey)) { tier=Math.min(tier,4); reasons.push("relevant-arc"); }
@@ -114,11 +116,12 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         const chars=text.length;
         let tokens=null;
         if(count){ try{tokens=await count(text);}catch{tokens=null;} }
+        const countFailed = Boolean(count && !Number.isFinite(tokens));
         const overItems=selected.length+fresh.length>maxItems;
         const overCharacters=usedCharacters+chars>maxCharacters;
         const overTokens=count && Number.isFinite(tokens)?usedTokens+tokens>maxTokens:false;
-        if(overItems||overCharacters||overTokens){
-            for(const item of fresh){seen.add(item.id);excluded.push({claimId:item.id,reason:"atomic-conflict-group-exceeds-budget",groupClaimIds:group.map(x=>x.id)});}
+        if(countFailed || overItems||overCharacters||overTokens){
+            for(const item of fresh){seen.add(item.id);excluded.push({claimId:item.id,reason:countFailed?"token-count-failed":"atomic-conflict-group-exceeds-budget",groupClaimIds:group.map(x=>x.id)});}
             continue;
         }
         for(const item of fresh){
@@ -127,7 +130,11 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
             selected.push({claimId:item.id,summaryIds:(snapshot.summaries||[]).filter(summary=>summary.claimIds?.includes(item.id)).map(summary=>summary.id),
                 sourceRanges:sourceRanges(item),chronology:{sourceOrdinal:item.firstSourceOrdinal,sourceOffset:item.firstSourceOffset},
                 provenance:{groundingStatus:item.groundingStatus,sourceContentStatus:item.sourceContentStatus||"source-attested-truth-not-established",
-                    supportGroups:item.supportGroups},reasons:candidateMatch?.reasons||["included-as-competing-claim"]});
+                    supportGroups:(item.supportGroups||[]).map(group=>group.map(ref=>({messageId:ref.messageId,sourceHash:ref.sourceHash,
+                        chatId:ref.chatId,branchId:ref.branchId,start:ref.start,end:ref.end,sourceOrdinal:ref.sourceOrdinal,
+                        sourceRole:ref.sourceRole,sourceSpeaker:ref.sourceSpeaker,sourceSpeakerId:ref.sourceSpeakerId,
+                        sourceSpeakerStatus:ref.sourceSpeakerStatus,recipientId:ref.recipientId})))},
+                reasons:candidateMatch?.reasons||["included-as-competing-claim"]});
         }
         usedCharacters+=chars;
         if(count&&Number.isFinite(tokens)) usedTokens+=tokens;
