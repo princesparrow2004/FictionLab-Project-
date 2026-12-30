@@ -147,6 +147,34 @@ test("contradictions and explicit user corrections remain separate, linked claim
 });
 
 
+
+test("source collection resolves stable speaker IDs only from canonical host character metadata", async () => {
+    const context = {
+        chatId: "host-attribution-chat", characterId: 0,
+        characters: [
+            { avatar: "mira-avatar.png", name: "Mira" },
+            { avatar: "celeste-avatar.png", name: "Celeste" }
+        ],
+        chatMetadata: { integrity: "host-attribution-branch" },
+        chat: [
+            { name: "Mira", mes: "I hold the key.", is_user: false,
+                extra: { fictionlabMemorySourceId: "host-message-mira" } },
+            { name: "Unknown", mes: "The door is open.", is_user: false,
+                extra: { fictionlabMemorySourceId: "host-message-unknown" } },
+            { name: "Celeste", mes: "I heard Mira.", is_user: false,
+                extra: { character_id: "celeste-avatar.png", fictionlabMemorySourceId: "host-message-explicit" } }
+        ]
+    };
+    const resolved = resolveConversationMemoryIdentity(context);
+    const captured = await collectConversationSources(context.chat, resolved, context);
+    assert.equal(captured.sources[0].speakerId, "character:mira-avatar.png");
+    assert.equal(captured.sources[0].speakerStatus, "unique-host-name");
+    assert.equal(captured.sources[1].speakerId, null);
+    assert.equal(captured.sources[1].speakerStatus, "unresolved-host-identity");
+    assert.equal(captured.sources[2].speakerId, "character:celeste-avatar.png");
+    assert.equal(captured.sources[2].speakerStatus, "host-message-id");
+});
+
 test("provider-forged subjects and addressees never become verified host character identities", async () => {
     const src = source("forged-subject", "The door is open.", 0, "assistant", "Mira");
     const forged = proposal(src, { subject: "Celeste", reportedSpeaker: "Celeste" });
