@@ -73,17 +73,17 @@ function serializedPromptLength(ranges, sourcesById, identity, fingerprint, prio
 }
 
 // Finds the largest Unicode-safe end offset in one pass, without candidate strings.
-function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint, priorClaimsJson, schema) {
+function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint, priorClaimsJson, schema, maxEnd = source.text.length) {
     const emptyRange = { messageId: source.messageId, sourceHash: source.sourceHash,
         chatId: source.chatId, branchId: source.branchId, start, end: start };
     const baseLength = serializedPromptLength([emptyRange], sourcesById, identity, fingerprint, priorClaimsJson, schema);
     // Reserve the maximum possible digit width for ownedEnd; its final value can
     // have more digits than the empty-range placeholder used for the base length.
-    const endDigitAllowance = Math.max(0, String(source.text.length).length - String(start).length);
+    const endDigitAllowance = Math.max(0, String(maxEnd).length - String(start).length);
     const available = maxPromptCharacters - baseLength - endDigitAllowance;
     let used = 0;
     let end = start;
-    while (end < source.text.length) {
+    while (end < maxEnd) {
         const unit = source.text.charCodeAt(end);
         let cost = 1;
         let width = 1;
@@ -166,15 +166,47 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     let owned = [];
     const fits = ranges => serializedPromptLength(ranges, sourcesById, identity, sourceFingerprint, priorClaimsJson, schema) <= maxPromptCharacters;
     const flush = () => { if (owned.length) { chunks.push(owned); owned = []; } };
+    const reusable = [];
+    const reusedBySource = new Map();
+    for (const candidate of Array.isArray(options.reusedRanges) ? options.reusedRanges : []) {
+        const source = sourcesById.get(candidate?.messageId);
+        if (!source || candidate.sourceHash !== source.sourceHash || candidate.chatId !== identity.chatId ||
+            candidate.branchId !== identity.branchId || candidate.schemaHash !== schemaHash ||
+            candidate.plannerVersion !== plannerVersion || !Number.isSafeInteger(candidate.start) ||
+            !Number.isSafeInteger(candidate.end) || candidate.start < 0 || candidate.end <= candidate.start ||
+            candidate.end > source.text.length) continue;
+        const range = { messageId: source.messageId, sourceHash: source.sourceHash, chatId: identity.chatId,
+            branchId: identity.branchId, start: candidate.start, end: candidate.end };
+        reusable.push(range);
+        const list = reusedBySource.get(source.messageId) || [];
+        list.push(range);
+        reusedBySource.set(source.messageId, list);
+    }
+    for (const list of reusedBySource.values()) {
+        list.sort((a, b) => a.start - b.start || a.end - b.end);
+        for (let i = 1; i < list.length; i++) if (list[i].start < list[i - 1].end) {
+            fail("overlapping-reused-ranges", "Previously extracted source ranges overlap.");
+        }
+    }
     for (const source of sources) {
         if (!source.text.length) continue;
-        let offset = 0;
+        const skip = reusedBySource.get(source.messageId) || [];
+        let offset = 0, skipIndex = 0;
         while (offset < source.text.length) {
+            const reusableRange = skip[skipIndex];
+            if (reusableRange && reusableRange.start === offset) {
+                offset = reusableRange.end;
+                skipIndex++;
+                continue;
+            }
+            const segmentEnd = reusableRange ? reusableRange.start : source.text.length;
+            if (segmentEnd <= offset) fail("invalid-reused-ranges", "Reusable source coverage is not ordered.");
             const whole = { messageId: source.messageId, sourceHash: source.sourceHash, chatId: source.chatId,
-                branchId: source.branchId, start: offset, end: source.text.length };
-            if (fits([...owned, whole])) { owned.push(whole); offset = source.text.length; continue; }
+                branchId: source.branchId, start: offset, end: segmentEnd };
+            if (fits([...owned, whole])) { owned.push(whole); offset = segmentEnd; continue; }
             if (owned.length) { flush(); continue; }
-            const end = largestFittingEnd(source, offset, maxPromptCharacters, sourcesById, identity, sourceFingerprint, priorClaimsJson, schema);
+            const end = largestFittingEnd(source, offset, maxPromptCharacters, sourcesById, identity,
+                sourceFingerprint, priorClaimsJson, schema, segmentEnd);
             if (end <= offset) fail("message-too-large", "A single Unicode code point cannot fit within the serialized prompt bound.");
             owned.push({ ...whole, end });
             offset = end;
@@ -182,6 +214,8 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
         }
     }
     flush();
+    reusable.sort((a, b) => sources.findIndex(item => item.messageId === a.messageId) -
+        sources.findIndex(item => item.messageId === b.messageId) || a.start - b.start);
     const manifestChunks = [];
     const plannedChunks = [];
     for (let ordinal = 0; ordinal < chunks.length; ordinal++) {
@@ -193,7 +227,7 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
         manifestChunks.push({ chunkId, ordinal, ownedRanges, contextRanges: [], promptCharacters: prompt.length });
         plannedChunks.push({ chunkId, ordinal, prompt, ownedRanges, contextRanges: [] });
     }
-    const manifestBody = { plannerVersion, limits: { maxPromptCharacters }, priorClaimsHash, schemaHash, identity: {
+    const manifestBody = { plannerVersion, limits: { maxPromptCharacters }, priorClaimsHash, schemaHash, reusedRanges: reusable, identity: {
         chatId: identity.chatId, branchId: identity.branchId }, sourceFingerprint,
         sources: sources.map(source => ({ messageId: source.messageId, sourceHash: source.sourceHash,
             chatId: source.chatId, branchId: source.branchId, length: source.text.length })),
