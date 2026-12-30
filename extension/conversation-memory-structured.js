@@ -350,9 +350,12 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
                 ? "[" + claim.certainty + "] " : claim.certainty === "reported" ? "[reported] " : "";
             const relation = claim.relation?.type && claim.relation.type !== "none"
                 ? "[" + claim.relation.type + "] " : "";
+            const epistemic = claim.sourceContentStatus === "source-attested-truth-not-established"
+                ? "[source-attested; truth unverified] " : "";
+            const polarity = claim.polarity && claim.polarity !== "affirmative" ? "[" + claim.polarity + "] " : "";
             const temporal = claim.eventTime || claim.temporalQualifier
                 ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "";
-            return attribution + qualifier + temporal + relation + claim.text;
+            return attribution + epistemic + qualifier + temporal + polarity + relation + claim.text;
         };
         const flush = () => {
             if (!part.length) return;
