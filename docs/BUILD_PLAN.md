@@ -595,6 +595,8 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 
 ### R4C AI-only context compaction and memory-backed prompt reconstruction — required design contract
 
+**Normative scope clarification:** the finalized Phase R4C specification at the end of this document is authoritative where earlier general R4C design bullets conflict with it. R4C may enforce viewpoint/cache isolation and preserve existing knowledge firewalls, but it must not implement trusted character `knows` acquisition, fabricate receipt or disclosure evidence, or grant character-POV knowledge permissions. The separate trusted character-knowledge acquisition stage is post-R4C and remains fail-closed until independently designed and accepted.
+
 **The user's visible conversation history remains complete.** This feature reduces only what is sent to the model. It must never hide, collapse, delete, rewrite or visually remove messages from the SillyTavern chat, and must not mutate canonical chat storage or message arrays.
 
 #### Behaviour and separation of concerns
