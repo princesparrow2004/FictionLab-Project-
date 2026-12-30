@@ -671,42 +671,103 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal((await memory.read(identity)).record.revision, 1,
         "the first durable publication must commit exactly one memory revision");
 
-    // A separate chat starts from an already committed baseline. A malformed
-    // provider hierarchy must leave that baseline revision untouched.
-    const failureContext = {
-        ...context,
-        chatId: "provider-worker-failure-chat",
-        chatMetadata: { integrity: "provider-worker-failure-branch" },
-        chat: context.chat.map(item => ({ ...item, extra: { ...item.extra } }))
-    };
-    const failureIdentity = resolveConversationMemoryIdentity(failureContext);
-    const failureSources = await collectConversationSources(failureContext.chat, failureIdentity, failureContext);
-    const failureMemory = createConversationMemoryStore({
-        indexedDB,
-        getCanonicalSources: async () => (await collectConversationSources(
-            failureContext.chat, failureIdentity, failureContext)).sources
+    // Re-run against this same chat and the same stores after changing its
+    // canonical source. The previous non-empty publication is the preservation
+    // baseline; the real adapter must reject the next generation's hierarchy.
+    const committedMemory = await memory.read(identity);
+    assert.equal(committedMemory.status, "valid");
+    assert.equal(committedMemory.record.revision, 1);
+    assert.ok(committedMemory.record.memory.claims.length > 0);
+    assert.ok(committedMemory.record.memory.summaries.length > 0);
+    const publishedMemorySnapshot = structuredClone(committedMemory.record);
+    const publishedDependenciesSnapshot = structuredClone({
+        claims: committedMemory.record.memory.claims.map(claim => ({
+            id: claim.id, supportGroups: claim.supportGroups, dependencyIds: claim.dependencyIds ?? null
+        })),
+        summaries: committedMemory.record.memory.summaries.map(summary => ({
+            id: summary.id, parentId: summary.parentId, childIds: summary.childIds,
+            claimIds: summary.claimIds, sourceRanges: summary.sourceRanges
+        })),
+        knowledgePlane: committedMemory.record.memory.knowledgePlane
     });
-    const baseline = createEmptyConversationMemory(failureIdentity);
-    baseline.sourceFingerprint = failureSources.sourceFingerprint;
-    await failureMemory.write(failureIdentity, baseline, 0);
+    const generationSnapshot = structuredClone(generationRows);
+    const completedChunkSnapshot = structuredClone(chunkRows);
+
+    context.chat[0].mes += " The eastern lamps remain lit.";
+    const changedSources = await collectConversationSources(context.chat, identity, context);
+    assert.notEqual(changedSources.sourceFingerprint, captured.sourceFingerprint,
+        "the canonical source mutation must require a genuinely new generation");
     malformedHierarchyKind = "chapter";
-    const failureJobs = createConversationMemoryJobStore({ indexedDB });
-    await failureJobs.enqueue(failureIdentity, {
-        kind: "extract", sourceFingerprint: failureSources.sourceFingerprint,
+    const callsBeforeMalformedRun = malformedHierarchyCalls;
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: changedSources.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
-    const failureWorker = createConversationMemoryChunkWorker({
-        getContext: () => failureContext, store: failureMemory, jobs: failureJobs, chunkStore: chunks,
+    await worker.stop();
+    const failingWorker = createConversationMemoryChunkWorker({
+        getContext: () => context, store: memory, jobs, chunkStore: chunks,
         profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000
     });
-    t.after(() => failureWorker.stop());
-    await failureWorker.wake(failureIdentity);
-    await failureWorker.flush();
-    assert.equal(malformedHierarchyCalls, 1,
-        "the worker must dispatch the malformed response through the real adapter before rejecting the generation");
-    assert.equal((await failureMemory.read(failureIdentity)).record.revision, 1,
-        "malformed hierarchy must leave the previously committed memory generation untouched");
-    const failureJobRows = await failureJobs.list(failureIdentity);
-    assert.equal(failureJobRows.jobs[0].status, "failed");
+    t.after(() => failingWorker.stop());
+    await failingWorker.wake(identity);
+    await failingWorker.flush();
+
+    assert.equal(malformedHierarchyCalls, callsBeforeMalformedRun + 1,
+        "the malformed provider payload must traverse the mocked transport, real adapter parser, hierarchy validator, and worker");
+    assert.equal(hierarchyKinds.at(-1), "chapter");
+    const failedJobs = await jobs.list(identity);
+    assert.equal(failedJobs.status, "valid");
+    assert.equal(failedJobs.jobs.length, 2);
+    const failedJob = failedJobs.jobs.find(item => item.sourceFingerprint === changedSources.sourceFingerprint);
+    assert.ok(failedJob);
+    assert.equal(failedJob.status, "failed", "the malformed hierarchy job must be durably recorded as failed");
+
+    const afterFailure = await memory.read(identity);
+    assert.equal(afterFailure.status, "valid");
+    assert.deepEqual(afterFailure.record, publishedMemorySnapshot,
+        "the complete previously published non-empty memory record must remain byte-for-byte equivalent");
+    assert.deepEqual({
+        claims: afterFailure.record.memory.claims.map(claim => ({
+            id: claim.id, supportGroups: claim.supportGroups, dependencyIds: claim.dependencyIds ?? null
+        })),
+        summaries: afterFailure.record.memory.summaries.map(summary => ({
+            id: summary.id, parentId: summary.parentId, childIds: summary.childIds,
+            claimIds: summary.claimIds, sourceRanges: summary.sourceRanges
+        })),
+        knowledgePlane: afterFailure.record.memory.knowledgePlane
+    }, publishedDependenciesSnapshot, "published claim, hierarchy, and knowledge dependency records must remain unchanged");
+
+    const finalDb = await chunks.openDatabase();
+    const finalGenerationTx = finalDb.transaction("conversationMemoryGenerations", "readonly");
+    const finalGenerationRows = await new Promise((resolve, reject) => {
+        const request = finalGenerationTx.objectStore("conversationMemoryGenerations")
+            .index("byStorageKey").getAll(identity.storageKey);
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+    await transactionDone(finalGenerationTx);
+    assert.equal(finalGenerationRows.length, generationSnapshot.length + 1);
+    const previousGeneration = finalGenerationRows.find(item => item.generationId === generationSnapshot[0].generationId);
+    assert.deepEqual(previousGeneration, generationSnapshot[0],
+        "the prior completed generation metadata and dependency manifest must remain unchanged");
+    const replacementGenerations = finalGenerationRows.filter(item =>
+        item.generationId !== generationSnapshot[0].generationId);
+    assert.equal(replacementGenerations.length, 1);
+    assert.equal(replacementGenerations[0].status, "failed",
+        "the replacement generation must be terminally failed, never partially or fully published");
+    assert.equal(finalGenerationRows.filter(item => item.status === "completed").length, 1,
+        "only the original completed generation may remain visible");
+
+    const finalChunkTx = finalDb.transaction("conversationMemoryChunks", "readonly");
+    const finalChunkRows = await new Promise((resolve, reject) => {
+        const request = finalChunkTx.objectStore("conversationMemoryChunks")
+            .index("byGeneration").getAll(generationSnapshot[0].generationId);
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+    await transactionDone(finalChunkTx);
+    assert.deepEqual(finalChunkRows, completedChunkSnapshot,
+        "all previously completed chunk/dependency records must remain unchanged");
+
 
 });
