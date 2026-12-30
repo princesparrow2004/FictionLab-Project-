@@ -214,7 +214,7 @@ test("ambiguous aliases remain unresolved for both host speakers and proposed su
     ];
     const src = source("ambiguous-alias", "Alex says the door is open.", 0, "assistant", "Alex", registry);
     const result = await validateStructuredMemoryClaims([
-        proposal(src, { subject: "Alex", reportedSpeaker: "Alex" })
+        proposal(src, { subject: "Alex", reportedSpeaker: "Alex", text: "Alex took the key." })
     ], [src], identity, [owned(src)]);
     assert.equal(result.accepted.length, 1);
     const claim = result.accepted[0];
@@ -556,11 +556,7 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         assert.equal(extracted.rejected.length, 0);
         assert.equal(extracted.accepted.length, 1);
         assert.equal(extracted.accepted[0].subjectCandidate, "Mira");
-        assert.equal(extracted.accepted[0].subjectCharacterId, "character:mira.png", JSON.stringify({
-            subject: extracted.accepted[0].subject, status: extracted.accepted[0].subjectAttributionStatus,
-            quoteStart: quote.slice(0, 100), quoteLength: quote.length,
-            registry: source.characterRegistry
-        }));
+        assert.equal(extracted.accepted[0].subjectCharacterId, "character:mira.png");
         const written = await chunks.writeChunkResult(resolved, parent.job, generation.generation.generationId,
             lease.chunk.chunkId, lease.chunk.leaseToken, extracted.accepted, sourceTexts);
         assert.equal(written.status, "updated");

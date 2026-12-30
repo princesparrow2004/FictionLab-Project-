@@ -3,11 +3,12 @@ const CLAUSE_BREAKS = /\b(?:while|when|because|although|whereas|after|before|sin
 const IRREGULAR = new Map([
     ["stole","steal"],["stolen","steal"],["took","take"],["taken","take"],["gave","give"],["given","give"],
     ["went","go"],["gone","go"],["was","be"],["were","be"],["is","be"],["are","be"],["been","be"],
-    ["has","have"],["had","have"],["heard","hear"],["saw","see"],["seen","see"],["said","say"],
+    ["has","have"],["had","have"],["heard","hear"],["saw","see"],["seen","see"],["said","say"],["noticed","notice"],
     ["told","tell"],["asked","ask"],["wrote","write"],["written","write"],["ran","run"],["bought","buy"],
     ["brought","bring"],["left","leave"],["found","find"],["kept","keep"],["made","make"],["sent","send"]
 ]);
 const AUXILIARIES = new Set(["had","has","have","was","were","is","are","been","being","will","would","could","should","might","may","must","did","does","do","not","never"]);
+const SUBJECT_ADVERBS = new Set(["still","also","already","again","just","even","quietly","quickly","suddenly"]);
 const PERCEPTION_VERBS = new Set(["hear","heard","see","saw","notice","noticed","watch","watched","observe","observed","listen","listened"]);
 const STOP_WORDS = new Set(["the","a","an","to","of","for","from","with","at","in","on","into","onto","by","as","that","this","these","those","it","he","she","they","them","his","her","their","was","were","is","are","be","been","being","has","have","had","will","would","could","should","might","may","must","not","never","and","or","but","while","when","because","although","whereas","after","before","since","unless"]);
 function words(value) {
@@ -34,6 +35,7 @@ function aliasesForReference(candidate, ref, sourceMap) {
         typeof item.name === "string" && Array.isArray(item.aliases) &&
         [item.name, ...item.aliases].some(alias => typeof alias === "string" &&
             alias.trim().toLocaleLowerCase().normalize("NFKC") === key));
+    if (matches.length > 1) return { ambiguous: true, aliases: matches.flatMap(item => [item.name, ...item.aliases]).filter(Boolean) };
     return matches.length === 1 ? { character: matches[0], aliases: [matches[0].name, ...matches[0].aliases].filter(Boolean) } : null;
 }
 function occurrences(tokens, alias) {
@@ -50,7 +52,7 @@ function claimPredicates(claimText) {
 }
 function hasPredicateAfter(tokens, start, predicates, allowInfinitive = false) {
     let index = start;
-    while (index < tokens.length && index < start + 5 && AUXILIARIES.has(tokens[index])) index++;
+    while (index < tokens.length && index < start + 5 && (AUXILIARIES.has(tokens[index]) || SUBJECT_ADVERBS.has(tokens[index]))) index++;
     if (allowInfinitive && tokens[index] === "to") index++;
     return index < tokens.length && predicates.has(stem(tokens[index]));
 }
@@ -95,6 +97,7 @@ export function resolveCharacterRole(candidate, refs, sourceMap, role, claimText
         if (!ref || typeof ref.messageId !== "string" || typeof ref.evidenceQuote !== "string") continue;
         const identity = aliasesForReference(candidate, ref, sourceMap);
         if (!identity) continue;
+        if (identity.ambiguous) return { id: null, name: null, status: "ambiguous", evidence: [] };
         const validClauses = [];
         for (const clause of splitClauses(ref.evidenceQuote)) {
             const valid = role === "reported-speaker"
