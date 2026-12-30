@@ -173,18 +173,28 @@ function allPersistedCharacters(sourceTexts) {
     }
     return [...registry.values()];
 }
-function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported = false, claimText = null) {
-    const sourceMap = new Map();
-    for (const ref of refs || []) {
-        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts?.[ref.messageId];
-        if (supplied) sourceMap.set(ref.messageId, { ...supplied, messageId: ref.messageId });
+function resolvePersistedCharacter(candidate, groups, sourceTexts, requireReported = false, claimText = null) {
+    const results = [];
+    for (const group of Array.isArray(groups) ? groups : []) {
+        const sourceMap = new Map();
+        for (const ref of group || []) {
+            const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts?.[ref.messageId];
+            if (supplied) sourceMap.set(ref.messageId, { ...supplied, messageId: ref.messageId });
+        }
+        results.push(resolveCharacterRole(candidate, group, sourceMap,
+            requireReported ? "reported-speaker" : "subject", claimText));
     }
-    return resolveCharacterRole(candidate, refs, sourceMap, requireReported ? "reported-speaker" : "subject", claimText);
+    const resolved = results.filter(item => item.id);
+    if (!resolved.length) return results.find(item => item.status === "ambiguous") ||
+        results[0] || { id: null, name: null, status: "unresolved", evidence: [] };
+    if (new Set(resolved.map(item => item.id)).size !== 1) return { id: null, name: null, status: "ambiguous", evidence: [] };
+    return { ...resolved[0], evidence: resolved.flatMap(item => item.evidence) };
 }
-function validatePersistedAttribution(claim, refs, sourceTexts) {
+function validatePersistedAttribution(claim, groups, sourceTexts) {
     if (claim.attribution?.schemaVersion !== 2) return [];
-    const subject = resolvePersistedCharacter(claim.subjectCandidate, refs, sourceTexts, false, claim.text);
-    const reported = resolvePersistedCharacter(claim.reportedSpeakerCandidate, refs, sourceTexts, true);
+    const refs = (Array.isArray(groups) ? groups : []).flat();
+    const subject = resolvePersistedCharacter(claim.subjectCandidate, groups, sourceTexts, false, claim.text);
+    const reported = resolvePersistedCharacter(claim.reportedSpeakerCandidate, groups, sourceTexts, true);
     const speakerIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
     const speakerStatuses = [...new Set(refs.map(ref => ref.sourceSpeakerStatus).filter(Boolean))].sort();
     const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
@@ -351,10 +361,12 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
             }
         }
         if (structuredPipeline) {
-            const refs = claim.supportGroups.flat().slice().sort((a, b) =>
+            const groups = claim.supportGroups.map(group => group.slice().sort((a, b) =>
+                a.sourceOrdinal - b.sourceOrdinal || a.start - b.start));
+            const refs = groups.flat().slice().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
             const first = refs[0];
-            const attributionFailures = validatePersistedAttribution(claim, refs, sourceTexts);
+            const attributionFailures = validatePersistedAttribution(claim, groups, sourceTexts);
             if (attributionFailures.length) {
                 fail("invalid-chunk-result", "Structured claim attribution mismatch: " + attributionFailures.join(",") + ".");
             }

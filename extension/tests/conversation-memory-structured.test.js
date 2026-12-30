@@ -718,3 +718,44 @@ test("postposed direct-speech dialogue tags resolve the character performing the
     assert.equal(claim.reportedSpeakerCharacterId, "character:celeste.png");
     assert.equal(claim.reportedSpeakerStatus, "resolved-from-host-registry-and-role-evidence");
 });
+
+
+test("perception complements distinguish listener, reported speaker and embedded actor", async () => {
+    const heard = await validateRoleCase("Mira heard Celeste say the key was missing.", "Mira took the key.", "Mira", "Mira", "role-heard-mira");
+    assert.equal(heard.claim.subjectCharacterId, null);
+    assert.equal(heard.claim.reportedSpeakerCharacterId, null);
+    const celeste = await validateRoleCase("Mira heard Celeste say the key was missing.", "Celeste took the key.", "Celeste", "Celeste", "role-heard-celeste");
+    assert.equal(celeste.claim.subjectCharacterId, null);
+    assert.equal(celeste.claim.reportedSpeakerCharacterId, "character:celeste.png");
+    const embedded = await validateRoleCase("Mira heard Celeste say that Rowan had taken the key.", "Rowan took the key.", "Rowan");
+    assert.equal(embedded.claim.subjectCharacterId, "character:rowan.png");
+});
+test("listening and perception predicates do not transfer actor role to the listener", async () => {
+    for (const [text, candidate] of [
+        ["Mira listened while Celeste took the key.", "Mira"],
+        ["Mira watched Celeste take the key.", "Mira"],
+        ["Mira saw Celeste take the key.", "Mira"],
+        ["Mira noticed Celeste take the key.", "Mira"],
+        ["Mira heard Celeste take the key.", "Mira"]
+    ]) {
+        const { claim } = await validateRoleCase(text, "Mira took the key.", candidate);
+        assert.equal(claim.subjectCharacterId, null, text);
+    }
+});
+test("perception and communication complements attribute the embedded actor, not the listener or recipient", async () => {
+    for (const [text, candidate] of [
+        ["Mira watched Celeste take the key.", "Celeste"],
+        ["Mira saw Celeste take the key.", "Celeste"],
+        ["Mira noticed Celeste take the key.", "Celeste"],
+        ["Mira asked Celeste to take the key.", "Celeste"],
+        ["Mira told Celeste to take the key.", "Celeste"]
+    ]) {
+        const { claim } = await validateRoleCase(text, "Celeste took the key.", candidate);
+        assert.equal(claim.subjectCharacterId, "character:celeste.png", text);
+    }
+});
+test("promise and commitment wording cannot promote a reported speaker into grammatical subject", async () => {
+    const { claim } = await validateRoleCase("Mira heard Celeste promise to return the key.", "Mira promised to return the key.", "Mira", "Celeste", "role-promise-fallback");
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.reportedSpeakerCharacterId, "character:celeste.png");
+});

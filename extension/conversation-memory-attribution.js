@@ -1,5 +1,15 @@
 const SPEECH_VERBS = new Set(["say","says","said","tell","tells","told","ask","asks","asked","reply","replies","replied","answer","answers","answered","whisper","whispers","whispered","shout","shouts","shouted","write","writes","wrote","text","texts","texted","announce","announces","announced","claim","claims","claimed"]);
-const IRREGULAR = new Map([["stole","steal"],["stolen","steal"],["took","take"],["taken","take"],["gave","give"],["given","give"],["went","go"],["gone","go"],["was","be"],["were","be"],["is","be"],["are","be"],["has","have"],["had","have"]]);
+const CLAUSE_BREAKS = /\b(?:while|when|because|although|whereas|after|before|since|unless|that|and|but)\b/iu;
+const IRREGULAR = new Map([
+    ["stole","steal"],["stolen","steal"],["took","take"],["taken","take"],["gave","give"],["given","give"],
+    ["went","go"],["gone","go"],["was","be"],["were","be"],["is","be"],["are","be"],["been","be"],
+    ["has","have"],["had","have"],["heard","hear"],["saw","see"],["seen","see"],["said","say"],
+    ["told","tell"],["asked","ask"],["wrote","write"],["written","write"],["ran","run"],["bought","buy"],
+    ["brought","bring"],["left","leave"],["found","find"],["kept","keep"],["made","make"],["sent","send"]
+]);
+const AUXILIARIES = new Set(["had","has","have","was","were","is","are","been","being","will","would","could","should","might","may","must","did","does","do","not","never"]);
+const PERCEPTION_VERBS = new Set(["hear","heard","see","saw","notice","noticed","watch","watched","observe","observed","listen","listened"]);
+const STOP_WORDS = new Set(["the","a","an","to","of","for","from","with","at","in","on","into","onto","by","as","that","this","these","those","it","he","she","they","them","his","her","their","was","were","is","are","be","been","being","has","have","had","will","would","could","should","might","may","must","not","never","and","or","but","while","when","because","although","whereas","after","before","since","unless"]);
 function words(value) {
     return String(value || "").toLocaleLowerCase().normalize("NFKC").match(/[\p{L}\p{N}']+/gu) || [];
 }
@@ -11,80 +21,96 @@ function stem(value) {
     if (value.length > 3 && value.endsWith("s")) return value.slice(0, -1);
     return value;
 }
-function mentions(text, alias) {
-    const haystack = words(text).join(" "), needle = words(alias).join(" ");
-    return Boolean(needle) && (" " + haystack + " ").includes(" " + needle + " ");
-}
-function clauses(text) {
-    return String(text || "").replace(/[“”]/g, '"').split(/(?:[.!?;]+|,\s*(?=[A-Z]))/u)
-        .flatMap(part => part.split(/\b(?:that|while|when|because|although|whereas|after|before|since|unless)\b/iu))
+function splitClauses(text) {
+    return String(text || "").replace(/[“”]/g, '"').split(/[.!?;]+/u)
+        .flatMap(part => part.split(CLAUSE_BREAKS))
         .map(part => part.trim()).filter(Boolean);
 }
-function aliasMatches(candidate, refs, sourceMap) {
-    const registry = new Map();
-    for (const ref of refs) for (const item of sourceMap.get(ref.messageId)?.characterRegistry || []) {
-        if (!item || typeof item.id !== "string" || typeof item.name !== "string" || !Array.isArray(item.aliases)) continue;
-        registry.set(item.id, item);
-    }
-    const key = candidate.trim().toLocaleLowerCase();
-    return [...registry.values()].filter(item => [item.name, ...item.aliases].some(alias =>
-        typeof alias === "string" && alias.trim().toLocaleLowerCase() === key));
+function aliasesForReference(candidate, ref, sourceMap) {
+    const supplied = sourceMap.get(ref.messageId);
+    const registry = Array.isArray(supplied?.characterRegistry) ? supplied.characterRegistry : [];
+    const key = candidate.trim().toLocaleLowerCase().normalize("NFKC");
+    const matches = registry.filter(item => item && typeof item.id === "string" &&
+        typeof item.name === "string" && Array.isArray(item.aliases) &&
+        [item.name, ...item.aliases].some(alias => typeof alias === "string" &&
+            alias.trim().toLocaleLowerCase().normalize("NFKC") === key));
+    return matches.length === 1 ? { character: matches[0], aliases: [matches[0].name, ...matches[0].aliases].filter(Boolean) } : null;
 }
-function subjectRoleInClause(clause, aliases, claimText) {
-    const claimWords = new Set(words(claimText).map(stem));
+function occurrences(tokens, alias) {
+    const name = words(alias);
+    if (!name.length) return [];
+    const found = [];
+    for (let i = 0; i <= tokens.length - name.length; i++) {
+        if (name.every((token, offset) => tokens[i + offset] === token)) found.push({ start: i, end: i + name.length });
+    }
+    return found;
+}
+function claimPredicates(claimText) {
+    return new Set(words(claimText).filter(token => !STOP_WORDS.has(token)).map(stem));
+}
+function hasPredicateAfter(tokens, start, predicates, allowInfinitive = false) {
+    let index = start;
+    while (index < tokens.length && index < start + 5 && AUXILIARIES.has(tokens[index])) index++;
+    if (allowInfinitive && tokens[index] === "to") index++;
+    return index < tokens.length && predicates.has(stem(tokens[index]));
+}
+function subjectRoleInClause(clause, aliases, predicates) {
     const tokens = words(clause);
-    const claimHasReportedPredicate = /\b(?:promis(?:e|ed|es)|vow(?:ed|s)?|threaten(?:ed|s)?|confess(?:ed|es)?|admit(?:ted|s)?|warn(?:ed|s)?)\b/i.test(claimText);
-    for (const alias of aliases) {
-        const name = words(alias);
-        if (!name.length) continue;
-        for (let i = 0; i <= tokens.length - name.length; i++) {
-            if (!name.every((token, offset) => tokens[i + offset] === token)) continue;
-            const after = tokens.slice(i + name.length, i + name.length + 4);
-            const before = tokens.slice(Math.max(0, i - 4), i);
-            const verb = after.find(token => !["the","a","an","had","has","have","was","were","is","are","will","would","could","should","to","not"].includes(token));
-            const actorBefore = before.some(token => token === "by");
-            const passiveAgent = actorBefore && /\b(?:was|were|is|are|been|being)\b/i.test(clause);
-            const predicateMatches = after.some(token => claimWords.has(stem(token))) ||
-                (passiveAgent && tokens.some(token => claimWords.has(stem(token)))) ||
-                (claimHasReportedPredicate && after.some(token => SPEECH_VERBS.has(token)));
-            if ((passiveAgent || (i === 0 && verb && !["listened","heard","watched","saw","noticed","followed"].includes(verb))) &&
-                predicateMatches) return true;
+    for (const alias of aliases) for (const match of occurrences(tokens, alias)) {
+        const before = tokens.slice(0, match.start);
+        const after = tokens.slice(match.end);
+        const atClauseStart = before.length === 0;
+        const explicitPassiveAgent = tokens[match.start - 1] === "by" &&
+            before.some(token => ["was","were","is","are","been","being"].includes(token));
+        if (explicitPassiveAgent) {
+            const passivePrefix = tokens.slice(0, match.start - 1);
+            if (passivePrefix.some(token => predicates.has(stem(token)))) return true;
         }
+        if (atClauseStart && hasPredicateAfter(tokens, match.end, predicates, false)) return true;
+        // A perception/communication predicate may introduce an infinitive
+        // complement whose explicit subject is the candidate (Mira saw Celeste
+        // take the key; Mira asked Celeste to take the key).
+        const preceding = before.slice(-2).map(stem);
+        if (preceding.some(token => PERCEPTION_VERBS.has(token) || SPEECH_VERBS.has(token)) &&
+            hasPredicateAfter(tokens, match.end, predicates, true)) return true;
     }
     return false;
 }
 function reportedSpeakerInClause(clause, aliases) {
     const tokens = words(clause);
-    for (const alias of aliases) {
-        const name = words(alias);
-        for (let i = 0; i <= tokens.length - name.length; i++) {
-            if (!name.every((token, offset) => tokens[i + offset] === token)) continue;
-            const next = tokens.slice(i + name.length, i + name.length + 3);
-            if (next.some(token => SPEECH_VERBS.has(token))) return true;
-        }
+    for (const alias of aliases) for (const match of occurrences(tokens, alias)) {
+        let index = match.end;
+        while (index < tokens.length && index < match.end + 3 && AUXILIARIES.has(tokens[index])) index++;
+        if (SPEECH_VERBS.has(tokens[index])) return true;
     }
     return false;
 }
-/** Conservative role resolver. Evidence references are never combined to satisfy a role. */
+/** Bounded deterministic role resolver. Every identity and role proof is confined to one exact evidence reference. */
 export function resolveCharacterRole(candidate, refs, sourceMap, role, claimText = null) {
     if (typeof candidate !== "string" || !candidate.trim()) return { id: null, name: null, status: "unresolved", evidence: [] };
-    const matches = aliasMatches(candidate, refs, sourceMap);
-    if (matches.length !== 1) return { id: null, name: null, status: matches.length > 1 ? "ambiguous" : "unresolved", evidence: [] };
-    const character = matches[0], aliases = [character.name, ...character.aliases].filter(Boolean);
-    const evidence = [];
-    for (const ref of refs) {
-        const quote = ref.evidenceQuote;
-        if (typeof quote !== "string") continue;
-        for (const clause of clauses(quote)) {
+    const predicates = claimPredicates(claimText);
+    if (role === "subject" && !predicates.size) return { id: null, name: null, status: "role-not-established", evidence: [] };
+    const resolvedCharacters = new Map(), evidence = [];
+    for (const ref of Array.isArray(refs) ? refs : []) {
+        if (!ref || typeof ref.messageId !== "string" || typeof ref.evidenceQuote !== "string") continue;
+        const identity = aliasesForReference(candidate, ref, sourceMap);
+        if (!identity) continue;
+        const validClauses = [];
+        for (const clause of splitClauses(ref.evidenceQuote)) {
             const valid = role === "reported-speaker"
-                ? reportedSpeakerInClause(clause, aliases)
-                : subjectRoleInClause(clause, aliases, claimText);
-            if (valid) evidence.push({ messageId: ref.messageId, sourceHash: ref.sourceHash,
-                start: ref.start, end: ref.end, role, clause });
+                ? reportedSpeakerInClause(clause, identity.aliases)
+                : subjectRoleInClause(clause, identity.aliases, predicates);
+            if (valid) validClauses.push(clause);
         }
+        if (!validClauses.length) continue;
+        resolvedCharacters.set(identity.character.id, identity.character);
+        for (const clause of validClauses) evidence.push({ messageId: ref.messageId, sourceHash: ref.sourceHash,
+            start: ref.start, end: ref.end, role, clause });
     }
-    if (!evidence.length) return { id: null, name: null,
+    if (resolvedCharacters.size > 1) return { id: null, name: null, status: "ambiguous", evidence: [] };
+    if (!resolvedCharacters.size) return { id: null, name: null,
         status: role === "reported-speaker" ? "reported-speech-not-established" : "role-not-established", evidence: [] };
+    const character = [...resolvedCharacters.values()][0];
     return { id: character.id, name: character.name || candidate.trim(),
         status: "resolved-from-host-registry-and-role-evidence", evidence };
 }

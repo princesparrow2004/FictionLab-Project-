@@ -29,16 +29,15 @@
 
 ## Mandatory test execution rule
 
-**Tests must actually be run for every implementation stage and every audit that makes a test-backed correctness claim.**
+**GitHub Actions is the only permitted test-execution environment for this repository workflow.**
 
-1. Run the relevant focused regression tests and the complete automated test suite against the exact commit being verified. Run configured syntax/lint/type checks too.
-2. Prefer executing locally from a clean checkout at the exact SHA. Record the exact commands, commit SHA, environment/runtime version, and full pass/fail/skip counts.
-3. Independently inspect the test output; do not infer that tests passed merely because tests exist, source code looks correct, or an earlier commit's CI passed.
-4. If local execution is unavailable, explicitly state why and use a fresh GitHub Actions run for the exact target SHA. Verify the run's `head_sha`, final conclusion, every job, and test logs/results before claiming CI verification.
-5. Never describe CI results as tests independently run by the assistant. Distinguish local execution from CI execution in every report.
-6. Do not mark a stage test-verified while tests are pending, skipped, unavailable, or run only against a different SHA. Record the limitation as open/pending and do not move on to the next stage until required automated checks have completed.
-7. If any test fails, investigate and fix within scope, then rerun the relevant focused tests and full suite. A rerun is required after every code change affecting the tested result.
-8. A documentation-only commit does not inherit test evidence automatically. If it changes the checkpoint or test workflow, trigger and verify CI for that exact commit when possible.
+1. Run every required focused regression suite, affected integration suite, complete extension suite, and configured syntax/lint/type check through GitHub Actions against the exact resulting commit SHA. Do not execute tests or syntax checks locally.
+2. The workflow must verify its checkout SHA against the requested target SHA. Record the run URL/ID, event, `head_sha`, checked-out SHA, runtime, and complete pass/fail/skip/cancel counts.
+3. Inspect every job, every step, and the actual logs for the exact-SHA run. A green summary alone is insufficient; verify the focused tests, integrations, full suite, and syntax checks actually ran and passed.
+4. If any test or check fails, fix within the assigned scope, create a new commit, and trigger a fresh complete Actions run for that new exact SHA. Previous-run evidence does not transfer.
+5. If Actions cannot be triggered or the exact checkout/log evidence cannot be inspected, report the precise blocker and leave verification open. Do not substitute local execution, test inspection, or a run against another SHA.
+6. Never describe CI tests as independently run by the assistant. Report them as GitHub Actions results.
+7. A checkpoint or other documentation commit also requires exact-SHA Actions verification when the workflow is configured to run for that path.
 
 ## Phase / stage status
 
@@ -439,3 +438,14 @@ Every future audit or implementation prompt must require the following:
 - GitHub Actions run [#865](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52711507395), run ID `52711507395`, job `163134627345`, checked out that exact SHA and succeeded. The added dialogue-tag test passed.
 - Final counts: R3 focused 57/57; chunk worker 7/7; structured-memory 34/34; atomic publication 15/15; focused Conversation Memory 107/107; R4 integration 144/144; full extension 513/513. All suites report zero failures, skips and cancellations. Configured syntax checks passed.
 - No workflow files were changed. This remains a Builder/CI checkpoint, not independent audit approval.
+
+
+## R4B grammatical-role attribution correction — implementation checkpoint (2026-12-30)
+
+- **Base SHA:** `56a9fb34c2c4360030924b1cd5b564e95101055d`. Work is restricted to `main`; `backup/pre-r3-prompt-assembler` must remain at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
+- **Resolver:** replaced proximity windows and first-token heuristics with a bounded deterministic clause-role grammar. It evaluates each exact evidence reference independently, requires host-registry identity and grammatical-role evidence in that same reference, distinguishes active subjects and explicit passive agents, recognizes bounded reported-speech tags and selected perception/communication infinitive complements, and fails closed outside the supported grammar.
+- **Evidence groups:** persisted attribution validation evaluates each alternative support group independently rather than flattening groups into a combined role proof. Within a group, each reference still has to independently establish the candidate identity and grammatical role; cross-reference identity/role borrowing is prohibited. Source-speaker, recipient, mention and chronology metadata continue to be aggregated separately from role proof.
+- **Commitment fallback:** removed the promise/commitment keyword fallback. A reported speaker or promise-related wording cannot independently promote a subject identity.
+- **Regression coverage:** adds perception/reporting and embedded-clause cases, listener-versus-actor cases for watched/heard/saw/noticed, addressee-versus-embedded-actor cases for asked/told, and a promise fallback adversarial case. Existing source-edit, reconciliation, alternative-group and cross-chunk cases remain in the focused suite.
+- **Verification:** pending exact-SHA GitHub Actions execution and complete job/log inspection. No local tests or syntax checks are permitted or claimed. No independent audit approval is claimed.
+- **Scope:** no workflow changes, R4C, R5, or live host/device testing.
