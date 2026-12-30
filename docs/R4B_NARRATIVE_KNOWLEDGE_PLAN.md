@@ -60,6 +60,30 @@ Preserve exact excerpts for narrative-significant speech:
 
 The system should preferentially preserve consequential dialogue, not indiscriminately duplicate every chat message. Important candidates include explicit promises, threats, confessions, revelations, instructions, consent/refusal, corrections, names/identifiers, secret phrases, distinctive recurring lines and emotionally consequential exchanges. Selection must be explainable and deterministic where possible. Actual credentials, API keys and other real-world secrets must not be copied into derived memory; narrative code words or fictional passphrases may be preserved only as story content under the app's ordinary privacy/erasure rules.
 
+
+### D. Dialogue importance classification and preservation policy
+
+Importance is a preservation decision, not a knowledge/disclosure decision. The classifier determines which dialogue deserves a durable verbatim excerpt; witness, disclosure and character-knowledge validation independently determine who could hear/read it and what they learned. A high-importance quote must never grant knowledge to a character without a separate evidenced information path.
+
+Classify candidate dialogue units (one message or a bounded, source-ordered multi-message exchange) into four versioned tiers:
+
+- **Critical:** decisive confessions or revelations, explicit threats, consequential promises, betrayals, consent/refusal, irreversible decisions or instructions, and other dialogue whose loss would materially change the story state.
+- **High:** secrets and code phrases, relationship-defining exchanges, corrections that change an established belief, distinctive recurring lines, identifying names/terms, and dialogue that materially changes a character's goals, trust or understanding.
+- **Contextual:** dialogue needed to interpret an event, decision, conflict, relationship transition or later callback, but not independently essential as a full verbatim excerpt.
+- **Routine:** greetings, filler, repeated acknowledgements, ordinary logistics and small talk with no supported consequential effect.
+
+Use a hybrid, auditable classifier rather than a model-only label:
+
+1. Apply deterministic signals first: explicit speech-act patterns (promise, threat, confession, refusal, instruction, correction), configured narrative tags, direct links to validated consequential events/decisions, and repeated/callback references. Deterministic signals may establish a minimum tier but must not infer hidden intent from keywords alone.
+2. Evaluate contextual features over the bounded dialogue unit and nearby scene context: whether the exchange changes a supported fact, belief, relationship, goal, conflict, commitment, risk, consent state or access to a secret; whether later source-backed dialogue refers back to it; and whether exact wording itself carries narrative meaning. A single message must not be classified in isolation when its importance depends on the exchange.
+3. A model may propose a tier and concise reason/features, but cannot supply source identity, quote text, offsets, speaker attribution or knowledge grants. Deterministic validation checks the proposal against source-grounded features and tier rules. Model confidence alone is never sufficient to promote a quote.
+4. Preserve Critical and High dialogue as exact, bounded source excerpts after exact-slice validation. Contextual dialogue should normally retain provenance-linked source pointers and a concise structured explanation; promote selected exact lines only when wording matters. Routine dialogue should not be copied into the derived quote archive, while remaining intact in the canonical transcript and available through ordinary source retrieval.
+5. If classification is uncertain at a boundary, choose the more preserving plausible tier or retain a review/re-evaluation pointer; never silently discard a plausible consequential exchange. This fallback must not bypass privacy, secret-handling or erasure rules.
+6. Re-evaluate classification when later dialogue, event/relationship changes, corrections or callbacks make an earlier exchange newly significant. Reclassification is append/versioned metadata over the immutable source; it must not rewrite or delete canonical messages. Down-classification may remove a derived excerpt only through normal dependency and erasure-safe reconciliation.
+7. Store classifier/schema version, tier, score or ordered feature evidence, threshold/rule IDs, short rationale, source-unit IDs/ranges and re-evaluation revision. Do not store raw provider envelopes or log quote contents. Keep decisions deterministic for identical source snapshots and classifier versions; record any model-assisted proposal separately from the validated outcome.
+
+Numeric weights and promotion thresholds must be explicitly specified and calibrated before production implementation; do not invent universal values or treat an untested score as acceptance. The initial implementation may use deterministic tier rules plus explicit contextual feature gates, provided boundary behaviour is tested and auditable.
+
 ## 3. Witness and information-flow model
 
 For every important event, record observation and disclosure separately.
@@ -150,6 +174,9 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 ## 8. Required acceptance criteria
 
 - [ ] Important dialogue can be retrieved verbatim with exact source message, speaker, branch, offsets and chronological placement.
+- [ ] Dialogue importance is classified into Critical/High/Contextual/Routine using versioned, auditable deterministic signals and bounded multi-message context; model output is only a proposal.
+- [ ] Classification uncertainty preserves plausible consequential dialogue for review/re-evaluation, and later reclassification never mutates canonical source messages.
+- [ ] Every preserved excerpt records its tier, classifier version, source-unit provenance and concise validated rationale; classification never grants character knowledge.
 - [ ] No paraphrase or reconstruction is labelled as a verbatim quote.
 - [ ] Exact quote validation rejects modified punctuation, casing, whitespace, fabricated text, stale offsets and evidence outside owned ranges.
 - [ ] World/event truth and per-character knowledge are stored/retrieved separately.
@@ -195,6 +222,11 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 22. Character POV vs omniscient narrator: same world event is available to narrator but not to uninformed characters.
 23. Group POV: each member's knowledge remains individually labelled; no union-to-each-character contamination.
 24. Cache invalidation: switching target character, branch, story time, memory revision or POV mode changes cache identity.
+25. Dialogue classification: deterministic speech-act signals and contextual features place fixtures in the correct tier; model-only unsupported promotions are rejected.
+26. Multi-message importance: an exchange whose significance emerges across turns is classified as one bounded dialogue unit, while unrelated adjacent routine messages are not swept into the excerpt.
+27. Boundary/uncertainty handling: ambiguous consequential dialogue is retained for review, routine false positives are bounded, and exact source provenance remains mandatory.
+28. Later callback/reclassification: a previously contextual exchange can be promoted after a grounded callback without changing the source transcript or inventing retroactive character knowledge.
+29. Repeated phrases and classifier versioning: identical phrases at different source locations remain distinct; identical snapshots and classifier versions produce repeatable validated outcomes.
 
 ## 10. Implementation order and ownership
 
@@ -204,6 +236,6 @@ A mode explicitly configured as omniscient narrator may access the world ledger.
 4. Integrate chunked extraction and atomic publication; preserve retry/recovery and last-valid-memory guarantees.
 5. Build separate world and character-aware scene/chapter summaries, then hierarchy and retrieval.
 6. Add R4C viewpoint resolution, prompt firewall, cache fencing and diagnostics.
-7. Add the deterministic regression matrix and inspect exact-SHA CI before accepting each gate.
+7. Implement and test the versioned dialogue-importance classifier, bounded multi-message units, conservative uncertainty handling and later reclassification; then add the full deterministic regression matrix and inspect exact-SHA CI before accepting each gate.
 
 Builder owns production implementation. Auditor owns this architecture, acceptance criteria, test design/test files and independent verification. Preserve main-only workflow and the backup branch. Do not start R5 or live host/device testing out of sequence.
