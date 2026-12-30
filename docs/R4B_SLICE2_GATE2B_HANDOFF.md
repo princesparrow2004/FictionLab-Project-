@@ -1,6 +1,6 @@
 # R4B Slice 2 — Gate 2B production integration handoff
 
-**Status:** Auditor-authored implementation contract. Production integration has not started and is not accepted.  
+**Status:** Historical auditor-authored implementation contract. Production integration and Gate 2B are now independently accepted at code/test SHA `71f77c093d5d34cd102e01e2ba57fb366a98181d`; see the final disposition below and `docs/PROJECT_CHECKPOINT.md`. 
 **Required implementation base:** `main` at `9c736ab80e907f6157cb3679905190077255fc75`. If `main` advances before implementation, stop and re-run the complete preflight; do not rebase assumptions from this document.  
 **Protected backup:** `backup/pre-r3-prompt-assembler` must remain exactly `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.  
 **Authoritative design:** `docs/R4B_NARRATIVE_KNOWLEDGE_PLAN.md`, `docs/R4B_SLICE2_PLAN.md`, `docs/R4B_STAGE2_PLAN.md`, and `docs/BUILD_PLAN.md`. This handoff refines their production-integration requirements; it does not replace or relax them.
@@ -16,13 +16,13 @@ The live code is further along than the older Slice 2 plan's original baseline n
 - The current pure-validator tests are in `extension/tests/conversation-memory-knowledge.test.js`.
 - This is **not** production extraction integration. `conversation-memory-chunk-worker.js` currently accepts and persists claims only. `conversation-memory-chunk-store.js` merges and atomically publishes claims only. `reconcileConversationMemory()` currently reconciles claims/summaries/dialogue but does not invoke `reconcileKnowledgePlane()`. No runtime lifecycle path creates observations, disclosures or knowledge transitions.
 - The existing final publication transaction already fences parent/generation/chunk state, memory revision and erasure-ledger revision, and scrubs chunk claim payloads. Gate 2B must extend this barrier; it must not create a second or weaker publication path.
-- The checkpoint does not contain a recorded independent Gate 2A acceptance entry. Treat the existence of the pure module and passing general CI as implementation evidence, not as an independent Gate 2A approval. Gate 2C remains mandatory.
+- At the time this handoff was authored, the checkpoint had no independent Gate 2A acceptance entry. This historical status is superseded by the final independent review and exact-SHA evidence recorded below. Gate 2A and Gate 2C were subsequently reviewed and accepted within their explicitly bounded criteria.
 
 ### Non-negotiable admission limitation
 
 The current proposal validator intentionally emits observations as `source-grounded-review-required`; disclosures are only `addressed-only` or `unresolved`. It rejects `knows` unless its acquisition record is deterministically established and, for disclosure, delivery/read status is deterministically established. The persisted-plane validator also rejects deterministically established observation/disclosure records. Consequently, there is currently no valid production route to a `knows` transition.
 
-Do not “fix” this by trusting provider booleans, model confidence, scene presence, host recipient/addressee metadata, speaker labels, group membership, message order alone, or a model's assertion that someone saw/heard/read something. The source collector explicitly treats recipient metadata as an addressee hint, not delivery/read proof. Gate 2B must preserve this fail-closed behavior and must not grant `knows` automatically. If a trustworthy deterministic acquisition signal is not available in the existing host contract, persist the evidence as review-required/addressed-only/unresolved and record the limitation. Do not fabricate a receipt or invent a sensory proof mechanism. Slice 2 cannot claim full epistemic admission or pass Gate 2C until a separately justified, testable trusted-acquisition mechanism exists.
+Do not “fix” this by trusting provider booleans, model confidence, scene presence, host recipient/addressee metadata, speaker labels, group membership, message order alone, or a model's assertion that someone saw/heard/read something. The source collector explicitly treats recipient metadata as an addressee hint, not delivery/read proof. Gate 2B must preserve this fail-closed behavior and must not grant `knows` automatically. If a trustworthy deterministic acquisition signal is not available in the existing host contract, persist the evidence as review-required/addressed-only/unresolved and record the limitation. Do not fabricate a receipt or invent a sensory proof mechanism. Slice 2 cannot claim full epistemic admission until a separately justified, testable trusted-acquisition mechanism exists. Gate 2C may nevertheless pass its narrower independent firewall criterion when no unresolved/review-required knowledge path is consumed by prompt or POV code; that firewall-only acceptance grants no character-POV permission.
 
 ## 2. Objective
 
@@ -211,3 +211,11 @@ Gate 2B is not accepted until:
 - all exact-SHA GitHub Actions jobs/logs are independently inspected.
 
 Even after Gate 2B, Gate 2C remains a separate independent audit. Slice 2 remains incomplete until Gate 2C and all applicable build-plan requirements pass.
+
+## Final Gate 2B disposition (2026-12-30)
+
+**Gate 2B ACCEPTED** at code/test SHA `71f77c093d5d34cd102e01e2ba57fb366a98181d`. The real Memory profile adapter and chunk worker now pass a single provider response with non-empty claims, observations, disclosures and a later belief transition through exact-quote grounding, canonical character/recipient resolution, stable claim-ID remapping, chunk validation, atomic publication and intermediate-payload scrubbing. A separate regression proves stale canonical evidence prevents backup restore without changing the current memory or source backup.
+
+The final exact-SHA GitHub Actions run is [#1109](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52821431978), run ID `52821431978`, job ID `163507895428`, push event. Its checkout-verification step confirmed `71f77c093d5d34cd102e01e2ba57fb366a98181d`; focused suites and the complete 654/654 extension suite passed, with zero failures, cancellations, skips or todo tests; configured syntax checks passed.
+
+Gate 2A and the firewall-only Gate 2C criterion are also accepted. Slice 2 is complete as a non-permissioning evidence ledger. It does not establish deterministic sensory observation or disclosure receipt, and it does not authorize `knows`/`unaware` or character-POV injection. The detailed decision and remaining epistemic limitation are in `docs/PROJECT_CHECKPOINT.md`.
