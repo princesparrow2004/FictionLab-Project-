@@ -1,6 +1,7 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { validateConversationMemoryManifest } from "./conversation-memory-chunk-planner.js";
 import { validateConversationMemory } from "./conversation-memory.js";
+import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries } from "./conversation-memory-structured.js";
 
 const ACTIVE_GENERATIONS = new Set(["planned", "running", "ready_to_publish"]);
 const TERMINAL_GENERATIONS = new Set(["completed", "cancelled", "stale", "failed"]);
@@ -155,8 +156,12 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
     if (!(sourceTexts instanceof Map) && (!sourceTexts || typeof sourceTexts !== "object" || Array.isArray(sourceTexts))) {
         fail("missing-source-snapshot", "A transient source-text map is required to verify chunk evidence.");
     }
-    const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups", "groundingStatus"]);
-    const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash"]);
+    const structuredPipeline = generation.pipelineVersion === "r4b-structured-1";
+    const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups", "groundingStatus", "modelVersion",
+        "subject", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
+        "chapterKey", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
+    const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
+        "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker"]);
     const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
     const ownedByMessage = new Map();
     for (const range of chunk.ownedRanges) {
@@ -169,9 +174,18 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
             Object.keys(claim).some(key => !allowedClaimKeys.has(key)) ||
             typeof claim.id !== "string" || !claim.id || claim.id.length > 160 ||
             typeof claim.kind !== "string" || !claim.kind || claim.kind.length > 80 ||
-            typeof claim.text !== "string" || !claim.text.trim() || claim.text.length > 12000 ||
+            typeof claim.text !== "string" || !claim.text.trim() || claim.text.length > (structuredPipeline ? 2000 : 12000) ||
             (claim.groundingStatus !== undefined && claim.groundingStatus !== "verified") ||
-            !Array.isArray(claim.supportGroups) || !claim.supportGroups.length || claim.supportGroups.length > 40) {
+            !Array.isArray(claim.supportGroups) || !claim.supportGroups.length || claim.supportGroups.length > 40 ||
+            (structuredPipeline && (claim.modelVersion !== MEMORY_MODEL_VERSION || !MEMORY_CLAIM_KINDS.includes(claim.kind) ||
+                !["explicit", "reported", "inferred", "uncertain"].includes(claim.certainty) ||
+                !["affirmative", "negative", "mixed", "unknown"].includes(claim.polarity) ||
+                typeof claim.sceneKey !== "string" || !claim.sceneKey || claim.sceneKey.length > 120 ||
+                typeof claim.chapterKey !== "string" || !claim.chapterKey || claim.chapterKey.length > 120 ||
+                !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
+                !claim.relation || !["none", "correction", "contradiction", "update"].includes(claim.relation.type) ||
+                (claim.relation.targetClaimId != null && (typeof claim.relation.targetClaimId !== "string" || claim.relation.targetClaimId.length > 160)) ||
+                !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)))) {
             fail("invalid-chunk-result", "Chunk result contains an invalid claim shape.");
         }
         for (const group of claim.supportGroups) {
@@ -179,9 +193,13 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
             for (const ref of group) {
                 if (!ref || typeof ref !== "object" || Array.isArray(ref) ||
                     Object.keys(ref).some(key => !allowedRefKeys.has(key)) ||
+                    Object.keys(ref).some(key => !allowedRefKeys.has(key)) ||
                     typeof ref.messageId !== "string" || typeof ref.sourceHash !== "string" ||
                     ref.chatId !== generation.chatId || ref.branchId !== generation.branchId ||
                     typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() || ref.evidenceQuote.length > 12000 ||
+                    (structuredPipeline && (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+                        ref.start < 0 || ref.end <= ref.start || !Number.isSafeInteger(ref.sourceOrdinal) ||
+                        typeof ref.sourceRole !== "string" || typeof ref.sourceSpeaker !== "string")) ||
                     (ref.evidenceHash !== undefined && (typeof ref.evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(ref.evidenceHash)))) {
                     fail("invalid-chunk-result", "Chunk evidence attribution is invalid.");
                 }
@@ -199,7 +217,12 @@ function validateClaims(claims, generation, chunk, sourceTexts) {
                     sha256Sync(JSON.stringify({ role, speaker, text: sourceText })) !== source.sourceHash) {
                     fail("evidence-source-integrity", "Transient evidence source does not match the manifest source hash.");
                 }
-                const contained = ranges.some(range => {
+                const contained = structuredPipeline
+                    ? ranges.some(range => range.sourceHash === ref.sourceHash && ref.start >= range.start && ref.end <= range.end &&
+                        sourceText.slice(ref.start, ref.end) === ref.evidenceQuote &&
+                        ref.sourceOrdinal === generation.manifest.sources.findIndex(item => item.messageId === ref.messageId) &&
+                        ref.sourceRole === role && ref.sourceSpeaker === (speaker || (role === "user" ? "user" : role === "assistant" ? "assistant" : "system")))
+                    : ranges.some(range => {
                     if (range.sourceHash !== ref.sourceHash) return false;
                     let offset = sourceText.indexOf(ref.evidenceQuote, range.start);
                     while (offset !== -1 && offset < range.end) {
