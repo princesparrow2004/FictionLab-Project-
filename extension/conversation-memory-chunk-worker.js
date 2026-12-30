@@ -167,7 +167,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             return null;
         }
         if (stopped) return null;
-        const beforeInitialize = await collectConversationSources(context.chat, identity);
+        const beforeInitialize = await collectConversationSources(context.chat, identity, context);
         if (stopped) return null;
         if (beforeInitialize.sourceFingerprint !== job.sourceFingerprint) {
             await jobs.invalidate(identity, beforeInitialize.sourceFingerprint);
