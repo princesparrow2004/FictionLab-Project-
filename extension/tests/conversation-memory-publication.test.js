@@ -490,6 +490,11 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     };
     const adapter = createMemoryProfileAdapter({
         getContext: () => runtimeContext,
+        // The deterministic provider stub resolves immediately; disable wall-clock
+        // timeout scheduling in this integration fixture (timeout behaviour has
+        // separate adapter regressions).
+        setTimer: () => 1,
+        clearTimer: () => {},
         loadService: async () => ({
             ConnectionManagerRequestService: {
                 getSupportedProfiles: () => [profile],

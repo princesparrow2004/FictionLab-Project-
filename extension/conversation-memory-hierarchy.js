@@ -56,7 +56,7 @@ export async function buildModelGeneratedHierarchy({claims,identity,sourceFinger
    claims:rows.map(c=>({id:c.id,kind:c.kind,text:c.text,subject:c.subject,reportedSpeaker:c.reportedSpeaker,certainty:c.certainty,polarity:c.polarity,relation:c.relation,firstSourceOrdinal:c.firstSourceOrdinal,firstSourceOffset:c.firstSourceOffset,supportGroups:c.supportGroups})),
    children:children.map(c=>({id:c.id,kind:c.kind,summary:c.summary,claimIds:c.claimIds,sourceRanges:c.sourceRanges,chronology:c.chronology,unresolvedThreads:c.unresolvedThreads,uncertainty:c.uncertainty,speakerAttribution:c.speakerAttribution,contradictions:c.contradictions,dialogueReferences:c.dialogueReferences})),sourceRanges};
   const response=await profileAdapter.requestHierarchy({kind,input,identity,sourceFingerprint,signal});
-  if(response?.status!=="success")throw Object.assign(new Error("Hierarchy provider failed for "+kind+": "+String(response?.status||"missing-status")),{code:response?.status||"provider-error"});
+  if(response?.status!=="success")throw Object.assign(new Error("Hierarchy provider failed: "+String(response?.status||"missing-status")),{code:response?.status||"provider-error"});
   const validated=validateGeneratedHierarchyRecord(response.record,expected,identity,accepted,new Map(children.map(c=>[c.id,c])),sourceFingerprint);
   const record={...validated,sourceRanges:storedRanges,text:validated.summary,key:undefined,part:undefined,
       revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),boundaryStatus:"model-proposed"};
@@ -74,5 +74,5 @@ export async function buildModelGeneratedHierarchy({claims,identity,sourceFinger
   for(const [key,children] of [...volumes].sort((a,b)=>Math.min(...a[1].map(x=>x.chronology.startOrdinal))-Math.min(...b[1].map(x=>x.chronology.startOrdinal))||a[0].localeCompare(b[0]))){const parts=partition(children,8,24000,c=>JSON.stringify(c).length);for(let i=0;i<parts.length;i++){const part=parts[i],ids=[...new Set(part.flatMap(c=>c.claimIds))];const v=await make("volume",key+(parts.length>1?":part:"+i:""),part,ids.map(id=>accepted.get(id)));for(const c of part)c.parentId=v.id;summaries.push(v);}}
   for(const s of summaries){s.contentHash=JSON.stringify({text:s.text,sourceRanges:s.sourceRanges,parentId:s.parentId||null});if(previousById.has(s.id)){const old=previousById.get(s.id);s.revision=(old.revision||1)+(old.contentHash===s.contentHash&&old.parentId===s.parentId?0:1);s.createdAt=old.createdAt||s.createdAt;}}
   return{status:"success",summaries};
- }catch(error){console.warn("[FictionLab] Hierarchy generation rejected",error?.message||error?.code||"unknown");return{status:signal?.aborted?"cancelled":error?.code||"invalid-response",summaries:[]};}
+ }catch(error){return{status:signal?.aborted?"cancelled":error?.code||"invalid-response",summaries:[]};}
 }

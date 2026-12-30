@@ -1376,7 +1376,6 @@ export function createConversationMemoryChunkStore(options = {}) {
                         item.kind==="chapter"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="scene")||
                         item.kind==="arc"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="chapter")||
                         item.kind==="volume"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="arc")))){
-                    console.warn("[FictionLab] Hierarchy publication rejected", { hierarchyValid, records: generatedHierarchy.map(item => ({ kind:item.kind, id:item.id, parentId:item.parentId, claims:item.claimIds?.length, children:item.childIds?.length, hash:item.contentHash })) });
                     result={status:"invalid-hierarchy",memory:null};return;
                 }
                 const summaries=generatedHierarchy.length?[...retainedLegacySummaries,...generatedHierarchy]:[...retainedLegacySummaries,...summaryBuild.summaries];
