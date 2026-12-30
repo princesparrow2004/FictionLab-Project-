@@ -1,5 +1,6 @@
 import { validateConversationMemory, applyMemoryErasureLedger } from "./conversation-memory.js";
 import { MEMORY_MODEL_VERSION } from "./conversation-memory-structured.js";
+import { isConversationMemoryStore } from "./conversation-memory-store.js";
 
 const HASH = /^[a-f0-9]{64}$/i;
 const WORLD_RETRIEVAL_MODES = new Set(["world"]);
@@ -140,7 +141,7 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         return empty("blocked", "unsupported-retrieval-mode");
     }
     const ledgerStore = options.erasureLedgerStore;
-    if (!ledgerStore || typeof ledgerStore.readLedger !== "function") {
+    if (!isConversationMemoryStore(ledgerStore)) {
         return empty("erasure-ledger-unavailable", "trusted-current-erasure-ledger-loader-required");
     }
     let ledgerRead;
