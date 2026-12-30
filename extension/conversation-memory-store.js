@@ -7,6 +7,13 @@ import {
     dialogueEntryKey, dialoguePublicationDelta, quarantineDialogueEntries, verifyDialoguePublication
 } from "./conversation-memory-dialogue.js";
 
+const CONVERSATION_MEMORY_STORE_INSTANCES = new WeakSet();
+
+export function isConversationMemoryStore(value) {
+    return value !== null && (typeof value === "object" || typeof value === "function") &&
+        CONVERSATION_MEMORY_STORE_INSTANCES.has(value);
+}
+
 function requestResult(request) {
     return new Promise((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -657,7 +664,9 @@ export function createConversationMemoryStore(options = {}) {
 
     const writeFromJob = (identity, memory, expectedRevision, lease) => write(identity, memory, expectedRevision, lease);
 
-    return Object.freeze({
+    const store = Object.freeze({
         openDatabase, read, readLedger, write, writeFromJob, listBackups, createBackup, eraseClaims, restoreBackup
     });
+    CONVERSATION_MEMORY_STORE_INSTANCES.add(store);
+    return store;
 }
