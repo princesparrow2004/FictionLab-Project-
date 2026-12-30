@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-    validateStructuredMemoryClaims, buildIncrementalMemorySummaries, MEMORY_MODEL_VERSION
+    validateStructuredMemoryClaims, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, MEMORY_MODEL_VERSION
 } from "../conversation-memory-structured.js";
 import {
     createEmptyConversationMemory, resolveConversationMemoryIdentity,
@@ -182,7 +182,7 @@ test("ambiguous aliases remain unresolved for both host speakers and proposed su
     assert.equal(claim.subjectCharacterId, null);
     assert.equal(claim.subjectAttributionStatus, "ambiguous");
     assert.equal(claim.reportedSpeakerCharacterId, null);
-    assert.equal(claim.reportedSpeakerStatus, "reported-speech-not-established");
+    assert.equal(claim.reportedSpeakerStatus, "ambiguous");
 });
 
 test("reported speaker, source speaker, subject and addressee remain distinct", async () => {
