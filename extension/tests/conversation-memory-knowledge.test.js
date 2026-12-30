@@ -5,6 +5,7 @@ import {
     createEmptyKnowledgePlane,
     validateProposedKnowledgeRecords,
     validateKnowledgePlane,
+    validateKnowledgeChunkRecords,
     reconcileKnowledgePlane,
     eraseKnowledgeRecords,
     applyKnowledgeErasureLedger,
@@ -151,6 +152,32 @@ test("review-required observations cannot be promoted into knows transitions", a
     assert.equal(persisted.valid, false);
     assert.ok(persisted.errors.some(error => error.includes("without deterministic acquisition")),
         "persisted validation must reject a knows transition backed by a review-required observation");
+});
+
+test("merged cross-chunk claims preserve canonical earlier observation evidence without weakening chunk admission", async () => {
+    const earlier = source("m-merged-observation", "Mira opened the vault.", 0);
+    const later = source("m-merged-transition", "Mira believes the vault is safe.", 1);
+    const localClaim = claim("event-merged-observation", [[ref(earlier)]]);
+    const admitted = await validateProposedKnowledgeRecords({
+        observations: [observation(localClaim.id, earlier)],
+        disclosures: [], knowledgeTransitions: []
+    }, [localClaim], identity, [earlier, later], [owned(earlier)]);
+    assert.equal(admitted.accepted.observations.length, 1);
+
+    const mergedClaim = claim(localClaim.id, [[ref(earlier), ref(later)]]);
+    const persistedPlane = {
+        ...planeWith(),
+        observations: admitted.accepted.observations
+    };
+    const finalValidation = validateKnowledgePlane(persistedPlane, [mergedClaim], identity,
+        [earlier, later], [owned(earlier), owned(later)]);
+    assert.equal(finalValidation.valid, true, JSON.stringify(finalValidation.errors));
+
+    const durableChunkValidation = validateKnowledgeChunkRecords({
+        observations: admitted.accepted.observations, disclosures: [], transitions: []
+    }, [mergedClaim], identity, [earlier, later], [owned(earlier), owned(later)]);
+    assert.equal(durableChunkValidation.valid, false,
+        "the durable chunk boundary must still require exact chunk-local claim support");
 });
 
 test("record-only erasure does not erase an independent record sharing the same source evidence", async () => {
