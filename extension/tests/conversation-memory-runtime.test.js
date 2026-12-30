@@ -913,3 +913,31 @@ test("incomplete host character registry leaves parsed speaker labels unresolved
     assert.equal(candidate.source.speakerCharacterId, null);
     runtime.stop();
 });
+
+test("host author and active character metadata never supply narrative dialogue identity", async () => {
+    const hub = new EventHub();
+    const chat = [{
+        mes: '"You can use the blue door."', name: "Mara", is_user: false,
+        extra: { fictionlabMemorySourceId: "host-metadata-not-narrative" }
+    }];
+    const context = makeContext("runtime-dialogue-host-metadata", chat, {
+        eventSource: hub, characters: [{ avatar: "host-mara.png", name: "Mara" }]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    const saved = await store.read(identity);
+    const candidate = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive][0];
+    assert.equal(candidate.source.speakerLabel, null);
+    assert.equal(candidate.source.speakerIdentityStatus, "unknown");
+    assert.equal(candidate.source.speakerCharacterId, null);
+    runtime.stop();
+});
