@@ -102,9 +102,47 @@ export function ensureMessageProvenance(chat, options = {}) {
     return { changed, messageIds };
 }
 
+function buildCharacterRegistry(characters) {
+    const registry = [];
+    for (const character of Array.isArray(characters) ? characters : []) {
+        if (!character || typeof character !== "object" || typeof character.avatar !== "string" || !character.avatar.trim()) continue;
+        const name = typeof character.name === "string" ? character.name.trim() : "";
+        const aliases = [...new Set([name, ...(Array.isArray(character.aliases) ? character.aliases : []),
+            ...(Array.isArray(character.alternate_names) ? character.alternate_names : [])]
+            .filter(value => typeof value === "string" && value.trim()).map(value => value.trim()))];
+        registry.push({ id: "character:" + character.avatar, name, aliases });
+    }
+    return registry.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function resolveHostSpeaker(message, role, identity, registry, options) {
+    if (role === "user") return { id: "host:user", status: "host-role", label: "user" };
+    if (role === "system") return { id: "host:system", status: "host-role", label: "system" };
+    const explicit = message?.extra?.character_id ?? message?.character_id ?? message?.characterId;
+    if (typeof explicit === "string" && explicit) {
+        const match = registry.find(item => item.id === "character:" + explicit || item.id === explicit);
+        if (match) return { id: match.id, status: "host-message-id", label: match.name || String(message.name || "") };
+    }
+    const label = typeof message?.name === "string" ? message.name.trim() : "";
+    const matches = registry.filter(item => item.aliases.some(alias => alias.toLocaleLowerCase() === label.toLocaleLowerCase()));
+    if (matches.length === 1) return { id: matches[0].id, status: "unique-host-name", label: matches[0].name || label };
+    if (!identity.groupId && options.characterId != null) {
+        const selected = options.characters?.[options.characterId];
+        if (selected && typeof selected.avatar === "string" && selected.avatar) {
+            const match = registry.find(item => item.id === "character:" + selected.avatar);
+            const selectedName = typeof selected.name === "string" ? selected.name.trim() : "";
+            if (match && label && selectedName.toLocaleLowerCase() === label.toLocaleLowerCase()) {
+                return { id: match.id, status: "host-active-character", label: selectedName };
+            }
+        }
+    }
+    return { id: null, status: label && matches.length > 1 ? "ambiguous-host-name" : "unresolved-host-identity", label };
+}
+
 export async function collectConversationSources(chat, identity, options = {}) {
     if (!identity?.valid) throw new Error(identity?.error || "Conversation memory identity unavailable.");
     const provenance = ensureMessageProvenance(chat, options);
+    const characterRegistry = buildCharacterRegistry(options.characters);
     const sources = [];
     for (let index = 0; index < (chat || []).length; index++) {
         const message = chat[index];
@@ -114,9 +152,18 @@ export async function collectConversationSources(chat, identity, options = {}) {
         const role = message.is_user ? "user" : message.is_system ? "system" : "assistant";
         const text = typeof message.mes === "string" ? message.mes : "";
         const speaker = typeof message.name === "string" ? message.name : "";
-        const sourceHash = await sha256Hex(JSON.stringify({ role, speaker, text }));
+        const hostSpeaker = resolveHostSpeaker(message, role, identity, characterRegistry, options);
+        const recipient = message?.extra?.recipient_character_id ?? message?.recipient_character_id ?? null;
+        const recipientId = typeof recipient === "string" && characterRegistry.some(item =>
+            item.id === recipient || item.id === "character:" + recipient) ?
+            (characterRegistry.find(item => item.id === recipient || item.id === "character:" + recipient)?.id || null) : null;
+        const attributionHash = JSON.stringify({ characterRegistry, speakerId: hostSpeaker.id,
+            speakerStatus: hostSpeaker.status, recipientId });
+        const sourceHash = await sha256Hex(JSON.stringify({ role, speaker, speakerId: hostSpeaker.id,
+            attributionHash, text }));
         sources.push({
-            messageId: id, sourceHash, role, speaker, text,
+            messageId: id, sourceHash, role, speaker, speakerId: hostSpeaker.id,
+            speakerStatus: hostSpeaker.status, recipientId, characterRegistry, text,
             chatId: identity.chatId, branchId: identity.branchId,
             messageIndex: index, sourceOrdinal: sources.length
         });
