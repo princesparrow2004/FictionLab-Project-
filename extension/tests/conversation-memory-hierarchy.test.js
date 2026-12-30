@@ -22,3 +22,20 @@ test("oversized chapter groups split deterministically into bounded parent-linke
  assert.ok(scenes.every(x=>result.summaries.some(p=>p.id===x.parentId)));
  assert.equal(new Set(scenes.flatMap(x=>x.claimIds)).size,85);
 });
+
+test("incremental append reuses unchanged scene summaries and rebuilds affected ancestors",async()=>{
+ const firstClaims=[{...claim("a1",0),sceneKey:"scene-a",chapterKey:"chapter-a",arcKey:"arc-a",volumeKey:"volume-a"},
+  {...claim("b1",1),sceneKey:"scene-b",chapterKey:"chapter-a",arcKey:"arc-a",volumeKey:"volume-a"}];
+ let firstCalls=0;
+ const adapter={requestHierarchy:async x=>(firstCalls++,{status:"success",record:response(x.input)})};
+ const first=await buildModelGeneratedHierarchy({claims:firstClaims,identity,sourceFingerprint:"d".repeat(64),profileAdapter:adapter});
+ assert.equal(first.status,"success");
+ const reusedIds=first.summaries.filter(x=>x.kind==="scene").map(x=>x.id);
+ let secondCalls=0;
+ const nextClaims=[...firstClaims,{...claim("c1",2),sceneKey:"scene-c",chapterKey:"chapter-a",arcKey:"arc-a",volumeKey:"volume-a"}];
+ const second=await buildModelGeneratedHierarchy({claims:nextClaims,identity,sourceFingerprint:"e".repeat(64),profileAdapter:{requestHierarchy:async x=>(secondCalls++,{status:"success",record:response(x.input)})},previousSummaries:first.summaries});
+ assert.equal(second.status,"success");
+ assert.ok(reusedIds.every(id=>second.summaries.some(x=>x.id===id)));
+ assert.equal(secondCalls,4,"only the new scene and affected chapter/arc/volume ancestors are regenerated");
+ assert.ok(firstCalls>0);
+});

@@ -39,7 +39,7 @@ export async function buildModelGeneratedHierarchy({claims,identity,sourceFinger
  const partition=(items,maxItems,maxChars,sizeOf)=>{const out=[];let batch=[],size=0;for(const item of items){const n=sizeOf(item);if(batch.length&&(batch.length>=maxItems||size+n>maxChars)){out.push(batch);batch=[];size=0;}if(n>maxChars)fail("A hierarchy input item exceeds the bounded request size.");batch.push(item);size+=n;}if(batch.length)out.push(batch);return out;};
  async function make(kind,key,children,rows){
   const sourceRanges=rangesOf(rows),childIds=children.map(c=>c.id);
-  const id="memory-summary:"+kind+":"+await sha256Hex(JSON.stringify([identity.chatId,identity.branchId,key,childIds,rows.map(c=>c.id),sourceFingerprint,pipelineVersion]));
+  const id="memory-summary:"+kind+":"+await sha256Hex(JSON.stringify([identity.chatId,identity.branchId,key,childIds,rows.map(c=>c.id),pipelineVersion]));
   const expected={id,kind,childIds,claimIds:rows.map(c=>c.id),sourceRanges,pipelineVersion};
   const previous=previousById.get(id);
   if(previous&&previous.kind===kind&&previous.chatId===identity.chatId&&previous.branchId===identity.branchId&&
