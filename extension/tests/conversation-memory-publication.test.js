@@ -731,6 +731,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
 
     const afterFailure = await memory.read(identity);
     assert.equal(afterFailure.status, "valid");
+    const finalDb = await chunks.openDatabase();
     const finalEnvelopeTx = finalDb.transaction("conversationMemories", "readonly");
     const finalEnvelope = await new Promise((resolve, reject) => {
         const request = finalEnvelopeTx.objectStore("conversationMemories").get(identity.storageKey);
@@ -746,7 +747,6 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         knowledgePlane: finalEnvelope.memory.knowledgePlane
     }, publishedDependenciesSnapshot, "published claim, hierarchy, and knowledge dependency records must remain unchanged");
 
-    const finalDb = await chunks.openDatabase();
     const finalGenerationTx = finalDb.transaction("conversationMemoryGenerations", "readonly");
     const finalGenerationRows = await new Promise((resolve, reject) => {
         const request = finalGenerationTx.objectStore("conversationMemoryGenerations")
