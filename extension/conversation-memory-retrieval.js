@@ -343,7 +343,7 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     // An erasure committed after that transaction is ordered after this read.
     let revisionCheck;
     try {
-        revisionCheck = await verifyAuthoritativeErasureLedgerRevision(identity, ledgerRead.record.revision);
+        revisionCheck = await verifyAuthoritativeErasureLedgerRevision(identity, ledgerRead.record);
     } catch {
         return empty("erasure-ledger-unavailable", "final-erasure-ledger-verification-failed");
     }
