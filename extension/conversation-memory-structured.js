@@ -466,6 +466,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
         flush(); return parts;
     }
 
+    // Parent-scoped part IDs keep sibling summaries stable when another parent grows.
     // Every part is independently addressable. Child parts are grouped by the
     // exact parent part that contains their claims, so oversized parents do not
     // create dangling or orphaned hierarchy relationships.
