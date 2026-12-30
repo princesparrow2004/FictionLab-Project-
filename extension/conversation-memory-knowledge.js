@@ -217,7 +217,7 @@ function exactClaimSupport(claim, groups) {
 }
 function validRecordId(id) { return bounded(id, 180) && /^[a-z0-9][a-z0-9:_-]{7,179}$/i.test(id); }
 function recordEvidenceHash(ref) {
-    return sha256Hex(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase());
+    return sha256Hex(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase());
 }
 function sourcePosition(ordinal, offset) {
     return Number.isSafeInteger(ordinal) && ordinal >= 0 && Number.isSafeInteger(offset) && offset >= 0;
