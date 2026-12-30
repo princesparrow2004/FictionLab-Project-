@@ -206,9 +206,12 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
     }
     return subject.id === (claim.subjectCharacterId || null) &&
         subject.status === claim.subjectAttributionStatus &&
+        subject.status === claim.attribution.subjectStatus &&
         subject.name === (claim.subject || null) &&
         reported.id === (claim.reportedSpeakerCharacterId || null) &&
+        reported.id === (claim.attribution.reportedSpeakerCharacterId || null) &&
         reported.status === claim.reportedSpeakerStatus &&
+        reported.status === claim.attribution.reportedSpeakerStatus &&
         JSON.stringify(speakerIds) === JSON.stringify(claim.attribution.speakerCharacterIds) &&
         JSON.stringify(speakerStatuses) === JSON.stringify(claim.attribution.speakerIdentityStatuses) &&
         JSON.stringify(sourceSpeakers) === JSON.stringify(claim.attribution.sourceSpeakers) &&
@@ -216,6 +219,7 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
         JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.attribution.mentionedCharacterIds) &&
         (recipientIds.length === 1 ? recipientIds[0] : null) === (claim.addresseeCharacterId || null) &&
         claim.attribution.addresseeCharacterId === (claim.addresseeCharacterId || null) &&
+        claim.attribution.addresseeStatus === (recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved") &&
         Array.isArray(claim.witnessCharacterIds) && claim.witnessCharacterIds.length === 0 &&
         Array.isArray(claim.attribution.witnessCharacterIds) && claim.attribution.witnessCharacterIds.length === 0 &&
         claim.sourceContentStatus === "source-attested-truth-not-established";
