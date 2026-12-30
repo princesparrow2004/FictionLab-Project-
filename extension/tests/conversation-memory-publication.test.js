@@ -81,7 +81,8 @@ async function makeHarness(options = {}) {
     const sourceTexts = new Map(captured.sources.map(source => [source.messageId, {
         text: source.text, role: source.role, speaker: source.speaker,
         speakerId: source.speakerId ?? null, speakerStatus: source.speakerStatus || "unresolved-host-identity",
-        recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || []
+        recipientId: source.recipientId ?? null, characterRegistry: source.characterRegistry || [],
+        characterRegistryTrusted: source.characterRegistryTrusted === true
     }]));
     const knowledgeSources = captured.sources.map((source, index) => ({
         ...source, ...sourceTexts.get(source.messageId), sourceOrdinal: index, text: source.text
