@@ -808,12 +808,12 @@ Add adversarial tests through the real production adapter, chunk worker, hierarc
 - **Decision:** trusted character `knows` admission is explicitly deferred and fail-closed. Reject all proposed `knows` transitions; do not infer access from message addressing/order, group membership, scene presence, provider assertions, gossip, rumours, news, broadcasts or external documents. No receipt substitute or exposure-ledger mechanism is authorized by this checkpoint.
 - **Scope effect:** this deferral does not block independent R4B dialogue preservation, event/world-memory fidelity, hierarchy, or world-only retrieval work. It does block any claim that character-specific trusted knowledge admission or character-POV knowledge permissions are implemented. R4C must preserve the firewall and must not treat world memory as character knowledge.
 - **Re-entry condition:** revisit trusted `knows` only through a separately scoped design with an explicit deterministic acquisition contract, adversarial tests, and independent acceptance. Until then, fail closed without weakening the existing knowledge-plane validators.
-- **Next R4B work:** continue the remaining narrative-fidelity audit independently of `knows` admission. The dialogue archive capacity/reconciliation correction is implemented and verified at the cumulative baseline recorded in `docs/PROJECT_CHECKPOINT.md`; it is no longer an outstanding candidate correction.
+- **Next phase:** R4B's authorized non-deferred implementation scope is complete. Proceed to Phase R4C. Trusted `knows` acquisition remains a separate post-R4C stage and stays fail-closed.
 
 
 ## Phase R4C — AI-compacted narrative context and visibility annotations
 
-**Specification status: finalized. Implementation status: not yet accepted.** R4C follows independent completion and acceptance of the remaining R4B narrative-fidelity work. It introduces bounded AI-only compaction of already validated summary material and source-grounded visibility/circulation tags in prompt context. It does not implement trusted character-knowledge acquisition.
+**Specification status: finalized. Implementation status: not yet accepted.** Phase R4B implementation is complete for the authorized non-deferred scope at `9aa70ee4c923be141e2346951098ab989cb81550` (exact-SHA run #1301, 697/697). R4C is the next implementation phase. It introduces bounded AI-only compaction of already validated summary material and source-grounded visibility/circulation tags in prompt context. It does not implement trusted character-knowledge acquisition.
 
 ### 1. Input and authority boundary
 
@@ -882,7 +882,7 @@ Treat three dimensions independently: (a) accessibility scope, (b) report/circul
 
 ### 7. Sequencing and delivery
 
-- Complete and independently accept remaining R4B narrative-fidelity requirements first.
+- Treat Phase R4B's authorized non-deferred implementation scope as complete at the verified baseline above; do not reopen it as an R4C prerequisite. Trusted `knows` acquisition remains separate and deferred.
 - Implement and independently accept R4C against this specification and exact-SHA GitHub Actions evidence.
 - Only after R4C acceptance may the separate trusted character-knowledge acquisition stage be designed and considered. Until that stage is independently accepted, `knows` remains fail-closed.
 - R5 and R6 follow the accepted R4C stage and the separately scheduled knowledge stage according to their own dependency gates. Live SillyTavern/provider/Android acceptance remains deferred until the planned automated phases are complete.
