@@ -110,6 +110,48 @@ test("manifest validator rejects ordinary tampering and reordered ordinals", asy
     assert.equal(await validateConversationMemoryManifest(reordered), false);
 });
 
+
+test("reused extraction coverage excludes unchanged source ranges from provider chunks", async () => {
+    const oldSources = [
+        source("unchanged", "Mira enters the archive."),
+        source("edited", "Mira finds the silver key.")
+    ];
+    const first = await planConversationMemoryChunks(oldSources, identity, "old-fingerprint", { maxPromptCharacters: 500 });
+    const reusable = first.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
+        ...range, schemaHash: first.manifest.schemaHash, plannerVersion: first.manifest.plannerVersion
+    }));
+    const currentSources = [
+        oldSources[0],
+        source("edited", "Mira loses the silver key.", "new-edited-source-hash")
+    ];
+    const incremental = await planConversationMemoryChunks(currentSources, identity, "new-fingerprint", {
+        maxPromptCharacters: 500, reusedRanges: reusable
+    });
+    assert.equal(await validateConversationMemoryManifest(incremental.manifest), true);
+    assert.deepEqual(incremental.manifest.reusedRanges.map(range => range.messageId), ["unchanged"]);
+    assert.ok(incremental.chunks.length > 0);
+    assert.ok(incremental.chunks.every(chunk => chunk.ownedRanges.every(range => range.messageId === "edited")));
+    assert.ok(incremental.chunks.every(chunk => !chunk.prompt.includes("Mira enters the archive.")));
+    assert.ok(incremental.chunks.some(chunk => chunk.prompt.includes("Mira loses the silver key.")));
+});
+
+test("reused coverage cannot conceal gaps, overlaps, stale hashes or foreign branches", async () => {
+    const src = source("coverage", "0123456789");
+    const planned = await planConversationMemoryChunks([src], identity, "fp", { maxPromptCharacters: 500 });
+    const reusable = planned.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
+        ...range, schemaHash: planned.manifest.schemaHash, plannerVersion: planned.manifest.plannerVersion
+    }));
+    const complete = await planConversationMemoryChunks([src], identity, "fp", {
+        maxPromptCharacters: 500, reusedRanges: reusable
+    });
+    assert.equal(complete.chunks.length, 0);
+    assert.equal(await validateConversationMemoryManifest(complete.manifest), true);
+    const malformed = structuredClone(complete.manifest);
+    malformed.reusedRanges[0].start = 1;
+    const invalid = await rehash(malformed);
+    assert.equal(await validateConversationMemoryManifest(invalid), false);
+});
+
 test("validator rejects malformed manifests even when their manifest hashes are recomputed", async () => {
     const valid = (await planConversationMemoryChunks([source("m1", "abcdefgh"), source("m2", "ijkl")],
         identity, "fp", { maxPromptCharacters: 500 })).manifest;
