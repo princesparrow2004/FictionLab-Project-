@@ -1046,7 +1046,6 @@ export async function reconcileDialogueSources(plane, identity, sources) {
         const source = sourceMap.get(old.source.messageId);
         if (!source || !sourceValid(source, old.source, identity)) continue;
         const later = sources.filter(item => item.sourceOrdinal > old.source.sourceOrdinal).slice(0, 6);
-        if (!later.length) continue;
         const changed = await reclassifyDialogueCandidate(next, old.entryId, {
             identity, sources: sourceMap, contextSources: later, canonicalSources: sources
         });

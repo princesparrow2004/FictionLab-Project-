@@ -181,6 +181,15 @@ test("production lifecycle automatically classifies, persists, reclassifies call
     await runtime.flush();
     saved = await store.read(identity);
     assert.equal(saved.record.revision, revision, "duplicate lifecycle events are idempotent");
+
+    chat.pop();
+    hub.emit("MESSAGE_DELETED"); await runtime.flush();
+    saved = await store.read(identity);
+    entries = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    const afterCallbackRemoval = entries.find(item => item.source.messageId === "dialogue-source-1");
+    assert.equal(afterCallbackRemoval.tier, "contextual", "deleting callback source removes its promotion");
+    assert.equal(afterCallbackRemoval.classification.matchedRuleIds.includes("high.later-callback"), false);
+    const revisionAfterDelete = saved.record.revision;
     runtime.stop();
 
     const restartedStore = createConversationMemoryStore({
@@ -194,7 +203,7 @@ test("production lifecycle automatically classifies, persists, reclassifies call
     const restartedRuntime = createConversationMemoryRuntime({ getContext: () => context, store: restartedStore });
     restartedRuntime.start(); await restartedRuntime.flush();
     const reloaded = await restartedStore.read(identity);
-    assert.equal(reloaded.record.revision, revision, "restart reload is idempotent and durable");
+    assert.equal(reloaded.record.revision, revisionAfterDelete, "restart reload is idempotent and durable");
     restartedRuntime.stop();
 });
 
@@ -248,6 +257,14 @@ test("production lifecycle atomically publishes a supported multi-speaker dialog
     assert.equal(grouped.length, 2, "group remains complete after callback reclassification");
     const tobin = grouped.find(item => item.source.messageId === "group-tobin");
     assert.equal(tobin.tier, "high", "grouped candidate callback is reclassified automatically");
+
+    chat.pop();
+    hub.emit("MESSAGE_DELETED"); await runtime.flush();
+    const afterRemoval = await store.read(identity);
+    const remainingGroup = [...afterRemoval.record.memory.dialoguePlane.candidates, ...afterRemoval.record.memory.dialoguePlane.archive]
+        .filter(item => item.group?.groupId === entries[0].group.groupId);
+    assert.equal(remainingGroup.length, 2, "group remains atomic after callback evidence is deleted");
+    assert.equal(remainingGroup.find(item => item.source.messageId === "group-tobin").tier, "contextual");
     runtime.stop();
 });
 
