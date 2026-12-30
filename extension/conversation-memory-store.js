@@ -2,6 +2,7 @@ import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DA
 import {
     applyMemoryErasureLedger, createEmptyConversationMemory, eraseMemoryClaims, validateConversationMemory
 } from "./conversation-memory.js";
+import { reconcileKnowledgePlane, resolveKnowledgeAcquisitionReferences, validateKnowledgePlane } from "./conversation-memory-knowledge.js";
 import {
     dialogueEntryKey, dialoguePublicationDelta, quarantineDialogueEntries, verifyDialoguePublication
 } from "./conversation-memory-dialogue.js";
@@ -164,6 +165,84 @@ export function createConversationMemoryStore(options = {}) {
     function unverifiedDialogue(memory, committedMemory, verifiedKeys) {
         return dialoguePublicationDelta(memory?.dialoguePlane, committedMemory?.dialoguePlane)
             .filter(item => !verifiedKeys.has(dialogueEntryKey(item)));
+    }
+
+    async function verifyRestoredKnowledge(identity, memory) {
+        const plane = memory?.knowledgePlane;
+        // Backups predating the knowledge plane remain supported. A present plane,
+        // including an empty one, must be checked against the live canonical chat.
+        if (plane === undefined || plane === null) return { status: "not-present", sources: null };
+        const hasRecords = Array.isArray(plane.observations) && plane.observations.length ||
+            Array.isArray(plane.disclosures) && plane.disclosures.length ||
+            Array.isArray(plane.transitions) && plane.transitions.length;
+        if (!hasRecords) {
+            const emptyValidation = validateKnowledgePlane(plane, memory.claims || [], identity);
+            if (!emptyValidation.valid) {
+                throw Object.assign(new Error("Restored empty character-knowledge plane is structurally invalid."), {
+                    code: "knowledge-source-unverified"
+                });
+            }
+            return { status: "empty", sources: null, plane };
+        }
+        if (!getCanonicalSources) {
+            throw Object.assign(new Error("Cannot restore character knowledge without the canonical chat source."), {
+                code: "knowledge-source-unavailable"
+            });
+        }
+        let sources;
+        try { sources = await getCanonicalSources(identity); } catch {
+            sources = null;
+        }
+        if (!Array.isArray(sources)) {
+            throw Object.assign(new Error("Cannot restore character knowledge because the canonical chat source is unavailable."), {
+                code: "knowledge-source-unavailable"
+            });
+        }
+        const reconciled = reconcileKnowledgePlane(plane, memory.claims || [], sources, identity);
+        if (reconciled.invalid || reconciled.removedObservationIds.length ||
+            reconciled.removedDisclosureIds.length || reconciled.removedTransitionIds.length) {
+            throw Object.assign(new Error("Restored character knowledge contains stale or invalid canonical evidence."), {
+                code: "knowledge-source-unverified"
+            });
+        }
+        const observations = reconciled.plane.observations;
+        const disclosures = reconciled.plane.disclosures;
+        const acquisitionCandidates = reconciled.plane.transitions.map(transition => {
+            const acquired = transition.acquisition?.kind === "observation"
+                ? observations.find(record => record.id === transition.acquisition.recordId)
+                : disclosures.find(record => record.id === transition.acquisition?.recordId);
+            if (!acquired) return transition;
+            return { ...transition, acquisitionDescriptor: {
+                kind: transition.acquisition.kind, claimId: transition.claimId,
+                characterId: transition.characterId, supportGroups: acquired.supportGroups
+            }};
+        });
+        const acquisition = resolveKnowledgeAcquisitionReferences(observations, disclosures, acquisitionCandidates);
+        if (!acquisition.valid || acquisition.transitions.length !== reconciled.plane.transitions.length ||
+            acquisition.transitions.some((transition, index) =>
+                transition.id !== reconciled.plane.transitions[index].id ||
+                transition.acquisition.kind !== reconciled.plane.transitions[index].acquisition.kind ||
+                transition.acquisition.recordId !== reconciled.plane.transitions[index].acquisition.recordId)) {
+            throw Object.assign(new Error("Restored character knowledge contains an invalid acquisition reference or chronology."), {
+                code: "knowledge-acquisition-unverified"
+            });
+        }
+        const ownedRanges = sources.filter(source => typeof source.text === "string" && source.text.length > 0)
+            .map(source => ({
+                messageId: source.messageId, chatId: identity.chatId, branchId: identity.branchId,
+                sourceHash: source.sourceHash, start: 0, end: source.text.length
+            }));
+        const checked = validateKnowledgePlane(reconciled.plane, memory.claims || [], identity, sources, ownedRanges);
+        if (!checked.valid) {
+            throw Object.assign(new Error("Restored character knowledge failed canonical evidence validation."), {
+                code: "knowledge-source-unverified"
+            });
+        }
+        return { status: "verified", sources, plane: reconciled.plane };
+    }
+
+    function sameCanonicalSources(left, right) {
+        return Array.isArray(left) && Array.isArray(right) && JSON.stringify(left) === JSON.stringify(right);
     }
 
     function dialogueError(verification) {
@@ -501,6 +580,13 @@ export function createConversationMemoryStore(options = {}) {
             const backup = backupRead.record;
             const ledger = mergeTombstones(identity, [ledgerRead.record, backup.ledger], Math.max(ledgerRead.record.revision, backup.ledger.revision) + 1, now);
             let restoredMemory = await applyMemoryErasureLedger(backup.memory, ledger);
+            // Knowledge is not admitted on structural validity or the backup's historical
+            // fingerprint alone. Reconcile every surviving record against the live canonical
+            // chat before opening the durable replacement transaction.
+            const knowledge = await verifyRestoredKnowledge(identity, restoredMemory);
+            if (knowledge.status === "verified") {
+                restoredMemory = { ...restoredMemory, knowledgePlane: knowledge.plane };
+            }
             // Restore republishes historical dialogue: anything not already committed must be
             // re-derived from the current canonical source. Unverifiable entries (and their
             // whole groups) are quarantined: they stay in the backup record but not live memory.
@@ -514,6 +600,18 @@ export function createConversationMemoryStore(options = {}) {
                 throw Object.assign(new Error("Restored memory failed validation: " + restoredValidation.errors.join("; ")), { code: "invalid-backup" });
             }
             const db = await openDatabase();
+            // Recollect after database initialization and immediately before the commit
+            // transaction. This fences ordinary source/branch changes during preflight;
+            // IndexedDB then independently fences memory, ledger and backup revisions.
+            if (knowledge.status === "verified") {
+                let latestSources = null;
+                try { latestSources = await getCanonicalSources(identity); } catch { latestSources = null; }
+                if (!sameCanonicalSources(knowledge.sources, latestSources)) {
+                    throw Object.assign(new Error("Canonical chat source changed during memory restore."), {
+                        code: "knowledge-source-changed"
+                    });
+                }
+            }
             return new Promise((resolve, reject) => {
                 const tx = db.transaction(["conversationMemories", "memoryErasureLedger", "conversationMemoryBackups"], "readwrite");
                 const memoryStore = tx.objectStore("conversationMemories");
