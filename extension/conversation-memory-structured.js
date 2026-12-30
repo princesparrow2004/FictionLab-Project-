@@ -16,7 +16,7 @@ function boundedString(value, max, allowEmpty = false) {
     return typeof value === "string" && value.length <= max && (allowEmpty || Boolean(value.trim()));
 }
 function summaryId(kind, key, part) {
-    return "memory-summary:" + kind + ":" + encodeURIComponent(key).slice(0, 120) + ":" + part;
+    return "memory-summary:" + kind + ":" + encodeURIComponent(key) + ":" + part;
 }
 function uniqueSourceRanges(claims) {
     const ranges = new Map();
