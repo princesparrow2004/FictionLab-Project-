@@ -131,7 +131,7 @@ function resolveHostSpeaker(message, role, identity, registry, options) {
         if (selected && typeof selected.avatar === "string" && selected.avatar) {
             const match = registry.find(item => item.id === "character:" + selected.avatar);
             const selectedName = typeof selected.name === "string" ? selected.name.trim() : "";
-            if (match && label && selectedName.toLocaleLowerCase() === label.toLocaleLowerCase()) {
+            if (match && (!label || selectedName.toLocaleLowerCase() === label.toLocaleLowerCase())) {
                 return { id: match.id, status: "host-active-character", label: selectedName };
             }
         }
