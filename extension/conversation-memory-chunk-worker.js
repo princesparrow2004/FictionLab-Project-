@@ -388,6 +388,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 // generation durable. Lease expiry lets a replacement worker
                 // reclaim the parent and retry this barrier without provider work.
                 closeSession(session);
+                await scheduleParentRetry(session.identity);
                 return;
             }
             if (publication?.status === "published" || publication?.status === "already-published") {
@@ -403,6 +404,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (publication?.status === "memory-revision-conflict" ||
                 publication?.status === "erasure-ledger-conflict") {
                 await failSession(session, "storage-error", true);
+                await scheduleParentRetry(session.identity);
                 return;
             }
             await failSession(session, "invalid-response", false);
