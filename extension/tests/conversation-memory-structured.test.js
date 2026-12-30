@@ -18,10 +18,19 @@ const identity = resolveConversationMemoryIdentity({
     chatMetadata: { integrity: "structured-branch" }, chat: []
 });
 
-function source(messageId, text, sourceOrdinal, role = "assistant", speaker = "Mira") {
+function source(messageId, text, sourceOrdinal, role = "assistant", speaker = "Mira", registry = [
+    { id: "character:mira.png", name: "Mira", aliases: ["Mira"] },
+    { id: "character:celeste.png", name: "Celeste", aliases: ["Celeste"] }
+]) {
+    const matched = registry.filter(item => item.aliases.some(alias => alias.toLowerCase() === speaker.toLowerCase()));
     return {
         messageId, text, sourceOrdinal, sourceHash: "hash-" + messageId,
-        chatId: identity.chatId, branchId: identity.branchId, role, speaker
+        chatId: identity.chatId, branchId: identity.branchId, role, speaker,
+        speakerId: role === "user" ? "host:user" : role === "system" ? "host:system" :
+            matched.length === 1 ? matched[0].id : null,
+        speakerStatus: role !== "assistant" ? "host-role" : matched.length === 1 ? "unique-host-name" :
+            matched.length > 1 ? "ambiguous-host-name" : "unresolved-host-identity",
+        recipientId: null, characterRegistry: registry
     };
 }
 function owned(source, start = 0, end = source.text.length) {
@@ -44,6 +53,7 @@ function proposal(source, overrides = {}) {
         sceneKey: overrides.sceneKey || "scene-one",
         chapterKey: overrides.chapterKey || "chapter-one",
         relation: overrides.relation || { type: "none", targetClaimId: null },
+        reportedSpeaker: overrides.reportedSpeaker,
         supportGroups: overrides.supportGroups || [[{
             messageId: source.messageId, sourceHash: source.sourceHash,
             chatId: source.chatId, branchId: source.branchId,
@@ -134,6 +144,103 @@ test("contradictions and explicit user corrections remain separate, linked claim
     assert.ok(scene.text.includes("Mira returned the key."));
     assert.ok(scene.text.includes("Mira did not return the key."));
     assert.ok(scene.text.includes("[correction]"));
+});
+
+
+test("provider-forged subjects and addressees never become verified host character identities", async () => {
+    const src = source("forged-subject", "The door is open.", 0, "assistant", "Mira");
+    const forged = proposal(src, { subject: "Celeste", reportedSpeaker: "Celeste" });
+    forged.addressee = "Celeste";
+    forged.speakerCharacterId = "character:celeste.png";
+    const result = await validateStructuredMemoryClaims([forged], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0);
+    const claim = result.accepted[0];
+    assert.equal(claim.subject, null);
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "not-mentioned-in-evidence");
+    assert.equal(claim.reportedSpeakerCharacterId, null);
+    assert.equal(claim.addresseeCharacterId, null);
+    assert.deepEqual(claim.attribution.speakerCharacterIds, ["character:mira.png"]);
+    assert.deepEqual(claim.witnessCharacterIds, []);
+    assert.equal(claim.sourceContentStatus, "source-attested-truth-not-established");
+});
+
+test("ambiguous aliases remain unresolved for both host speakers and proposed subjects", async () => {
+    const registry = [
+        { id: "character:alex-a.png", name: "Alex A", aliases: ["Alex"] },
+        { id: "character:alex-b.png", name: "Alex B", aliases: ["Alex"] }
+    ];
+    const src = source("ambiguous-alias", "Alex says the door is open.", 0, "assistant", "Alex", registry);
+    const result = await validateStructuredMemoryClaims([
+        proposal(src, { subject: "Alex", reportedSpeaker: "Alex" })
+    ], [src], identity, [owned(src)]);
+    assert.equal(result.accepted.length, 1);
+    const claim = result.accepted[0];
+    assert.equal(src.speakerId, null);
+    assert.equal(src.speakerStatus, "ambiguous-host-name");
+    assert.deepEqual(claim.attribution.speakerCharacterIds, []);
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "ambiguous");
+    assert.equal(claim.reportedSpeakerCharacterId, null);
+    assert.equal(claim.reportedSpeakerStatus, "reported-speech-not-established");
+});
+
+test("reported speaker, source speaker, subject and addressee remain distinct", async () => {
+    const src = source("reported-speech", 'Mira said, "I will return the key."', 0, "user", "");
+    const claimProposal = proposal(src, {
+        subject: "Mira", reportedSpeaker: "Mira", text: "Mira reportedly promised to return the key."
+    });
+    const result = await validateStructuredMemoryClaims([claimProposal], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0);
+    const claim = result.accepted[0];
+    assert.deepEqual(claim.attribution.speakerCharacterIds, ["host:user"]);
+    assert.equal(claim.reportedSpeakerCharacterId, "character:mira.png");
+    assert.equal(claim.subjectCharacterId, "character:mira.png");
+    assert.equal(claim.addresseeCharacterId, null);
+    assert.deepEqual(claim.witnessCharacterIds, []);
+});
+
+test("absent host identity is preserved as unresolved rather than inferred from provider output", async () => {
+    const src = source("absent-host-identity", "A stranger says the door is open.", 0, "assistant", "Unknown");
+    const result = await validateStructuredMemoryClaims([
+        proposal(src, { subject: "Mira", reportedSpeaker: "Mira" })
+    ], [src], identity, [owned(src)]);
+    assert.equal(result.accepted.length, 1);
+    const claim = result.accepted[0];
+    assert.equal(claim.attribution.speakerCharacterIds.length, 0);
+    assert.deepEqual(claim.attribution.speakerIdentityStatuses, ["unresolved-host-identity"]);
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.reportedSpeakerCharacterId, null);
+});
+
+test("cross-chunk independently owned evidence is merged only as complete alternative support groups", async () => {
+    const first = source("cross-a", "Mira holds the silver key.", 0);
+    const second = source("cross-b", "Mira still holds the silver key.", 1);
+    const a = await validateStructuredMemoryClaims([proposal(first, { id: "provider-a" })],
+        [first, second], identity, [owned(first)]);
+    const b = await validateStructuredMemoryClaims([proposal(second, { id: "provider-b" })],
+        [first, second], identity, [owned(second)]);
+    assert.equal(a.rejected.length, 0);
+    assert.equal(b.rejected.length, 0);
+    assert.equal(a.accepted[0].id, b.accepted[0].id);
+    const merged = mergeStructuredChunkClaims([a.accepted, b.accepted]);
+    assert.equal(merged.conflicts.length, 0);
+    assert.equal(merged.claims.length, 1);
+    assert.equal(merged.claims[0].supportGroups.length, 2);
+    assert.deepEqual(merged.claims[0].supportGroups.map(group => group[0].messageId), ["cross-a", "cross-b"]);
+});
+
+test("cross-chunk semantic conflicts fail closed instead of publishing partial evidence", () => {
+    const left = {
+        id: "same", kind: "fact", text: "Mira holds the key.", subjectCandidate: "Mira",
+        certainty: "explicit", polarity: "affirmative", sceneKey: "s", chapterKey: "c",
+        relation: { type: "none", targetClaimId: null }, supportGroups: [[{ messageId: "a" }]],
+        attribution: { sourceSpeakers: [], speakerCharacterIds: [], mentionedCharacterIds: [], speakerIdentityStatuses: [], witnessCharacterIds: [] }
+    };
+    const right = { ...left, text: "Mira does not hold the key.", supportGroups: [[{ messageId: "b" }]] };
+    const merged = mergeStructuredChunkClaims([[left], [right]]);
+    assert.equal(merged.claims.length, 1);
+    assert.equal(merged.conflicts.length, 1);
 });
 
 test("incremental summary updates only changed scene content and preserves unchanged revisions", async () => {
@@ -228,7 +335,9 @@ test("structured claims pass the chunk-store barrier and publish traceable scene
     });
     assert.equal(created.status, "created");
     const source = captured.sources[0];
-    const sourceTexts = new Map([[source.messageId, { text: source.text, role: source.role, speaker: source.speaker }]]);
+    const sourceTexts = new Map([[source.messageId, { text: source.text, role: source.role, speaker: source.speaker,
+        speakerId: source.speakerId, speakerStatus: source.speakerStatus, recipientId: source.recipientId,
+        characterRegistry: source.characterRegistry }]]);
     for (const plan of planned.chunks) {
         const lease = await chunks.claimChunk(resolved, claimed.job, created.generation.generationId, {
             owner: "structured-publication-chunk", leaseMs: 12000
