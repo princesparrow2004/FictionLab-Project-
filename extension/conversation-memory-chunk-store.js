@@ -217,6 +217,10 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
         JSON.stringify(sourceSpeakers) === JSON.stringify(claim.attribution.sourceSpeakers) &&
         JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.mentionedCharacterIds) &&
         JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.attribution.mentionedCharacterIds) &&
+        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.participantCharacterIds) &&
+        JSON.stringify([...mentioned].sort()) === JSON.stringify(claim.attribution.participantCharacterIds) &&
+        claim.participantAttributionStatus === "mentioned-not-witnessed" &&
+        claim.attribution.participantStatus === "mentioned-not-witnessed" &&
         (recipientIds.length === 1 ? recipientIds[0] : null) === (claim.addresseeCharacterId || null) &&
         claim.attribution.addresseeCharacterId === (claim.addresseeCharacterId || null) &&
         claim.attribution.addresseeStatus === (recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved") &&
@@ -234,7 +238,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
     const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups", "groundingStatus", "modelVersion",
         "subject", "subjectCandidate", "subjectCharacterId", "subjectAttributionStatus", "reportedSpeakerCandidate",
         "reportedSpeakerCharacterId", "reportedSpeakerStatus", "addresseeCharacterId", "mentionedCharacterIds",
-        "witnessCharacterIds", "sourceContentStatus", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
+        "participantCharacterIds", "participantAttributionStatus", "witnessCharacterIds", "sourceContentStatus", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
         "chapterKey", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
     const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
         "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus", "recipientId", "ownerChunkId"]);
@@ -268,6 +272,8 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                     claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
                     !Array.isArray(claim.attribution.mentionedCharacterIds) ||
                     claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
+                    !Array.isArray(claim.participantCharacterIds) || claim.participantCharacterIds.some(value => typeof value !== "string") ||
+                    claim.participantAttributionStatus !== "mentioned-not-witnessed" ||
                     !Array.isArray(claim.attribution.witnessCharacterIds) || claim.attribution.witnessCharacterIds.length !== 0 ||
                     !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
                     claim.sourceContentStatus !== "source-attested-truth-not-established")) ||
