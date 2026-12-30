@@ -205,7 +205,8 @@ function claimMap(claims) {
     if (!Array.isArray(claims)) return null;
     const map = new Map();
     for (const claim of claims) {
-        if (!claim || !bounded(claim.id, 300) || map.has(claim.id)) return null;
+        if (!claim || !bounded(claim.id, 300) || map.has(claim.id) ||
+            !Array.isArray(claim.supportGroups) || !claim.supportGroups.length) return null;
         map.set(claim.id, claim);
     }
     return map;
@@ -238,6 +239,15 @@ export function createEmptyKnowledgePlane(identity) {
  * snapshot and chunk-owned ranges. Provider IDs, identities, hashes, offsets,
  * chronology, statuses and verification booleans are ignored; record IDs and all
  * provenance fields are deterministically reconstructed here.
+ */
+/**
+ * @param {object} proposals Untrusted {observations, disclosures, knowledgeTransitions} proposals.
+ * @param {object[]} acceptedClaims Claims already admitted by the structured-claim validator.
+ * @param {object} identity Canonical active chat/branch identity.
+ * @param {object[]} sources Canonical source snapshot returned by collectConversationSources().
+ * @param {object[]} ownedRanges Absolute UTF-16 ranges owned by this extraction chunk.
+ * Transition acquisition uses {kind: "observation"|"disclosure", recordIndex} to reference
+ * an accepted record in the corresponding returned array; the persisted form stores its stable ID.
  */
 export async function validateProposedKnowledgeRecords(proposals, acceptedClaims, identity, sources, ownedRanges) {
     const rejected = [], observations = [], disclosures = [], transitions = [];
@@ -399,7 +409,15 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
         else ids.add(item.id);
     }
     const checkCommon = (item, claim, kind, requireClaimSupport = true) => {
-        if (!claim || !Array.isArray(item.supportGroups) || !item.supportGroups.length ||
+        if (!claim || !Array.isArray(item.supportGroups) || item.supportGroups.length < 1 ||
+            item.supportGroups.length > KNOWLEDGE_LIMITS.maxSupportGroups ||
+            item.supportGroups.some(group => !Array.isArray(group) || group.length < 1 ||
+                group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup || group.some(ref =>
+                    !ref || !bounded(ref.messageId, 300) || !bounded(ref.sourceHash, 300) ||
+                    ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                    !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+                    ref.start < 0 || ref.end <= ref.start || !Number.isSafeInteger(ref.sourceOrdinal) ||
+                    typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.length)) ||
             (requireClaimSupport && !exactClaimSupport(claim, item.supportGroups)) || !item.chronology ||
             !sourcePosition(item.chronology.firstSourceOrdinal, item.chronology.firstSourceOffset) ||
             !sourcePosition(item.chronology.lastSourceOrdinal, item.chronology.lastSourceOffset) ||
@@ -470,7 +488,7 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
         }
         if (item) {
             checkCommon(item, claim, "disclosure");
-            const refs = item.supportGroups.flat();
+            const refs = Array.isArray(item.supportGroups) ? item.supportGroups.flat() : [];
             if (item.providerCharacterId !== claim?.reportedSpeakerCharacterId ||
                 !claim?.reportedSpeakerStatus?.startsWith("resolved-from-host-registry") ||
                 item.recipientCharacterIds.some(id => !refs.some(ref => ref.recipientId === id)) ||
