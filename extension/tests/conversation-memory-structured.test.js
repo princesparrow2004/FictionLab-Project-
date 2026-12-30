@@ -189,6 +189,9 @@ test("provider-forged subjects and addressees never become verified host charact
     assert.equal(claim.reportedSpeakerCharacterId, null);
     assert.equal(claim.addresseeCharacterId, null);
     assert.deepEqual(claim.attribution.speakerCharacterIds, ["character:mira.png"]);
+    assert.deepEqual(claim.mentionedCharacterIds, []);
+    assert.deepEqual(claim.participantCharacterIds, []);
+    assert.equal(claim.participantAttributionStatus, "unresolved");
     assert.deepEqual(claim.witnessCharacterIds, []);
     assert.equal(claim.sourceContentStatus, "source-attested-truth-not-established");
 });
