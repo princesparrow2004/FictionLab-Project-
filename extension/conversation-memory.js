@@ -225,6 +225,17 @@ export function validateConversationMemory(memory, identity) {
                 !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 (claim.subject !== null && claim.subject !== undefined && typeof claim.subject !== "string") ||
+                (claim.attribution.schemaVersion !== undefined && (claim.attribution.schemaVersion !== 2 ||
+                    !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence"].includes(claim.subjectAttributionStatus) ||
+                    (claim.subjectCharacterId != null && typeof claim.subjectCharacterId !== "string") ||
+                    claim.attribution.subjectCharacterId !== (claim.subjectCharacterId || null) ||
+                    !Array.isArray(claim.attribution.speakerCharacterIds) ||
+                    claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
+                    !Array.isArray(claim.attribution.mentionedCharacterIds) ||
+                    claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
+                    !Array.isArray(claim.attribution.witnessCharacterIds) || claim.attribution.witnessCharacterIds.length !== 0 ||
+                    !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
+                    claim.sourceContentStatus !== "source-attested-truth-not-established")) ||
                 !claim.relation || !["none", "correction", "contradiction", "update"].includes(claim.relation.type) ||
                 !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)) {
                 errors.push("A structured memory claim has invalid type, attribution, chronology or relationship metadata.");
