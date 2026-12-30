@@ -247,12 +247,12 @@ test("malformed or stale-evidence responses are rejected before any memory commi
 
 
 test("structured chunk requests require typed attribution and exact absolute source ranges", async () => {
-    const sourceText = "Mira promised to return the silver key tomorrow.";
+    const sourceText = "Alice lives in Oslo.";
     let sourceHash = "";
     const h = harness({ sendRequest: async () => ({ content: JSON.stringify({ claims: [{
-        id: "structured-claim", kind: "promise", text: "Mira promised to return the silver key tomorrow.",
-        subject: "Mira", certainty: "explicit", polarity: "affirmative",
-        eventTime: "tomorrow", temporalQualifier: "tomorrow",
+        id: "structured-claim", kind: "fact", text: "Alice lives in Oslo.",
+        subject: "Alice", certainty: "explicit", polarity: "affirmative",
+        eventTime: null, temporalQualifier: null,
         sceneKey: "scene-m1", chapterKey: "chapter-m1",
         relation: { type: "none", targetClaimId: null },
         supportGroups: [[{
@@ -272,7 +272,7 @@ test("structured chunk requests require typed attribution and exact absolute sou
     });
     assert.equal(result.status, "success");
     assert.equal(result.claims[0].modelVersion, 2);
-    assert.equal(result.claims[0].kind, "promise");
+    assert.equal(result.claims[0].kind, "fact");
     assert.deepEqual(result.claims[0].attribution.sourceSpeakers, ["user"]);
     assert.equal(result.claims[0].supportGroups[0][0].start, 0);
     assert.equal(result.claims[0].supportGroups[0][0].end, sourceText.length);
