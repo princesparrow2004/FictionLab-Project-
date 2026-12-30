@@ -36,23 +36,28 @@ function uniqueSourceRanges(claims) {
 }
 
 function quoteMentions(quote, alias) {
-    if (typeof quote !== "string" || !alias) return false;
-    try { return new RegExp("(^|[^\\p{L}\\p{N}_])" + alias.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&") + "($|[^\\p{L}\\p{N}_])", "iu").test(quote); }
-    catch { return quote.toLocaleLowerCase().includes(alias.toLocaleLowerCase()); }
+    if (typeof quote !== "string" || typeof alias !== "string" || !alias.trim()) return false;
+    const normalize = value => " " + value.toLocaleLowerCase().normalize("NFKC").replace(/[^\\p{L}\\p{N}_]+/gu, " ").trim() + " ";
+    return normalize(quote).includes(normalize(alias));
 }
 function resolveAcrossSupportGroups(candidate, groups, sourceMap, role, claimText = null) {
-    if (role === "subject" && typeof claimText === "string" && !quoteMentions(claimText, candidate)) {
-        return { id: null, name: null, status: "not-named-in-claim", evidence: [] };
-    }
     const results = (groups || []).map(group => resolveCharacterRole(candidate, group, sourceMap, role, claimText));
     const resolved = results.filter(result => result.id);
     if (!resolved.length) {
         const statuses = results.map(result => result.status);
-        return { id: null, name: null, status: statuses.includes("ambiguous") ? "ambiguous" :
-            statuses.includes("role-not-established") ? (groups.flat().some(ref => quoteMentions(ref.evidenceQuote, candidate)) ? "role-not-established" : "not-mentioned-in-evidence") :
-            statuses.includes("reported-speech-not-established") ? "reported-speech-not-established" : "unresolved", evidence: [] };
+        const mentioned = (groups || []).flat().some(ref => quoteMentions(ref.evidenceQuote, candidate));
+        const inClaim = role !== "subject" || (typeof claimText === "string" && quoteMentions(claimText, candidate));
+        const status = statuses.includes("ambiguous") ? "ambiguous" :
+            !mentioned ? "not-mentioned-in-evidence" :
+            !inClaim ? "not-named-in-claim" :
+            statuses.includes("reported-speech-not-established") ? "reported-speech-not-established" :
+            statuses.includes("role-not-established") ? "role-not-established" : "unresolved";
+        return { id: null, name: null, status, evidence: [] };
     }
     if (new Set(resolved.map(result => result.id)).size !== 1) return { id: null, name: null, status: "ambiguous", evidence: [] };
+    if (role === "subject" && typeof claimText === "string" && !quoteMentions(claimText, candidate)) {
+        return { id: null, name: null, status: "not-named-in-claim", evidence: [] };
+    }
     return { ...resolved[0], evidence: resolved.flatMap(result => result.evidence) };
 }
 export function reconcileStructuredClaimAttribution(claim, sources) {
