@@ -152,7 +152,7 @@ test("alternate surviving evidence keeps a claim after one supporting source is 
     const context = makeContext("runtime-partial", chat, { eventSource: hub });
     const identity = resolveConversationMemoryIdentity(context);
     const store = createMemoryStore();
-    const collected = await collectConversationSources(chat, identity);
+    const collected = await collectConversationSources(chat, identity, context);
     const hashes = new Map(collected.sources.map(source => [source.messageId, source.sourceHash]));
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "claim", kind: "decision", text: "They agreed.", supportGroups: [[ref("m1", hashes.get("m1"), identity)], [ref("m2", hashes.get("m2"), identity)]] });
@@ -176,7 +176,7 @@ test("message editing changes source revision and invalidates unsupported claim"
     const context = makeContext("runtime-edit", chat, { eventSource: hub });
     const identity = resolveConversationMemoryIdentity(context);
     const store = createMemoryStore();
-    const before = await collectConversationSources(chat, identity);
+    const before = await collectConversationSources(chat, identity, context);
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "travel", kind: "promise", text: "They promised to travel.", supportGroups: [[ref("edit-id", before.sources[0].sourceHash, identity)]] });
     memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["travel"] });
@@ -197,7 +197,7 @@ test("opt-in preserve-memory policy retains deleted-source claim with preserved 
     const context = makeContext("runtime-preserve", chat, { eventSource: hub });
     const identity = resolveConversationMemoryIdentity(context);
     const store = createMemoryStore();
-    const before = await collectConversationSources(chat, identity);
+    const before = await collectConversationSources(chat, identity, context);
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "keep", kind: "fact", text: "Retained memory.", supportGroups: [[ref("keep-id", before.sources[0].sourceHash, identity)]] });
     memory.sourceFingerprint = before.sourceFingerprint;
@@ -240,7 +240,7 @@ test("same-chat truncation is reconciled on CHAT_CHANGED without relying on mess
     const context = makeContext("runtime-truncate", chat, { eventSource: hub });
     const identity = resolveConversationMemoryIdentity(context);
     const store = createMemoryStore();
-    const before = await collectConversationSources(chat, identity);
+    const before = await collectConversationSources(chat, identity, context);
     const second = before.sources.find(source => source.messageId === "truncate");
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "truncated-claim", kind: "event", text: "This event is removed by truncation.", supportGroups: [[ref("truncate", second.sourceHash, identity)]] });
@@ -266,7 +266,7 @@ test("swiping to a changed variant invalidates claims attached to the previous m
     const context = makeContext("runtime-swipe", chat, { eventSource: hub });
     const identity = resolveConversationMemoryIdentity(context);
     const store = createMemoryStore();
-    const before = await collectConversationSources(chat, identity);
+    const before = await collectConversationSources(chat, identity, context);
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "old-swipe", kind: "fact", text: "The old swipe is no longer active.", supportGroups: [[ref("swipe-source", before.sources[0].sourceHash, identity)]] });
     memory.sourceFingerprint = before.sourceFingerprint;
@@ -287,7 +287,7 @@ test("failed source-message save leaves the last committed memory untouched", as
     const context = makeContext("runtime-delete-save-fail", chat, { eventSource: hub, failSave: true });
     const identity = resolveConversationMemoryIdentity(context);
     const store = createMemoryStore();
-    const before = await collectConversationSources(chat, identity);
+    const before = await collectConversationSources(chat, identity, context);
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "durable-claim", kind: "event", text: "This remains until deletion is saved.", supportGroups: [[ref("durable-id", before.sources[0].sourceHash, identity)]] });
     memory.sourceFingerprint = before.sourceFingerprint;
