@@ -26,7 +26,8 @@ const credential = /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[
 
 function sameIdentity(a, b) { return Boolean(a && b && KEYS.every(key => a[key] === b[key])); }
 function sourceValid(source, ref, identity) {
-    return Boolean(source && typeof source.text === "string" && sameIdentity(ref, identity) &&
+    return Boolean(source && typeof source.text === "string" && source.chatId === identity.chatId &&
+        source.branchId === identity.branchId && sameIdentity(ref, identity) &&
         ref.messageId === source.messageId && ref.sourceHash === source.sourceHash &&
         Number.isSafeInteger(ref.startOffset) && Number.isSafeInteger(ref.endOffset) &&
         ref.startOffset >= 0 && ref.endOffset > ref.startOffset && ref.endOffset <= source.text.length &&
@@ -86,14 +87,15 @@ export function validateDialoguePlane(plane, identity) {
             (typeof item.verbatimText !== "string" || item.verbatimText.length > DIALOGUE_LIMITS.maxExcerptLength || item.isVerbatim !== true)) {
             return { valid: false, errors: ["Important dialogue lacks a bounded verbatim excerpt."] };
         }
-        if (!["critical", "high"].includes(item.tier) && item.verbatimText !== undefined) {
+        if (!["critical", "high"].includes(item.tier) && (item.verbatimText !== undefined || item.isVerbatim !== false)) {
             return { valid: false, errors: ["Non-archived dialogue must not duplicate source text."] };
         }
     }
     return { valid: true, errors: [] };
 }
 export async function classifyDialogueUnit({ identity, source, startOffset, endOffset, contextSources = [], modelProposal = null, evaluationRevision = 1 }) {
-    if (!identity?.valid || !source || typeof source.text !== "string" || typeof source.messageId !== "string" ||
+    if (!identity?.valid || !source || source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
+        typeof source.text !== "string" || typeof source.messageId !== "string" ||
         typeof source.sourceHash !== "string" || !Number.isSafeInteger(source.sourceOrdinal) ||
         !Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) || startOffset < 0 ||
         endOffset <= startOffset || endOffset > source.text.length || endOffset - startOffset > DIALOGUE_LIMITS.maxExcerptLength) {
