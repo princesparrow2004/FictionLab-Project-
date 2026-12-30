@@ -760,3 +760,14 @@ Add adversarial tests through the real production adapter, chunk worker, hierarc
 - Keep R4C, R5, R6, live host/provider/Android testing, new epistemic permissions and unrelated UI redesign out of scope.
 
 **Single completion criterion:** the current chat can asynchronously produce, validate, atomically publish and incrementally maintain a complete chapter→arc→volume hierarchy; a real runtime retrieval call returns only current, non-erased, correctly budgeted world memory; and the dedicated memory section is safely integrated into the actual prompt path without mutating or hiding the transcript. All of this is demonstrated by exact-SHA GitHub Actions evidence.
+
+
+## R4B Slice 4 delivery checkpoint — 2026-12-31
+
+**Implementation status:** integrated implementation committed directly to `main` from the authorized starting SHA. Slice 4 adds model-generated scene/chapter hierarchy and explicit-boundary arc/volume consolidation; bounded splitting and incremental node reuse; claim de-duplication; atomic hierarchy/dependency publication with source, lease, revision, and erasure-state fencing; and world-only generation-time retrieval with provider-aware budget admission and atomic prompt injection.
+
+**Integrity rules preserved:** summaries remain lossy navigation aids; they do not replace claims or canonical transcript evidence. Unknown, duplicate, cross-chat, cross-branch, non-owned, or unsupported references fail closed. Unassigned or conflicting hierarchy boundaries remain unassigned. Erasure and stale source state cannot be published or retrieved.
+
+**Regression evidence:** the exact-source run #1260 checked out `3003733e2879330fa8e2ec782905fa36a3577b81`; all focused R3/R4B/Conversation Memory/playthrough suites and the complete extension suite passed (690 tests, 0 failures), and configured JavaScript syntax checks passed. The workflow is being extended to syntax-check the new hierarchy module explicitly; the checkpoint commit must be verified by its own fresh exact-SHA Actions run.
+
+**Remaining external verification:** live host/provider smoke testing in SillyTavern is not performed by GitHub Actions.
