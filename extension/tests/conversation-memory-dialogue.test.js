@@ -5,7 +5,7 @@ import {
     createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate,
     reclassifyDialogueCandidate, validateDialoguePlane
 } from "../conversation-memory-dialogue.js";
-import { createEmptyConversationMemory, resolveConversationMemoryIdentity, validateConversationMemory } from "../conversation-memory.js";
+import { createEmptyConversationMemory, resolveConversationMemoryIdentity, validateConversationMemory, reconcileConversationMemory, applyMemoryErasureLedger } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 
 const identity = resolveConversationMemoryIdentity({
@@ -160,4 +160,29 @@ test("legacy memory without a dialogue plane remains valid", () => {
     const memory = createEmptyConversationMemory(identity);
     delete memory.dialoguePlane;
     assert.equal(validateConversationMemory(memory, identity).valid, true);
+});
+
+test("canonical source reconciliation invalidates edited and deleted dialogue revisions", async () => {
+    const original = source("I promise I will return.");
+    const classified = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
+    const memory = createEmptyConversationMemory(identity);
+    memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, classified)).plane;
+    const unchanged = reconcileConversationMemory(memory, [original], { identity });
+    assert.equal(unchanged.memory.dialoguePlane.archive.length, 1);
+    const edited = { ...original, text: "I promise I will not return.", sourceHash: "edited-revision" };
+    const afterEdit = reconcileConversationMemory(memory, [edited], { identity });
+    assert.equal(afterEdit.memory.dialoguePlane.archive.length, 0);
+    const afterDelete = reconcileConversationMemory(memory, [], { identity });
+    assert.equal(afterDelete.memory.dialoguePlane.archive.length, 0);
+});
+
+test("persistent erasure tombstones filter dialogue excerpts sharing erased source provenance", async () => {
+    const original = source("I promise I will return.");
+    const classified = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
+    const memory = createEmptyConversationMemory(identity);
+    memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, classified)).plane;
+    const erased = await applyMemoryErasureLedger(memory, {
+        tombstones: [{ claimHash: "erased-claim", sourceHashes: [original.sourceHash], evidenceHashes: [] }]
+    });
+    assert.equal(erased.dialoguePlane.archive.length, 0);
 });
