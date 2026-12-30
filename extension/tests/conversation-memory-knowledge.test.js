@@ -261,7 +261,7 @@ test("explicit evidence-wide erasure tombstones erase matching quotes across sou
     const first = source("m-evidence-wide-a", "Mira opened the vault.", 0);
     const second = source("m-evidence-wide-b", "Mira opened the vault.", 1);
     const plane = await makeSharedEvidencePlane(first, second);
-    const evidenceHash = await sha256Hex("Mira opened the vault.".normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase());
+    const evidenceHash = await sha256Hex("Mira opened the vault.".normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase());
     const { tombstones } = await eraseKnowledgeRecords(plane, { evidenceHashes: [evidenceHash] });
     assert.equal(tombstones.filter(item => item.knowledgeScope === "evidence").length, 1);
     const restored = await applyKnowledgeErasureLedger(plane, { tombstones });
