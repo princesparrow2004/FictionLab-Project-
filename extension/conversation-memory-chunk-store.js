@@ -1,7 +1,7 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { validateConversationMemoryManifest } from "./conversation-memory-chunk-planner.js";
 import { validateConversationMemory } from "./conversation-memory.js";
-import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries } from "./conversation-memory-structured.js";
+import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, mergeStructuredChunkClaims } from "./conversation-memory-structured.js";
 
 const ACTIVE_GENERATIONS = new Set(["planned", "running", "ready_to_publish"]);
 const TERMINAL_GENERATIONS = new Set(["completed", "cancelled", "stale", "failed"]);
@@ -927,19 +927,17 @@ export function createConversationMemoryChunkStore(options = {}) {
                     });
                 };
 
-                const chunkClaims = [];
-                const seenChunkClaimIds = new Set();
+                const validatedChunkSets = [];
                 for (const chunk of ordered) {
                     const validated = validateClaims(chunk.resultClaims, generation, chunk, sourceTexts);
-                    for (const claim of validated) {
-                        if (seenChunkClaimIds.has(claim.id)) {
-                            result = { status: "duplicate-claim-id", memory: null };
-                            return;
-                        }
-                        seenChunkClaimIds.add(claim.id);
-                        if (!isErased(claim)) chunkClaims.push(claim);
-                    }
+                    validatedChunkSets.push(validated.filter(claim => !isErased(claim)));
                 }
+                const crossChunkMerge = mergeStructuredChunkClaims(validatedChunkSets);
+                if (crossChunkMerge.conflicts.length) {
+                    result = { status: "cross-chunk-claim-conflict", memory: null };
+                    return;
+                }
+                const chunkClaims = crossChunkMerge.claims;
 
                 const previous = memoryEnvelope?.memory || {
                     schemaVersion: 1, modelVersion: MEMORY_MODEL_VERSION,
