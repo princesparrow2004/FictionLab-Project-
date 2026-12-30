@@ -216,8 +216,8 @@ function supportReferenceKey(ref) {
         !bounded(ref.messageId, 300) || !bounded(ref.sourceHash, 300) ||
         typeof ref.chatId !== "string" || typeof ref.branchId !== "string" ||
         !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
-        ref.start < 0 || ref.end <= ref.start || !Number.isSafeInteger(ref.sourceOrdinal) ||
-        ref.sourceOrdinal < 0 || typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.length) return null;
+        ref.start < 0 || ref.end <= ref.start ||
+        typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.length) return null;
     return JSON.stringify([
         ref.messageId, ref.sourceHash, ref.chatId, ref.branchId,
         ref.start, ref.end, ref.evidenceQuote
