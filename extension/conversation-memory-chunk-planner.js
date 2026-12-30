@@ -66,6 +66,7 @@ function serializedPromptLength(ranges, sourcesById, identity, fingerprint, prio
         '{"identity":{"chatId":'.length + jsonStringLength(identity.chatId) +
         ',"branchId":'.length + jsonStringLength(identity.branchId) +
         '},"sourceFingerprint":'.length + jsonStringLength(fingerprint) +
+        ',"priorClaims":'.length + priorClaimsJson.length +
         ',"sources":['.length + ']}'.length + PROMPT_SUFFIX.length;
     for (let i = 0; i < ranges.length; i++) {
         const range = ranges[i];
