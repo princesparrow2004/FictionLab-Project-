@@ -33,6 +33,40 @@ function uniqueSourceRanges(claims) {
         a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);
 }
 
+function escapeRegExp(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+function quoteMentions(quote, alias) {
+    if (typeof quote !== "string" || !alias) return false;
+    try { return new RegExp("(^|[^\\p{L}\\p{N}_])" + escapeRegExp(alias) + "($|[^\\p{L}\\p{N}_])", "iu").test(quote); }
+    catch { return quote.toLocaleLowerCase().includes(alias.toLocaleLowerCase()); }
+}
+function characterResolution(candidate, refs, sourceMap, requireReportedSpeech = false) {
+    if (!boundedString(candidate, 240)) return { id: null, name: null, status: "unresolved" };
+    const registries = refs.map(ref => sourceMap.get(ref.messageId)?.characterRegistry || []);
+    const all = new Map();
+    for (const registry of registries) for (const item of registry) {
+        if (!item || typeof item.id !== "string" || typeof item.name !== "string" || !Array.isArray(item.aliases)) continue;
+        all.set(item.id, item);
+    }
+    const normalized = candidate.trim().toLocaleLowerCase();
+    const matches = [...all.values()].filter(item => item.aliases.some(alias =>
+        alias.toLocaleLowerCase() === normalized));
+    if (matches.length !== 1) return { id: null, name: null, status: matches.length > 1 ? "ambiguous" : "unresolved" };
+    const character = matches[0];
+    const supported = refs.some(ref => quoteMentions(ref.evidenceQuote, character.name) ||
+        character.aliases.some(alias => quoteMentions(ref.evidenceQuote, alias)));
+    if (!supported) return { id: null, name: null, status: "not-mentioned-in-evidence" };
+    if (requireReportedSpeech) {
+        const reported = refs.some(ref => {
+            const quote = ref.evidenceQuote;
+            const aliases = [character.name, ...character.aliases].filter(Boolean);
+            return aliases.some(alias => quoteMentions(quote, alias)) &&
+                /\\b(said|says|told|asked|replied|answered|whispered|shouted|wrote|texted|announced|claimed)\\b/i.test(quote);
+        });
+        if (!reported) return { id: null, name: null, status: "reported-speech-not-established" };
+    }
+    return { id: character.id, name: character.name || candidate.trim(), status: "resolved-from-host-registry-and-evidence" };
+}
+
 /**
  * Strict structured-output gate for the chunked R4B pipeline. Evidence offsets
  * are absolute UTF-16 offsets into the immutable message revision and must be
@@ -148,6 +182,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                     chatId: identity.chatId, branchId: identity.branchId,
                     start: ref.start, end: ref.end, sourceOrdinal: source.sourceOrdinal,
                     sourceRole: source.role || "unknown", sourceSpeaker: speaker,
+                    sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
+                    sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
+                    recipientId: source.recipientId || null,
                     evidenceQuote: ref.evidenceQuote
                 });
             }
@@ -161,14 +198,46 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const orderedRefs = validGroups.flat().sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
         const first = orderedRefs[0];
+        const subjectResolution = characterResolution(proposal.subject, orderedRefs, sourceMap);
+        const reportedResolution = characterResolution(proposal.reportedSpeaker, orderedRefs, sourceMap, true);
+        const speakerIds = [...new Set(orderedRefs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
+        const recipientIds = [...new Set(orderedRefs.map(ref => ref.recipientId).filter(Boolean))];
+        const mentioned = new Set();
+        for (const ref of orderedRefs) {
+            const registry = sourceMap.get(ref.messageId)?.characterRegistry || [];
+            for (const character of registry) if (character.aliases.some(alias => quoteMentions(ref.evidenceQuote, alias))) {
+                mentioned.add(character.id);
+            }
+        }
         seen.add(proposal.id);
         accepted.push({
             modelVersion: MEMORY_MODEL_VERSION,
             id: proposal.id,
             kind: proposal.kind,
             text: proposal.text.trim(),
-            subject: proposal.subject == null ? null : proposal.subject.trim(),
-            attribution: { sourceSpeakers: [...sourceSpeakers].sort(), subject: proposal.subject == null ? null : proposal.subject.trim() },
+            subject: subjectResolution.name,
+            subjectCharacterId: subjectResolution.id,
+            subjectAttributionStatus: subjectResolution.status,
+            attribution: {
+                sourceSpeakers: [...sourceSpeakers].sort(),
+                speakerCharacterIds: speakerIds,
+                speakerIdentityStatuses: [...new Set(orderedRefs.map(ref => ref.sourceSpeakerStatus))].sort(),
+                subject: subjectResolution.name,
+                subjectCharacterId: subjectResolution.id,
+                subjectStatus: subjectResolution.status,
+                reportedSpeakerCharacterId: reportedResolution.id,
+                reportedSpeakerStatus: reportedResolution.status,
+                addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
+                addresseeStatus: recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved",
+                mentionedCharacterIds: [...mentioned].sort(),
+                witnessCharacterIds: []
+            },
+            reportedSpeakerCharacterId: reportedResolution.id,
+            reportedSpeakerStatus: reportedResolution.status,
+            addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
+            mentionedCharacterIds: [...mentioned].sort(),
+            witnessCharacterIds: [],
+            sourceContentStatus: "source-attested-truth-not-established",
             certainty: proposal.certainty,
             polarity: proposal.polarity,
             eventTime: proposal.eventTime == null ? null : proposal.eventTime.trim(),
