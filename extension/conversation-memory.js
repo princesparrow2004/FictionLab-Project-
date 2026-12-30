@@ -122,6 +122,22 @@ function buildCharacterRegistry(characters) {
     return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function characterRegistryIsComplete(characters) {
+    if (!Array.isArray(characters) || characters.length === 0) return false;
+    const ids = new Set();
+    for (const character of characters) {
+        if (!character || typeof character !== "object" || typeof character.avatar !== "string" ||
+            !character.avatar.trim() || ids.has(character.avatar) ||
+            typeof character.name !== "string" || !character.name.trim()) return false;
+        ids.add(character.avatar);
+        for (const key of ["aliases", "alternate_names"]) {
+            if (character[key] !== undefined && (!Array.isArray(character[key]) ||
+                character[key].some(value => typeof value !== "string" || !value.trim()))) return false;
+        }
+    }
+    return true;
+}
+
 function resolveHostSpeaker(message, role, identity, registry, options) {
     if (role === "user") return { id: "host:user", status: "host-role", label: "user" };
     if (role === "system") return { id: "host:system", status: "host-role", label: "system" };
@@ -150,6 +166,7 @@ export async function collectConversationSources(chat, identity, options = {}) {
     if (!identity?.valid) throw new Error(identity?.error || "Conversation memory identity unavailable.");
     const provenance = ensureMessageProvenance(chat, options);
     const characterRegistry = buildCharacterRegistry(options.characters);
+    const characterRegistryTrusted = characterRegistryIsComplete(options.characters);
     const sources = [];
     for (let index = 0; index < (chat || []).length; index++) {
         const message = chat[index];
@@ -170,9 +187,10 @@ export async function collectConversationSources(chat, identity, options = {}) {
             speakerStatus: hostSpeaker.status, recipientId });
         const sourceHash = await sha256Hex(JSON.stringify({ role, speaker, speakerId: hostSpeaker.id,
             attributionHash, text }));
+        const dialogueSourceHash = await sha256Hex(JSON.stringify({ role, text }));
         sources.push({
-            messageId: id, sourceHash, role, speaker, speakerId: hostSpeaker.id,
-            speakerStatus: hostSpeaker.status, recipientId, characterRegistry, text,
+            messageId: id, sourceHash, dialogueSourceHash, role, speaker, speakerId: hostSpeaker.id,
+            speakerStatus: hostSpeaker.status, recipientId, characterRegistry, characterRegistryTrusted, text,
             chatId: identity.chatId, branchId: identity.branchId,
             messageIndex: index, sourceOrdinal: sources.length
         });

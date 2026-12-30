@@ -200,7 +200,7 @@ const ATTRIBUTION_PEOPLE = /\b(?:a|an|the)\s+(girl|boy|woman|man|person|guard|so
 function attrNorm(value) { return String(value || "").normalize("NFKC").replace(/[’‘]/gu,"'").trim(); }
 function attrRegistry(name, registry) {
     const key=attrNorm(name).toLocaleLowerCase();
-    const found=(Array.isArray(registry)?registry:[]).filter(item=>item && typeof item.id==="string" &&
+    const found=(Array.isArray(registry)?registry:[]).filter(item=>item && typeof item.id==="string" && item.id.trim() &&
         [item.name,...(Array.isArray(item.aliases)?item.aliases:[])].some(alias=>typeof alias==="string" && attrNorm(alias).toLocaleLowerCase()===key));
     return found.length===1?found[0]:null;
 }
@@ -244,9 +244,13 @@ function attrActionBeat(value) {
     return match[1];
 }
 function attrResolve(name, registry) {
-    if(!name || /^(?:she|he|they|a voice)$/iu.test(name)) return {status:"unknown",speaker:null,speakerId:null};
-    const match=attrRegistry(name,registry);
-    return {status:"known",speaker:name,speakerId:match?.id||null};
+    if(!name) return {status:"unknown",speaker:null,speakerId:null};
+    const literal = attrNorm(name);
+    if (/^(?:she|he|they|a voice)$/iu.test(literal)) return {status:"unresolved",speaker:literal,speakerId:null};
+    const match=attrRegistry(literal,registry);
+    return match
+        ? {status:"known",speaker:literal,speakerId:match.id}
+        : {status:"unresolved",speaker:literal,speakerId:null};
 }
 /**
  * Returns one record per quoted span, including nested spans, plus unquoted

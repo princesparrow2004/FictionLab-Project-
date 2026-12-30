@@ -1153,8 +1153,9 @@ test("erasure racing with restore in either queue order never resurrects the era
 const attribution = text => parseDialogueAttributions(text);
 const firstAttribution = text => attribution(text)[0];
 const knownSpeaker = (record,name,mode="direct") => {
-    assert.equal(record?.status,"known");
+    assert.equal(record?.status,"unresolved");
     assert.equal(record.speaker,name);
+    assert.equal(record.speakerId,null);
     assert.equal(record.mode,mode);
 };
 
@@ -1282,6 +1283,8 @@ test("attribution identity callback gate rejects unknown or conflicting speakers
     assert.equal(attributionIdentityAllowsCallback(maraResolved,maraResolved),true);
     assert.equal(attributionIdentityAllowsCallback(maraResolved,tobinResolved),false);
     assert.equal(attributionIdentityAllowsCallback(firstAttribution('"Move along," a voice called.'),maraResolved),false);
+    assert.equal(mara.status,"unresolved");
+    assert.equal(mara.speaker,"Mara");
     assert.equal(mara.speakerId,null);
 });
 
@@ -1311,7 +1314,8 @@ test("attribution ignores host message author and active-card metadata", () => {
         speakerId:"host-active-character",
         speakerStatus:"unique-host-name"
     });
-    knownSpeaker(record,"Tobin");
+    assert.equal(record.status,"unresolved");
+    assert.equal(record.speaker,"Tobin");
     assert.equal(record.speakerId,null);
 });
 
@@ -1328,9 +1332,10 @@ test("explicit unique aliases resolve IDs, while duplicate registry aliases rema
     assert.equal(unique.status,"known");
     assert.equal(unique.speaker,"M");
     assert.equal(unique.speakerId,"character-m");
-    assert.equal(ambiguous.status,"known");
+    assert.equal(ambiguous.status,"unresolved");
     assert.equal(ambiguous.speaker,"M");
     assert.equal(ambiguous.speakerId,null);
+    assert.equal(attributionIdentityAllowsCallback(ambiguous, ambiguous),false);
 });
 
 

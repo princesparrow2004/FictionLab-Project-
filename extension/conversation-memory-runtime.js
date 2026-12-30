@@ -4,6 +4,7 @@ import {
 } from "./conversation-memory.js";
 
 import { MEMORY_CHUNK_PIPELINE_VERSION } from "./conversation-memory-chunk-worker.js";
+import { reconcileDialogueSources } from "./conversation-memory-dialogue.js";
 
 const MEMORY_EVENTS = [
     "CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED",
@@ -27,6 +28,8 @@ export function createConversationMemoryRuntime(options = {}) {
     const queues = new Map();
     const listeners = [];
     let started = false;
+    let lifecycleEpoch = 0;
+    let activeStorageKey = null;
 
     if (typeof getContext !== "function") throw new Error("Conversation memory runtime requires getContext().");
     if (!store || typeof store.read !== "function" || typeof store.write !== "function") {
@@ -37,13 +40,16 @@ export function createConversationMemoryRuntime(options = {}) {
         return resolveConversationMemoryIdentity(context || {});
     }
 
-    async function processCurrentChat(expectedStorageKey, reason) {
+    async function processCurrentChat(expectedStorageKey, reason, expectedEpoch, attempt = 0) {
+        const currentEpoch = () => expectedEpoch === lifecycleEpoch && activeStorageKey === expectedStorageKey;
+        if (!currentEpoch()) return { status: "cancelled" };
         let context = getContext();
         let identity = currentIdentity(context);
         if (!identity.valid || identity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
         if (!Array.isArray(context.chat)) return { status: "chat-unavailable" };
 
         let collected = await collectConversationSources(context.chat, identity, context);
+        if (!currentEpoch()) return { status: "cancelled" };
         const loaded = await store.read(identity);
         if (loaded.status === "corrupt") return { status: "corrupt-memory", error: loaded.error };
         if (!["valid", "missing"].includes(loaded.status)) {
@@ -68,6 +74,7 @@ export function createConversationMemoryRuntime(options = {}) {
             }
             collected = await collectConversationSources(context.chat, identity, context);
         }
+        if (!currentEpoch()) return { status: "cancelled" };
 
         const memory = loaded.status === "valid" ? loaded.record.memory : createEmptyConversationMemory(identity);
         let preserveDeleted = false;
@@ -75,7 +82,11 @@ export function createConversationMemoryRuntime(options = {}) {
         const result = reconcileConversationMemory(memory, collected.sources, {
             identity, preserveDeleted, sourceFingerprint: collected.sourceFingerprint, now
         });
-        if (!result.needsRegeneration && loaded.status === "valid") {
+        const dialogue = await reconcileDialogueSources(result.memory.dialoguePlane, identity, collected.sources);
+        result.memory.dialoguePlane = dialogue.plane;
+        const dialogueChanged = dialogue.changed;
+        if (!currentEpoch()) return { status: "cancelled" };
+        if (!result.needsRegeneration && !dialogueChanged && loaded.status === "valid") {
             const pending = loaded.record.memory.pendingGeneration;
             if (jobs) {
                 await jobs.invalidate(identity, collected.sourceFingerprint);
@@ -97,10 +108,21 @@ export function createConversationMemoryRuntime(options = {}) {
             result.memory.pendingGeneration = null;
         }
 
-        const latestIdentity = currentIdentity(getContext());
-        if (!latestIdentity.valid || latestIdentity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
+        const latestContext = getContext();
+        const latestIdentity = currentIdentity(latestContext);
+        if (!currentEpoch() || !latestIdentity.valid || latestIdentity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
+        const latestSources = await collectConversationSources(latestContext.chat, latestIdentity, latestContext);
+        if (latestSources.sourceFingerprint !== collected.sourceFingerprint) return { status: "stale-source" };
         const expectedRevision = loaded.status === "valid" ? loaded.record.revision : 0;
-        const saved = await store.write(identity, result.memory, expectedRevision);
+        let saved;
+        try {
+            saved = await store.write(identity, result.memory, expectedRevision);
+        } catch (error) {
+            if (attempt < 3 && ["revision-conflict", "erasure-ledger-conflict"].includes(error?.code) && currentEpoch()) {
+                return processCurrentChat(expectedStorageKey, reason, expectedEpoch, attempt + 1);
+            }
+            throw error;
+        }
         if (jobs) {
             await jobs.invalidate(identity, collected.sourceFingerprint);
             if (result.memory.pendingGeneration?.status === "pending" && collected.sources.length > 0) {
@@ -117,9 +139,9 @@ export function createConversationMemoryRuntime(options = {}) {
         };
     }
 
-    function enqueue(storageKey, reason) {
+    function enqueue(storageKey, reason, epoch) {
         const previous = queues.get(storageKey) || Promise.resolve();
-        const task = previous.catch(() => {}).then(() => processCurrentChat(storageKey, reason)).catch(error => {
+        const task = previous.catch(() => {}).then(() => processCurrentChat(storageKey, reason, epoch)).catch(error => {
             try { onError(error, { reason, storageKey }); } catch { /* diagnostics cannot affect chat */ }
             return { status: "error", error: error?.message || String(error) };
         });
@@ -132,8 +154,10 @@ export function createConversationMemoryRuntime(options = {}) {
         const context = getContext();
         const identity = currentIdentity(context);
         if (!identity.valid) return Promise.resolve({ status: "identity-unavailable", error: identity.error });
+        lifecycleEpoch++;
+        activeStorageKey = identity.storageKey;
         worker?.activate?.(identity);
-        return enqueue(identity.storageKey, reason);
+        return enqueue(identity.storageKey, reason, lifecycleEpoch);
     }
 
     function start() {
@@ -158,6 +182,8 @@ export function createConversationMemoryRuntime(options = {}) {
     }
 
     function stop() {
+        lifecycleEpoch++;
+        activeStorageKey = null;
         for (const { eventSource, eventName, handler } of listeners.splice(0)) {
             try {
                 if (typeof eventSource.off === "function") eventSource.off(eventName, handler);

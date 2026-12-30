@@ -1,4 +1,6 @@
 import test from "node:test";
+import { indexedDB } from "fake-indexeddb";
+import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import assert from "node:assert/strict";
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 import {
@@ -57,6 +59,7 @@ function createMemoryStore() {
 const makeContext = (chatId, chat, options = {}) => ({
     chatId, characterId: 0, characters: [{ avatar: "hero.png" }],
     chatMetadata: { integrity: options.integrity || "branch-" + chatId },
+    characters: options.characters || [{ avatar: "hero.png" }],
     chat, eventSource: options.eventSource || new EventHub(), event_types: options.eventTypes || {}, eventTypes: options.eventTypes || {},
     saveCount: 0,
     async saveChat() {
@@ -117,6 +120,174 @@ test("duplicate lifecycle events do not create duplicate memory writes for uncha
     await runtime.flush();
     assert.equal(store.writes, writes);
     assert.equal(context.saveCount, 1);
+});
+
+
+test("production lifecycle automatically classifies, persists, reclassifies callbacks, excludes routine turns and is idempotent", async () => {
+    const hub = new EventHub();
+    const chat = [
+        { mes: '[Mara]: "You can use the blue door."', name: "Host author is not Mara", is_user: false,
+            extra: { fictionlabMemorySourceId: "dialogue-source-1" } },
+        { mes: "Okay.", name: "Host author", is_user: true,
+            extra: { fictionlabMemorySourceId: "routine-source" } },
+        { mes: '"Okay."', name: "Host author", is_user: true,
+            extra: { fictionlabMemorySourceId: "quoted-routine-source" } }
+    ];
+    const context = makeContext("runtime-dialogue-integration", chat, {
+        eventSource: hub,
+        characters: [
+            { avatar: "mara.png", name: "Mara", aliases: ["M"] },
+            { avatar: "tobin.png", name: "Tobin", aliases: ["T"] }
+        ]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB, maxBackups: 2,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    let saved = await store.read(identity);
+    assert.equal(saved.status, "valid");
+    let entries = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    assert.equal(entries.length, 1, "routine turn is excluded");
+    assert.equal(entries[0].source.speakerLabel, "Mara");
+    assert.equal(entries[0].source.speakerIdentityStatus, "known");
+    assert.equal(entries[0].source.speakerCharacterId, "character:mara.png");
+    assert.equal(entries[0].tier, "contextual");
+
+    chat.push({
+        mes: "Remember when you said 'You can use the blue door,' Mara asked.",
+        name: "Different host author", is_user: false,
+        extra: { fictionlabMemorySourceId: "dialogue-callback-1" }
+    });
+    hub.emit("MESSAGE_RECEIVED");
+    await runtime.flush();
+    saved = await store.read(identity);
+    entries = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    const original = entries.find(item => item.source.messageId === "dialogue-source-1");
+    assert.equal(original.tier, "high", "later candidate-specific callback is automatically reclassified");
+    assert.ok(original.classification.matchedRuleIds.includes("high.later-callback"));
+    assert.equal(original.source.speakerCharacterId, "character:mara.png");
+
+    const revision = saved.record.revision;
+    hub.emit("MESSAGE_UPDATED");
+    hub.emit("MESSAGE_RECEIVED");
+    await runtime.flush();
+    saved = await store.read(identity);
+    assert.equal(saved.record.revision, revision, "duplicate lifecycle events are idempotent");
+    runtime.stop();
+
+    const restartedStore = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const restartedRuntime = createConversationMemoryRuntime({ getContext: () => context, store: restartedStore });
+    restartedRuntime.start(); await restartedRuntime.flush();
+    const reloaded = await restartedStore.read(identity);
+    assert.equal(reloaded.record.revision, revision, "restart reload is idempotent and durable");
+    restartedRuntime.stop();
+});
+
+
+test("production lifecycle atomically publishes a supported multi-speaker dialogue group", async () => {
+    const hub = new EventHub();
+    const chat = [
+        { mes: '[Mara]: "I promise I will protect the witness."', is_user: false,
+            extra: { fictionlabMemorySourceId: "group-mara" } },
+        { mes: '[Tobin]: "I will return the key."', is_user: false,
+            extra: { fictionlabMemorySourceId: "group-tobin" } }
+    ];
+    const context = makeContext("runtime-dialogue-group", chat, {
+        eventSource: hub,
+        characters: [
+            { avatar: "mara-group.png", name: "Mara" },
+            { avatar: "tobin-group.png", name: "Tobin" }
+        ]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    const saved = await store.read(identity);
+    assert.equal(saved.status, "valid");
+    const entries = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    assert.equal(entries.length, 2);
+    assert.equal(new Set(entries.map(item => item.group?.groupId)).size, 1);
+    assert.ok(entries.every(item => item.group?.memberCount === 2));
+    assert.deepEqual(entries.map(item => item.source.speakerCharacterId).sort(), [
+        "character:mara-group.png", "character:tobin-group.png"
+    ].sort());
+
+    chat.push({
+        mes: "Remember when you said 'I will return the key,' Tobin asked.",
+        is_user: false, extra: { fictionlabMemorySourceId: "group-callback" }
+    });
+    hub.emit("MESSAGE_RECEIVED");
+    await runtime.flush();
+    const afterCallback = await store.read(identity);
+    const grouped = [...afterCallback.record.memory.dialoguePlane.candidates, ...afterCallback.record.memory.dialoguePlane.archive]
+        .filter(item => item.group?.groupId === entries[0].group.groupId);
+    assert.equal(grouped.length, 2, "group remains complete after callback reclassification");
+    const tobin = grouped.find(item => item.source.messageId === "group-tobin");
+    assert.equal(tobin.tier, "high", "grouped candidate callback is reclassified automatically");
+    runtime.stop();
+});
+
+test("production lifecycle rejects a callback attributed to a different trusted character", async () => {
+    const hub = new EventHub();
+    const chat = [{
+        mes: '[Mara]: "You can use the blue door."', is_user: false,
+        extra: { fictionlabMemorySourceId: "wrong-speaker-source" }
+    }];
+    const context = makeContext("runtime-dialogue-wrong-speaker", chat, {
+        eventSource: hub,
+        characters: [
+            { avatar: "mara.png", name: "Mara" },
+            { avatar: "tobin.png", name: "Tobin" }
+        ]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start();
+    await runtime.flush();
+    chat.push({
+        mes: "Remember when you said 'You can use the blue door,' Tobin asked.",
+        is_user: false, extra: { fictionlabMemorySourceId: "wrong-speaker-callback" }
+    });
+    hub.emit("MESSAGE_RECEIVED");
+    await runtime.flush();
+    const saved = await store.read(identity);
+    const original = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive]
+        .find(item => item.source.messageId === "wrong-speaker-source");
+    assert.equal(original.tier, "contextual");
+    assert.equal(original.classification.matchedRuleIds.includes("high.later-callback"), false);
+    runtime.stop();
 });
 
 test("sole-source deletion invalidates its claim and dependent summary in persisted memory", async () => {
@@ -379,3 +550,366 @@ test("lifecycle reconciliation does not await a stalled extraction worker", asyn
     assert.equal(store.records.size, 1);
 });
 
+
+test("dialogue candidate matching remains location-specific when identical wording appears twice", async () => {
+    const hub = new EventHub();
+    const chat = [
+        { mes: '[Mara]: "You can use the blue door."', is_user: false, extra: { fictionlabMemorySourceId: "same-mara" } },
+        { mes: "Okay.", is_user: true, extra: { fictionlabMemorySourceId: "same-gap-1" } },
+        { mes: '[Tobin]: "You can use the blue door."', is_user: false, extra: { fictionlabMemorySourceId: "same-tobin" } },
+        { mes: "Okay.", is_user: true, extra: { fictionlabMemorySourceId: "same-gap-2" } }
+    ];
+    const context = makeContext("runtime-dialogue-identical-phrases", chat, {
+        eventSource: hub,
+        characters: [{ avatar: "mara-same.png", name: "Mara" }, { avatar: "tobin-same.png", name: "Tobin" }]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    chat.push({
+        mes: "Remember when you said 'You can use the blue door,' Mara asked.",
+        is_user: false, extra: { fictionlabMemorySourceId: "same-callback" }
+    });
+    hub.emit("MESSAGE_RECEIVED"); await runtime.flush();
+    const saved = await store.read(identity);
+    const entries = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    const mara = entries.find(item => item.source.messageId === "same-mara");
+    const tobin = entries.find(item => item.source.messageId === "same-tobin");
+    assert.equal(mara.tier, "high");
+    assert.equal(tobin.tier, "contextual");
+    assert.notEqual(mara.entryId, tobin.entryId);
+    runtime.stop();
+});
+
+test("dialogue reconciliation invalidates edited, truncated, deleted and reordered source evidence", async () => {
+    const hub = new EventHub();
+    const chat = [
+        { mes: '"I promise I will protect the witness."', is_user: false, extra: { fictionlabMemorySourceId: "mutable-one" } },
+        { mes: '"Keep this between us."', is_user: false, extra: { fictionlabMemorySourceId: "mutable-two" } }
+    ];
+    const context = makeContext("runtime-dialogue-mutations", chat, { eventSource: hub });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    let saved = await store.read(identity);
+    const initial = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    const oldIds = new Set(initial.map(item => item.entryId));
+    chat.reverse();
+    hub.emit("MESSAGE_UPDATED"); await runtime.flush();
+    saved = await store.read(identity);
+    let current = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    assert.equal(current.length, 2);
+    assert.ok(current.every(item => item.source.sourceOrdinal === chat.findIndex(message => message.extra.fictionlabMemorySourceId === item.source.messageId)));
+    assert.ok(current.every(item => !oldIds.has(item.entryId)), "reordering changes candidate provenance identity");
+
+    chat[1].mes = '"I promise I will protect the evidence."';
+    hub.emit("MESSAGE_EDITED"); await runtime.flush();
+    saved = await store.read(identity);
+    current = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    assert.ok(current.every(item => item.source.messageId !== "mutable-one" || item.verbatimText === '"I promise I will protect the evidence."'));
+
+    chat.splice(0, 1);
+    hub.emit("MESSAGE_DELETED"); await runtime.flush();
+    saved = await store.read(identity);
+    current = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
+    assert.ok(current.every(item => item.source.messageId !== "mutable-two"));
+    runtime.stop();
+});
+
+test("dialogue publication fails closed when canonical host sources are unavailable", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '"I promise I will protect the witness."', is_user: false,
+        extra: { fictionlabMemorySourceId: "unavailable-dialogue-source" } }];
+    const context = makeContext("runtime-dialogue-source-unavailable", chat, { eventSource: hub });
+    const identity = resolveConversationMemoryIdentity(context);
+    const errors = [];
+    const store = createConversationMemoryStore({ indexedDB, getCanonicalSources: async () => null });
+    const runtime = createConversationMemoryRuntime({
+        getContext: () => context, store,
+        onError: error => errors.push(error?.code)
+    });
+    runtime.start(); await runtime.flush();
+    const saved = await store.read(identity);
+    assert.equal(saved.status, "missing");
+    assert.ok(errors.includes("dialogue-source-unavailable"));
+    runtime.stop();
+});
+
+test("dialogue erasure survives backup restore and later automatic reprocessing", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '"I promise I will protect the witness."', is_user: false,
+        extra: { fictionlabMemorySourceId: "erased-dialogue-source" } }];
+    const context = makeContext("runtime-dialogue-erasure", chat, { eventSource: hub });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    const before = await store.read(identity);
+    const candidate = [...before.record.memory.dialoguePlane.candidates, ...before.record.memory.dialoguePlane.archive][0];
+    assert.ok(candidate);
+    const backup = await store.createBackup(identity);
+    assert.ok(backup.backupId);
+    const erased = await store.eraseClaims(identity, ["dialogue:" + candidate.entryId]);
+    assert.equal(erased.status, "erased");
+    const restored = await store.restoreBackup(identity, backup.backupId);
+    assert.equal(restored.status, "restored");
+    hub.emit("MESSAGE_UPDATED"); await runtime.flush();
+    const after = await store.read(identity);
+    const entries = [...after.record.memory.dialoguePlane.candidates, ...after.record.memory.dialoguePlane.archive];
+    assert.equal(entries.length, 0, "erasure ledger prevents restore or runtime from resurrecting the entry");
+    runtime.stop();
+});
+
+test("two concurrent production runtimes converge through store CAS and durable reload", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '"I promise I will protect the witness."', is_user: false,
+        extra: { fictionlabMemorySourceId: "concurrent-dialogue-source" } }];
+    const context = makeContext("runtime-dialogue-concurrent", chat, { eventSource: hub });
+    const identity = resolveConversationMemoryIdentity(context);
+    const canonical = async requested => {
+        const live = resolveConversationMemoryIdentity(context);
+        if (!live.valid || live.storageKey !== requested.storageKey) return null;
+        return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+    };
+    const storeA = createConversationMemoryStore({ indexedDB, getCanonicalSources: canonical });
+    const storeB = createConversationMemoryStore({ indexedDB, getCanonicalSources: canonical });
+    const runtimeA = createConversationMemoryRuntime({ getContext: () => context, store: storeA });
+    const runtimeB = createConversationMemoryRuntime({ getContext: () => context, store: storeB });
+    runtimeA.start(); runtimeB.start();
+    await Promise.all([runtimeA.flush(), runtimeB.flush()]);
+    const reloaded = await createConversationMemoryStore({ indexedDB, getCanonicalSources: canonical }).read(identity);
+    assert.equal(reloaded.status, "valid");
+    const entries = [...reloaded.record.memory.dialoguePlane.candidates, ...reloaded.record.memory.dialoguePlane.archive];
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].source.messageId, "concurrent-dialogue-source");
+    runtimeA.stop(); runtimeB.stop();
+});
+
+test("chat and branch switches fence dialogue work to the active durable identity", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '"I promise I will protect the witness."', is_user: false,
+        extra: { fictionlabMemorySourceId: "switch-dialogue-source" } }];
+    const context = makeContext("runtime-dialogue-switch-a", chat, { eventSource: hub, integrity: "branch-a" });
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    const branchA = resolveConversationMemoryIdentity(context);
+    assert.equal((await store.read(branchA)).status, "valid");
+
+    context.chatMetadata.integrity = "branch-b";
+    hub.emit("CHAT_CHANGED"); await runtime.flush();
+    const branchB = resolveConversationMemoryIdentity(context);
+    assert.notEqual(branchA.storageKey, branchB.storageKey);
+    assert.equal((await store.read(branchB)).status, "valid");
+    assert.equal((await store.read(branchA)).status, "valid");
+
+    context.chatId = "runtime-dialogue-switch-b";
+    context.chatMetadata.integrity = "branch-c";
+    hub.emit("CHAT_CHANGED"); await runtime.flush();
+    const chatB = resolveConversationMemoryIdentity(context);
+    assert.notEqual(branchB.storageKey, chatB.storageKey);
+    assert.equal((await store.read(chatB)).status, "valid");
+    assert.equal((await store.read(branchA)).status, "valid");
+    assert.equal((await store.read(branchB)).status, "valid");
+    runtime.stop();
+});
+
+test("in-flight dialogue reconciliation is cancelled when the active chat changes", async () => {
+    const hub = new EventHub();
+    const first = makeContext("runtime-dialogue-inflight-a", [{
+        mes: '"I promise I will protect the witness."', is_user: false,
+        extra: { fictionlabMemorySourceId: "inflight-dialogue-a" }
+    }], { eventSource: hub });
+    const second = makeContext("runtime-dialogue-inflight-b", [{
+        mes: '"Keep this between us."', is_user: false,
+        extra: { fictionlabMemorySourceId: "inflight-dialogue-b" }
+    }], { eventSource: hub });
+    let active = first, releaseRead, startedRead;
+    const readStarted = new Promise(resolve => { startedRead = resolve; });
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    const baseStore = createMemoryStore();
+    let delay = true;
+    const store = {
+        read: async identity => {
+            if (delay) { delay = false; startedRead(); await readGate; }
+            return baseStore.read(identity);
+        },
+        write: (...args) => baseStore.write(...args)
+    };
+    const runtime = createConversationMemoryRuntime({ getContext: () => active, store });
+    runtime.start();
+    await readStarted;
+    active = second;
+    hub.emit("CHAT_CHANGED");
+    releaseRead();
+    await runtime.flush();
+    const firstIdentity = resolveConversationMemoryIdentity(first);
+    const secondIdentity = resolveConversationMemoryIdentity(second);
+    assert.equal(baseStore.records.has(firstIdentity.storageKey), false);
+    assert.equal(baseStore.records.has(secondIdentity.storageKey), true);
+    runtime.stop();
+});
+
+test("dialogue reclassification racing with erasure cannot resurrect a tombstoned candidate", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '[Mara]: "You can use the blue door."', is_user: false,
+        extra: { fictionlabMemorySourceId: "race-dialogue-source" } }];
+    const context = makeContext("runtime-dialogue-erasure-race", chat, {
+        eventSource: hub, characters: [{ avatar: "race-mara.png", name: "Mara" }]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    const before = await store.read(identity);
+    const candidate = [...before.record.memory.dialoguePlane.candidates, ...before.record.memory.dialoguePlane.archive][0];
+    chat.push({
+        mes: "Remember when you said 'You can use the blue door,' Mara asked.",
+        is_user: false, extra: { fictionlabMemorySourceId: "race-dialogue-callback" }
+    });
+    const processing = runtime.schedule("callback-erasure-race");
+    const erasing = store.eraseClaims(identity, ["dialogue:" + candidate.entryId]);
+    await Promise.all([processing, erasing]);
+    hub.emit("MESSAGE_UPDATED"); await runtime.flush();
+    const after = await store.read(identity);
+    const entries = [...after.record.memory.dialoguePlane.candidates, ...after.record.memory.dialoguePlane.archive];
+    assert.ok(entries.every(item => item.entryId !== candidate.entryId));
+    runtime.stop();
+});
+
+test("registry changes do not silently rewrite a persisted dialogue speaker identity", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '[Mara]: "You can use the blue door."', is_user: false,
+        extra: { fictionlabMemorySourceId: "registry-stable-source" } }];
+    const context = makeContext("runtime-dialogue-registry-stable", chat, {
+        eventSource: hub, characters: [{ avatar: "mara-stable.png", name: "Mara" }]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    const before = await store.read(identity);
+    const original = [...before.record.memory.dialoguePlane.candidates, ...before.record.memory.dialoguePlane.archive][0];
+    assert.equal(original.source.speakerCharacterId, "character:mara-stable.png");
+
+    context.characters = [
+        { avatar: "mara-stable.png", name: "Mara" },
+        { avatar: "mara-duplicate.png", name: "Mara", aliases: ["Mara"] }
+    ];
+    hub.emit("MESSAGE_UPDATED"); await runtime.flush();
+    const after = await store.read(identity);
+    const entries = [...after.record.memory.dialoguePlane.candidates, ...after.record.memory.dialoguePlane.archive];
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].entryId, original.entryId);
+    assert.equal(entries[0].source.speakerIdentityStatus, "known");
+    assert.equal(entries[0].source.speakerCharacterId, "character:mara-stable.png");
+    runtime.stop();
+});
+
+test("production callback reclassification rejects duplicate trusted aliases", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '[Mara]: "You can use the blue door."', is_user: false,
+        extra: { fictionlabMemorySourceId: "ambiguous-dialogue-source" } }];
+    const context = makeContext("runtime-dialogue-ambiguous", chat, {
+        eventSource: hub,
+        characters: [
+            { avatar: "ambiguous-mara.png", name: "Mara", aliases: ["M"] },
+            { avatar: "ambiguous-mina.png", name: "Mina", aliases: ["M"] }
+        ]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    chat.push({
+        mes: "Remember when you said 'You can use the blue door,' Mara asked.",
+        is_user: false, extra: { fictionlabMemorySourceId: "ambiguous-dialogue-callback" }
+    });
+    hub.emit("MESSAGE_RECEIVED"); await runtime.flush();
+    const saved = await store.read(identity);
+    const original = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive]
+        .find(item => item.source.messageId === "ambiguous-dialogue-source");
+    assert.equal(original.source.speakerLabel, "Mara");
+    assert.equal(original.source.speakerIdentityStatus, "unresolved");
+    assert.equal(original.source.speakerCharacterId, null);
+    assert.equal(original.tier, "contextual");
+    assert.equal(original.classification.matchedRuleIds.includes("high.later-callback"), false);
+    runtime.stop();
+});
+
+test("incomplete host character registry leaves parsed speaker labels unresolved", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: '[Mara]: "You can use the blue door."', is_user: false,
+        extra: { fictionlabMemorySourceId: "incomplete-registry-source" } }];
+    const context = makeContext("runtime-dialogue-incomplete-registry", chat, {
+        eventSource: hub, characters: [{ avatar: "mara-incomplete.png" }]
+    });
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async requested => {
+            const live = resolveConversationMemoryIdentity(context);
+            if (!live.valid || live.storageKey !== requested.storageKey) return null;
+            return (await collectConversationSources(structuredClone(context.chat), live, context)).sources;
+        }
+    });
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    runtime.start(); await runtime.flush();
+    const saved = await store.read(identity);
+    const candidate = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive][0];
+    assert.equal(candidate.source.speakerLabel, "Mara");
+    assert.equal(candidate.source.speakerIdentityStatus, "unresolved");
+    assert.equal(candidate.source.speakerCharacterId, null);
+    runtime.stop();
+});

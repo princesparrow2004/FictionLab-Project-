@@ -2,7 +2,7 @@ import { sha256Hex } from "./runtime-contract.js";
 import { parseDialogueAttributions, attributionIdentityAllowsCallback } from "./conversation-memory-attribution.js";
 
 export const DIALOGUE_ARCHIVE_SCHEMA_VERSION = 1;
-export const DIALOGUE_CLASSIFIER_VERSION = 1;
+export const DIALOGUE_CLASSIFIER_VERSION = 2;
 export const DIALOGUE_TIERS = Object.freeze(["critical", "high", "contextual", "routine"]);
 export const DIALOGUE_LIMITS = Object.freeze({ maxExcerptLength: 4000, maxCandidates: 2000, maxArchiveEntries: 500, maxHistory: 12 });
 const KEYS = ["scopeKind", "scopeId", "chatId", "branchId"];
@@ -54,9 +54,7 @@ function hasUnpairedSurrogate(value) {
 function sameSourceSnapshot(a, b) {
     return Boolean(a && b && a.messageId === b.messageId && a.sourceHash === b.sourceHash &&
         a.sourceOrdinal === b.sourceOrdinal && a.chatId === b.chatId && a.branchId === b.branchId &&
-        a.text === b.text && a.role === b.role && a.speaker === b.speaker &&
-        a.speakerId === b.speakerId && a.speakerStatus === b.speakerStatus &&
-        a.recipientId === b.recipientId);
+        a.text === b.text);
 }
 function resolveCanonicalContext(identity, source, contextSources, canonicalSources) {
     if (!Array.isArray(contextSources)) return { valid: false, items: [] };
@@ -406,6 +404,9 @@ function nextSentenceIsTag(text, span, ranges) {
     }
     return false;
 }
+function trustedCharacterRegistry(source) {
+    return source?.characterRegistryTrusted === false ? [] : (source?.characterRegistry || []);
+}
 function textLinksCandidate(text, phraseTokens, characterRegistry = []) {
     const spans = callbackSentenceSpans(text);
     const attributed = parseDialogueAttributions(text, { characterRegistry }).filter(record =>
@@ -433,7 +434,7 @@ function textLinksCandidate(text, phraseTokens, characterRegistry = []) {
 }
 function attributedQuoteForSlice(source, startOffset, endOffset, exact) {
     if (!source || typeof source.text !== "string") return { explicit: false, record: null, ambiguous: false };
-    const records = parseDialogueAttributions(source.text, { characterRegistry: source.characterRegistry || [] })
+    const records = parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) })
         .filter(record => !record.nested && record.mode === "direct" &&
             record.start < endOffset && record.end > startOffset &&
             sameTokens(linkTokens(record.text), linkTokens(exact)));
@@ -441,10 +442,12 @@ function attributedQuoteForSlice(source, startOffset, endOffset, exact) {
     const record = records[0] || null;
     return { explicit: Boolean(record?.speaker), record, ambiguous: false };
 }
-function callbackAttributionAllowsCandidate(candidateSource, startOffset, endOffset, exact, callbackSource) {
-    const candidate = attributedQuoteForSlice(candidateSource, startOffset, endOffset, exact);
+function callbackAttributionAllowsCandidate(candidateSource, startOffset, endOffset, exact, callbackSource, persistedAttribution = null) {
+    const candidate = persistedAttribution
+        ? { explicit: Boolean(persistedAttribution.speaker), record: persistedAttribution, ambiguous: false }
+        : attributedQuoteForSlice(candidateSource, startOffset, endOffset, exact);
     const callbackRecords = parseDialogueAttributions(callbackSource.text, {
-        characterRegistry: callbackSource.characterRegistry || []
+        characterRegistry: trustedCharacterRegistry(callbackSource)
     }).filter(record => !record.nested && record.mode === "direct" &&
         sameTokens(linkTokens(record.text), linkTokens(exact)));
     if (candidate.ambiguous || callbackRecords.length > 1) return false;
@@ -454,12 +457,12 @@ function callbackAttributionAllowsCandidate(candidateSource, startOffset, endOff
     if (!candidate.explicit || !callbackExplicit || !candidate.record || !callback) return false;
     return attributionIdentityAllowsCallback(candidate.record, callback);
 }
-function callbackNamesCandidate(contextSources, exact, candidateOrdinal, candidateSource, startOffset, endOffset) {
+function callbackNamesCandidate(contextSources, exact, candidateOrdinal, candidateSource, startOffset, endOffset, persistedAttribution = null) {
     if (!isDistinctiveCallbackPhrase(exact) || !Number.isSafeInteger(candidateOrdinal)) return false;
     const phraseTokens = linkTokens(exact);
     return contextSources.some(item => Number.isSafeInteger(item?.sourceOrdinal) && item.sourceOrdinal > candidateOrdinal &&
-        typeof item.text === "string" && textLinksCandidate(item.text, phraseTokens, item.characterRegistry || []) &&
-        callbackAttributionAllowsCandidate(candidateSource, startOffset, endOffset, exact, item));
+        typeof item.text === "string" && textLinksCandidate(item.text, phraseTokens, trustedCharacterRegistry(item)) &&
+        callbackAttributionAllowsCandidate(candidateSource, startOffset, endOffset, exact, item, persistedAttribution));
 }
 function candidateMatchesCurrentSource(candidate, sources, identity) {
     const source = sources instanceof Map ? sources.get(candidate?.source?.messageId) :
@@ -480,7 +483,7 @@ function candidateMatchesCurrentSource(candidate, sources, identity) {
 function sourceValid(source, ref, identity) {
     return Boolean(source && typeof source.text === "string" && source.chatId === identity.chatId &&
         source.branchId === identity.branchId && sameIdentity(ref, identity) &&
-        ref.messageId === source.messageId && ref.sourceHash === source.sourceHash &&
+        ref.messageId === source.messageId && (ref.sourceHash === source.dialogueSourceHash || ref.sourceHash === source.sourceHash) &&
         Number.isSafeInteger(ref.sourceOrdinal) && ref.sourceOrdinal >= 0 && ref.sourceOrdinal === source.sourceOrdinal &&
         Number.isSafeInteger(ref.startOffset) && Number.isSafeInteger(ref.endOffset) &&
         ref.startOffset >= 0 && ref.endOffset > ref.startOffset && ref.endOffset <= source.text.length &&
@@ -516,10 +519,10 @@ function classify(text, context) {
 }
 export function createEmptyDialoguePlane(identity) {
     if (!identity?.valid) throw new Error("A valid chat and branch identity is required.");
-    return { schemaVersion: 1, classifierVersion: 1, identity: Object.fromEntries(KEYS.map(k => [k, identity[k]])), candidates: [], archive: [], revision: 0 };
+    return { schemaVersion: 1, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, identity: Object.fromEntries(KEYS.map(k => [k, identity[k]])), candidates: [], archive: [], revision: 0 };
 }
 export function validateDialoguePlane(plane, identity) {
-    if (!plane || plane.schemaVersion !== 1 || plane.classifierVersion !== 1 || !sameIdentity(plane.identity, identity) ||
+    if (!plane || plane.schemaVersion !== 1 || ![1, DIALOGUE_CLASSIFIER_VERSION].includes(plane.classifierVersion) || !sameIdentity(plane.identity, identity) ||
         !Array.isArray(plane.candidates) || !Array.isArray(plane.archive) || !Number.isSafeInteger(plane.revision) || plane.revision < 0 ||
         plane.candidates.length > DIALOGUE_LIMITS.maxCandidates || plane.archive.length > DIALOGUE_LIMITS.maxArchiveEntries) {
         return { valid: false, errors: ["Dialogue preservation plane identity or schema is invalid."] };
@@ -534,8 +537,15 @@ export function validateDialoguePlane(plane, identity) {
             !Number.isSafeInteger(item.source.sourceOrdinal) || item.source.sourceOrdinal < 0 ||
             item.source.startOffset < 0 || item.source.endOffset <= item.source.startOffset ||
             item.source.endOffset > item.source.sourceLength || item.source.offsetUnit !== "utf16-code-units" ||
-            item.source.endBoundary !== "exclusive" || !item.classification ||
+            item.source.endBoundary !== "exclusive" ||
+            (item.source.speakerCharacterId !== undefined && item.source.speakerCharacterId !== null && typeof item.source.speakerCharacterId !== "string") ||
+            (item.source.speakerLabel !== undefined && item.source.speakerLabel !== null && typeof item.source.speakerLabel !== "string") ||
+            (item.source.speakerIdentityStatus !== undefined && !["known", "unresolved", "unknown"].includes(item.source.speakerIdentityStatus)) ||
+            (item.source.speakerIdentityStatus === "known" && !(typeof item.source.speakerCharacterId === "string" && item.source.speakerCharacterId)) ||
+            (item.source.speakerIdentityStatus !== undefined && item.source.speakerIdentityStatus !== "known" && item.source.speakerCharacterId != null) ||
+            !item.classification ||
             !["deterministic", "model-assisted-verified", "conservative-fallback"].includes(item.classification.source) ||
+            ![1, DIALOGUE_CLASSIFIER_VERSION].includes(item.classification.version) ||
             !Array.isArray(item.classification.matchedRuleIds) || typeof item.classification.rationale !== "string" ||
             item.classification.rationale.length > 320) return { valid: false, errors: ["Dialogue record is malformed."] };
         ids.add(item.entryId);
@@ -579,7 +589,7 @@ export function validateDialoguePlane(plane, identity) {
     }
     return { valid: true, errors: [] };
 }
-export async function classifyDialogueUnit({ identity, source, startOffset, endOffset, contextSources = [], canonicalSources = null, modelProposal = null, evaluationRevision = 1 }) {
+export async function classifyDialogueUnit({ identity, source, startOffset, endOffset, contextSources = [], canonicalSources = null, modelProposal = null, evaluationRevision = 1, speakerAttribution = null, classifierVersion = DIALOGUE_CLASSIFIER_VERSION }) {
     if (!identity?.valid || !source || source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
         typeof source.text !== "string" || typeof source.messageId !== "string" ||
         typeof source.sourceHash !== "string" || !Number.isSafeInteger(source.sourceOrdinal) ||
@@ -595,8 +605,11 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
     if (!resolvedContext.valid) return { status: "invalid-source", candidate: null };
     const groundedContext = resolvedContext.items;
     const contextText = groundedContext.map(item => item.text.slice(0, 1200)).join("\n");
-    const callbackLinked = callbackNamesCandidate(groundedContext, exact, source.sourceOrdinal, source, startOffset, endOffset);
-    const deterministic = classify(exact, callbackLinked ? contextText : contextText.replace(/\b(?:what you said (?:earlier|before)|your exact words|you promised me|remember when you said|that phrase you used)\b/ig, ""));
+    const callbackLinked = callbackNamesCandidate(groundedContext, exact, source.sourceOrdinal, source, startOffset, endOffset, speakerAttribution);
+    const classificationText = classifierVersion >= 2
+        ? exact.replace(/^\s*["“‘']/u, "").replace(/["”’']\s*$/u, "")
+        : exact;
+    const deterministic = classify(classificationText, callbackLinked ? contextText : contextText.replace(/\b(?:what you said (?:earlier|before)|your exact words|you promised me|remember when you said|that phrase you used)\b/ig, ""));
     if (callbackLinked && !deterministic.matchedRuleIds.includes("high.later-callback")) deterministic.matchedRuleIds.push("high.later-callback");
     if (callbackLinked && !["critical", "high"].includes(deterministic.tier)) deterministic.tier = "high";
     const proposalValid = modelProposal && ["critical", "high", "contextual", "routine"].includes(modelProposal.tier);
@@ -608,16 +621,22 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
         classificationSource = "conservative-fallback";
         rationale = "Uncorroborated model proposal retained as a source-linked candidate.";
     } else if (proposalValid) classificationSource = "model-assisted-verified";
-    const sourceRef = {
+    let sourceRef = {
         scopeKind: identity.scopeKind, scopeId: identity.scopeId, chatId: identity.chatId, branchId: identity.branchId,
-        messageId: source.messageId, sourceHash: source.sourceHash, sourceOrdinal: source.sourceOrdinal,
+        messageId: source.messageId, sourceHash: source.dialogueSourceHash || source.sourceHash, sourceOrdinal: source.sourceOrdinal,
         startOffset, endOffset, sourceLength: source.text.length,
         offsetUnit: "utf16-code-units", endBoundary: "exclusive",
-        speakerCharacterId: source.speakerId || null, speakerStatus: source.speakerStatus || "unresolved",
-        speakerLabel: source.speaker || null, addresseeCharacterId: source.recipientId || null,
-        addresseeStatus: source.recipientId ? "host-recipient-metadata" : "unresolved",
-        sceneId: source.sceneId || null
+        ...(() => {
+            const record = speakerAttribution || parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) })
+                .find(item => !item.nested && item.start === startOffset && item.end === endOffset);
+            return {
+                speakerCharacterId: record?.status === "known" ? record.speakerId : null,
+                speakerIdentityStatus: record?.status || "unknown",
+                speakerLabel: record?.speaker || null
+            };
+        })()
     };
+    if (speakerAttribution?.legacySourceRef) sourceRef = structuredClone(speakerAttribution.legacySourceRef);
     const entryId = "dialogue:" + await sha256Hex(JSON.stringify(sourceRef));
     const archive = tier === "critical" || tier === "high";
     if (containsCredential(exact)) return { status: "privacy-rejected", candidate: null };
@@ -625,7 +644,7 @@ export async function classifyDialogueUnit({ identity, source, startOffset, endO
         entryId, source: sourceRef, tier, isVerbatim: archive,
         ...(archive ? { verbatimText: exact } : {}),
         classification: {
-            version: 1, source: classificationSource, matchedRuleIds: deterministic.matchedRuleIds,
+            version: classifierVersion, source: classificationSource, matchedRuleIds: deterministic.matchedRuleIds,
             contextualFeatures: groundedContext.map(item => ({
                 messageId: item?.messageId || null, sourceHash: item?.sourceHash || null,
                 sourceOrdinal: item?.sourceOrdinal ?? null,
@@ -655,9 +674,19 @@ export async function reclassifyDialogueCandidate(plane, entryId, { identity, so
     const source = sources instanceof Map ? sources.get(old.source.messageId) : sources?.find(item => item.messageId === old.source.messageId);
     if (!sourceValid(source, old.source, identity)) return { status: "stale-source", plane };
     const next = await classifyDialogueUnit({ identity, source, startOffset: old.source.startOffset, endOffset: old.source.endOffset,
-        contextSources, canonicalSources, modelProposal, evaluationRevision: (old.classification.evaluationRevision || 0) + 1 });
+        contextSources, canonicalSources, modelProposal, evaluationRevision: (old.classification.evaluationRevision || 0) + 1,
+        speakerAttribution: old.source.speakerIdentityStatus === undefined
+            ? { status: "unknown", speaker: null, speakerId: null, legacySourceRef: old.source }
+            : { status: old.source.speakerIdentityStatus, speaker: old.source.speakerLabel || null,
+                speakerId: old.source.speakerCharacterId || null } });
     if (next.status !== "classified") return { status: next.status, plane };
     const candidate = next.candidate;
+    for (const field of ["speakerCharacterId", "speakerIdentityStatus", "speakerLabel"]) {
+        if (Object.hasOwn(old.source, field)) candidate.source[field] = old.source[field];
+        else delete candidate.source[field];
+    }
+    if (old.group) candidate.group = structuredClone(old.group);
+    if (old.tier === "critical" && candidate.tier !== "critical") return { status: "unchanged", plane };
     if (old.tier === candidate.tier && old.classification.source === candidate.classification.source &&
         JSON.stringify(old.classification.matchedRuleIds) === JSON.stringify(candidate.classification.matchedRuleIds)) return { status: "unchanged", plane };
     candidate.classification.history = [...(old.classification.history || []), {
@@ -740,7 +769,12 @@ async function verifyDialogueEntry(item, byId, identity) {
         identity, source, startOffset: item.source.startOffset, endOffset: item.source.endOffset,
         contextSources: context, canonicalSources: [source, ...context],
         modelProposal: proposal ? { tier: proposal.tier } : null,
-        evaluationRevision: item.classification.evaluationRevision
+        evaluationRevision: item.classification.evaluationRevision,
+        classifierVersion: item.classification.version || 1,
+        speakerAttribution: item.source.speakerIdentityStatus === undefined
+            ? { status: "unknown", speaker: null, speakerId: null, legacySourceRef: item.source }
+            : { status: item.source.speakerIdentityStatus, speaker: item.source.speakerLabel || null,
+                speakerId: item.source.speakerCharacterId || null }
     });
     return derived.status === "classified" && publicationFields(derived.candidate) === publicationFields(item);
 }
@@ -755,7 +789,7 @@ async function verifyDialogueGroup(members) {
         if (index > 0 && item.source.sourceOrdinal !== ordered[index - 1].source.sourceOrdinal + 1) return false;
         const others = ids.filter(id => id !== item.source.messageId).sort();
         const featureIds = (item.classification.contextualFeatures || []).map(feature => feature.messageId).sort();
-        if (JSON.stringify(others) !== JSON.stringify(featureIds)) return false;
+        if (!others.every(id => featureIds.includes(id)) || new Set(featureIds).size !== featureIds.length) return false;
         total += item.source.endOffset - item.source.startOffset;
     }
     if (total > DIALOGUE_LIMITS.maxExcerptLength * 2) return false;
@@ -828,7 +862,7 @@ export async function classifyDialogueGroup({ identity, units, modelProposal = n
     }
     if (total > DIALOGUE_LIMITS.maxExcerptLength * 2) return { status: "capacity-review-required", candidates: [] };
     const groupId = "dialogue-group:" + await sha256Hex(JSON.stringify(units.map(unit => ({
-        messageId: unit.source.messageId, sourceHash: unit.source.sourceHash,
+        messageId: unit.source.messageId, sourceHash: unit.source.dialogueSourceHash || unit.source.sourceHash,
         startOffset: unit.startOffset, endOffset: unit.endOffset
     }))));
     const candidates = [];
@@ -935,18 +969,141 @@ export function reconcileDialoguePlaneSources(plane, currentSources, identity) {
     const sources = new Map((currentSources || []).map(source => [source.messageId, source]));
     const retain = item => {
         const source = sources.get(item.source.messageId);
-        if (!source || source.sourceHash !== item.source.sourceHash ||
+        if (!source || (item.source.sourceHash !== source.dialogueSourceHash && item.source.sourceHash !== source.sourceHash) ||
             source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
+            source.sourceOrdinal !== item.source.sourceOrdinal ||
             source.text.length !== item.source.sourceLength ||
             item.source.endOffset > source.text.length) return false;
         return item.verbatimText === undefined ||
             (item.isVerbatim === true &&
                 source.text.slice(item.source.startOffset, item.source.endOffset) === item.verbatimText);
     };
-    const candidates = plane.candidates.filter(retain);
-    const archive = plane.archive.filter(retain);
+    const all = [...plane.candidates, ...plane.archive];
+    const staleGroups = new Set(all.filter(item => !retain(item) && item.group).map(item => item.group.groupId));
+    const keep = item => retain(item) && (!item.group || !staleGroups.has(item.group.groupId));
+    const candidates = plane.candidates.filter(keep);
+    const archive = plane.archive.filter(keep);
     if (candidates.length === plane.candidates.length && archive.length === plane.archive.length) return plane;
     return { ...plane, candidates, archive, revision: plane.revision + 1 };
+}
+
+/**
+ * Reconcile the dialogue plane against the complete canonical transcript.
+ * This is called by the production transcript runtime, not by UI/manual APIs.
+ * Routine turns are deliberately excluded from durable dialogue storage.
+ */
+export async function reconcileDialogueSources(plane, identity, sources) {
+    if (!identity?.valid || !Array.isArray(sources)) return { status: "invalid-source", plane };
+    let next = reconcileDialoguePlaneSources(plane || createEmptyDialoguePlane(identity), sources, identity);
+    if (next.classifierVersion !== DIALOGUE_CLASSIFIER_VERSION) {
+        next = { ...next, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, revision: next.revision + 1 };
+    }
+    const sourceMap = new Map(sources.map(source => [source.messageId, source]));
+    const grouped = new Map();
+    for (const item of [...next.candidates, ...next.archive]) if (item.group) {
+        const members = grouped.get(item.group.groupId) || [];
+        members.push(item);
+        grouped.set(item.group.groupId, members);
+    }
+    for (const members of grouped.values()) {
+        const ordered = members.sort((a, b) => a.group.memberIndex - b.group.memberIndex);
+        if (ordered.length !== ordered[0].group.memberCount) continue;
+        const units = ordered.map(item => {
+            const source = sourceMap.get(item.source.messageId);
+            return source && sourceValid(source, item.source, identity)
+                ? { old: item, source, startOffset: item.source.startOffset, endOffset: item.source.endOffset } : null;
+        });
+        if (units.some(item => !item)) continue;
+        const results = [];
+        for (const unit of units) {
+            const peers = units.filter(other => other !== unit).map(other => other.source);
+            const peerIds = new Set(peers.map(item => item.messageId));
+            const later = sources.filter(item => item.sourceOrdinal > unit.old.source.sourceOrdinal && !peerIds.has(item.messageId));
+            const contextSources = [...peers, ...later.slice(0, Math.max(0, 6 - peers.length))].sort((a, b) => a.sourceOrdinal - b.sourceOrdinal);
+            const result = await classifyDialogueUnit({
+                identity, source: unit.source, startOffset: unit.startOffset, endOffset: unit.endOffset,
+                contextSources, canonicalSources: sources,
+                evaluationRevision: (unit.old.classification.evaluationRevision || 0) + 1,
+                speakerAttribution: unit.old.source.speakerIdentityStatus === undefined
+                    ? { status: "unknown", speaker: null, speakerId: null, legacySourceRef: unit.old.source }
+                    : { status: unit.old.source.speakerIdentityStatus, speaker: unit.old.source.speakerLabel || null,
+                        speakerId: unit.old.source.speakerCharacterId || null }
+            });
+            if (result.status !== "classified") { results.length = 0; break; }
+            result.candidate.group = structuredClone(unit.old.group);
+            if (unit.old.tier === "critical" && result.candidate.tier !== "critical") results.push({ status: "classified", candidate: structuredClone(unit.old) });
+            else if (publicationFields(result.candidate) === publicationFields(unit.old)) results.push({ status: "classified", candidate: structuredClone(unit.old) });
+            else results.push(result);
+        }
+        if (results.length === ordered.length && results.some((item, index) =>
+            publicationFields(item.candidate) !== publicationFields(ordered[index]))) {
+            const added = await addDialogueGroup(next, results);
+            if (added.status === "stored") next = added.plane;
+        }
+    }
+    for (const old of [...next.candidates, ...next.archive]) {
+        if (old.group) continue;
+        const source = sourceMap.get(old.source.messageId);
+        if (!source || !sourceValid(source, old.source, identity)) continue;
+        const later = sources.filter(item => item.sourceOrdinal > old.source.sourceOrdinal).slice(0, 6);
+        if (!later.length) continue;
+        const changed = await reclassifyDialogueCandidate(next, old.entryId, {
+            identity, sources: sourceMap, contextSources: later, canonicalSources: sources
+        });
+        if (changed.status === "reclassified") next = changed.plane;
+    }
+    const existingRanges = new Set([...next.candidates, ...next.archive].map(item =>
+        JSON.stringify([item.source.messageId, item.source.startOffset, item.source.endOffset])));
+    const groupUnits = [];
+    for (const source of sources) {
+        const ranges = typeof source.text === "string" ? quoteRanges(source.text) : [];
+        if (ranges.length !== 1) { groupUnits.push(null); continue; }
+        const [startOffset, endOffset] = ranges[0];
+        if (existingRanges.has(JSON.stringify([source.messageId, startOffset, endOffset]))) { groupUnits.push(null); continue; }
+        const attribution = parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) })
+            .find(item => !item.nested && item.start === startOffset && item.end === endOffset);
+        groupUnits.push(attribution?.status === "known" && attribution.speakerId
+            ? { source, startOffset, endOffset, speakerId: attribution.speakerId } : null);
+    }
+    const groupedSources = new Set();
+    for (let index = 0; index < groupUnits.length;) {
+        if (!groupUnits[index]) { index++; continue; }
+        let end = index + 1;
+        while (end < groupUnits.length && end - index < 6 && groupUnits[end] &&
+            groupUnits[end].source.sourceOrdinal === groupUnits[end - 1].source.sourceOrdinal + 1) end++;
+        const run = groupUnits.slice(index, end);
+        if (run.length >= 2 && new Set(run.map(item => item.speakerId)).size >= 2) {
+            const grouped = await classifyDialogueGroup({ identity, units: run });
+            if (grouped.status === "classified" && grouped.candidates.every(item => item.candidate.tier !== "routine")) {
+                const added = await addDialogueGroup(next, grouped.candidates);
+                for (const item of run) groupedSources.add(item.source.messageId);
+                if (["stored", "unchanged"].includes(added.status)) next = added.plane;
+            }
+        }
+        index = end;
+    }
+    for (const source of sources) {
+        if (groupedSources.has(source.messageId) || typeof source.text !== "string" || !source.text.trim()) continue;
+        const ranges = quoteRanges(source.text);
+        const spans = ranges.length ? ranges : (source.text.length <= DIALOGUE_LIMITS.maxExcerptLength
+            ? [[0, source.text.length]] : callbackSentenceSpans(source.text).map(item => [item.start, item.end]));
+        for (const [startOffset, endOffset] of spans) {
+            if (existingRanges.has(JSON.stringify([source.messageId, startOffset, endOffset]))) continue;
+            if (endOffset <= startOffset || endOffset - startOffset > DIALOGUE_LIMITS.maxExcerptLength) continue;
+            const later = sources.filter(item => item.sourceOrdinal > source.sourceOrdinal).slice(0, 6);
+            const result = await classifyDialogueUnit({
+                identity, source, startOffset, endOffset,
+                contextSources: later, canonicalSources: sources
+            });
+            if (result.status !== "classified" || result.candidate.tier === "routine") continue;
+            const added = await addDialogueCandidate(next, result);
+            if (added.status === "stored") {
+                next = added.plane;
+                existingRanges.add(JSON.stringify([source.messageId, startOffset, endOffset]));
+            }
+        }
+    }
+    return { status: "reconciled", plane: next, changed: next.revision !== (plane?.revision || 0) };
 }
 
 /** Permanent dialogue erasure delegates to the store's atomic ledger/backup scrub. */
