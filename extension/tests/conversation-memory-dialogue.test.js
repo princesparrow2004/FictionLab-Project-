@@ -1118,7 +1118,7 @@ test("attribution 03: interrupted quotation keeps one bound speaker across both 
     for(const record of records) knownSpeaker(record,"Mara");
 });
 test("attribution 04: adjacent named action beat and unambiguous pronoun identify the speaker", () => {
-    knownSpeaker(firstAttribution("Ilse set down her cup. \\"I never liked him,\\" she said."),"Ilse");
+    knownSpeaker(firstAttribution('Ilse set down her cup. "I never liked him," she said.'),"Ilse");
 });
 test("attribution 05: competing named people make a pronoun dialogue tag unknown", () => {
     const record=firstAttribution('Mara glanced at Ilse. "It was your idea," she said.');
