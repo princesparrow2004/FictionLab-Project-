@@ -68,6 +68,41 @@ function characterResolution(candidate, refs, sourceMap, requireReportedSpeech =
     return { id: character.id, name: character.name || candidate.trim(), status: "resolved-from-host-registry-and-evidence" };
 }
 
+export function reconcileStructuredClaimAttribution(claim, sources) {
+    if (claim?.attribution?.schemaVersion !== 2) return claim;
+    const sourceMap = new Map((Array.isArray(sources) ? sources : []).map(source => [source.messageId, source]));
+    const refs = (claim.supportGroups || []).flat();
+    const subject = characterResolution(claim.subjectCandidate, refs, sourceMap);
+    const reported = characterResolution(claim.reportedSpeakerCandidate, refs, sourceMap, true);
+    const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
+    const speakerCharacterIds = [...new Set(refs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
+    const speakerIdentityStatuses = [...new Set(refs.map(ref => ref.sourceSpeakerStatus).filter(Boolean))].sort();
+    const recipientIds = [...new Set(refs.map(ref => ref.recipientId).filter(Boolean))];
+    const mentioned = new Set();
+    for (const ref of refs) for (const character of sourceMap.get(ref.messageId)?.characterRegistry || []) {
+        if ((character.aliases || []).some(alias => quoteMentions(ref.evidenceQuote, alias))) mentioned.add(character.id);
+    }
+    const mentionedCharacterIds = [...mentioned].sort();
+    const addresseeCharacterId = recipientIds.length === 1 ? recipientIds[0] : null;
+    return {
+        ...claim,
+        subject: subject.name, subjectCharacterId: subject.id, subjectAttributionStatus: subject.status,
+        reportedSpeakerCharacterId: reported.id, reportedSpeakerStatus: reported.status,
+        addresseeCharacterId, mentionedCharacterIds,
+        participantCharacterIds: [], participantAttributionStatus: "unresolved", witnessCharacterIds: [],
+        attribution: {
+            ...claim.attribution,
+            sourceSpeakers, speakerCharacterIds, speakerIdentityStatuses,
+            subject: subject.name, subjectCharacterId: subject.id, subjectStatus: subject.status,
+            reportedSpeakerCharacterId: reported.id, reportedSpeakerStatus: reported.status,
+            addresseeCharacterId,
+            addresseeStatus: addresseeCharacterId ? "host-recipient-metadata" : "unresolved",
+            mentionedCharacterIds, participantCharacterIds: [], participantStatus: "unresolved",
+            witnessCharacterIds: []
+        }
+    };
+}
+
 /**
  * Strict structured-output gate for the chunked R4B pipeline. Evidence offsets
  * are absolute UTF-16 offsets into the immutable message revision and must be
