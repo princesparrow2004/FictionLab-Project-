@@ -709,5 +709,5 @@ test("valid role attribution survives a multi-chunk merge only when both chunks 
 test("unrecognized or ambiguous role syntax remains explicitly unresolved", async () => {
     const { claim } = await validateRoleCase("Perhaps Mira, Celeste, and the key were involved somehow.", "Mira took the key.", "Mira");
     assert.equal(claim.subjectCharacterId, null);
-    assert.equal(claim.subjectAttributionStatus, "not-mentioned-in-evidence");
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
 });
