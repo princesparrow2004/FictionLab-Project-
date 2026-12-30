@@ -1,5 +1,7 @@
 import { collectConversationSources, resolveConversationMemoryIdentity } from "./conversation-memory.js";
 import { planConversationMemoryChunks } from "./conversation-memory-chunk-planner.js";
+import { buildModelGeneratedHierarchy } from "./conversation-memory-hierarchy.js";
+import { mergeStructuredChunkClaims } from "./conversation-memory-structured.js";
 
 export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-3";
 
@@ -195,6 +197,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         if (stopped) return null;
         const session = {
             identity, context, job, generationId: created.generation.generationId,
+            previousClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : [],
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
             priorClaims,
             parentRenewal: null, lost: false
@@ -390,13 +393,29 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 await invalidateSession(session, finalSources.sourceFingerprint);
                 return;
             }
+            const merged = mergeStructuredChunkClaims(chunks.map(item => item.resultClaims || []));
+            if (merged.conflicts.length) { await failSession(session, "invalid-response", false); return; }
+            const currentSources = new Map(finalSources.sources.map(item => [item.messageId, item.sourceHash]));
+            const reusable = (session.previousClaims || []).filter(claim => claim.groundingStatus === "verified" &&
+                (claim.supportGroups || []).some(group => group.length && group.every(ref => currentSources.get(ref.messageId) === ref.sourceHash)));
+            const combined = mergeStructuredChunkClaims([reusable, merged.claims]);
+            if (combined.conflicts.length) { await failSession(session, "invalid-response", false); return; }
+            const hierarchy = await buildModelGeneratedHierarchy({claims:combined.claims,identity:session.identity,
+                sourceFingerprint:finalSources.sourceFingerprint,profileAdapter,
+                pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy"});
+            if (stopped || session.lost || hierarchy.status !== "success") {
+                if (!stopped && !session.lost) await failSession(session,hierarchy.status||"invalid-response",
+                    ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status));
+                return;
+            }
             let publication;
             try {
                 if (typeof chunkStore.publishGeneration === "function") {
                     publication = await chunkStore.publishGeneration(session.identity, session.job, session.generationId, {
                         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION,
                         sourceFingerprint: finalSources.sourceFingerprint,
-                        sourceTexts: sourceTextMap(finalSources.sources)
+                        sourceTexts: sourceTextMap(finalSources.sources),
+                        generatedHierarchy: hierarchy.summaries
                     });
                 } else {
                     // Compatibility for Gate 3 unit doubles; the production store

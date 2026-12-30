@@ -59,6 +59,9 @@ jobs:
       - name: Run focused R4B structured extraction and summary regressions
         run: node --test tests/conversation-memory-structured.test.js
         working-directory: extension
+      - name: Run focused R4B hierarchical generation regressions
+        run: node --test tests/conversation-memory-hierarchy.test.js
+        working-directory: extension
       - name: Run focused R4B atomic publication regressions
         run: node --test tests/conversation-memory-publication.test.js
         working-directory: extension

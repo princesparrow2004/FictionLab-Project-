@@ -452,8 +452,27 @@ export function createMemoryProfileAdapter({
         finally { if (inFlight.get(key) === task) inFlight.delete(key); }
     }
 
+
+    async function requestHierarchy({kind,input,identity,sourceFingerprint,signal}={}) {
+        if(!["chapter","arc","volume"].includes(kind)||!identity?.valid||typeof sourceFingerprint!=="string"||!input||typeof input!=="object")return{status:"invalid-request"};
+        if(signal?.aborted)return{status:"cancelled"};const profileId=getSelection();if(!profileId)return{status:"missing-profile"};
+        const key=identity.storageKey+":"+sourceFingerprint+":hierarchy:"+kind+":"+(input.expectedChildIds||input.expectedClaimIds||[]).join(",");
+        if(inFlight.has(key))return inFlight.get(key);
+        const task=(async()=>{let timer=null;const controller=new AbortController();const abort=()=>controller.abort(signal?.reason||"cancelled");signal?.addEventListener?.("abort",abort,{once:true});
+          try{const service=await getService();const profiles=service.getSupportedProfiles();if(!Array.isArray(profiles)||!profiles.some(p=>p?.id===profileId))return{status:"missing-profile"};
+            const family=inspectProfile(service.getProfile(profileId),service),settings=getGenerationSettings();
+            const prompt="Generate one grounded "+kind+" summary. Return JSON only: summary, claimIds, sourceRanges, childIds, chronology, unresolvedThreads, uncertainty, speakerAttribution, contradictions, dialogueReferences. Include all expected references exactly once; never invent support, chronology, attribution or dialogue. Preserve uncertainty and contradictions.\n"+JSON.stringify(input);
+            const pending=service.sendRequest(profileId,prompt,settings.maxTokens,{stream:false,signal:controller.signal,extractData:true,includePreset:false,includeInstruct:false,instructSettings:{}},buildSamplerPayload(family,settings));
+            const response=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimer(()=>{controller.abort("memory-timeout");reject(Object.assign(new Error("Hierarchy timeout."),{code:"memory-timeout"}));},timeoutMs);})]);
+            const raw=typeof response==="string"?response:response?.content;if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
+            let record;try{record=JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i,"").replace(/\s*\u0060{3}$/i,""));}catch{return{status:"invalid-response"};}
+            return{status:"success",record};
+          }catch(error){return{status:errorStatus(error,false,signal)};}finally{if(timer!==null)clearTimer(timer);signal?.removeEventListener?.("abort",abort);}
+        })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}
+    }
+
     return Object.freeze({
         listProfiles, selectProfile, getSelection, getGenerationSettings,
-        updateGenerationSettings, requestMemory
+        updateGenerationSettings, requestMemory, requestHierarchy
     });
 }

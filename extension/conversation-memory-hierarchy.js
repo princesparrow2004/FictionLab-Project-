@@ -1,0 +1,60 @@
+import { sha256Hex } from "./runtime-contract.js";
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const fail=m=>{throw Object.assign(new Error(m),{code:"invalid-response"});};
+const rangeKey=r=>JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end]);
+const strings=(v,max=120)=>Array.isArray(v)&&v.length<=max&&v.every(x=>typeof x==="string"&&x.length>0&&x.length<=300&&x.trim()===x);
+function rangesOf(claims){const map=new Map();for(const c of claims)for(const g of c.supportGroups||[])for(const r of g||[])map.set(rangeKey(r),{messageId:r.messageId,sourceHash:r.sourceHash,chatId:r.chatId,branchId:r.branchId,start:r.start,end:r.end,sourceOrdinal:r.sourceOrdinal,sourceRole:r.sourceRole??"",sourceSpeaker:r.sourceSpeaker??"",sourceSpeakerId:r.sourceSpeakerId??null,sourceSpeakerStatus:r.sourceSpeakerStatus??"unknown"});return [...map.values()].sort((a,b)=>a.sourceOrdinal-b.sourceOrdinal||a.start-b.start||a.end-b.end);}
+export function validateGeneratedHierarchyRecord(raw,expected,identity,claims,children,fingerprint){
+ if(!raw||typeof raw!=="object"||Array.isArray(raw))fail("Hierarchy response must be an object.");
+ const keys=["summary","claimIds","sourceRanges","childIds","chronology","unresolvedThreads","uncertainty","speakerAttribution","contradictions","dialogueReferences"];
+ if(Object.keys(raw).some(k=>!keys.includes(k))||typeof raw.summary!=="string"||!raw.summary.trim()||raw.summary.length>6000||
+ !strings(raw.claimIds)||!strings(raw.childIds)||!Array.isArray(raw.sourceRanges)||raw.sourceRanges.length>500||
+ !strings(raw.unresolvedThreads,100)||!strings(raw.uncertainty,100)||!Array.isArray(raw.speakerAttribution)||raw.speakerAttribution.length>100||
+ !Array.isArray(raw.contradictions)||raw.contradictions.length>100||!Array.isArray(raw.dialogueReferences)||raw.dialogueReferences.length>100||
+ !raw.chronology||!Number.isSafeInteger(raw.chronology.startOrdinal)||!Number.isSafeInteger(raw.chronology.endOrdinal))fail("Malformed hierarchy response.");
+ if(new Set(raw.claimIds).size!==raw.claimIds.length||new Set(raw.childIds).size!==raw.childIds.length||new Set(raw.sourceRanges.map(rangeKey)).size!==raw.sourceRanges.length)fail("Duplicate hierarchy reference.");
+ if(raw.claimIds.length!==expected.claimIds.length||expected.claimIds.some(id=>!raw.claimIds.includes(id))||
+ raw.childIds.length!==expected.childIds.length||expected.childIds.some(id=>!raw.childIds.includes(id)))fail("Hierarchy response omitted or fabricated an immediate reference.");
+ if(raw.claimIds.some(id=>!claims.has(id))||raw.childIds.some(id=>!children.has(id)))fail("Unknown hierarchy reference.");
+ const permitted=new Map(expected.sourceRanges.map(r=>[rangeKey(r),r]));
+ if(raw.sourceRanges.length!==permitted.size||raw.sourceRanges.some(r=>!permitted.has(rangeKey(r))))fail("Non-owned source range.");
+ const ord=expected.sourceRanges.map(r=>r.sourceOrdinal);
+ if(!ord.length||raw.chronology.startOrdinal!==Math.min(...ord)||raw.chronology.endOrdinal!==Math.max(...ord))fail("Incorrect hierarchy chronology.");
+ for(const item of raw.speakerAttribution){if(!item||!expected.claimIds.includes(item.claimId)||!(item.speakerId===null||typeof item.speakerId==="string")||!(item.speakerLabel===null||typeof item.speakerLabel==="string")||!item.sourceRange||!permitted.has(rangeKey(item.sourceRange)))fail("Unsupported speaker attribution.");}
+ for(const item of raw.dialogueReferences){if(!item||!expected.claimIds.includes(item.claimId)||typeof item.quote!=="string"||!item.sourceRange||!permitted.has(rangeKey(item.sourceRange)))fail("Invalid dialogue provenance.");const c=claims.get(item.claimId);if(!(c.supportGroups||[]).flat().some(r=>rangeKey(r)===rangeKey(item.sourceRange)&&r.evidenceQuote===item.quote))fail("Dialogue reference is not an exact accepted quote.");}
+ for(const item of raw.contradictions){if(!item||!strings(item.claimIds,20)||item.claimIds.length<2||item.claimIds.some(id=>!expected.claimIds.includes(id))||typeof item.description!=="string"||!item.description.trim()||item.description.length>1000)fail("Unsupported contradiction.");}
+ return {id:expected.id,kind:expected.kind,parentId:null,childIds:[...raw.childIds],claimIds:[...raw.claimIds],
+ sourceRanges:raw.sourceRanges.map(r=>({...permitted.get(rangeKey(r))})),summary:raw.summary.trim(),chronology:{...raw.chronology},
+ unresolvedThreads:[...raw.unresolvedThreads],uncertainty:[...raw.uncertainty],speakerAttribution:raw.speakerAttribution,
+ contradictions:raw.contradictions,dialogueReferences:raw.dialogueReferences,sourceFingerprint:fingerprint,
+ chatId:identity.chatId,branchId:identity.branchId,pipelineVersion:expected.pipelineVersion,schemaVersion:1};
+}
+export async function buildModelGeneratedHierarchy({claims,identity,sourceFingerprint,profileAdapter,signal,pipelineVersion="r4b-hierarchy-1"}={}){
+ if(!identity?.valid||!Array.isArray(claims)||!profileAdapter?.requestHierarchy||typeof sourceFingerprint!=="string")return{status:"unavailable",summaries:[]};
+ const accepted=new Map(claims.map(c=>[c.id,c]));if(accepted.size!==claims.length)return{status:"invalid-response",summaries:[]};
+ const groups=new Map();for(const c of claims){const k=String(c.chapterKey||c.sceneKey||"unassigned").slice(0,120);const a=groups.get(k)||[];a.push(c);groups.set(k,a);}
+ const ordered=[...groups].sort((a,b)=>Math.min(...a[1].map(c=>c.firstSourceOrdinal))-Math.min(...b[1].map(c=>c.firstSourceOrdinal))||a[0].localeCompare(b[0]));
+ const summaries=[],chapters=[];
+ async function make(kind,key,children,rows){
+  const sourceRanges=rangesOf(rows),childIds=children.map(c=>c.id);
+  const id="memory-summary:"+kind+":"+await sha256Hex(JSON.stringify([identity.chatId,identity.branchId,key,childIds,rows.map(c=>c.id),sourceFingerprint,pipelineVersion]));
+  const expected={id,kind,childIds,claimIds:rows.map(c=>c.id),sourceRanges,pipelineVersion};
+  const input={schemaVersion:1,kind,key,identity:{chatId:identity.chatId,branchId:identity.branchId},sourceFingerprint,
+   expectedClaimIds:expected.claimIds,expectedChildIds:childIds,
+   claims:rows.map(c=>({id:c.id,kind:c.kind,text:c.text,subject:c.subject,reportedSpeaker:c.reportedSpeaker,certainty:c.certainty,polarity:c.polarity,relation:c.relation,firstSourceOrdinal:c.firstSourceOrdinal,firstSourceOffset:c.firstSourceOffset,supportGroups:c.supportGroups})),
+   children:children.map(c=>({id:c.id,kind:c.kind,summary:c.summary,claimIds:c.claimIds,sourceRanges:c.sourceRanges,chronology:c.chronology,unresolvedThreads:c.unresolvedThreads,uncertainty:c.uncertainty,speakerAttribution:c.speakerAttribution,contradictions:c.contradictions,dialogueReferences:c.dialogueReferences})),sourceRanges};
+  const response=await profileAdapter.requestHierarchy({kind,input,identity,sourceFingerprint,signal});
+  if(response?.status!=="success")throw Object.assign(new Error("Hierarchy provider failed."),{code:response?.status||"provider-error"});
+  const record=validateGeneratedHierarchyRecord(response.record,expected,identity,accepted,new Map(children.map(c=>[c.id,c])),sourceFingerprint);
+  record.contentHash=await sha256Hex(JSON.stringify(record));return record;
+ }
+ try{
+  for(const [key,rows] of ordered){if(signal?.aborted)return{status:"cancelled",summaries:[]};rows.sort((a,b)=>a.firstSourceOrdinal-b.firstSourceOrdinal||a.firstSourceOffset-b.firstSourceOffset||a.id.localeCompare(b.id));const c=await make("chapter",key,[],rows);chapters.push(c);summaries.push(c);}
+  const arcGroups=new Map();for(const c of chapters){const first=accepted.get(c.claimIds[0]);const key=String(first?.arcKey||first?.chapterKey||c.id).slice(0,120);const a=arcGroups.get(key)||[];a.push(c);arcGroups.set(key,a);}
+  const arcs=[];for(const [key,children] of [...arcGroups].sort((a,b)=>a[0].localeCompare(b[0]))){const ids=[...new Set(children.flatMap(c=>c.claimIds))];const a=await make("arc",key,children,ids.map(id=>accepted.get(id)));for(const c of children)c.parentId=a.id;arcs.push(a);summaries.push(a);}
+  const volumes=new Map();for(const a of arcs){const first=accepted.get(a.claimIds[0]);const key=String(first?.volumeKey||"campaign").slice(0,120);const v=volumes.get(key)||[];v.push(a);volumes.set(key,v);}
+  for(const [key,children] of [...volumes].sort((a,b)=>a[0].localeCompare(b[0]))){const ids=[...new Set(children.flatMap(c=>c.claimIds))];const v=await make("volume",key,children,ids.map(id=>accepted.get(id)));for(const c of children)c.parentId=v.id;summaries.push(v);}
+  for(const s of summaries)s.contentHash=await sha256Hex(JSON.stringify({...s,contentHash:undefined}));
+  return{status:"success",summaries};
+ }catch(error){return{status:signal?.aborted?"cancelled":error?.code||"invalid-response",summaries:[]};}
+}

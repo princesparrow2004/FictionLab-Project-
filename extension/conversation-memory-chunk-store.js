@@ -954,14 +954,14 @@ export function createConversationMemoryChunkStore(options = {}) {
      * parent/generation. Chunk result payloads are scrubbed in that same commit.
      */
     async function publishGeneration(identity, parentLease, generationId, {
-        pipelineVersion, sourceFingerprint, sourceTexts
+        pipelineVersion, sourceFingerprint, sourceTexts, generatedHierarchy = []
     } = {}) {
         if (!validIdentity(identity) || typeof generationId !== "string" ||
             !parentLease || typeof parentLease.jobId !== "string" ||
             typeof parentLease.leaseToken !== "string" || !parentLease.leaseToken ||
             typeof pipelineVersion !== "string" || !pipelineVersion ||
             typeof sourceFingerprint !== "string" || !sourceFingerprint ||
-            !(sourceTexts instanceof Map)) {
+            !(sourceTexts instanceof Map) || !Array.isArray(generatedHierarchy)) {
             return { status: "invalid-request", memory: null };
         }
 
@@ -1330,7 +1330,25 @@ export function createConversationMemoryChunkStore(options = {}) {
                     summary.modelVersion !== MEMORY_MODEL_VERSION).map(summary => ({
                     ...summary, claimIds: summary.claimIds.filter(id => availableClaimIds.has(id))
                 })).filter(summary => summary.claimIds.length);
-                const summaries = [...retainedLegacySummaries, ...summaryBuild.summaries];
+                const generatedIds = new Set(generatedHierarchy.map(item=>item?.id)), generatedParents = new Map();
+                const availableRanges = new Map(claims.flatMap(c=>(c.supportGroups||[]).flat()).map(r=>[JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end]),r]));
+                const hierarchyValid = generatedHierarchy.length<=1000 && generatedHierarchy.every(item =>
+                    item && typeof item.id==="string" && item.id.startsWith("memory-summary:") &&
+                    ["chapter","arc","volume"].includes(item.kind) && item.chatId===identity.chatId && item.branchId===identity.branchId &&
+                    item.sourceFingerprint===sourceFingerprint && item.pipelineVersion===pipelineVersion+"-hierarchy" &&
+                    typeof item.summary==="string" && item.summary.length>0 && item.summary.length<=6000 &&
+                    Array.isArray(item.claimIds) && item.claimIds.length>0 && item.claimIds.every(id=>availableClaimIds.has(id)) &&
+                    Array.isArray(item.childIds) && item.childIds.every(id=>generatedIds.has(id)) &&
+                    Array.isArray(item.sourceRanges) && item.sourceRanges.length>0 && item.sourceRanges.every(r=>availableRanges.has(JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end]))) &&
+                    typeof item.contentHash==="string" && /^[a-f0-9]{64}$/i.test(item.contentHash) &&
+                    item.childIds.every(id=>{if(generatedParents.has(id))return false;generatedParents.set(id,item.id);return true;}));
+                if(generatedHierarchy.length&&(!hierarchyValid||generatedHierarchy.some(item=>item.parentId&&generatedParents.get(item.id)!==item.parentId)||
+                    generatedHierarchy.some(item=>item.kind==="chapter"&&item.childIds.length||
+                        item.kind==="arc"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="chapter")||
+                        item.kind==="volume"&&item.childIds.some(id=>generatedHierarchy.find(x=>x.id===id)?.kind!=="arc")))){
+                    result={status:"invalid-hierarchy",memory:null};return;
+                }
+                const summaries=generatedHierarchy.length?[...retainedLegacySummaries,...generatedHierarchy]:[...retainedLegacySummaries,...summaryBuild.summaries];
                 const coverage = new Map();
                 for (const item of previous.extractionCoverage || []) {
                     const source = currentSources.get(item.messageId);

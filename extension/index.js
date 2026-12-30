@@ -11,6 +11,7 @@ import { createConversationMemoryWorker } from "./conversation-memory-worker.js"
 import { createConversationMemoryChunkStore } from "./conversation-memory-chunk-store.js";
 import { mountConversationMemoryUI } from "./conversation-memory-ui.js";
 import { createMemoryProfileAdapter } from "./conversation-memory-profile.js";
+import { retrieveConversationMemory } from "./conversation-memory-retrieval.js";
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
@@ -28,6 +29,7 @@ let lastInjectedPromptState = { sections: [] };
 let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
+let conversationMemoryStore = null;
 let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: false, futureLoreMode: "concealed" };
 function getExtensionSettings(context=getContext()){context.extensionSettings||={};context.extensionSettings.fictionlab||={};return context.extensionSettings.fictionlab;}
 function persistSettings(){const context=getContext();const root=context.extensionSettings||(context.extensionSettings={});writeFictionLabSettings(root,{...settings,adapters:root.fictionlab?.adapters||{}});const save=context.saveSettingsDebounced||globalThis.saveSettingsDebounced;if(typeof save==="function")save.call(context);}
@@ -667,6 +669,32 @@ if (typeof globalThis.jQuery === "function") {
                 isCurrent: () => requestIsCurrent() && requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
             if (!sections || !requestIsCurrent() || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
+            if (conversationMemoryStore) {
+                try {
+                    const liveContext=getContext(), memoryIdentity=resolveConversationMemoryIdentity(liveContext||{});
+                    if(memoryIdentity.valid&&Array.isArray(liveContext.chat)){
+                        const snapshot=await collectConversationSources(structuredClone(liveContext.chat),memoryIdentity,liveContext);
+                        const loaded=await conversationMemoryStore.read(memoryIdentity);
+                        if(loaded.status==="valid"&&loaded.record.memory.sourceFingerprint===snapshot.sourceFingerprint){
+                            const recent=snapshot.sources.slice(-8).map(item=>item.text).join("\n").slice(-12000);
+                            const retrieved=await retrieveConversationMemory(loaded.record.memory,{mode:"world",text:recent,terms:recent},
+                                {identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}});
+                            const latest=getContext(), latestIdentity=resolveConversationMemoryIdentity(latest||{});
+                            const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
+                                ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
+                            if(retrieved.status==="ok"&&retrieved.claims.length&&fresh?.sourceFingerprint===snapshot.sourceFingerprint&&
+                                requestIsCurrent()&&requestEpoch===interceptorEpoch&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
+                                const selected=new Set(retrieved.claims.map(item=>item.claimId));
+                                const content="[Conversation Memory — current world context; source-grounded claims only]\n"+
+                                    loaded.record.memory.claims.filter(item=>selected.has(item.id)).map(item=>"- "+item.text).join("\n");
+                                if(content.length<=6500)sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
+                                    type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
+                                    tokenAccounting:{tokens:Math.ceil(content.length/4),isEstimate:true}});
+                            }
+                        }
+                    }
+                } catch(error) { console.warn("[FictionLab] Conversation-memory retrieval omitted:",error?.code||"retrieval-unavailable"); }
+            }
             const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
             const injected = injectPromptAndCommit(setPrompt, sections.sections, lastInjectedPromptState, () => {
                 const resolvedIndex = getResolvedEvaluationIndex(result);
@@ -771,6 +799,7 @@ if (typeof globalThis.jQuery === "function") {
                 return (await collectConversationSources(structuredClone(live.chat), identity, live)).sources;
             }
         });
+        conversationMemoryStore = memoryStore;
         const memoryJobs = createConversationMemoryJobStore();
         const memoryChunks = createConversationMemoryChunkStore();
         const memoryProfileAdapter = createMemoryProfileAdapter({
