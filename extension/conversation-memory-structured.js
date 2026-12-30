@@ -41,12 +41,15 @@ function quoteMentions(quote, alias) {
     catch { return quote.toLocaleLowerCase().includes(alias.toLocaleLowerCase()); }
 }
 function resolveAcrossSupportGroups(candidate, groups, sourceMap, role, claimText = null) {
+    if (role === "subject" && typeof claimText === "string" && !quoteMentions(claimText, candidate)) {
+        return { id: null, name: null, status: "not-named-in-claim", evidence: [] };
+    }
     const results = (groups || []).map(group => resolveCharacterRole(candidate, group, sourceMap, role, claimText));
     const resolved = results.filter(result => result.id);
     if (!resolved.length) {
         const statuses = results.map(result => result.status);
         return { id: null, name: null, status: statuses.includes("ambiguous") ? "ambiguous" :
-            statuses.includes("role-not-established") ? "role-not-established" :
+            statuses.includes("role-not-established") ? (groups.flat().some(ref => quoteMentions(ref.evidenceQuote, candidate)) ? "role-not-established" : "not-mentioned-in-evidence") :
             statuses.includes("reported-speech-not-established") ? "reported-speech-not-established" : "unresolved", evidence: [] };
     }
     if (new Set(resolved.map(result => result.id)).size !== 1) return { id: null, name: null, status: "ambiguous", evidence: [] };
