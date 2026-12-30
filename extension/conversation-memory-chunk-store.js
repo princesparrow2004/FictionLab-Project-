@@ -1228,6 +1228,9 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const observations = uniqueRecords(rawObservations, "observation");
                 const disclosures = uniqueRecords(rawDisclosures, "disclosure");
                 const transitions = uniqueRecords(rawTransitions, "transition");
+                if (transitions) transitions.sort((a, b) =>
+                    a.effectivePosition.ordinal - b.effectivePosition.ordinal ||
+                    a.effectivePosition.offset - b.effectivePosition.offset || a.id.localeCompare(b.id));
                 if (!observations || !disclosures || !transitions ||
                     observations.length > KNOWLEDGE_LIMITS.maxObservations ||
                     disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
