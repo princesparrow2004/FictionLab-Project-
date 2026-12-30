@@ -456,12 +456,24 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const indexedDB = new IDBFactory();
     const context = {
         chatId: "provider-worker-chat", characterId: 0,
-        characters: [{ avatar: "mira.png", name: "Mira" }],
+        characters: [
+            { avatar: "mira.png", name: "Mira" },
+            { avatar: "celeste.png", name: "Celeste" }
+        ],
         chatMetadata: { integrity: "provider-worker-branch" },
-        chat: [{
-            name: "Mira", mes: "Mira opened the vault.", is_user: false,
-            extra: { fictionlabMemorySourceId: "provider-worker-source" }
-        }]
+        chat: [
+            {
+                name: "Mira", mes: "Mira told Celeste the vault is open.", is_user: false,
+                extra: {
+                    fictionlabMemorySourceId: "provider-worker-source",
+                    recipient_character_id: "celeste.png"
+                }
+            },
+            {
+                name: "Mira", mes: "Mira says Celeste believes the vault is open.", is_user: false,
+                extra: { fictionlabMemorySourceId: "provider-worker-source-later" }
+            }
+        ]
     };
     const identity = resolveConversationMemoryIdentity(context);
     const canonical = async () => (await collectConversationSources(context.chat, identity, context)).sources;
@@ -487,26 +499,53 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                     providerCalls++;
                     return { content: JSON.stringify({
                         claims: [{
-                            id: "provider-claim-1", kind: "event", text: "Mira opened the vault.",
-                            subject: "Mira", certainty: "explicit", polarity: "affirmative",
+                            id: "provider-claim-1", kind: "event",
+                            text: "Celeste believes the vault is open.",
+                            reportedSpeaker: "Mira", certainty: "reported", polarity: "affirmative",
                             eventTime: null, temporalQualifier: null,
                             sceneKey: "scene-one", chapterKey: "chapter-one",
                             relation: { type: "none", targetClaimId: null },
-                            supportGroups: [[{
-                                messageId: "provider-worker-source",
-                                evidenceQuote: "Mira opened the vault."
-                            }]]
+                            supportGroups: [
+                                [{
+                                    messageId: "provider-worker-source",
+                                    evidenceQuote: "Mira told Celeste the vault is open."
+                                }],
+                                [{
+                                    messageId: "provider-worker-source-later",
+                                    evidenceQuote: "Mira says Celeste believes the vault is open."
+                                }]
+                            ]
                         }],
                         observations: [{
-                            claimId: "provider-claim-1", characterCandidate: "Mira", mode: "saw",
-                            scope: "Mira opened the vault", limitations: [],
+                            claimId: "provider-claim-1", characterCandidate: "Mira", mode: "participated",
+                            scope: "Mira told Celeste the vault is open.", limitations: [],
                             supportGroups: [[{
                                 messageId: "provider-worker-source",
-                                evidenceQuote: "Mira opened the vault."
+                                evidenceQuote: "Mira told Celeste the vault is open."
                             }]]
                         }],
-                        disclosures: [],
-                        knowledgeTransitions: []
+                        disclosures: [{
+                            claimId: "provider-claim-1", providerCandidate: "Mira",
+                            recipientCandidates: ["Celeste"], channel: "spoken",
+                            supportGroups: [[{
+                                messageId: "provider-worker-source",
+                                evidenceQuote: "Mira told Celeste the vault is open."
+                            }]]
+                        }],
+                        knowledgeTransitions: [{
+                            claimId: "provider-claim-1", characterCandidate: "Celeste", state: "believes",
+                            acquisition: {
+                                kind: "disclosure", characterCandidate: "Celeste",
+                                supportGroups: [[{
+                                    messageId: "provider-worker-source",
+                                    evidenceQuote: "Mira told Celeste the vault is open."
+                                }]]
+                            },
+                            supportGroups: [[{
+                                messageId: "provider-worker-source-later",
+                                evidenceQuote: "Mira says Celeste believes the vault is open."
+                            }]]
+                        }]
                     }) };
                 }
             }
@@ -533,11 +572,22 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const saved = await memory.read(identity);
     assert.equal(saved.status, "valid");
     assert.equal(saved.record.memory.claims.length, 1);
-    assert.equal(saved.record.memory.knowledgePlane.observations.length, 1);
-    assert.equal(saved.record.memory.knowledgePlane.disclosures.length, 0);
-    assert.equal(saved.record.memory.knowledgePlane.transitions.length, 0);
-    assert.equal(saved.record.memory.knowledgePlane.observations[0].claimId, saved.record.memory.claims[0].id,
-        "provider-local claim references must be replaced by the accepted stable claim ID");
+    const plane = saved.record.memory.knowledgePlane;
+    assert.equal(plane.observations.length, 1);
+    assert.equal(plane.disclosures.length, 1);
+    assert.equal(plane.transitions.length, 1);
+    assert.equal(plane.observations[0].claimId, saved.record.memory.claims[0].id);
+    assert.equal(plane.disclosures[0].claimId, saved.record.memory.claims[0].id);
+    assert.equal(plane.transitions[0].claimId, saved.record.memory.claims[0].id,
+        "all provider-local claim references must be replaced by the accepted stable claim ID");
+    assert.equal(plane.disclosures[0].deliveryStatus, "addressed-only");
+    assert.deepEqual(plane.disclosures[0].recipientCharacterIds, ["character:celeste.png"]);
+    assert.equal(plane.transitions[0].state, "believes");
+    assert.equal(plane.transitions[0].admissionStatus, "source-grounded-review-required");
+    assert.deepEqual(plane.transitions[0].acquisition, {
+        kind: "disclosure", recordId: plane.disclosures[0].id
+    });
+
     const listed = await jobs.list(identity);
     assert.equal(listed.jobs.length, 1);
     assert.equal(listed.jobs[0].status, "completed");
