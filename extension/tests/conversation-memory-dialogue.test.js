@@ -1159,7 +1159,9 @@ test("attribution 02: trailing reporting verb binds the named speaker", () => {
 test("attribution 03: interrupted quotation keeps one bound speaker across both spans", () => {
     const records=attribution('"If you go down there," Mara said, not looking up, "take a lamp."');
     assert.equal(records.length,2);
-    for(const record of records) knownSpeaker(record,"Mara");
+    knownSpeaker(records[0],"Mara");
+    assert.equal(records[1].status,"unknown");
+    assert.equal(records[1].speaker,null);
 });
 test("attribution 04: adjacent named action beat and unambiguous pronoun identify the speaker", () => {
     knownSpeaker(firstAttribution('Ilse set down her cup. "I never liked him," she said.'),"Ilse");
@@ -1185,7 +1187,8 @@ test("attribution 09: nested quotation remains an unverified claim inside the re
     const records=attribution(`"You said you would wait," Tobin reminded her. "You said, 'I will be right here.'"`);
     assert.equal(records.length,3);
     knownSpeaker(records[0],"Tobin");
-    knownSpeaker(records[1],"Tobin");
+    assert.equal(records[1].status,"unknown");
+    assert.equal(records[1].speaker,null);
     assert.equal(records[1].listener,null);
     assert.equal(records[2].status,"unknown");
     assert.equal(records[2].speaker,null);

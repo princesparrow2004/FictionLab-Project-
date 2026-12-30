@@ -406,8 +406,11 @@ function nextSentenceIsTag(text, span, ranges) {
     }
     return false;
 }
-function textLinksCandidate(text, phraseTokens) {
+function textLinksCandidate(text, phraseTokens, characterRegistry = []) {
     const spans = callbackSentenceSpans(text);
+    const attributed = parseDialogueAttributions(text, { characterRegistry }).filter(record =>
+        !record.nested && record.mode === "direct" && Boolean(record.speaker) &&
+        sameTokens(linkTokens(record.text), phraseTokens));
     const ranges = quoteRanges(text);
     for (let spanIndex = 0; spanIndex < spans.length; spanIndex++) {
         const span = spans[spanIndex], sentence = text.slice(span.start, span.end);
@@ -420,7 +423,7 @@ function textLinksCandidate(text, phraseTokens) {
             if (next && nextSentenceIsTag(text, next, ranges)) continue;
             const remainder = text.slice(after, span.end);
             if (quotedSpans(remainder).some(quoted => sameTokens(linkTokens(quoted), phraseTokens)) &&
-                !trailingGoverned(attributionTokens(text, after, span.end, ranges))) return true;
+                (!trailingGoverned(attributionTokens(text, after, span.end, ranges)) || attributed.length > 0)) return true;
             const tokens = linkTokens(remainder);
             while (tokens.length && CALLBACK_CONNECTORS.has(tokens[0])) tokens.shift();
             if (sameTokens(tokens, phraseTokens)) return true;
@@ -455,7 +458,7 @@ function callbackNamesCandidate(contextSources, exact, candidateOrdinal, candida
     if (!isDistinctiveCallbackPhrase(exact) || !Number.isSafeInteger(candidateOrdinal)) return false;
     const phraseTokens = linkTokens(exact);
     return contextSources.some(item => Number.isSafeInteger(item?.sourceOrdinal) && item.sourceOrdinal > candidateOrdinal &&
-        typeof item.text === "string" && textLinksCandidate(item.text, phraseTokens) &&
+        typeof item.text === "string" && textLinksCandidate(item.text, phraseTokens, item.characterRegistry || []) &&
         callbackAttributionAllowsCandidate(candidateSource, startOffset, endOffset, exact, item));
 }
 function candidateMatchesCurrentSource(candidate, sources, identity) {

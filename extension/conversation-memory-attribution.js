@@ -230,7 +230,7 @@ function attrPeople(text, registry) {
 }
 function attrPrefixTag(value) {
     return value.match(/(?:^|[\s.!?])\[([^\]\r\n]{1,80})\]\s*(?:\([^)\r\n]{1,80}\))?\s*:\s*$/u)?.[1]?.trim()
-        || value.match(/(?:^|[\s.!?])\[([^\]\r\n]{1,80})\]\s+(?:said|asked|replied|whispered)\s*:\s*$/iu)?.[1]?.trim()
+        || value.match(/(?:^|[\s.!?])\[([^\]\r\n]{1,80})\]\s*\([^)\r\n]{1,80}\)\s*$/u)?.[1]?.trim()
         || value.match(/(?:^|[\s.!?])([A-Z][\p{L}'’-]{1,50})\s*:\s*$/u)?.[1]?.trim() || null;
 }
 function attrTrailingTag(value) {
