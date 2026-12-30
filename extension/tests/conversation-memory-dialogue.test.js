@@ -1146,6 +1146,7 @@ test("attribution 09: nested quotation remains an unverified claim inside the re
     assert.equal(records[2].status,"unknown");
     assert.equal(records[2].speaker,null);
     assert.equal(records[2].unverifiedClaim,true);
+    assert.equal(records[2].mode,"reported");
 });
 test("attribution 10: negated speech does not become a statement by its named subject", () => {
     const record=firstAttribution("Ilse never said she would help.");
@@ -1275,4 +1276,11 @@ test("explicit unique aliases resolve IDs, while duplicate registry aliases rema
     assert.equal(ambiguous.status,"known");
     assert.equal(ambiguous.speaker,"M");
     assert.equal(ambiguous.speakerId,null);
+});
+
+
+test("attribution rejects action beats with competing subjects", () => {
+    const record=firstAttribution('Tobin shrugged, Mara looked away. "Fine."');
+    assert.equal(record.status,"unknown");
+    assert.equal(record.speaker,null);
 });
