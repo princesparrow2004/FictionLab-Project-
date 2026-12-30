@@ -170,7 +170,7 @@ test("worker sends only changed source ranges to the provider after a restart", 
     });
     const prior = await collectConversationSources(h.context.chat, h.identity, h.context);
     const planned = await planConversationMemoryChunks(prior.sources, h.identity, prior.sourceFingerprint, {
-        maxPromptCharacters: 500
+        maxPromptCharacters: 1800
     });
     seededCoverage = planned.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
         ...range, schemaHash: planned.manifest.schemaHash, plannerVersion: planned.manifest.plannerVersion
@@ -359,9 +359,9 @@ test("a replacement worker resumes persisted chunks without repeating completed 
     const identity = resolveConversationMemoryIdentity(context);
     const jobs = createConversationMemoryJobStore({ indexedDB, now });
     const chunkStore = createConversationMemoryChunkStore({ indexedDB, now });
-    const captured = await collectConversationSources(context.chat, identity);
+    const captured = await collectConversationSources(context.chat, identity, context);
     await jobs.enqueue(identity, {
-        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "r4b-chunk-1"
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint, pipelineVersion: "r4b-chunk-2"
     });
     const memoryStore = {
         async read() { return { status: "missing", record: null }; },
