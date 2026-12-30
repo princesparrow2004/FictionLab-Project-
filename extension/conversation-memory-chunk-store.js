@@ -187,7 +187,7 @@ function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported
         (" " + ref.evidenceQuote.toLocaleLowerCase() + " ").includes(marker)))) {
         return { id: null, status: "reported-speech-not-established", name: null };
     }
-    return { id: character.id, status: "resolved-from-host-registry-and-evidence", name: character.name };
+    return { id: character.id, status: "resolved-from-host-registry-and-evidence", name: character.name || candidate.trim() };
 }
 function validatePersistedAttribution(claim, refs, sourceTexts) {
     if (claim.attribution?.schemaVersion !== 2) return true;
