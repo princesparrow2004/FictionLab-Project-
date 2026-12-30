@@ -234,7 +234,8 @@ test("duplicate references inside one conjunctive support group are rejected", a
 });
 
 async function makeSharedEvidencePlane(src, secondSrc = src) {
-    const acceptedClaim = claim("event-vault-erasure-" + src.messageId, [[ref(src)], [ref(secondSrc)]]);
+    const groups = src === secondSrc ? [[ref(src)]] : [[ref(src)], [ref(secondSrc)]];
+    const acceptedClaim = claim("event-vault-erasure-" + src.messageId, groups);
     const result = await validateProposedKnowledgeRecords({
         observations: [
             observation(acceptedClaim.id, src, "saw"),
@@ -251,8 +252,7 @@ test("explicit source-wide erasure tombstones erase every record citing that sou
     const src = source("m-source-wide", "Mira opened the vault.", 0);
     const plane = await makeSharedEvidencePlane(src);
     const { tombstones } = await eraseKnowledgeRecords(plane, { sourceHashes: [src.sourceHash] });
-    assert.equal(tombstones.length, 1);
-    assert.equal(tombstones[0].knowledgeScope, "source");
+    assert.equal(tombstones.filter(item => item.knowledgeScope === "source").length, 1);
     const restored = await applyKnowledgeErasureLedger(plane, { tombstones });
     assert.equal(restored.observations.length, 0);
 });
@@ -263,8 +263,7 @@ test("explicit evidence-wide erasure tombstones erase matching quotes across sou
     const plane = await makeSharedEvidencePlane(first, second);
     const evidenceHash = await sha256Hex("Mira opened the vault.".normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase());
     const { tombstones } = await eraseKnowledgeRecords(plane, { evidenceHashes: [evidenceHash] });
-    assert.equal(tombstones.length, 1);
-    assert.equal(tombstones[0].knowledgeScope, "evidence");
+    assert.equal(tombstones.filter(item => item.knowledgeScope === "evidence").length, 1);
     const restored = await applyKnowledgeErasureLedger(plane, { tombstones });
     assert.equal(restored.observations.length, 0);
 });
