@@ -138,9 +138,16 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
     });
     return {
         worker, identity, context, jobs, chunkStore, providerCalls,
+        registerContext(nextContext) {
+            const nextIdentity = resolveConversationMemoryIdentity(nextContext);
+            assert.equal(nextIdentity.valid, true);
+            contexts.set(nextIdentity.storageKey, nextContext);
+            return nextIdentity;
+        },
+        chunks() { return chunkSets.get(identity.storageKey)?.chunks || []; },
+        chunksFor(nextIdentity) { return chunkSets.get(nextIdentity.storageKey)?.chunks || []; },
         get maximumActive() { return maximumActive; },
-        get writes() { return writes; },
-        chunks() { return chunkSets.get(identity.storageKey)?.chunks || []; }
+        get writes() { return writes; }
     };
 }
 
@@ -242,4 +249,58 @@ test("stop during asynchronous session preparation prevents provider work", asyn
     await h.worker.flush();
     assert.equal(h.providerCalls.length, 0, "stop must fence a session that finishes preparing after shutdown");
     assert.equal(h.writes, 0);
+});
+
+
+test("one busy chat cannot starve another chat and chunk work stays identity-isolated", async t => {
+    let releaseFirst;
+    let markFirstStarted;
+    let markSecondChatStarted;
+    const firstStarted = new Promise(resolve => { markFirstStarted = resolve; });
+    const secondChatStarted = new Promise(resolve => { markSecondChatStarted = resolve; });
+    const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+    const h = makeHarness({
+        concurrency: 1,
+        messageCount: 4,
+        messageLength: 40000,
+        provider: async args => {
+            const callNumber = h.providerCalls.length;
+            if (args.identity.storageKey === h.identity.storageKey && callNumber === 1) {
+                markFirstStarted();
+                await firstGate;
+            }
+            if (args.identity.storageKey !== h.identity.storageKey) markSecondChatStarted();
+            return { status: "success", claims: [] };
+        }
+    });
+    t.after(() => h.worker.stop());
+    const otherContext = {
+        chatId: "independent-chunk-worker-chat", characterId: 0,
+        characters: [{ avatar: "independent.png" }],
+        chatMetadata: { integrity: "independent-branch" },
+        chat: [{ mes: "Independent conversation source.", is_user: true,
+            extra: { fictionlabMemorySourceId: "independent-message" } }]
+    };
+    const otherIdentity = h.registerContext(otherContext);
+    const firstWake = h.worker.wake(h.identity);
+    await firstStarted;
+    await h.worker.wake(otherIdentity);
+    releaseFirst();
+    const progressed = await Promise.race([
+        secondChatStarted.then(() => true),
+        new Promise(resolve => setTimeout(() => resolve(false), 2000))
+    ]);
+    await h.worker.flush();
+    assert.equal(progressed, true, "the queued second chat must start before the first chat drains all chunks");
+    assert.ok(h.chunks().length > 1, "first chat fixture must contain multiple chunks");
+    assert.ok(h.chunksFor(otherIdentity).length === 1);
+    const otherCalls = h.providerCalls.filter(call => call.identity.storageKey === otherIdentity.storageKey);
+    const firstCalls = h.providerCalls.filter(call => call.identity.storageKey === h.identity.storageKey);
+    assert.equal(otherCalls.length, 1);
+    assert.equal(firstCalls.length, h.chunks().length);
+    assert.ok(otherCalls.every(call => call.sources.every(source => source.messageId === "independent-message")));
+    assert.ok(firstCalls.every(call => call.sources.every(source => source.messageId.startsWith("chunk-worker-message-"))));
+    assert.ok(h.chunks().every(chunk => chunk.status === "completed"));
+    assert.ok(h.chunksFor(otherIdentity).every(chunk => chunk.status === "completed"));
+    await firstWake;
 });
