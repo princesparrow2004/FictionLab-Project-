@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { IDBFactory } from "fake-indexeddb";
-import { resolveConversationMemoryIdentity, createEmptyConversationMemory } from "../conversation-memory.js";
+import { resolveConversationMemoryIdentity, createEmptyConversationMemory, eraseMemoryClaims } from "../conversation-memory.js";
 import { retrieveConversationMemory } from "../conversation-memory-retrieval.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 
