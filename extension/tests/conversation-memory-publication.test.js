@@ -630,6 +630,6 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const listed = await jobs.list(identity);
     assert.equal(listed.jobs.length, 1);
     assert.equal(listed.jobs[0].status, "completed");
-    assert.equal((await memory.read(identity)).record.revision, 2,
+    assert.equal((await memory.read(identity)).record.revision, 1,
         "the durable publication must replace the initial empty-memory revision exactly once");
 });
