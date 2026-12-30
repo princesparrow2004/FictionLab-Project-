@@ -534,3 +534,125 @@ Accept only if **all** are true on one exact commit SHA:
 | Audit | Independent review of source, diff and CI logs records an explicit decision |
 
 Not required for TKA-1, and not to be claimed: live SillyTavern, Android, or provider-quality validation.
+
+
+---
+
+## 14. Auditor correction addendum — compatibility, lifecycle and gate boundaries (2026-12-30)
+
+**Authority:** This section is normative and supersedes any conflicting or underspecified statement elsewhere in this proposal. It corrects the design only. It does not authorize production implementation, schema migration, tests, workflow changes, UI work, or acceptance of any existing gate.
+
+### 14.1 Baseline and evidence discipline
+
+The opening baseline in section 0 was derived from a supplied ZIP, not a verified live commit. It is historical evidence, not a current repository assertion. The latest repository commit inspected while preparing this addendum is `5f8736d7df7b5138aca68da9d3f1c60c27ddf5c8`; the Actions run associated with that SHA was still in progress at the time of inspection. Therefore:
+
+- Do not claim that this SHA has passing CI, that the current branch is clean, or that any gate is accepted.
+- Re-pin the live `main` SHA, protected backup SHA, changed-file list, relevant production source, tests, checkpoint and exact-SHA workflow checkout before implementation.
+- Treat F1–F8 as findings to verify against that live baseline, not as facts inherited from the ZIP. Record each as confirmed, refuted or unresolved with source/test evidence.
+- The current R4B Slice 2 production integration exists and is **unaudited / not accepted**. Historical statements in this document saying production integration is absent must not be used as current status.
+- All implementation tests and syntax checks are GitHub Actions-only and must run against the exact final commit SHA. No local test result is acceptance evidence.
+
+### 14.2 Explicit anti-downgrade and rollback contract
+
+“Ship the v2 reader before the v2 writer” is necessary but insufficient. An older extension tab or instance may still write a v1 envelope after a newer instance has written v2. No v2 record may be silently lost or downgraded.
+
+Before enabling any v2 writer, the design and tests must establish all of the following:
+
+1. Every writer reads and validates the persisted schema/version and revision inside the same serialized/CAS write path used for the commit.
+2. A writer that does not understand the persisted schema version must refuse the write without replacing, normalizing, truncating or clearing unknown fields. It must not reinterpret an unknown plane as an empty v1 plane.
+3. A v1 writer must refuse to overwrite a v2 envelope. This must be enforced at the durable store boundary, not only in UI or caller code.
+4. A v2 writer must preserve all supported legacy fields and records. Migration is an explicit, deterministic, idempotent operation; it cannot occur as a side effect of read.
+5. A failed or interrupted migration leaves the previous complete envelope intact. No mixed-version envelope may be committed.
+6. Rollback after v2 data exists is forward-compatible rollback only: an older reader may display a safe unsupported-version state, but it may not write. Do not claim that deploying old code is a safe data rollback.
+7. Two tabs/instances with different writer capabilities must be tested in both write orderings, including stale revision, retry, restore and concurrent migration. The losing writer must reload or fail closed; it must never drop fields it does not understand.
+
+The absence of an IndexedDB version bump does not solve application-schema downgrade. Do not use “additive in-document migration” as a substitute for writer-version fencing.
+
+### 14.3 Candidate isolation and failure containment
+
+The provider response has two logically separate outputs: grounded claims and optional knowledge candidates. Their failure domains must be explicit.
+
+- Validate the response envelope and claims using the existing strict claim contract. Invalid claims, invalid source snapshots, identity mismatch or malformed top-level response structure may fail the chunk as required by the existing contract.
+- Once the claim set is valid, an invalid observation, disclosure or transition candidate must not discard unrelated valid claims or unrelated valid knowledge candidates.
+- Reject a malformed candidate atomically with its dependent candidate path. Never retain a transition after silently dropping the observation/disclosure it depends on. Never publish a partially normalized record.
+- Candidate-level rejection must be bounded and deterministic. Record only safe reason codes and counts; do not log quotes, proposition text, private knowledge or raw provider output.
+- A malformed or dangling cross-record reference rejects the affected dependent path. It must not be converted into an empty reference, a successful unresolved permission, or a broader candidate.
+- Chunk publication remains atomic: claims and all admitted knowledge candidates from the complete generation publish together at the existing barrier. Candidate isolation is not permission for partial generation publication.
+- Tests must distinguish (a) invalid claims, (b) one invalid knowledge candidate with valid claims, (c) invalid parent with dependent child, (d) unrelated valid candidates, and (e) malformed whole response. Assert both return values and persisted state.
+
+This rule supersedes any broad reading of “complete knowledge validation” that makes one invalid knowledge candidate fail otherwise valid claims. It does not weaken exact evidence, identity, branch, chronology, duplicate, size or trust validation.
+
+### 14.4 Store-boundary canonical verification
+
+The write and restore boundary is authoritative. Validation in the provider adapter or chunk worker is not sufficient.
+
+Before any knowledge-plane addition or changed record becomes durable, the store must independently re-derive and verify it against the canonical host snapshot and trusted identity registry. Apply this to every applicable path, including normal writes, job publication, backup creation where relevant, backup restore, migration and retry/recovery. The exact list of public store entry points must be established by call-path inspection and tests.
+
+Required invariants:
+
+- Re-derive message identity, exact text hash, quote slice, offsets, branch/chat identity, current chronology and character identity. Never trust persisted/provider-supplied copies merely because an earlier stage validated them.
+- Validate content anchors and acquisition anchors independently; both must resolve to the same canonical chat/branch scope and satisfy their own purpose-specific rules.
+- Revalidate parent references, cycles, chain depth, proposition links, character IDs, record IDs, standing and tombstones. No dangling reference may be committed or restored.
+- Apply the latest erasure ledger before publication and restore. Compare memory and ledger revisions inside the same final transaction as the write. A stale preflight result cannot authorize a later commit.
+- Restore must quarantine or reject stale records before they become live. Quarantined data must not be readable by a consumer or re-exported as trusted state.
+- If canonical source or identity data is unavailable, fail closed for new/changed knowledge records. Do not interpret unavailable verification as an empty source snapshot.
+- The existing dialogue verification is not proof that the knowledge plane is protected. Knowledge-specific verification needs independent adversarial tests at the durable store boundary.
+
+No asynchronous operation may be awaited inside the final IndexedDB readwrite transaction. Precompute canonical verification, then compare the exact revision, ledger and fencing tokens within the transaction.
+
+### 14.5 Tombstone and anchor-key semantics
+
+The current phrase “textHash plus span, per character” is not yet a complete erasure contract. Before implementation, define a canonical, versioned, domain-separated anchor key, including at least chat ID, branch ID, message ID, text hash, UTF-16 start/end and stable character ID. Define whether proposition ID or acquisition mechanism participates; do not let a reworded model scope evade a tombstone.
+
+- Tombstones contain no raw quote, proposition text, character display name or other narrative content.
+- A record-ID tombstone blocks that exact record ID.
+- An anchor tombstone blocks re-creation for the same character and erased evidence span, including a proposal with changed wording or a newly generated record ID.
+- If overlapping-span blocking is required, define overlap precisely (half-open UTF-16 intervals) and scope it to the same canonical message/text version, chat, branch and character. Do not block an unrelated character or unrelated evidence merely because the message is the same.
+- Source-wide tombstones are reserved for explicit source-wide erasure. A record-level erasure must not silently become source-wide deletion.
+- Text edits create a different text hash. Specify how explicit erasure carries forward to edited text without retaining the erased quote or broadly deleting unrelated facts. Until that mapping is justified, do not claim that exact-span tombstones alone prevent every semantic rewording.
+- Use a per-chat keyed digest where feasible. Define key creation, storage, backup/restore, rotation and loss behavior before claiming resistance to dictionary guessing. If key management is not implemented, document the residual guessability and do not overstate privacy.
+- Tombstone merge is monotonic: concurrent erase, publish, retry and restore orderings must converge to the erased state. A stale backup or worker cannot remove or outrank a tombstone.
+- Test exact duplicate spans, overlapping spans, adjacent non-overlapping spans, same span for different characters, same text in another message, edited text, branch copy, chat copy, backup restore and concurrent erase/publication.
+
+### 14.6 Proposition and acquisition identity
+
+“Independent of model wording” is a requirement, not a complete identity algorithm. Use two distinct layers:
+
+1. **Proposition identity:** a locally assigned, opaque, immutable ID created when an author accepts or creates a proposition. The first accepted ID is persisted. Model-generated claim IDs and wording are aliases/evidence links only; they never determine proposition identity.
+2. **Candidate fingerprint:** a deterministic, versioned fingerprint used to detect exact replay of the same normalized candidate inputs. It is not proof that two semantically similar candidates are the same proposition.
+
+The candidate fingerprint must be derived from a documented canonical encoding and include the scope, chat, branch, stable character ID, proposition ID, mechanism and sorted canonical acquisition-anchor keys. It must exclude model prose, display names, registry serialization, source ordinal, mutable standing and attestation state. Version the encoding and hash domain.
+
+Rules:
+
+- Identical candidate inputs/retries coalesce idempotently.
+- Similar wording or overlapping evidence does not authorize automatic semantic merging.
+- Distinct propositions may use the same evidence. Distinct characters never merge merely because display names match.
+- Conflicting, ambiguous or overlapping candidates remain separate review items or an explicit review group; only the author may link, merge or mark `versionOf`.
+- Once an ID is persisted, edits to mutable metadata do not silently change it. A genuine new proposition/version gets a new ID and explicit relation.
+- Define behavior for deleted/recreated character IDs, duplicate aliases, source edits and branch copies. Identity must never fall back to display-name equality.
+- Test deterministic canonicalization, property ordering, Unicode, empty/duplicate anchors, retry, shuffled chunk completion, ambiguous semantic duplicates, same evidence/different proposition, same proposition/different character and ID collision handling.
+
+### 14.7 Gate separation and implementation order
+
+This proposal is a future author-attested acquisition design. It does not expand or retroactively redefine R4B Slice 2.
+
+- **Current Gate 2B:** finish and independently verify the existing v1 candidate-plane integration, including cross-chunk acquisition references, atomic publication, reconciliation, erasure, backup/restore and exact-SHA regression. It remains non-permission-bearing. No author-attested v2 records or `knows` route are in scope.
+- **Gate 2C:** independent audit of the completed Gate 2B implementation and exact-SHA CI. Gate 2C must explicitly accept or reject; passing CI alone is not acceptance.
+- **TKA Phase 0:** only after Gate 2C, re-pin live baseline, verify F1–F8, inspect exact production call paths and write failing adversarial tests for confirmed findings. Do not treat a design proposal as a finding or as authorization.
+- **TKA-1:** a separately approved gate for v2 schema, compatibility/anti-downgrade, candidate lifecycle, store-boundary verification, erasure/tombstones and author-attestation UI. Its entry criteria must explicitly include accepted Gate 2C and an approved migration/rollback design.
+- **Prompt/POV consumption:** remains a later independent gate. No current or future candidate record grants prompt permission merely by existing.
+
+Do not start TKA Phase 1–4 implementation until Phase 0 has a reviewed design, an explicit user-approved scope, an auditor-authored test plan and a new exact-SHA checkpoint. The current 32 scenarios are design coverage targets, not evidence of implementation or passing tests. Allocate each scenario to a phase and require all applicable tests to run; do not claim T1–T32 pass before they exist and have exact-SHA CI evidence.
+
+### 14.8 Threat-model boundary
+
+The author-attestation mechanism is an application-level authority boundary against provider output and model-generated content. It is not a security boundary against a hostile local process, another extension with equivalent privileges, developer tools, arbitrary IndexedDB modification, compromised browser code or a malicious extension update. Local JavaScript cannot reliably defend its own persisted state from those actors.
+
+The UI must identify author-attested records as author-declared canon, not independently verified reality. Logs, telemetry, backups and error messages must not expose quote text or private knowledge. The design must not claim end-to-end confidentiality from the host application or local machine.
+
+### 14.9 Acceptance evidence
+
+No section of this proposal is implementation acceptance evidence. TKA-1 acceptance requires one exact commit SHA and independently inspected GitHub Actions logs showing all required jobs checked out that SHA, all required tests and syntax checks executed, zero failures, zero cancellations, zero skipped required steps and zero todo tests. Include explicit tests for downgrade refusal, migration interruption, candidate isolation, direct store forgery, restore after erasure, tombstone races and deterministic proposition/candidate identity.
+
+A green workflow is necessary but not sufficient: the auditor must inspect the production diff and relevant call paths, and record the explicit gate decision. Until then, status remains **design proposal only / not authorized for implementation**.
