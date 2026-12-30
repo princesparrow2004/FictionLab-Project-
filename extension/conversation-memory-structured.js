@@ -458,7 +458,7 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 current.supportGroups.flat().map(ref => ref.recipientId).filter(Boolean),
                 claim.supportGroups.flat().map(ref => ref.recipientId).filter(Boolean)
             );
-            const refs = [...groups.values()].flat().sort((a, b) =>
+            const refs = combinedGroups.flat().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
             const subjectCharacterId = current.subjectCharacterId || claim.subjectCharacterId || null;
             const subject = current.subject || claim.subject || null;
