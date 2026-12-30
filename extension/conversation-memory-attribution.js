@@ -239,7 +239,7 @@ function attrTrailingTag(value) {
     return match ? (match[4] ? {name:match[1]||match[2]||match[3],verb:match[4]} : {name:match[2],verb:match[1]}) : null;
 }
 function attrActionBeat(value) {
-    return value.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:set|glanced|shrugged|nodded|turned|looked|smiled|sighed|laughed|gestured|leaned|stood|sat|raised|lowered|folded|paused|watched|closed|opened)\b[^.!?]*$/u)?.[1] || null;
+    return value.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:set|glanced|shrugged|nodded|turned|looked|smiled|sighed|laughed|gestured|leaned|stood|sat|raised|lowered|folded|paused|watched|closed|opened)\b[^.!?]*(?:[.!?]+)?\s*$/u)?.[1] || null;
 }
 function attrResolve(name, registry) {
     if(!name || /^(?:she|he|they|a voice)$/iu.test(name)) return {status:"unknown",speaker:null,speakerId:null};
@@ -255,10 +255,11 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
     const text=String(input||""), quotes=attrQuotes(text), records=[];
     const paragraphRanges=[];
     let start=0;
-    for(let i=0;i<=text.length;i++) if(i===text.length || (text[i]==="\n" && text[i+1]==="\n")){
-        if(text.slice(start,i).trim()) paragraphRanges.push({start,end:i});
-        start=i+2;
+    for(const separator of text.matchAll(/\r?\n[ \t]*\r?\n/gu)){
+        if(text.slice(start,separator.index).trim()) paragraphRanges.push({start,end:separator.index});
+        start=separator.index+separator[0].length;
     }
+    if(text.slice(start).trim()) paragraphRanges.push({start,end:text.length});
     for(const paragraph of paragraphRanges){
         const local=quotes.filter(q=>q.start>=paragraph.start&&q.end<=paragraph.end);
         let carried=null, previousEnd=paragraph.start;
@@ -290,7 +291,7 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
             if(parent) label=null;
             const content=text.slice(q.start+1,Math.max(q.start+1,q.end-(q.closed?1:0)));
             const thought=Boolean(q.italic) || trailing?.verb?.toLowerCase()==="thought" || /\bthought\b/iu.test(after.slice(0,50));
-            const hypothetical=/^\s*(?:if\b|what if\b|suppose\b|supposing\b|imagine\b|hypothetically\b)/iu.test(content);
+            const hypothetical=/^\s*(?:if\s+(?!(?:you|i|we)\b)[^,]{1,80},|what if\b|suppose\b|supposing\b|imagine\b|hypothetically\b)/iu.test(content);
             const mode=parent?"hypothetical":thought?"thought":hypothetical?"hypothetical":"direct";
             const resolved=attrResolve(label,characterRegistry);
             const listenerMatch=before.match(/\b(?:told|asked|asks|replied to|answered)\s+((?:the\s+)?(?:girl|boy|woman|man|guard|soldier|stranger|child|doctor|teacher)\b[^,.;!?]*)/iu)
