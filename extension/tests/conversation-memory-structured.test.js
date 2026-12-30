@@ -1125,3 +1125,39 @@ test("cross-chunk acquisition resolution rejects missing, ambiguous and backdate
     assert.equal(resolveKnowledgeAcquisitionReferences([observation], [], [backdated]).reason,
         "invalid-acquisition-chronology");
 });
+
+
+test("provider evidence quotes resolve unique offsets inside chunk-owned ranges without trusting provider provenance", async () => {
+    const src = source("m-provider-quote", "Mira found the silver key.", 8);
+    const claim = proposal(src, {
+        supportGroups: [[{ messageId: src.messageId, evidenceQuote: "found the silver key" }]]
+    });
+    const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0);
+    assert.equal(result.accepted.length, 1);
+    const ref = result.accepted[0].supportGroups[0][0];
+    assert.equal(ref.start, src.text.indexOf("found the silver key"));
+    assert.equal(ref.end, ref.start + "found the silver key".length);
+    assert.equal(ref.sourceHash, src.sourceHash);
+    assert.equal(ref.chatId, identity.chatId);
+    assert.equal(ref.branchId, identity.branchId);
+});
+
+test("provider evidence quotes reject repeated occurrences and quotes outside the owned chunk", async () => {
+    const repeated = source("m-provider-repeated", "Mira saw it. Celeste saw it.", 9);
+    const ambiguous = proposal(repeated, {
+        supportGroups: [[{ messageId: repeated.messageId, evidenceQuote: "saw it" }]]
+    });
+    const partial = source("m-provider-partial", "Mira opened the vault.", 10);
+    const outside = proposal(partial, {
+        supportGroups: [[{ messageId: partial.messageId, evidenceQuote: "Mira" }]]
+    });
+    const result = await validateStructuredMemoryClaims(
+        [ambiguous, outside], [repeated, partial], identity,
+        [owned(repeated), owned(partial, 5, partial.text.length)]
+    );
+    assert.equal(result.accepted.length, 0);
+    assert.equal(result.rejected.length, 2);
+    assert.match(result.rejected[0].errors.join(" "), /ambiguous/i);
+    assert.match(result.rejected[1].errors.join(" "), /owned/i);
+});
