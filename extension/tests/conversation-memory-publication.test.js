@@ -462,17 +462,14 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         ],
         chatMetadata: { integrity: "provider-worker-branch" },
         chat: [
-            {
-                name: "Mira", mes: "Mira told Celeste the vault is open.", is_user: false,
-                extra: {
-                    fictionlabMemorySourceId: "provider-worker-source",
-                    recipient_character_id: "celeste.png"
-                }
-            },
-            {
-                name: "Mira", mes: "Mira says Celeste believes the vault is open.", is_user: false,
-                extra: { fictionlabMemorySourceId: "provider-worker-source-later" }
-            }
+            { name: "Mira", mes: "Mira told Celeste the vault is open.", is_user: false,
+                extra: { fictionlabMemorySourceId: "provider-worker-source", recipient_character_id: "celeste.png" } },
+            { name: "Mira", mes: "Mira says Celeste believes the vault is open.", is_user: false,
+                extra: { fictionlabMemorySourceId: "provider-worker-source-later" } },
+            { name: "Celeste", mes: "Celeste entered the eastern archive.", is_user: false,
+                extra: { fictionlabMemorySourceId: "provider-worker-source-third" } },
+            { name: "Mira", mes: "Mira sealed the archive door.", is_user: false,
+                extra: { fictionlabMemorySourceId: "provider-worker-source-fourth" } }
         ]
     };
     const identity = resolveConversationMemoryIdentity(context);
@@ -485,14 +482,13 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         apiMap: { selected: "openai", source: "openai" }
     };
     let providerCalls = 0;
+    const hierarchyKinds = [];
+    let malformedHierarchyKind = null;
     const runtimeContext = {
         ...context, extensionSettings: { disabledExtensions: [], connectionManager: {}, fictionlab: {} }
     };
     const adapter = createMemoryProfileAdapter({
         getContext: () => runtimeContext,
-        // The deterministic provider stub resolves immediately; disable wall-clock
-        // timeout scheduling in this integration fixture (timeout behaviour has
-        // separate adapter regressions).
         setTimer: () => 1,
         clearTimer: () => {},
         loadService: async () => ({
@@ -502,66 +498,82 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                 validateProfile: value => value.apiMap,
                 sendRequest: async (_profileId, prompt) => {
                     providerCalls++;
-                    if (String(prompt).startsWith("Generate one grounded ")) {
-                        const input = JSON.parse(String(prompt).slice(String(prompt).indexOf("\n") + 1));
-                        const ordinals = input.sourceRanges.map(item => item.sourceOrdinal);
+                    const text = String(prompt);
+                    if (text.startsWith("Generate one grounded ")) {
+                        const kind = text.slice("Generate one grounded ".length).split(" ", 1)[0];
+                        hierarchyKinds.push(kind);
+                        const input = JSON.parse(text.slice(text.indexOf("\n") + 1));
+                        if (malformedHierarchyKind === kind) {
+                            return { content: JSON.stringify({
+                                summary: "Malformed response must not publish.",
+                                claimIds: input.expectedClaimIds,
+                                sourceRanges: input.sourceRanges,
+                                childIds: input.expectedChildIds,
+                                chronology: { startOrdinal: 999, endOrdinal: 999 },
+                                unresolvedThreads: [], uncertainty: [], speakerAttribution: [],
+                                contradictions: [], dialogueReferences: []
+                            }) };
+                        }
                         return { content: JSON.stringify({
-                            summary: "Mira reports the vault is open; Celeste's belief is later reported.",
-                            claimIds: input.expectedClaimIds, sourceRanges: input.sourceRanges,
+                            summary: kind + " summary grounded in its own provider request.",
+                            claimIds: input.expectedClaimIds,
+                            sourceRanges: input.sourceRanges,
                             childIds: input.expectedChildIds,
-                            chronology: { startOrdinal: Math.min(...ordinals), endOrdinal: Math.max(...ordinals) },
-                            unresolvedThreads: [], uncertainty: ["The belief is reported, not independently established."],
-                            speakerAttribution: [], contradictions: [], dialogueReferences: []
+                            chronology: {
+                                startOrdinal: Math.min(...input.sourceRanges.map(item => item.sourceOrdinal)),
+                                endOrdinal: Math.max(...input.sourceRanges.map(item => item.sourceOrdinal))
+                            },
+                            unresolvedThreads: [], uncertainty: [], speakerAttribution: [],
+                            contradictions: [], dialogueReferences: []
                         }) };
                     }
+                    const sources = [
+                        ["provider-worker-source", "Mira told Celeste the vault is open."],
+                        ["provider-worker-source-later", "Mira says Celeste believes the vault is open."],
+                        ["provider-worker-source-third", "Celeste entered the eastern archive."],
+                        ["provider-worker-source-fourth", "Mira sealed the archive door."]
+                    ];
+                    const claims = sources.map(([messageId, evidenceQuote], index) => ({
+                        id: "provider-claim-" + (index + 1),
+                        kind: "event",
+                        text: [
+                            "Mira told Celeste the vault is open.",
+                            "Mira reported that Celeste believes the vault is open.",
+                            "Celeste entered the eastern archive.",
+                            "Mira sealed the archive door."
+                        ][index],
+                        reportedSpeaker: index === 2 ? "Celeste" : "Mira",
+                        certainty: "reported", polarity: "affirmative",
+                        eventTime: null, temporalQualifier: null,
+                        sceneKey: "scene-" + (index + 1),
+                        chapterKey: "chapter-" + (index + 1),
+                        arcKey: "archive-arc",
+                        volumeKey: "archive-volume",
+                        relation: { type: "none", targetClaimId: null },
+                        supportGroups: index === 0 ? [
+                            [{ messageId: sources[0][0], evidenceQuote: sources[0][1] }],
+                            [{ messageId: sources[1][0], evidenceQuote: sources[1][1] }]
+                        ] : [[{ messageId, evidenceQuote }]]
+                    }));
                     return { content: JSON.stringify({
-                        claims: [{
-                            id: "provider-claim-1", kind: "event",
-                            text: "Celeste believes the vault is open.",
-                            reportedSpeaker: "Mira", certainty: "reported", polarity: "affirmative",
-                            eventTime: null, temporalQualifier: null,
-                            sceneKey: "scene-one", chapterKey: "chapter-one",
-                            relation: { type: "none", targetClaimId: null },
-                            supportGroups: [
-                                [{
-                                    messageId: "provider-worker-source",
-                                    evidenceQuote: "Mira told Celeste the vault is open."
-                                }],
-                                [{
-                                    messageId: "provider-worker-source-later",
-                                    evidenceQuote: "Mira says Celeste believes the vault is open."
-                                }]
-                            ]
-                        }],
+                        claims,
                         observations: [{
                             claimId: "provider-claim-1", characterCandidate: "Mira", mode: "participated",
                             scope: "Mira told Celeste the vault is open.", limitations: [],
-                            supportGroups: [[{
-                                messageId: "provider-worker-source",
-                                evidenceQuote: "Mira told Celeste the vault is open."
-                            }]]
+                            supportGroups: [[{ messageId: sources[0][0], evidenceQuote: sources[0][1] }]]
                         }],
                         disclosures: [{
                             claimId: "provider-claim-1", providerCandidate: "Mira",
                             recipientCandidates: ["Celeste"], channel: "spoken",
-                            supportGroups: [[{
-                                messageId: "provider-worker-source",
-                                evidenceQuote: "Mira told Celeste the vault is open."
-                            }]]
+                            supportGroups: [[{ messageId: sources[0][0], evidenceQuote: sources[0][1] }]]
                         }],
                         knowledgeTransitions: [{
                             claimId: "provider-claim-1", characterCandidate: "Celeste", state: "believes",
                             acquisition: {
                                 kind: "disclosure", characterCandidate: "Celeste",
-                                supportGroups: [[{
-                                    messageId: "provider-worker-source",
-                                    evidenceQuote: "Mira told Celeste the vault is open."
-                                }]]
+                                supportGroups: [[{ messageId: sources[0][0], evidenceQuote: sources[0][1] }]]
                             },
-                            supportGroups: [[{
-                                messageId: "provider-worker-source-later",
-                                evidenceQuote: "Mira says Celeste believes the vault is open."
-                            }]]
+                            supportGroups: [[{ messageId: sources[1][0], evidenceQuote: sources[1][1] }]]
                         }]
                     }) };
                 }
@@ -570,23 +582,6 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     });
     await adapter.selectProfile("memory-profile");
     const captured = await collectConversationSources(context.chat, identity, context);
-    const hierarchyProbe = await adapter.requestHierarchy({
-        kind: "scene", identity, sourceFingerprint: captured.sourceFingerprint,
-        input: { expectedClaimIds: ["probe"], expectedChildIds: [],
-            sourceRanges: [{ messageId: "probe-message", sourceHash: "a".repeat(64), chatId: identity.chatId,
-                branchId: identity.branchId, start: 0, end: 1, sourceOrdinal: 0 }] }
-    });
-    assert.equal(hierarchyProbe.status, "success", "the isolated Memory profile adapter must expose structured hierarchy requests");
-    const workerProfileAdapter = {
-        requestMemory: adapter.requestMemory.bind(adapter),
-        requestHierarchy: async ({input}) => ({status:"success",record:{
-            summary:"A source-grounded hierarchy summary.",claimIds:input.expectedClaimIds,
-            sourceRanges:input.sourceRanges,childIds:input.expectedChildIds,
-            chronology:{startOrdinal:Math.min(...input.sourceRanges.map(x=>x.sourceOrdinal)),
-                endOrdinal:Math.max(...input.sourceRanges.map(x=>x.sourceOrdinal))},
-            unresolvedThreads:[],uncertainty:[],speakerAttribution:[],contradictions:[],dialogueReferences:[]
-        }})
-    };
     await jobs.enqueue(identity, {
         kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
@@ -594,7 +589,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const workerErrors = [];
     const worker = createConversationMemoryChunkWorker({
         getContext: () => context, store: memory, jobs, chunkStore: chunks,
-        profileAdapter: workerProfileAdapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
+        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
         onError: (_error, metadata) => workerErrors.push(metadata.code)
     });
     t.after(() => worker.stop());
@@ -602,12 +597,25 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     await worker.flush();
 
     assert.deepEqual(workerErrors, []);
-    assert.ok(providerCalls >= 2, "the real adapter must dispatch extraction and a structured hierarchy request");
+    assert.ok(providerCalls >= 7, "the real adapter must dispatch extraction and all scene/chapter/arc/volume hierarchy requests");
+    assert.deepEqual([...new Set(hierarchyKinds)].sort(), ["arc", "chapter", "scene", "volume"]);
+    assert.equal(hierarchyKinds.filter(kind => kind === "scene").length, 4,
+        "the real worker must request each independently grouped scene");
+    assert.equal(hierarchyKinds.filter(kind => kind === "chapter").length, 4,
+        "the real worker must request each independently grouped chapter");
     const saved = await memory.read(identity);
     assert.equal(saved.status, "valid");
-    assert.equal(saved.record.memory.claims.length, 1);
-    const summaryKinds = saved.record.memory.summaries.map(item => item.kind);
-    assert.ok(["scene", "chapter"].every(kind => summaryKinds.includes(kind)), "unassigned arc/volume boundaries must not be promoted: " + JSON.stringify(summaryKinds));
+    assert.equal(saved.record.memory.claims.length, 4);
+    const summaries = saved.record.memory.summaries;
+    for (const kind of ["scene", "chapter", "arc", "volume"]) {
+        assert.ok(summaries.some(item => item.kind === kind), "published hierarchy must include " + kind);
+    }
+    assert.equal(summaries.filter(item => item.kind === "scene").length, 4);
+    assert.equal(summaries.filter(item => item.kind === "chapter").length, 4);
+    assert.equal(summaries.filter(item => item.kind === "arc").length, 1);
+    assert.equal(summaries.filter(item => item.kind === "volume").length, 1);
+    assert.ok(summaries.every(item => item.text.includes(item.kind + " summary grounded")),
+        "provider summaries must remain associated with their own hierarchy request");
     const plane = saved.record.memory.knowledgePlane;
     assert.equal(plane.observations.length, 1);
     assert.equal(plane.disclosures.length, 1);
@@ -627,7 +635,6 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const listed = await jobs.list(identity);
     assert.equal(listed.jobs.length, 1);
     assert.equal(listed.jobs[0].status, "completed");
-
     const db = await chunks.openDatabase();
     const generationTx = db.transaction("conversationMemoryGenerations", "readonly");
     const generationRows = await new Promise((resolve, reject) => {
@@ -645,11 +652,37 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         request.onerror = () => reject(request.error);
     });
     await transactionDone(chunkTx);
-    assert.equal(chunkRows.length, 1);
-    assert.equal(chunkRows[0].status, "completed");
-    assert.equal(chunkRows[0].resultClaims, null);
-    assert.equal(chunkRows[0].resultKnowledge, null,
-        "the atomic publication barrier must scrub intermediate knowledge evidence");
+    assert.ok(chunkRows.length >= 1);
+    assert.ok(chunkRows.every(chunk => chunk.status === "completed" && chunk.resultClaims === null && chunk.resultKnowledge === null),
+        "atomic publication must scrub all intermediate provider evidence");
     assert.equal((await memory.read(identity)).record.revision, 1,
         "the first durable publication must commit exactly one memory revision");
+
+    // A second source generation receives a malformed provider hierarchy response.
+    // The real adapter parses it and the worker rejects it before the atomic barrier.
+    context.chat[0].mes += " The lamps remain lit.";
+    const changed = await collectConversationSources(context.chat, identity, context);
+    malformedHierarchyKind = "chapter";
+    const revisionBeforeFailure = (await memory.read(identity)).record.revision;
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: changed.sourceFingerprint,
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
+    });
+    await worker.wake(identity);
+    await worker.flush();
+    assert.equal((await memory.read(identity)).record.revision, revisionBeforeFailure,
+        "malformed hierarchy must leave the previous committed generation untouched");
+    assert.ok(workerErrors.includes("invalid-response"),
+        "the worker must report the real adapter's malformed hierarchy response");
+    const afterFailure = await chunks.openDatabase();
+    const failedTx = afterFailure.transaction("conversationMemoryGenerations", "readonly");
+    const failedRows = await new Promise((resolve, reject) => {
+        const request = failedTx.objectStore("conversationMemoryGenerations").index("byStorageKey").getAll(identity.storageKey);
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+    await transactionDone(failedTx);
+    assert.ok(failedRows.some(item => item.status === "completed"));
+    assert.ok(failedRows.some(item => item.status !== "completed"),
+        "failed hierarchy generation must not replace the prior completed generation");
 });
