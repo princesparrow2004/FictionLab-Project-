@@ -332,7 +332,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
         assert.equal(result.rejected.length, 0);
         const persistedClaim = result.accepted[0];
         persistedClaim.supportGroups = persistedClaim.supportGroups.map(group => group.map(ref => ({
-            ...ref, ownerChunkId: "hierarchy-owner-" + index, evidenceHash: "test-evidence-hash"
+            ...ref, ownerChunkId: "hierarchy-owner-" + index, evidenceHash: "a".repeat(64)
         })));
         claims.push(persistedClaim);
     }
@@ -385,6 +385,7 @@ test("edited or deleted source revisions invalidate dependent claims and summari
     const grounded = await validateStructuredMemoryClaims([proposal(src)], [src], identity, [owned(src)]);
     const claim = grounded.accepted[0];
     claim.supportGroups[0][0].evidenceHash = "a".repeat(64);
+    claim.supportGroups[0][0].ownerChunkId = "edit-owner";
     const memory = createEmptyConversationMemory(identity);
     memory.sourceFingerprint = "old-fingerprint";
     memory.claims = [claim];
