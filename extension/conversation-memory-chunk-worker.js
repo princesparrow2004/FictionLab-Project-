@@ -201,6 +201,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const session = {
             identity, context, job, generationId: created.generation.generationId,
             previousClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : [],
+            previousSummaries: memoryRead.status === "valid" ? memoryRead.record.memory.summaries : [],
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
             priorClaims,
             parentRenewal: null, lost: false
@@ -409,6 +410,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             const hierarchy = typeof profileAdapter.requestHierarchy === "function"
                 ? await buildModelGeneratedHierarchy({claims:combined.claims,identity:session.identity,
                     sourceFingerprint:finalSources.sourceFingerprint,profileAdapter,
+                    previousSummaries:session.previousSummaries,
                     pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy"})
                 : {status:"success",summaries:[]};
             if (stopped || session.lost || hierarchy.status !== "success") {

@@ -29,17 +29,26 @@ export function validateGeneratedHierarchyRecord(raw,expected,identity,claims,ch
  contradictions:raw.contradictions,dialogueReferences:raw.dialogueReferences,sourceFingerprint:fingerprint,
  chatId:identity.chatId,branchId:identity.branchId,pipelineVersion:expected.pipelineVersion,schemaVersion:1};
 }
-export async function buildModelGeneratedHierarchy({claims,identity,sourceFingerprint,profileAdapter,signal,pipelineVersion="r4b-hierarchy-1"}={}){
+export async function buildModelGeneratedHierarchy({claims,identity,sourceFingerprint,profileAdapter,signal,previousSummaries=[],pipelineVersion="r4b-hierarchy-1"}={}){
  if(!identity?.valid||!Array.isArray(claims)||!profileAdapter?.requestHierarchy||typeof sourceFingerprint!=="string")return{status:"unavailable",summaries:[]};
  const accepted=new Map(claims.map(c=>[c.id,c]));if(accepted.size!==claims.length)return{status:"invalid-response",summaries:[]};
  const groups=new Map();for(const c of claims){const k=String(c.chapterKey||c.sceneKey||"unassigned").slice(0,120);const a=groups.get(k)||[];a.push(c);groups.set(k,a);}
  const ordered=[...groups].sort((a,b)=>Math.min(...a[1].map(c=>c.firstSourceOrdinal))-Math.min(...b[1].map(c=>c.firstSourceOrdinal))||a[0].localeCompare(b[0]));
  const summaries=[],chapters=[];
+ const previousById=new Map((Array.isArray(previousSummaries)?previousSummaries:[]).map(item=>[item.id,item]));
  const partition=(items,maxItems,maxChars,sizeOf)=>{const out=[];let batch=[],size=0;for(const item of items){const n=sizeOf(item);if(batch.length&&(batch.length>=maxItems||size+n>maxChars)){out.push(batch);batch=[];size=0;}if(n>maxChars)fail("A hierarchy input item exceeds the bounded request size.");batch.push(item);size+=n;}if(batch.length)out.push(batch);return out;};
  async function make(kind,key,children,rows){
   const sourceRanges=rangesOf(rows),childIds=children.map(c=>c.id);
   const id="memory-summary:"+kind+":"+await sha256Hex(JSON.stringify([identity.chatId,identity.branchId,key,childIds,rows.map(c=>c.id),sourceFingerprint,pipelineVersion]));
   const expected={id,kind,childIds,claimIds:rows.map(c=>c.id),sourceRanges,pipelineVersion};
+  const previous=previousById.get(id);
+  if(previous&&previous.kind===kind&&previous.chatId===identity.chatId&&previous.branchId===identity.branchId&&
+      previous.pipelineVersion===pipelineVersion&&JSON.stringify(previous.claimIds)===JSON.stringify(expected.claimIds)&&
+      JSON.stringify(previous.childIds)===JSON.stringify(expected.childIds)&&
+      JSON.stringify(previous.sourceRanges)===JSON.stringify(expected.sourceRanges)&&
+      typeof previous.summary==="string"&&previous.summary.length>0&&previous.summary.length<=6000){
+      return {...previous,sourceFingerprint,parentId:null};
+  }
   const input={schemaVersion:1,kind,key,identity:{chatId:identity.chatId,branchId:identity.branchId},sourceFingerprint,
    expectedClaimIds:expected.claimIds,expectedChildIds:childIds,
    claims:rows.map(c=>({id:c.id,kind:c.kind,text:c.text,subject:c.subject,reportedSpeaker:c.reportedSpeaker,certainty:c.certainty,polarity:c.polarity,relation:c.relation,firstSourceOrdinal:c.firstSourceOrdinal,firstSourceOffset:c.firstSourceOffset,supportGroups:c.supportGroups})),
