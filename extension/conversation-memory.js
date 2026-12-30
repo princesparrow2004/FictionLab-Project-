@@ -376,8 +376,10 @@ export function validateConversationMemory(memory, identity) {
                 errors.push("A hierarchy summary has a dangling, cyclic, mismatched or incomplete parent relationship.");
             }
         }
+        const expectedBase = "memory-summary:" + summary.kind + ":" + encodeURIComponent(summary.key) + ":";
         const expectedId = typeof summary.key === "string" && Number.isSafeInteger(summary.part)
-            ? "memory-summary:" + summary.kind + ":" + encodeURIComponent(summary.key) + ":" + summary.part : null;
+            ? (summary.parentId ? expectedBase + "parent:" + encodeURIComponent(summary.parentId) + ":" + summary.part
+                : expectedBase + summary.part) : null;
         if (expectedId && summary.id !== expectedId) errors.push("A hierarchy summary has a non-deterministic ID.");
     }
     for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
