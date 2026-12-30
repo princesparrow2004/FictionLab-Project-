@@ -14,9 +14,11 @@ test("oversized chapter groups split deterministically into bounded parent-linke
  const claims=Array.from({length:85},(_,i)=>claim("c"+i,i,"Evidence "+i));
  const result=await buildModelGeneratedHierarchy({claims,identity,sourceFingerprint:"c".repeat(64),profileAdapter:{requestHierarchy:async x=>({status:"success",record:response(x.input)})}});
  assert.equal(result.status,"success");
+ const scenes=result.summaries.filter(x=>x.kind==="scene");
  const chapters=result.summaries.filter(x=>x.kind==="chapter");
- assert.equal(chapters.length,3);
- assert.ok(chapters.every(x=>x.claimIds.length<=40&&x.summary.length<=6000));
- assert.ok(chapters.every(x=>result.summaries.some(p=>p.id===x.parentId)));
- assert.equal(new Set(chapters.flatMap(x=>x.claimIds)).size,85);
+ assert.equal(scenes.length,3);
+ assert.equal(chapters.length,1);
+ assert.ok(scenes.every(x=>x.claimIds.length<=40&&x.summary.length<=6000));
+ assert.ok(scenes.every(x=>result.summaries.some(p=>p.id===x.parentId)));
+ assert.equal(new Set(scenes.flatMap(x=>x.claimIds)).size,85);
 });
