@@ -1401,7 +1401,7 @@ test("capacity-rejected dialogue groups are atomic, visible and retryable", asyn
     assert.equal(initial.status, "capacity-review-required");
     assert.equal(initial.diagnostics.omittedCount, 2);
     assert.deepEqual(initial.diagnostics.reviewItems.map(item => [item.messageId, item.startOffset, item.endOffset]),
-        groupSources.map(item => [item.messageId, item.text.indexOf('"') + 1, item.text.lastIndexOf('"')]));
+        groupSources.map(item => [item.messageId, item.text.indexOf('"'), item.text.lastIndexOf('"') + 1]));
     assert.equal(initial.plane.archive.length, 500);
     assert.equal(initial.plane.archive.some(item => item.group?.groupId), false);
     assert.deepEqual(initial.plane.archive.map(item => item.entryId), full.plane.archive.map(item => item.entryId));
