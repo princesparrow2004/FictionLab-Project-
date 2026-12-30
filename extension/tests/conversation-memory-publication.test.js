@@ -572,7 +572,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                 }
                 return result;
             } catch (error) {
-                chunkTrace.push({ method: key, error: error?.code || error?.message || "unknown" });
+                chunkTrace.push({ method: key, errorCode: error?.code || null, errorMessage: error?.message || "unknown" });
                 throw error;
             }
         }
