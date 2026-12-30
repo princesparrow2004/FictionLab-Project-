@@ -275,7 +275,7 @@ test("legacy typed source and evidence tombstones without scope markers remain e
         claimHash: "knowledge-source:" + await sha256Hex(src.sourceHash),
         sourceHashes: [src.sourceHash], evidenceHashes: []
     };
-    const evidenceHash = await sha256Hex("Mira opened the vault.");
+    const evidenceHash = await sha256Hex("mira opened the vault.");
     const evidenceTombstone = {
         claimHash: "knowledge-evidence:" + await sha256Hex(evidenceHash),
         sourceHashes: [], evidenceHashes: [evidenceHash]
