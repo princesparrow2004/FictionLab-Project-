@@ -395,7 +395,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                     return false;
                 });
                 if (!contained) fail("evidence-outside-owned-range", "Evidence quote is not wholly contained in an owned source range.");
-                const normalizedQuote = ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
+                const normalizedQuote = ref.evidenceQuote.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
                 const expectedEvidenceHash = sha256Sync(normalizedQuote);
                 if (ref.evidenceHash !== undefined && ref.evidenceHash !== expectedEvidenceHash) {
                     fail("evidence-hash-mismatch", "Evidence hash does not match the normalized quote.");
@@ -427,7 +427,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
         claim.groundingStatus = "verified";
         for (const group of claim.supportGroups) {
             for (const ref of group) {
-                const normalizedQuote = ref.evidenceQuote.normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase();
+                const normalizedQuote = ref.evidenceQuote.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
                 ref.evidenceHash = sha256Sync(normalizedQuote);
                 ref.ownerChunkId = chunk.chunkId;
             }
