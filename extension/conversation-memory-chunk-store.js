@@ -1,5 +1,6 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { validateConversationMemoryManifest } from "./conversation-memory-chunk-planner.js";
+import { resolveCharacterRole } from "./conversation-memory-attribution.js";
 import { validateConversationMemory } from "./conversation-memory.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
 
@@ -173,27 +174,9 @@ function allPersistedCharacters(sourceTexts) {
     return [...registry.values()];
 }
 function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported = false, claimText = null) {
-    if (typeof candidate !== "string" || !candidate.trim()) return { id: null, status: "unresolved", name: null };
-    const matches = allPersistedCharacters(sourceTexts).filter(character =>
-        Array.isArray(character.aliases) && character.aliases.some(alias =>
-            alias.toLocaleLowerCase() === candidate.trim().toLocaleLowerCase()));
-    if (matches.length !== 1) return { id: null, status: matches.length > 1 ? "ambiguous" : "unresolved", name: null };
-    const character = matches[0];
-    const aliases = [character.name, ...character.aliases].filter(Boolean);
-    if (!refs.some(ref => aliases.some(alias => hasCharacterMention(ref.evidenceQuote, alias)))) {
-        return { id: null, status: "not-mentioned-in-evidence", name: null };
-    }
-    if (!requireReported && typeof claimText === "string" && !aliases.some(alias => hasCharacterMention(claimText, alias))) {
-        return { id: null, status: "not-named-in-claim", name: null };
-    }
-    const speechMarkers = [" said ", " says ", " told ", " asked ", " replied ", " answered ",
-        " whispered ", " shouted ", " wrote ", " texted ", " announced ", " claimed "];
-    if (requireReported && !refs.some(ref => aliases.some(alias =>
-        hasCharacterMention(ref.evidenceQuote, alias)) && speechMarkers.some(marker =>
-        (" " + ref.evidenceQuote.toLocaleLowerCase() + " ").includes(marker)))) {
-        return { id: null, status: "reported-speech-not-established", name: null };
-    }
-    return { id: character.id, status: "resolved-from-host-registry-and-evidence", name: character.name || candidate.trim() };
+    const values = sourceTexts instanceof Map ? [...sourceTexts.values()] : Object.values(sourceTexts || {});
+    const sourceMap = new Map(values.filter(value => value?.messageId).map(value => [value.messageId, value]));
+    return resolveCharacterRole(candidate, refs, sourceMap, requireReported ? "reported-speaker" : "subject", claimText);
 }
 function validatePersistedAttribution(claim, refs, sourceTexts) {
     if (claim.attribution?.schemaVersion !== 2) return [];
@@ -247,8 +230,8 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
     }
     const structuredPipeline = generation.structuredSchemaVersion === 2;
     const allowedClaimKeys = new Set(["id", "kind", "text", "supportGroups", "groundingStatus", "modelVersion",
-        "subject", "subjectCandidate", "subjectCharacterId", "subjectAttributionStatus", "reportedSpeakerCandidate",
-        "reportedSpeakerCharacterId", "reportedSpeakerStatus", "addresseeCharacterId", "mentionedCharacterIds",
+        "subject", "subjectCandidate", "subjectCharacterId", "subjectAttributionStatus", "subjectAttributionEvidence", "reportedSpeakerCandidate",
+        "reportedSpeakerCharacterId", "reportedSpeakerStatus", "reportedSpeakerAttributionEvidence", "addresseeCharacterId", "mentionedCharacterIds",
         "participantCharacterIds", "participantAttributionStatus", "witnessCharacterIds", "sourceContentStatus", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
         "chapterKey", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
     const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
