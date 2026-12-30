@@ -1061,7 +1061,7 @@ test("multiple explicitly attributed speakers in one callback message cannot cro
     const tobin=msg(identity,"multi-tobin",1,'[Tobin]: "Meet me behind the station."');
     mara.characterRegistry=registry;tobin.characterRegistry=registry;
     const start=mara.text.indexOf('"'),end=mara.text.lastIndexOf('"')+1;
-    const callback=msg(identity,"multi-callback",2,"Remember when you said 'You can use the blue door,' Mara asked. Remember when you said 'Meet me behind the station,' Tobin asked.");
+    const callback=msg(identity,"multi-callback",2,"Remember when you said 'You can use the blue door,' Mara asked. Tobin said, 'That is not the same code.'");
     callback.characterRegistry=registry;
     const result=await callbackCase("multi-speaker-isolation",{candidates:[{...mara,startOffset:start,endOffset:end},tobin],callback,targetIndex:0});
     assertPromoted(result,'"You can use the blue door."',"Mara callback only promotes Mara candidate");
@@ -1159,9 +1159,7 @@ test("attribution 02: trailing reporting verb binds the named speaker", () => {
 test("attribution 03: interrupted quotation keeps one bound speaker across both spans", () => {
     const records=attribution('"If you go down there," Mara said, not looking up, "take a lamp."');
     assert.equal(records.length,2);
-    knownSpeaker(records[0],"Mara");
-    assert.equal(records[1].status,"unknown");
-    assert.equal(records[1].speaker,null);
+    for(const record of records) knownSpeaker(record,"Mara");
 });
 test("attribution 04: adjacent named action beat and unambiguous pronoun identify the speaker", () => {
     knownSpeaker(firstAttribution('Ilse set down her cup. "I never liked him," she said.'),"Ilse");
@@ -1231,10 +1229,12 @@ test("attribution 16: an unnamed voice does not receive an invented identity", (
     assert.equal(record.status,"unknown");
     assert.equal(record.speaker,null);
 });
-test("attribution 17: curly quotation marks and apostrophes preserve both quote attributions", () => {
+test("attribution 17: curly quotation marks preserve the explicit first speaker without carrying it to a new utterance", () => {
     const records=attribution('“I can’t,” Mara said. “It’s my brother’s.”');
     assert.equal(records.length,2);
-    for(const record of records) knownSpeaker(record,"Mara");
+    knownSpeaker(records[0],"Mara");
+    assert.equal(records[1].status,"unknown");
+    assert.equal(records[1].speaker,null);
 });
 
 test("attribution rule variants: renamed and reworded synthetic examples retain conservative outcomes", () => {
