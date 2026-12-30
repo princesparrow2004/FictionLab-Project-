@@ -1,7 +1,7 @@
 import { collectConversationSources, resolveConversationMemoryIdentity } from "./conversation-memory.js";
 import { planConversationMemoryChunks } from "./conversation-memory-chunk-planner.js";
 
-export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-1";
+export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-structured-1";
 
 const DEFAULT_LEASE_MS = 90000;
 const DEFAULT_TIMEOUT_MS = 60000;
@@ -148,7 +148,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const baseErasureLedgerRevision = ledgerRead.record?.revision || 0;
         let planned;
         try {
-            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint);
+            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
+                priorClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : []
+            });
         } catch (error) {
             if (stopped) return null;
             const code = error?.code === "crypto-unavailable" ? "storage-error" : "invalid-response";
@@ -185,6 +187,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const session = {
             identity, context, job, generationId: created.generation.generationId,
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
+            priorClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : [],
             parentRenewal: null, lost: false
         };
         session.parentRenewal = setInterval(async () => {
@@ -290,7 +293,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 prompt: plannedChunk.prompt, identity, sources: chunkSourceSubset(session.sources, chunk),
                 sourceFingerprint: parentLease.sourceFingerprint, signal: controller.signal, timeoutMs,
                 generationId: session.generationId, chunkId: chunk.chunkId, chunkLeaseToken: chunk.leaseToken,
-                chunkOrdinal: chunk.ordinal
+                chunkOrdinal: chunk.ordinal, structured: true,
+                ownedRanges: chunk.ownedRanges, priorClaims: session.priorClaims
             });
             if (controller.signal.aborted || session.lost) return;
             if (response?.status !== "success" || !Array.isArray(response.claims)) {
