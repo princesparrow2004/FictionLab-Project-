@@ -331,6 +331,6 @@ test("cross-chunk evidence is visible only after every independent support chunk
 
 test("duplicate claim IDs across chunks are rejected without partial publication", async () => {
     const h = await makeHarness({ duplicateClaimIds: true });
-    assert.equal((await publish(h)).status, "duplicate-claim-id");
+    assert.equal((await publish(h)).status, "cross-chunk-claim-conflict");
     assert.equal((await h.memory.read(h.identity)).record.revision, 1);
 });
