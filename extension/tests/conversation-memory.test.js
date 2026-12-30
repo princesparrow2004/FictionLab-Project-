@@ -9,6 +9,7 @@ import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
+import { createEmptyKnowledgePlane, validateProposedKnowledgeRecords } from "../conversation-memory-knowledge.js";
 import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
 class Names {
@@ -1170,4 +1171,82 @@ test("memory revision conflicts do not complete the associated generation job", 
         jobId: queued.job.jobId, leaseToken: claimed.job.leaseToken, sourceFingerprint: "cas-source"
     }), error => error.code === "revision-conflict");
     assert.equal((await jobs.list(identity)).jobs[0].status, "running");
+});
+
+
+test("restoring a backup with stale knowledge acquisition evidence fails without changing live memory", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const text = "Mira opened the vault.";
+    const ctx = {
+        ...context("restore-stale-knowledge", "restore-knowledge-branch"),
+        characters: [{ avatar: "mira.png", name: "Mira" }],
+        chat: [{
+            name: "Mira", mes: text, is_user: false,
+            extra: { fictionlabMemorySourceId: "restore-knowledge-source" }
+        }]
+    };
+    const identity = resolveConversationMemoryIdentity(ctx);
+    const capture = async () => collectConversationSources(ctx.chat, identity, ctx);
+    const store = createConversationMemoryStore({
+        indexedDB,
+        getCanonicalSources: async () => (await capture()).sources
+    });
+    const collected = await capture();
+    const source = collected.sources[0];
+    const evidence = {
+        messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: identity.chatId, branchId: identity.branchId,
+        start: 0, end: text.length, sourceOrdinal: 0,
+        sourceRole: source.role, sourceSpeaker: source.speaker || "",
+        sourceSpeakerId: source.speakerId ?? null,
+        sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
+        recipientId: source.recipientId ?? null, evidenceQuote: text
+    };
+    const claim = {
+        id: "restore-knowledge-claim", kind: "event", text,
+        groundingStatus: "verified", supportGroups: [[evidence]]
+    };
+    const checked = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: claim.id, characterCandidate: "Mira", mode: "saw",
+            scope: "Mira opened the vault", limitations: [],
+            supportGroups: [[{ messageId: source.messageId, evidenceQuote: text }]]
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [claim], identity, collected.sources, [{
+        messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: identity.chatId, branchId: identity.branchId, start: 0, end: text.length
+    }]);
+    assert.equal(checked.rejected.length, 0, JSON.stringify(checked.rejected));
+    assert.equal(checked.accepted.observations.length, 1);
+
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push(claim);
+    memory.knowledgePlane = {
+        ...createEmptyKnowledgePlane(identity),
+        observations: checked.accepted.observations
+    };
+    await store.write(identity, memory, 0);
+    const backup = await store.createBackup(identity);
+    const before = await store.read(identity);
+    assert.equal(before.status, "valid");
+    assert.equal(before.record.memory.knowledgePlane.observations.length, 1);
+
+    // The backup still has structurally valid evidence, but its source hash no
+    // longer matches the live canonical transcript after this edit.
+    ctx.chat[0].mes = "Mira never opened the vault.";
+    await assert.rejects(
+        store.restoreBackup(identity, backup.backupId),
+        error => error.code === "knowledge-source-unverified"
+    );
+
+    const after = await store.read(identity);
+    assert.equal(after.status, "valid");
+    assert.equal(after.record.revision, before.record.revision);
+    assert.deepEqual(after.record.memory, before.record.memory,
+        "failed knowledge restore must not partially replace the last valid memory");
+    const backups = await store.listBackups(identity);
+    assert.equal(backups.backups.length, 1);
+    assert.equal(backups.backups[0].memory.knowledgePlane.observations.length, 1,
+        "restore rejection must not mutate the source backup");
 });
