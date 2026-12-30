@@ -196,6 +196,15 @@ test("provider-forged subjects and addressees never become verified host charact
     assert.equal(claim.participantAttributionStatus, "unresolved");
     assert.deepEqual(claim.witnessCharacterIds, []);
     assert.equal(claim.sourceContentStatus, "source-attested-truth-not-established");
+    const mentionedOnly = source("mentioned-only", "Mira said the door is open.", 1);
+    const mentionResult = await validateStructuredMemoryClaims([
+        proposal(mentionedOnly, { subject: "Mira", text: "The door is open." })
+    ], [mentionedOnly], identity, [owned(mentionedOnly)]);
+    assert.equal(mentionResult.accepted[0].subjectCharacterId, null);
+    assert.equal(mentionResult.accepted[0].subjectAttributionStatus, "not-named-in-claim");
+    assert.deepEqual(mentionResult.accepted[0].mentionedCharacterIds, ["character:mira.png"]);
+    assert.deepEqual(mentionResult.accepted[0].participantCharacterIds, []);
+    assert.deepEqual(mentionResult.accepted[0].witnessCharacterIds, []);
 });
 
 test("ambiguous aliases remain unresolved for both host speakers and proposed subjects", async () => {
