@@ -2,7 +2,7 @@
 
 > This is the project-wide overview. Detailed, independently editable checklists live in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md) and [FICTIONLAB_SCENARIO_EXPORTER_PLAN.md](FICTIONLAB_SCENARIO_EXPORTER_PLAN.md). The runtime and exporter are separate workstreams with separate acceptance criteria and regression suites.
 
-> Current main: Phase 0 discovery evidence and Phase 1–2 runtime thin-slice capabilities are covered by automated CI. Phase 3 automated status is recorded separately below; the final suite count is reported by the matching CI run. Phase 3 status is separately audited below; this is Node/CI verification, not live SillyTavern or Android verification. This is Node/CI verification, not live SillyTavern or Android verification. The exporter remains a separate planned workstream. Check only evidence-backed items; do not infer runtime-host completion from unit tests.
+> Current main reconciliation (2026-12-31): PR #5 is merged at `754c27d5b06aae3e02daac8378b1ba8ec477747e`; R4B Slice 3 is ACCEPTED for bounded read-only world-retrieval integrity. GitHub Actions run [#1228](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52838966698) verified that exact merge SHA: 683/683 full-suite tests, all configured focused suites and syntax checks passed. R4B as a whole remains in progress. The next implementation is one consolidated R4B Slice 4 (contract below), including hierarchy generation/consolidation, incremental ancestor rebuilds, source/erasure validation, atomic publication and runtime retrieval/prompt wiring. R4C remains separate. This is automated CI evidence, not live SillyTavern/provider/Android verification; do not infer host completion from unit tests. The exporter remains a separate planned workstream.
 
 ## Product goal
 
@@ -530,6 +530,8 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 
 ### R4B — FictionLab-style hierarchical automatic memory architecture (design contract)
 
+**Current status at merged main `754c27d5b06aae3e02daac8378b1ba8ec477747e`:** R4B Slice 2 and Slice 3 are accepted. Slice 3's retrieval module is a verified read-only core; live entry-point/runtime/prompt code does not yet call `retrieveConversationMemory()`. Durable chunk extraction, validated structured claims, deterministic `buildIncrementalMemorySummaries()`, hierarchy records and atomic chunk publication exist, but the complete hierarchical summary lifecycle is not end-to-end wired. R4B Slice 4 below owns that integrated completion scope. Earlier historical statements that automatic extraction or chunking are absent are superseded: Stage 2 chunk extraction/publication is implemented; Slice 4 closes hierarchy and runtime integration.
+
 **Architectural reference:** reproduce the publicly described user-facing principles of FictionLab.ai Memory 2.0 (continuous capture, structured memory, chapter summaries, hierarchical consolidation, and relevance-based recall). This is an architectural target, not a claim of access to or duplication of FictionLab.ai's proprietary implementation.
 
 #### Data and processing layers
@@ -674,3 +676,87 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 The authoritative specification, 34 acceptance criteria and regression matrix are in [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md). Stage 2 adds schema-v5 generation/chunk stores, deterministic owned source ranges, chunk-level leases/retries/recovery, a completion barrier and atomic publication. Raw source text and prompts are not persisted in the new stores.
 
 **Status:** Stage 2 Gates 1–4 are implemented and independently audited. Gate 4's exact-SHA verification is recorded in [PROJECT_CHECKPOINT.md](PROJECT_CHECKPOINT.md) and [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md): run #680 checked out exact SHA `1c4b23c05073612504e79761fcf4c460687da751`, passed 474/474 complete-suite tests, all focused suites, and configured syntax checks with zero failures, cancellations or skips. This completes R4B Stage 2 automated work, not all R4B work. R5 remains blocked by the required R4C/build-plan sequencing. Live host/device verification remains deferred until after R6.
+### R4B Slice 4 — consolidated end-to-end hierarchical generation, publication and runtime retrieval
+
+**Status:** next Builder implementation assignment. One integrated delivery and one acceptance decision; no additional sub-gates or sub-slices. Work directly on `main` from `754c27d5b06aae3e02daac8378b1ba8ec477747e`. Do not create a feature branch or pull request.
+
+**Objective:** complete the live lifecycle from canonical transcript capture through structured extraction, chapter/scene summary generation, arc/volume consolidation, incremental ancestor rebuild, atomic durable publication, and current-source/erasure-safe runtime retrieval into the FictionLab prompt assembly path. Reuse and strengthen the accepted Slice 2/3 and Stage 2 foundations; do not replace them with parallel stores or weaker validation.
+
+#### Required end-to-end behaviour
+
+1. **Canonical input and identity**
+   - Capture one immutable per-operation snapshot of current chat, branch, stable message provenance IDs, source hashes/fingerprint, ordering, role/speaker attribution and current memory revision.
+   - Keep array indexes transient only. Never persist raw transcript text, full prompts, provider responses, credentials, endpoint URLs or raw provider errors in job/chunk/summary records.
+   - Bind every generated artifact to chat, branch, source fingerprint, pipeline/model/schema version and exact source ranges. Reject mixed-chat, mixed-branch, stale or incomplete snapshots.
+
+2. **Structured extraction and summary generation**
+   - Reuse the durable chunk planner/worker and profile adapter for bounded extraction; validate claims against exact chunk-owned ranges and canonical source evidence before admission.
+   - Generate bounded chronological scene/chapter summaries from validated claims and source-grounded evidence. Preserve explicit versus model-proposed boundaries; model-proposed scene/arc/volume keys are never silently promoted to confirmed facts.
+   - Consolidate chapter summaries into arc summaries and arc summaries into volume/campaign summaries when grouping evidence warrants it. Preserve stable IDs, parent-child edges, exact source ranges, claim references, chronology, unresolved threads, uncertainty, speaker attribution, competing/contradictory claims and exact important dialogue references.
+   - Summaries are lossy navigation aids only. Never treat summary prose as authoritative evidence or detach it from structured claims and original source messages.
+   - Use deterministic ordering, bounded output sizes and stable content hashes. Handle oversized parent/child summaries with parent-scoped split IDs and complete parent mappings. Avoid duplicate claims/events when chunk overlap is used.
+
+3. **Incremental descendant and ancestor rebuild**
+   - Maintain a dependency graph from source message/evidence to claims, chapter summaries, arc summaries, volume summaries and retrieval/cache projections.
+   - For append-only changes, process only new source ranges plus bounded context overlap and rebuild only the affected hierarchy path.
+   - For edit, delete, swipe replacement, truncation, reorder, branch change or source-attribution change, invalidate affected descendants and every dependent ancestor, then rebuild only the minimal affected closure from the latest canonical source. No stale parent may point to replaced children and no dangling child may publish.
+   - An unchanged content hash is insufficient if source fingerprint, owned range, parent identity, claim set, model/schema version or erasure projection changed. Stable IDs must not make stale records appear current.
+   - Concurrent workers and UI/lifecycle rebuilds use generation/revision fencing and CAS. A slower older build must never overwrite a newer source snapshot or resurrect erased data.
+
+4. **Source, grounding and erasure validation**
+   - Revalidate current message existence, revision/source hash, exact evidence spans, support-group semantics, attribution and branch identity before summary publication and again at the final publication boundary.
+   - Apply authoritative erasure tombstones before hierarchy derivation, consolidation, retrieval ranking or budget construction. Remove directly erased claims/evidence and transitive dependants; recursively invalidate/rebuild every summary ancestor and derived retrieval/cache record that depended on them.
+   - Preserve a claim supported by an independent surviving alternative support group only when the complete support semantics still validate. Never retain a paraphrase that reuses erased evidence under a new claim ID.
+   - Re-read the authoritative ledger at the final transaction boundary and require exact expected revision plus complete state equality. Caller-supplied/duck-typed stores or ledgers cannot establish authority. Fail closed on unavailable, corrupt, rolled-back or mutated ledger state.
+   - Keep Slice 2 knowledge-plane and dialogue-plane validators/reconciliation intact. Slice 3 retrieval must continue not to read or return `knowledgePlane`; do not add character-POV admission or broaden its mode. Character-knowledge permissions remain fail-closed.
+
+5. **Atomic publication and recovery**
+   - Publish validated claims, the complete summary hierarchy, hierarchy/source-coverage metadata, generation completion and job completion as one atomic transaction using existing parent/chunk/job lease and revision fencing. Any genuinely necessary schema/store change must be additive and preserve blueprint, playthrough, memory, erasure and backup data.
+   - Never expose a partially rebuilt hierarchy. Keep the last valid published generation readable until the new generation passes the complete barrier and commits.
+   - On transaction abort, lease loss, cancellation, timeout, stale source, ledger mismatch or worker restart, preserve prior committed memory and retryable durable work. Recovery must not replay stale snapshots, double-publish or delete another chat/branch's chunks.
+   - Scrub intermediate raw provider payloads and chunk claim/knowledge payloads after successful publication, consistent with the existing privacy contract. Retain only validated durable records and bounded diagnostic codes.
+
+6. **Runtime retrieval and prompt wiring**
+   - Wire lifecycle wake/recovery to the complete hierarchy pipeline and expose a deliberate rebuild path; ordinary message generation must not wait synchronously for background extraction/consolidation.
+   - Wire `retrieveConversationMemory()` into the actual prompt/runtime path using the active chat/branch's freshly validated snapshot, authoritative erasure boundary and provider-aware token counter. No caller-supplied ledger fallback.
+   - Construct retrieval query inputs from current scene/context, recent messages, explicit references, entities, unresolved threads and validated playthrough state. Preserve deterministic relevance tiers, chronology and stable-ID tie-breaks; preserve conflict-group atomicity and all-or-nothing budget admission.
+   - Inject only a bounded dedicated memory section through the existing atomic prompt-injection mechanism. Do not change ordinary chat provider/profile settings, fixed system/scenario instructions, lore semantics or playthrough-state behaviour. Keep the selected Memory profile isolated from the active chat profile.
+   - Until a separately accepted character-POV permission path exists, retrieval remains exact world-only and rejects all non-empty active-character/POV scopes. Never union private knowledge across group members.
+   - Prompt assembly uses one coherent snapshot. Recheck source fingerprint, branch, memory generation and erasure state before committing injected sections; on stale/invalid/unavailable retrieval, omit only the memory section and preserve the ordinary prompt. Never silently claim complete memory coverage.
+
+#### Non-negotiable invariants
+
+- Raw chat remains canonical and unchanged; this slice does not compact, hide, delete or rewrite transcript messages. R4C alone owns AI-only context compaction.
+- No stale, erased, unsupported, ungrounded, partial or cross-branch content may be published or retrieved.
+- No failure path may replace the last valid memory generation with empty, partial or malformed state.
+- No asynchronous completion may mutate the currently active chat after operation identity changes.
+- No summary may outlive invalidated source/evidence/claim dependencies or retain erased information through text, IDs, parent links, caches, backups or regeneration.
+- Preserve IndexedDB and backup compatibility, source-fingerprint rules, job/chunk leases, revision CAS and transaction atomicity.
+- Do not claim semantic entailment beyond what implemented validators establish. Exact quote presence is not proof that a paraphrase is entailed.
+
+#### Required regression and acceptance evidence
+
+Add adversarial tests through the real production adapter, chunk worker, hierarchy builder, store/publication transaction, runtime lifecycle and prompt-injection path. Assert persisted records and final injected prompt sections, not only helper return values.
+
+- Multi-chapter, multi-arc and multi-volume fixtures prove chronological consolidation, deterministic stable IDs, bounded splitting and complete parent-child linkage.
+- Incremental append rebuilds only the new/affected chapter and its ancestor chain; unrelated branches/chapters remain byte-for-byte unchanged.
+- Edit/delete/swipe/truncate/reorder/source-attribution changes invalidate every affected descendant and ancestor, with no dangling parent/child or stale source range.
+- Concurrent overlapping rebuilds, delayed older provider responses, lifecycle reconciliation, UI writes, chat switches and branch switches cannot publish stale state or redirect a write.
+- Source mutation during provider work, after provider response, during summary generation and immediately before commit fails closed or retries from a fresh snapshot.
+- Erasure during extraction, consolidation, ranking and budget counting; ledger revision rollback; same-revision state mutation; corrupt/unavailable authoritative ledger; transitive dependants; alternative support groups; and backup restore preserve tombstone semantics and prior valid state.
+- Missing, duplicate, unexpected, reordered, malformed or partially completed chunks/summaries; provider timeout/cancel/retry; lease expiry/replacement; restart recovery; transaction failure after an earlier write; duplicate publication; and cleanup idempotence are covered.
+- Summary text and references exclude erased/stale evidence; exact important dialogue and provenance references remain retrievable; contradictions and uncertainty remain explicit.
+- Retrieval tests prove world-only mode, `knowledgePlane` non-access, deterministic tier/chronology ordering, stable-ID ties, conflict-group atomicity, exact token-budget accounting, fail-closed tokenizer behaviour and no cross-chat/branch leakage.
+- Runtime/prompt tests prove retrieval is actually called, the dedicated memory section is injected atomically, stale/empty/error outcomes do not damage ordinary prompt sections, active chat profile is unchanged, and no raw transcript storage or UI visibility is mutated.
+- Run all configured R3, chunk-worker, structured extraction/summary, publication, Conversation Memory, R4 integration and full extension suites plus syntax checks. Add focused runtime-retrieval/injection suites to CI if not already executed.
+- Large-chat tests measure deterministic work bounds and prove unchanged hierarchy nodes are not regenerated unnecessarily.
+
+#### Delivery and verification rules
+
+- Deliver the complete integrated scope in one implementation sequence and one final acceptance review. Do not create extra Slice 4 sub-gates, sub-slices or staged approval checkpoints.
+- Work directly on `main` from the current baseline; no feature branches or pull requests. Do not alter/delete branches.
+- GitHub Actions is the only permitted test/syntax environment. Trigger a fresh workflow against the exact resulting commit SHA and verify its checkout assertion. Inspect every job, step and relevant raw log; record run URL/ID, event, `head_sha`, checked-out SHA, runtime, suite counts and all failure/skip/cancel counts. No local tests or syntax checks.
+- Any correction requires a new commit and a fresh complete exact-SHA Actions run. Prior run evidence does not transfer. Do not mark Slice 4 complete until the integrated runtime path and all required suites pass on the exact final SHA.
+- Keep R4C, R5, R6, live host/provider/Android testing, new epistemic permissions and unrelated UI redesign out of scope.
+
+**Single completion criterion:** the current chat can asynchronously produce, validate, atomically publish and incrementally maintain a complete chapter→arc→volume hierarchy; a real runtime retrieval call returns only current, non-erased, correctly budgeted world memory; and the dedicated memory section is safely integrated into the actual prompt path without mutating or hiding the transcript. All of this is demonstrated by exact-SHA GitHub Actions evidence.
