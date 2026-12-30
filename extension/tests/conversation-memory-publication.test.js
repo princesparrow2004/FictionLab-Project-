@@ -704,16 +704,20 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
     await worker.stop();
+    const failingWorkerErrors = [];
     const failingWorker = createConversationMemoryChunkWorker({
         getContext: () => context, store: memory, jobs, chunkStore: chunks,
-        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000
+        profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
+        onError: (_error, metadata) => failingWorkerErrors.push(metadata.code)
     });
     t.after(() => failingWorker.stop());
     await failingWorker.activate(identity);
     await failingWorker.flush();
 
     assert.equal(malformedHierarchyCalls, callsBeforeMalformedRun + 1,
-        "the malformed provider payload must traverse the mocked transport, real adapter parser, hierarchy validator, and worker");
+        "the malformed provider payload must traverse the mocked transport, real adapter parser, hierarchy validator, and worker; " +
+        JSON.stringify({ hierarchyKinds, providerCalls, workerErrors: failingWorkerErrors,
+            jobs: (await jobs.list(identity)).jobs.map(item => ({ status: item.status, sourceFingerprint: item.sourceFingerprint, lastErrorCode: item.lastErrorCode })) }));
     assert.equal(hierarchyKinds.at(-1), "chapter");
     const failedJobs = await jobs.list(identity);
     assert.equal(failedJobs.status, "valid");
