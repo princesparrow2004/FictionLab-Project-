@@ -691,3 +691,13 @@ Every future audit or implementation prompt must require the following:
 - **Status:** the TKA document remains a design proposal only and is not authorized for implementation. It does not expand Gate 2B. Current Gate 2B remains unaccepted until the existing v1 integration is independently audited and all required exact-SHA GitHub Actions checks pass. The TKA Phase 0 findings F1–F8 must be re-verified against a fresh live baseline; the original ZIP-derived statements are not current-state evidence.
 - **CI:** this documentation-only commit does not claim test or syntax validation. The latest production/test workflow observed during the review was still in progress on the preceding test SHA; its final result must be checked separately. No gate acceptance is implied.
 - **Protected backup:** no backup branch update was performed or authorized.
+
+
+## Exact-SHA CI follow-up — R4B integration baseline (2026-12-30)
+
+- **Tested SHA:** `5f8736d7df7b5138aca68da9d3f1c60c27ddf5c8`.
+- **Workflow:** [run #1055](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52808595162), run ID `52808595162`, job ID `163464203495`. The run checked out the tested commit and completed the focused R3, R4B chunk-worker, R4B structured-extraction, R4B atomic-publication, focused Conversation Memory and R4 integration steps successfully.
+- **Failure:** the complete extension suite ran 646 tests: 644 passed, 2 failed, 0 cancelled, 0 skipped and 0 todo. Both failures are in `extension/tests/conversation-memory-knowledge.test.js`: “review-required observations cannot be promoted into knows transitions” (line 100; assertion expected rejection reason `knows-requires-deterministic-acquisition`) and “reconciliation removes transitions when their acquisition evidence disappears” (line 139; expected one removed transition, observed zero).
+- **Syntax:** the syntax-check step was skipped because the complete test suite failed. No full-suite or syntax success is claimed.
+- **Interpretation:** the cross-chunk structured extraction regression and focused publication/integration suites passed on this SHA, but the overall integration baseline remains failing. These two failures require independent inspection of the live test fixtures and validator/reconciliation semantics; do not delete or weaken the assertions merely to make CI green.
+- **Gate status:** Gate 2B remains unaccepted; Gate 2C remains outstanding. The trusted-acquisition design correction is documentation-only and does not resolve these implementation/test failures or authorize TKA implementation.
