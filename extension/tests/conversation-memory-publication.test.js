@@ -584,7 +584,8 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const saved = await memory.read(identity);
     assert.equal(saved.status, "valid");
     assert.equal(saved.record.memory.claims.length, 1);
-    assert.ok(["scene", "chapter", "arc", "volume"].every(kind => saved.record.memory.summaries.some(item => item.kind === kind)), "the committed hierarchy must contain every level");
+    const summaryKinds = saved.record.memory.summaries.map(item => item.kind);
+    assert.ok(["scene", "chapter", "arc", "volume"].every(kind => summaryKinds.includes(kind)), "the committed hierarchy must contain every level: " + JSON.stringify(summaryKinds));
     const plane = saved.record.memory.knowledgePlane;
     assert.equal(plane.observations.length, 1);
     assert.equal(plane.disclosures.length, 1);
