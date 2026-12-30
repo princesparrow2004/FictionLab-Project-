@@ -164,7 +164,10 @@ test("merged cross-chunk claims preserve canonical earlier observation evidence 
     }, [localClaim], identity, [earlier, later], [owned(earlier)]);
     assert.equal(admitted.accepted.observations.length, 1);
 
-    const mergedClaim = claim(localClaim.id, [[ref(earlier), ref(later)]]);
+    const mergedClaim = claim(localClaim.id, [[
+        { ...ref(earlier), ownerChunkId: "chunk-earlier" },
+        { ...ref(later), ownerChunkId: "chunk-later" }
+    ]]);
     const persistedPlane = {
         ...planeWith(),
         observations: admitted.accepted.observations
