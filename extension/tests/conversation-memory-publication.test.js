@@ -227,13 +227,15 @@ test("cancellation revokes publication authority even when all chunks completed"
     assert.equal((await h.memory.read(h.identity)).record.revision, 1);
 });
 
-test("an aborted publication transaction preserves the previous memory and retryable chunks", async () => {
+test("an aborted publication transaction rolls back an earlier memory write and preserves retryable chunks", async () => {
     const h = await makeHarness();
     const db = await h.chunks.openDatabase();
-    const prototype = Object.getPrototypeOf(db.transaction("conversationMemories", "readonly").objectStore("conversationMemories"));
+    const prototype = Object.getPrototypeOf(db.transaction("conversationMemoryGenerations", "readonly").objectStore("conversationMemoryGenerations"));
     const originalPut = prototype.put;
     prototype.put = function (...args) {
-        if (this.name === "conversationMemories") throw new DOMException("injected publication failure", "DataError");
+        // publishGeneration queues the memory write first. Fail on the next
+        // store write so the transaction must roll that earlier request back.
+        if (this.name === "conversationMemoryGenerations") throw new DOMException("injected publication failure", "DataError");
         return originalPut.apply(this, args);
     };
     try {
@@ -243,6 +245,7 @@ test("an aborted publication transaction preserves the previous memory and retry
     }
     assert.equal((await h.memory.read(h.identity)).record.revision, 1);
     assert.equal((await h.jobs.list(h.identity)).jobs[0].status, "running");
+    assert.equal((await h.chunks.getGeneration(h.identity, h.generation.generationId)).generation.status, "running");
     const children = await h.chunks.listChunks(h.identity, h.generation.generationId);
     assert.ok(children.chunks.every(chunk => Array.isArray(chunk.resultClaims)));
 });
