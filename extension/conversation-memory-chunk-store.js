@@ -1258,18 +1258,20 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const keptDisclosures = disclosures.filter(record => !erasedKnowledge(record));
                 const keptIds = new Set([...keptObservations, ...keptDisclosures].map(record => record.id));
                 const keptTransitions = transitions.filter(record => {
-                    const acquired = record.acquisition
-                        ? record.acquisition.recordId
-                        : (() => {
-                            const descriptor = record.acquisitionDescriptor;
-                            const matches = [...keptObservations, ...keptDisclosures].filter(candidate =>
-                                (descriptor?.kind === "observation" ? candidate.characterId :
-                                    candidate.recipientCharacterIds?.length === 1 ? candidate.recipientCharacterIds[0] : null) === descriptor?.characterId &&
-                                candidate.claimId === descriptor?.claimId &&
-                                JSON.stringify(candidate.supportGroups) === JSON.stringify(descriptor?.supportGroups));
-                            return matches.length === 1 ? matches[0].id : null;
-                        })();
-                    return Boolean(acquired && keptIds.has(acquired));
+                    if (!availableAfterMerge.has(record.claimId)) return false;
+                    if (record.acquisition) return keptIds.has(record.acquisition.recordId);
+                    const descriptor = record.acquisitionDescriptor;
+                    if (!descriptor) return true; // Resolver rejects malformed descriptors atomically.
+                    if (descriptor.supportGroups.flat().some(ref => erasedSources.has(ref.sourceHash) ||
+                        erasedEvidence.has(sha256Sync(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase())))) return false;
+                    const candidates = descriptor.kind === "observation" ? observations : disclosures;
+                    const matches = candidates.filter(candidate => {
+                        const characterId = descriptor.kind === "observation" ? candidate.characterId :
+                            (candidate.recipientCharacterIds?.length === 1 ? candidate.recipientCharacterIds[0] : null);
+                        return candidate.claimId === descriptor.claimId && characterId === descriptor.characterId &&
+                            JSON.stringify(candidate.supportGroups) === JSON.stringify(descriptor.supportGroups);
+                    });
+                    return !(matches.length && matches.every(erasedKnowledge));
                 });
                 const resolved = resolveKnowledgeAcquisitionReferences(keptObservations, keptDisclosures,
                     keptTransitions.map(item => {
