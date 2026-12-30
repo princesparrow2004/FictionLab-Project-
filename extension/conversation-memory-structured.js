@@ -464,13 +464,19 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 ...current,
                 subject, subjectCharacterId,
                 subjectAttributionStatus: subjectCharacterId ? "resolved-from-host-registry-and-evidence" :
-                    (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" : "unresolved"),
+                    (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
+                        current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
+                            ? "not-mentioned-in-evidence" : "unresolved"),
                 reportedSpeakerCharacterId,
                 reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-evidence" :
-                    (current.reportedSpeakerStatus === "reported-speech-not-established" || claim.reportedSpeakerStatus === "reported-speech-not-established"
-                        ? "reported-speech-not-established" : "unresolved"),
+                    (current.reportedSpeakerStatus === "ambiguous" || claim.reportedSpeakerStatus === "ambiguous" ? "ambiguous" :
+                        current.reportedSpeakerStatus === "not-mentioned-in-evidence" || claim.reportedSpeakerStatus === "not-mentioned-in-evidence"
+                            ? "not-mentioned-in-evidence" :
+                        current.reportedSpeakerStatus === "reported-speech-not-established" || claim.reportedSpeakerStatus === "reported-speech-not-established"
+                            ? "reported-speech-not-established" : "unresolved"),
                 addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
                 mentionedCharacterIds: mentioned,
+                participantCharacterIds: mentioned, participantAttributionStatus: "mentioned-not-witnessed",
                 attribution: {
                     ...current.attribution,
                     sourceSpeakers,
