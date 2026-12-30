@@ -562,3 +562,37 @@ Every future audit or implementation prompt must require the following:
   - The callback rule is English-centric: markers, stopwords, reporting verbs and hypotheticals are English only.
   - No local tests, independent audit, live SillyTavern, provider or browser test, or Android or device test was performed.
 - **Status:** Slice 1 is not accepted, R4B is not complete and no audit has passed. Slice 2, Slice 3, R4C and R5 were not started.
+
+## R4B Slice 1 callback reported-speech integrity correction
+
+- **Starting SHA:** `09e9e2fe3aa30dc3f8d72300c5bb5b5bbaf8a5ca` (`main`), verified before editing; `backup/pre-r3-prompt-assembler` verified at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` and left unchanged.
+- **Defect:** the callback matcher only rejected a pronoun subject or a capitalized name directly followed by a reporting verb. Common-noun subjects (`My sister told me`), role/title subjects (`The guard whispered`, `Our teacher said`), possessive attribution (`My sister's message said`), `according to` constructions and markers inside third-party quoted/reported speech could evade the filter and satisfy the exact candidate wording test, promoting the candidate to High.
+- **Correction:** replaced the two regex detectors with a deterministic attribution parser in `extension/conversation-memory-dialogue.js` (documented beside the code). Text is tokenized into words, clause punctuation and collapsed quoted passages.
+  - Reporting frames F1 subject + optional aux/adverb + reporting verb (+ recipient), including third-person, common-noun, possessive and role/title subjects; F2 inverted verb + subject (`said the guard`); F3 speech noun + copula/read (`Her exact words were`, `The note read`); F4 `according to` NP, `in ... words`, hearsay adverbs and `rumour has it`.
+  - A frame is DIRECT only when its subject is first person (`I`, `we`, contractions), active, not inherently second-hand (`quote`, `hear`) and the recipient is absent or `you`; or when it is a bare imperative addressed to me/us (`Tell me, ...`). Every other frame (third-person, unknown/unparseable subject, second-person, passive, inverted) is REPORTED, so the parser fails conservatively toward rejection.
+  - A REPORTED frame governs a marker when it appears earlier in the marker's sentence (including after `:`, `,`, `;`, dashes, words and soft line breaks) and is not closed by a clause reset (`;` or a coordinating conjunction after non-empty complement material, not followed by `that/how/whether/if`); when it appears after the marker outside quotations with no intervening coordinating conjunction (trailing dialogue tag); or when the next sentence is a lowercase or bare-clause dialogue tag attributing the marker's sentence to a third party.
+  - Markers inside any quoted passage (straight/curly double quotes, curly single quotes, paired straight single quotes, unclosed line quotes) are never callbacks. All quote/attribution handling is matching-only; archived source text remains exact.
+  - Unchanged: candidate-specific exact wording, token boundaries, chronology, same-chat/branch, canonical-source validation, storage-boundary verification, model-proposal inability to create linkage and the Critical-tier no-downgrade rule.
+- **Tests added (8, in `extension/tests/conversation-memory-dialogue.test.js`; all exercise the public reclassification/persistence route):**
+  - `reported-speech: common-noun, possessive and role/title subjects governing a marker do not promote`
+  - `reported-speech: every listed reporting verb inflection with a third-party subject is reported`
+  - `reported-speech: colon, comma, dash, bare, line-break and nominal attribution variants are reported`
+  - `reported-speech: a marker inside any quoted passage is never a callback`
+  - `reported-speech: attribution after the marker still makes it reported speech`
+  - `reported-speech: direct callbacks still promote despite unrelated reporting verbs elsewhere`
+  - `reported-speech: a direct callback beside an unrelated report promotes only the exact candidate`
+  - `reported-speech: model proposals cannot bypass linkage and Critical entries are never downgraded`
+  - Both positive and negative outcomes are asserted; no existing test was removed or weakened.
+- **Exact-SHA CI (implementation):** run [#925](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52777249182), run ID `52777249182`, job ID `163356793065`, push event. `head_sha` and checked-out SHA are `f1f35ce5e9487cb2a3e4960182bb374d4a3bd0c9`, confirmed by the "Verify exact checked-out commit" log line. All steps succeeded:
+  - Focused R3: 16/16, 1/1, 32/32, 8/8.
+  - R4B chunk worker: 7/7.
+  - Structured extraction and summaries: 49/49.
+  - Atomic publication: 15/15.
+  - Focused Conversation Memory incl. dialogue archive: 160/160 (dialogue file: 53 tests).
+  - R4 playthrough integration: 144/144.
+  - Complete extension suite: 581/581.
+  - JavaScript syntax checks: passed.
+  - Every suite reported 0 failed, 0 skipped, 0 cancelled, 0 todo.
+- **Docs-only SHA:** the commit adding this section changes only this file and is recorded in the final report; it is distinct from the implementation SHA above.
+- **Remaining limitations:** the attribution grammar is English-only and heuristic; unusual unlisted reporting verbs, highly elliptical tags, or reporting verbs separated from the marker by complex clauses without punctuation/conjunctions could fail to suppress (or over-suppress) promotion, though unparseable subjects fail toward suppression. Quoted markers are never trusted even when the quote is the speaker's own prior direct speech. No local tests, live browser/host checks or independent audit were performed.
+- **Status:** Slice 1 remains **unaccepted pending independent audit**; R4B remains **incomplete**. Slice 2, Slice 3, R4C and R5 were not started.
