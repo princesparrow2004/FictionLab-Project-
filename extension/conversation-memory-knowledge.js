@@ -809,6 +809,11 @@ export function reconcileKnowledgePlane(plane, acceptedClaims, currentSources, i
         const source = current.get(ref.messageId);
         return Boolean(source && source.sourceHash === ref.sourceHash && source.sourceOrdinal === ref.sourceOrdinal &&
             source.chatId === ref.chatId && source.branchId === ref.branchId &&
+            (typeof source.role === "string" ? source.role : "unknown") === ref.sourceRole &&
+            (typeof source.speaker === "string" ? source.speaker : "") === ref.sourceSpeaker &&
+            (typeof source.speakerId === "string" ? source.speakerId : null) === ref.sourceSpeakerId &&
+            (typeof source.speakerStatus === "string" ? source.speakerStatus : "unresolved-host-identity") === ref.sourceSpeakerStatus &&
+            (typeof source.recipientId === "string" ? source.recipientId : null) === ref.recipientId &&
             ref.end <= source.text.length && isUtf16Boundary(source.text, ref.start) &&
             isUtf16Boundary(source.text, ref.end) && source.text.slice(ref.start, ref.end) === ref.evidenceQuote);
     }));
