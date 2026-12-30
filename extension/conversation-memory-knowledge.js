@@ -272,6 +272,27 @@ function exactClaimSupport(claim, groups) {
     // fewer complete alternatives is safe; splitting or merging a group is not.
     return proposedKeys.every(key => accepted.has(key));
 }
+
+// A persisted observation/disclosure may retain the evidence that established it
+// in its original chunk after the corresponding claim is merged across chunks.
+// Its complete original AND-group must remain a subset of one merged claim AND-group.
+function claimContainsSupport(claim, groups) {
+    if (!Array.isArray(claim?.supportGroups) || !claim.supportGroups.length ||
+        claim.supportGroups.length > KNOWLEDGE_LIMITS.maxSupportGroups ||
+        !Array.isArray(groups) || !groups.length || groups.length > KNOWLEDGE_LIMITS.maxSupportGroups) return false;
+    const accepted = claim.supportGroups.map(group => {
+        if (!Array.isArray(group) || !group.length) return null;
+        const keys = group.map(supportReferenceKey);
+        return keys.some(key => key === null) || new Set(keys).size !== keys.length ? null : new Set(keys);
+    });
+    if (accepted.some(group => group === null)) return false;
+    const proposed = groups.map(supportGroupKey);
+    if (proposed.some(key => key === null) || new Set(proposed).size !== proposed.length) return false;
+    return groups.every(group => {
+        const keys = group.map(supportReferenceKey);
+        return accepted.some(whole => keys.every(key => whole.has(key)));
+    });
+}
 function validRecordId(id) { return bounded(id, 180) && /^[a-z0-9][a-z0-9:_-]{7,179}$/i.test(id); }
 function recordEvidenceHash(ref) {
     return sha256Hex(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase());
@@ -469,6 +490,10 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
     const claims = claimMap(acceptedClaims);
     const sourceMap = sourceIndex(sources, identity);
     const owned = sourceMap && ownedRangeIndex(ownedRanges, identity, sourceMap);
+    if (!claims || records.observations.some(item => !exactClaimSupport(claims.get(item.claimId), item.supportGroups)) ||
+        records.disclosures.some(item => !exactClaimSupport(claims.get(item.claimId), item.supportGroups))) {
+        return { valid: false, errors: ["Chunk observation or disclosure evidence is not an exact chunk-local claim support group."] };
+    }
     const descriptorRanges = sourceMap ? [...sourceMap.values()].filter(source => source.text.length > 0).map(source => ({
         messageId: source.messageId, chatId: identity.chatId, branchId: identity.branchId,
         sourceHash: source.sourceHash, start: 0, end: source.text.length
@@ -627,7 +652,7 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
         if (!item || !validRecordId(item.id) || ids.has(item.id)) errors.push("Knowledge plane contains a malformed or duplicate record ID.");
         else ids.add(item.id);
     }
-    const checkCommon = (item, claim, kind, requireClaimSupport = true) => {
+    const checkCommon = (item, claim, kind, supportMode = "exact") => {
         if (!claim || !Array.isArray(item.supportGroups) || item.supportGroups.length < 1 ||
             item.supportGroups.length > KNOWLEDGE_LIMITS.maxSupportGroups ||
             item.supportGroups.some(group => !Array.isArray(group) || group.length < 1 ||
@@ -637,7 +662,8 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
                     !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
                     ref.start < 0 || ref.end <= ref.start || !Number.isSafeInteger(ref.sourceOrdinal) ||
                     typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.length)) ||
-            (requireClaimSupport && !exactClaimSupport(claim, item.supportGroups)) || !item.chronology ||
+            (supportMode === "exact" && !exactClaimSupport(claim, item.supportGroups)) ||
+            (supportMode === "contained" && !claimContainsSupport(claim, item.supportGroups)) || !item.chronology ||
             !sourcePosition(item.chronology.firstSourceOrdinal, item.chronology.firstSourceOffset) ||
             !sourcePosition(item.chronology.lastSourceOrdinal, item.chronology.lastSourceOffset) ||
             item.chronology.lastSourceOrdinal < item.chronology.firstSourceOrdinal ||
@@ -695,7 +721,7 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             errors.push("Observation record is malformed or asserts unsupported deterministic admission.");
         }
         if (item) {
-            checkCommon(item, claim, "observation");
+            checkCommon(item, claim, "observation", "contained");
             if (sourceMap && Array.isArray(item.supportGroups) && Array.isArray(item.limitations) &&
                 (!item.supportGroups.flat().every(ref => {
                     const registry = uniqueRegistry(sourceMap.get(ref.messageId));
@@ -724,7 +750,7 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             errors.push("Disclosure record is malformed.");
         }
         if (item) {
-            checkCommon(item, claim, "disclosure");
+            checkCommon(item, claim, "disclosure", "contained");
             const refs = Array.isArray(item.supportGroups) ? item.supportGroups.flat() : [];
             if (item.providerCharacterId !== claim?.reportedSpeakerCharacterId ||
                 !claim?.reportedSpeakerStatus?.startsWith("resolved-from-host-registry") ||
