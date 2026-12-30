@@ -277,3 +277,54 @@ test("tokenizer exceptions fail closed for non-empty retrieval", async () => {
     assert.equal(result.status, "budget-unavailable");
     assert.deepEqual(result.claims, []);
 });
+
+test("retrieval never invokes an own knowledgePlane getter", async () => {
+    let getterCalls = 0;
+    const hostileMemory = { ...memory };
+    Object.defineProperty(hostileMemory, "knowledgePlane", {
+        enumerable: true,
+        configurable: false,
+        get() {
+            getterCalls++;
+            throw new Error("knowledgePlane must not be accessed during retrieval");
+        }
+    });
+    const result = await retrieveConversationMemory(hostileMemory, {}, options);
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.claims, []);
+    assert.equal(getterCalls, 0);
+});
+
+test("retrieval never invokes an inherited knowledgePlane getter", async () => {
+    let getterCalls = 0;
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, "knowledgePlane", {
+        enumerable: true,
+        get() {
+            getterCalls++;
+            throw new Error("inherited knowledgePlane must not be accessed");
+        }
+    });
+    const hostileMemory = Object.assign(Object.create(prototype), memory);
+    const result = await retrieveConversationMemory(hostileMemory, {}, options);
+    // Custom prototypes are rejected by the existing plain-object boundary;
+    // the inherited accessor must remain untouched even on this failure path.
+    assert.equal(result.status, "invalid-snapshot");
+    assert.deepEqual(result.claims, []);
+    assert.equal(getterCalls, 0);
+});
+
+test("malformed and inaccessible own knowledgePlane values cannot affect retrieval", async () => {
+    const inaccessible = new Proxy({}, {
+        get() { throw new Error("knowledgePlane nested getter accessed"); },
+        ownKeys() { throw new Error("knowledgePlane enumerated"); },
+        getOwnPropertyDescriptor() { throw new Error("knowledgePlane descriptors inspected"); },
+        getPrototypeOf() { throw new Error("knowledgePlane prototype inspected"); }
+    });
+    for (const value of [null, "malformed", 17, inaccessible]) {
+        const hostileMemory = { ...memory, knowledgePlane: value };
+        const result = await retrieveConversationMemory(hostileMemory, {}, options);
+        assert.equal(result.status, "ok", String(value));
+        assert.deepEqual(result.claims, []);
+    }
+});
