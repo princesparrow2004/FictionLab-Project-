@@ -280,12 +280,14 @@ test("retrieval includes the complete summary ancestor chain for a selected desc
     localMemory.claims.push(
         retrievalClaim("claim-grandparent-chain", localIdentity, "The root chapter claim."),
         retrievalClaim("claim-parent-chain", localIdentity, "The parent section claim."),
-        retrievalClaim("claim-child-chain", localIdentity, "The selected child scene claim.")
+        retrievalClaim("claim-child-chain", localIdentity, "The selected child scene claim."),
+        retrievalClaim("claim-sibling-chain", localIdentity, "An unrelated sibling scene claim.")
     );
     localMemory.summaries.push(
         { id: "summary-grandparent-chain", kind: "chapter", claimIds: ["claim-grandparent-chain"] },
         { id: "summary-parent-chain", kind: "chapter", parentId: "summary-grandparent-chain", claimIds: ["claim-parent-chain"] },
-        { id: "summary-child-chain", kind: "scene", parentId: "summary-parent-chain", claimIds: ["claim-child-chain"] }
+        { id: "summary-child-chain", kind: "scene", parentId: "summary-parent-chain", claimIds: ["claim-child-chain"] },
+        { id: "summary-sibling-chain", kind: "scene", parentId: "summary-parent-chain", claimIds: ["claim-sibling-chain"] }
     );
     const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-child-chain"] }, {
         identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: retrievalLedger(localIdentity)
@@ -304,6 +306,34 @@ test("retrieval includes the complete summary ancestor chain for a selected desc
     const selectedParent = result.summaries.find(item => item.id === "summary-parent-chain");
     assert.ok(selectedParent);
     assert.ok(returnedSummaryIds.has(selectedParent.parentId));
+    assert.ok(!returnedSummaryIds.has("summary-sibling-chain"),
+        "ancestor closure must not include an unrelated sibling summary");
+});
+
+test("retrieval never resurrects an erased ancestor to complete a summary chain", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-erased-ancestor-chat", characterAvatar: "retrieval-erased-ancestor.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(
+        retrievalClaim("claim-erased-ancestor", localIdentity, "The erased root claim."),
+        retrievalClaim("claim-retained-descendant", localIdentity, "The retained child claim.")
+    );
+    localMemory.summaries.push(
+        { id: "summary-erased-ancestor", kind: "chapter", claimIds: ["claim-erased-ancestor"] },
+        { id: "summary-retained-descendant", kind: "scene", parentId: "summary-erased-ancestor",
+            claimIds: ["claim-retained-descendant"] }
+    );
+    const erased = await eraseMemoryClaims(localMemory, ["claim-erased-ancestor"]);
+    const currentLedger = retrievalLedger(localIdentity, 1, erased.tombstones);
+    await persistRetrievalLedger(currentLedger);
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-retained-descendant"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: currentLedger
+    });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.claims.map(item => item.claimId), ["claim-retained-descendant"]);
+    assert.deepEqual(result.summaries, [],
+        "the erased ancestor and descendants with broken ancestry must remain excluded");
 });
 
 test("conflict groups are excluded atomically when the complete group exceeds the item budget", async () => {
