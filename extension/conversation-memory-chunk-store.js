@@ -164,14 +164,17 @@ function hasCharacterMention(quote, alias) {
     }
     return false;
 }
+function allPersistedCharacters(sourceTexts) {
+    const values = sourceTexts instanceof Map ? [...sourceTexts.values()] : Object.values(sourceTexts || {});
+    const registry = new Map();
+    for (const supplied of values) for (const character of supplied?.characterRegistry || []) {
+        if (character?.id) registry.set(character.id, character);
+    }
+    return [...registry.values()];
+}
 function resolvePersistedCharacter(candidate, refs, sourceTexts, requireReported = false) {
     if (typeof candidate !== "string" || !candidate.trim()) return { id: null, status: "unresolved", name: null };
-    const registry = new Map();
-    for (const ref of refs) {
-        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts[ref.messageId];
-        for (const character of supplied?.characterRegistry || []) if (character?.id) registry.set(character.id, character);
-    }
-    const matches = [...registry.values()].filter(character =>
+    const matches = allPersistedCharacters(sourceTexts).filter(character =>
         Array.isArray(character.aliases) && character.aliases.some(alias =>
             alias.toLocaleLowerCase() === candidate.trim().toLocaleLowerCase()));
     if (matches.length !== 1) return { id: null, status: matches.length > 1 ? "ambiguous" : "unresolved", name: null };
@@ -198,11 +201,8 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
     const sourceSpeakers = [...new Set(refs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort();
     const recipientIds = [...new Set(refs.map(ref => ref.recipientId).filter(Boolean))];
     const mentioned = new Set();
-    for (const ref of refs) {
-        const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref.messageId) : sourceTexts[ref.messageId];
-        for (const character of supplied?.characterRegistry || []) {
-            if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
-        }
+    for (const ref of refs) for (const character of allPersistedCharacters(sourceTexts)) {
+        if ((character.aliases || []).some(alias => hasCharacterMention(ref.evidenceQuote, alias))) mentioned.add(character.id);
     }
     const mentionIds = [...mentioned].sort();
     const checks = {
