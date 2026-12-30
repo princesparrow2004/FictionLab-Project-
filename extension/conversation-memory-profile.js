@@ -462,12 +462,16 @@ export function createMemoryProfileAdapter({
           try{const service=await getService();const profiles=service.getSupportedProfiles();if(!Array.isArray(profiles)||!profiles.some(p=>p?.id===profileId))return{status:"missing-profile"};
             const family=inspectProfile(service.getProfile(profileId),service),settings=getGenerationSettings();
             const prompt="Generate one grounded "+kind+" summary. Return JSON only: summary, claimIds, sourceRanges, childIds, chronology, unresolvedThreads, uncertainty, speakerAttribution, contradictions, dialogueReferences. Include all expected references exactly once; never invent support, chronology, attribution or dialogue. Preserve uncertainty and contradictions.\n"+JSON.stringify(input);
-            const pending=service.sendRequest(profileId,prompt,settings.maxTokens,{stream:false,signal:controller.signal,extractData:true,includePreset:false,includeInstruct:false,instructSettings:{}},buildSamplerPayload(family,settings));
-            const response=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimer(()=>{controller.abort("memory-timeout");reject(Object.assign(new Error("Hierarchy timeout."),{code:"memory-timeout"}));},timeoutMs);})]);
+            // The host request service owns its transport deadline. The adapter
+            // still forwards cancellation; racing a second timer here can expire
+            // a healthy provider request while the host is serializing its prompt.
+            const response=await service.sendRequest(profileId,prompt,settings.maxTokens,
+                {stream:false,signal:controller.signal,extractData:true,includePreset:false,includeInstruct:false,instructSettings:{}},
+                buildSamplerPayload(family,settings));
             const raw=typeof response==="string"?response:response?.content;if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
             let record;try{record=JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i,"").replace(/\s*\u0060{3}$/i,""));}catch{return{status:"invalid-response"};}
             return{status:"success",record};
-          }catch(error){return{status:errorStatus(error,false,signal)};}finally{if(timer!==null)clearTimer(timer);signal?.removeEventListener?.("abort",abort);}
+          }catch(error){return{status:errorStatus(error,false,signal)};}finally{signal?.removeEventListener?.("abort",abort);}
         })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}
     }
 
