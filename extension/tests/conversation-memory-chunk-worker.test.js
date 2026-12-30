@@ -182,14 +182,15 @@ test("chunk worker retains completed chunks and retries only the incomplete chun
             return { status: "success", claims: [] };
         }
     });
+    t.after(() => h.worker.stop());
     await h.worker.wake(h.identity);
     await h.worker.flush();
     assert.equal(h.chunks().length, 2);
     assert.ok(h.chunks().every(chunk => chunk.status === "completed"));
     assert.equal(h.providerCalls.length, 3);
     assert.equal(h.writes, 2);
-    assert.equal(h.providerCalls.filter(call => call.chunkId === h.chunks()[0].chunkId).length +
-        h.providerCalls.filter(call => call.chunkId === h.chunks()[1].chunkId).length, 3);
+    const perChunkCalls = h.chunks().map(chunk => h.providerCalls.filter(call => call.chunkId === chunk.chunkId).length).sort();
+    assert.deepEqual(perChunkCalls, [1, 2], "the completed chunk must not be requested again");
     h.worker.stop();
 });
 
@@ -206,6 +207,7 @@ test("chunk worker fences a provider result when cancellation occurs and provide
             return { status: "success", claims: [] };
         }
     });
+    t.after(() => h.worker.stop());
     await h.worker.wake(h.identity);
     await started;
     const job = (await h.jobs.list(h.identity)).jobs[0];
