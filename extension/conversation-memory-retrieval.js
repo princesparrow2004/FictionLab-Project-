@@ -115,12 +115,16 @@ async function projectWorldMemory(memory, ledger) {
         !erasedClaims.has(claimHashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
     const retainedIds = new Set(claims.map(claim => claim.id));
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
-        ? buildIncrementalMemorySummaries(memory.summaries, claims, {
-            sourceFingerprint: memory.sourceFingerprint
-        }).summaries
+        ? [
+            ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
+                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => retainedIds.has(id)) }))
+                .filter(summary => summary.claimIds.length),
+            ...buildIncrementalMemorySummaries(memory.summaries, claims, {
+                sourceFingerprint: memory.sourceFingerprint
+            }).summaries
+        ]
         : memory.summaries.map(summary => ({
-            id: summary.id, kind: summary.kind, parentId: summary.parentId,
-            claimIds: summary.claimIds.filter(id => retainedIds.has(id))
+            ...summary, claimIds: summary.claimIds.filter(id => retainedIds.has(id))
         })).filter(summary => summary.claimIds.length);
     // Construct a new plain object from selected fields only. Do not spread,
     // clone, enumerate, serialize, or pass the original memory to a validator.
