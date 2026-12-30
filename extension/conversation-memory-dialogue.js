@@ -6,7 +6,7 @@ export const DIALOGUE_TIERS = Object.freeze(["critical", "high", "contextual", "
 export const DIALOGUE_LIMITS = Object.freeze({ maxExcerptLength: 4000, maxCandidates: 2000, maxArchiveEntries: 500, maxHistory: 12 });
 const KEYS = ["scopeKind", "scopeId", "chatId", "branchId"];
 const rules = {
-    promise: /\b(?:i promise(?: you)?|i swear(?: to you)?)\s+(?:(?:that)\s+)?(?:(?:i|we)\s+)?(?:will|won't|will not|must|to)\s+(?:protect|return|keep|tell|reveal|hide|destroy|burn|expose|leave|never|remember|deliver|testify|confess|admit)\b/i,
+    promise: /\b(?:(?:i promise(?: you)?|i swear(?: to you)?)\s+(?:(?:that)\s+)?(?:(?:i|we)\s+)?(?:will|won't|will not|must|to)\s+(?:protect|return|keep|tell|reveal|hide|destroy|burn|expose|leave|never|remember|deliver|testify|confess|admit)\b|i promise\s*[🗝️🔑])/i,
     confession: /\b(?:i (?:did|have) (?:kill|murder|steal|betray|poison|frame|sabotage|lie to|hide|cover up)|i (?:killed|murdered|stole|betrayed|poisoned|framed|sabotaged|lied to|hid|covered up)|i (?:confess|admit)(?: that)? i (?:killed|murdered|stole|betrayed|poisoned|framed|sabotaged|lied to|hid|covered up))\b/i,
     threat: /\b(?:i(?:'ll| will) (?:kill|hurt|destroy|burn|expose|ruin) (?:you|him|her|them|your (?:life|reputation|career|family))|you(?:'ll| will) regret (?:this|that|it)|do (?:this|that) or else)\b/i,
     refusal: /\b(?:i (?:will not|won't|refuse to) (?:sign|go through with|agree to|marry|consent|hand over|authorize|testify|participate in)|i do not consent|you do not have my consent|i consent to (?:the operation|the procedure|this marriage|the agreement))\b/i,
@@ -266,13 +266,13 @@ export async function addDialogueCandidate(plane, result) {
     (["critical", "high"].includes(result.candidate.tier) ? archive : candidates).push(result.candidate);
     return { status: "stored", plane: { ...plane, candidates, archive, revision: plane.revision + 1 } };
 }
-export async function reclassifyDialogueCandidate(plane, entryId, { identity, sources, contextSources = [], modelProposal = null } = {}) {
+export async function reclassifyDialogueCandidate(plane, entryId, { identity, sources, contextSources = [], canonicalSources = null, modelProposal = null } = {}) {
     const old = [...plane.candidates, ...plane.archive].find(item => item.entryId === entryId);
     if (!old || !sameIdentity(plane.identity, identity)) return { status: "candidate-not-found", plane };
     const source = sources instanceof Map ? sources.get(old.source.messageId) : sources?.find(item => item.messageId === old.source.messageId);
     if (!sourceValid(source, old.source, identity)) return { status: "stale-source", plane };
     const next = await classifyDialogueUnit({ identity, source, startOffset: old.source.startOffset, endOffset: old.source.endOffset,
-        contextSources, modelProposal, evaluationRevision: (old.classification.evaluationRevision || 0) + 1 });
+        contextSources, canonicalSources, modelProposal, evaluationRevision: (old.classification.evaluationRevision || 0) + 1 });
     if (next.status !== "classified") return { status: next.status, plane };
     const candidate = next.candidate;
     if (old.tier === candidate.tier && old.classification.source === candidate.classification.source &&

@@ -136,9 +136,9 @@ test("malformed dialogue schema and invalid source bounds fail closed", async ()
     assert.equal(validateDialoguePlane(added.plane, identity).valid, true);
     const corrupt = structuredClone(added.plane);
     corrupt.archive[0].source.endOffset = corrupt.archive[0].source.sourceLength + 1;
-    assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
+    assert.equal(validateDialoguePlane(corrupt, groupIdentity).valid, false);
     corrupt.archive[0].isVerbatim = false;
-    assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
+    assert.equal(validateDialoguePlane(corrupt, groupIdentity).valid, false);
 });
 
 test("classification never creates witness, disclosure or character-knowledge grants", async () => {
@@ -277,21 +277,23 @@ test("same-branch forged context is rejected and generic callback wording is not
     assert.equal(notLinked.candidate.tier, "contextual");
 });
 test("persistence rejects a forged verbatim excerpt and rechecks current source before writing", async () => {
+    const testIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-persist-test", characterId: 0,
+        characters: [{ avatar: "dialogue-persist.png" }], chatMetadata: { integrity: "dialogue-persist-branch" } });
     const store = createConversationMemoryStore({ indexedDB });
-    const original = source("I promise I will return.");
-    const forged = await classify("I promise I will return.");
+    const original = source("I promise I will return.", testIdentity);
+    const forged = await classifyDialogueUnit({ identity: testIdentity, source: original, startOffset: 0, endOffset: original.text.length });
     forged.candidate.verbatimText = "I promise I will not return.";
-    const rejected = await persistDialogueCandidate(store, identity, forged, { getCurrentSources: async () => [original] });
+    const rejected = await persistDialogueCandidate(store, testIdentity, forged, { getCurrentSources: async () => [original] });
     assert.equal(rejected.status, "invalid-source");
-    assert.equal((await store.read(identity)).status, "missing");
-    const valid = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
+    assert.equal((await store.read(testIdentity)).status, "missing");
+    const valid = await classifyDialogueUnit({ identity: testIdentity, source: original, startOffset: 0, endOffset: original.text.length });
     let reads = 0;
-    const stale = await persistDialogueCandidate(store, identity, valid, { getCurrentSources: async () => {
+    const stale = await persistDialogueCandidate(store, testIdentity, valid, { getCurrentSources: async () => {
         reads++;
         return reads === 1 ? [original] : [{ ...original, sourceHash: "edited-revision", text: "Edited source text." }];
     } });
     assert.equal(stale.status, "stale-source");
-    assert.equal((await store.read(identity)).status, "missing");
+    assert.equal((await store.read(testIdentity)).status, "missing");
 });
 test("UTF-16 offsets cannot split surrogate pairs and malformed excerpts fail validation", async () => {
     const text = "A😀B";
@@ -306,47 +308,51 @@ test("UTF-16 offsets cannot split surrogate pairs and malformed excerpts fail va
     assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
 });
 test("bounded multi-message groups require contiguous members and persist as one CAS write", async () => {
-    const first = source("I cannot tell you the whole plan.");
-    const second = { ...source("Then tell me what you can safely share."), messageId: "message-2",
+    const groupIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-group-test", characterId: 0,
+        characters: [{ avatar: "dialogue-group.png" }], chatMetadata: { integrity: "dialogue-group-branch" } });
+    const first = source("I cannot tell you the whole plan.", groupIdentity);
+    const second = { ...source("Then tell me what you can safely share.", groupIdentity), messageId: "message-2",
         sourceHash: "source-revision-2", sourceOrdinal: 1 };
-    const group = await classifyDialogueGroup({ identity, units: [
+    const group = await classifyDialogueGroup({ identity: groupIdentity, units: [
         { source: first, startOffset: 0, endOffset: first.text.length },
         { source: second, startOffset: 0, endOffset: second.text.length }
     ] });
     assert.equal(group.status, "classified");
     assert.equal(group.candidates.length, 2);
     const store = createConversationMemoryStore({ indexedDB });
-    const saved = await persistDialogueGroup(store, identity, group, { getCurrentSources: async () => [first, second] });
+    const saved = await persistDialogueGroup(store, groupIdentity, group, { getCurrentSources: async () => [first, second] });
     assert.equal(saved.status, "stored");
     const all = [...saved.record.memory.dialoguePlane.candidates, ...saved.record.memory.dialoguePlane.archive];
     assert.equal(all.length, 2);
-    assert.equal(validateDialoguePlane(saved.record.memory.dialoguePlane, identity).valid, true);
+    assert.equal(validateDialoguePlane(saved.record.memory.dialoguePlane, groupIdentity).valid, true);
     const corrupt = structuredClone(saved.record.memory.dialoguePlane);
     corrupt.candidates.pop();
     assert.equal(validateDialoguePlane(corrupt, identity).valid, false);
     const revision = saved.record.revision;
-    const retried = await persistDialogueGroup(store, identity, group, { getCurrentSources: async () => [first, second] });
+    const retried = await persistDialogueGroup(store, groupIdentity, group, { getCurrentSources: async () => [first, second] });
     assert.equal(retried.status, "unchanged");
-    assert.equal((await store.read(identity)).record.revision, revision);
-    const gap = await classifyDialogueGroup({ identity, units: [
+    assert.equal((await store.read(groupIdentity)).record.revision, revision);
+    const gap = await classifyDialogueGroup({ identity: groupIdentity, units: [
         { source: first, startOffset: 0, endOffset: first.text.length },
         { source: { ...second, sourceOrdinal: 3 }, startOffset: 0, endOffset: second.text.length }
     ] });
     assert.equal(gap.status, "invalid-group");
 });
 test("group publication rejects the entire group when one member has been edited", async () => {
-    const first = source("I cannot tell you the whole plan.");
-    const second = { ...source("Then tell me what you can safely share."), messageId: "message-2",
+    const groupIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-group-edit-test", characterId: 0,
+        characters: [{ avatar: "dialogue-group-edit.png" }], chatMetadata: { integrity: "dialogue-group-edit-branch" } });
+    const first = source("I cannot tell you the whole plan.", groupIdentity);
+    const second = { ...source("Then tell me what you can safely share.", groupIdentity), messageId: "message-2",
         sourceHash: "source-revision-2", sourceOrdinal: 1 };
-    const group = await classifyDialogueGroup({ identity, units: [
+    const group = await classifyDialogueGroup({ identity: groupIdentity, units: [
         { source: first, startOffset: 0, endOffset: first.text.length },
         { source: second, startOffset: 0, endOffset: second.text.length }
     ] });
     const store = createConversationMemoryStore({ indexedDB });
-    const rejected = await persistDialogueGroup(store, identity, group, { getCurrentSources: async () =>
+    const rejected = await persistDialogueGroup(store, groupIdentity, group, { getCurrentSources: async () =>
         [first, { ...second, text: "Edited member.", sourceHash: "edited" }] });
     assert.equal(rejected.status, "invalid-source");
-    assert.equal((await store.read(identity)).status, "missing");
+    assert.equal((await store.read(groupIdentity)).status, "missing");
 });
 
 test("low-stakes promises and broader real-world credential formats are not archived", async () => {
@@ -368,27 +374,31 @@ test("low-stakes promises and broader real-world credential formats are not arch
 });
 
 test("cancellation before publication leaves the previous store state untouched", async () => {
+    const cancelIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-cancel-test", characterId: 0,
+        characters: [{ avatar: "dialogue-cancel.png" }], chatMetadata: { integrity: "dialogue-cancel-branch" } });
     const store = createConversationMemoryStore({ indexedDB });
-    const original = source("I promise I will return.");
-    const result = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
+    const original = source("I promise I will return.", cancelIdentity);
+    const result = await classifyDialogueUnit({ identity: cancelIdentity, source: original, startOffset: 0, endOffset: original.text.length });
     const controller = new AbortController();
-    const cancelled = await persistDialogueCandidate(store, identity, result, {
+    const cancelled = await persistDialogueCandidate(store, cancelIdentity, result, {
         getCurrentSources: async () => { controller.abort(); return [original]; }, signal: controller.signal
     });
     assert.equal(cancelled.status, "cancelled");
-    assert.equal((await store.read(identity)).status, "missing");
+    assert.equal((await store.read(cancelIdentity)).status, "missing");
 });
 test("reclassification publication rejects a callback source edited after classification", async () => {
+    const reclassIdentity = resolveConversationMemoryIdentity({ chatId: "dialogue-reclass-test", characterId: 0,
+        characters: [{ avatar: "dialogue-reclass.png" }], chatMetadata: { integrity: "dialogue-reclass-branch" } });
     const store = createConversationMemoryStore({ indexedDB });
-    const original = source("You can use the blue door.");
-    const first = await classifyDialogueUnit({ identity, source: original, startOffset: 0, endOffset: original.text.length });
-    const memory = createEmptyConversationMemory(identity);
+    const original = source("You can use the blue door.", reclassIdentity);
+    const first = await classifyDialogueUnit({ identity: reclassIdentity, source: original, startOffset: 0, endOffset: original.text.length });
+    const memory = createEmptyConversationMemory(reclassIdentity);
     memory.dialoguePlane = (await addDialogueCandidate(memory.dialoguePlane, first)).plane;
-    await store.write(identity, memory, 0);
-    const callback = { ...source("Remember when you said, 'You can use the blue door'? That was our code."),
+    await store.write(reclassIdentity, memory, 0);
+    const callback = { ...source("Remember when you said, 'You can use the blue door'? That was our code.", reclassIdentity),
         messageId: "callback", sourceHash: "callback-hash", sourceOrdinal: 1 };
     let reads = 0;
-    const result = await persistDialogueReclassification(store, identity, first.candidate.entryId, {
+    const result = await persistDialogueReclassification(store, reclassIdentity, first.candidate.entryId, {
         contextSources: [callback],
         getCurrentSources: async () => {
             reads++;
@@ -396,6 +406,6 @@ test("reclassification publication rejects a callback source edited after classi
         }
     });
     assert.equal(result.status, "stale-source");
-    const current = await store.read(identity);
+    const current = await store.read(reclassIdentity);
     assert.equal(current.record.memory.dialoguePlane.archive.length, 0);
 });
