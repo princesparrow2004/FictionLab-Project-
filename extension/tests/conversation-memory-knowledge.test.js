@@ -1,4 +1,5 @@
 import test from "node:test";
+import { sha256Hex } from "../runtime-contract.js";
 import assert from "node:assert/strict";
 import {
     createEmptyKnowledgePlane,
@@ -218,4 +219,87 @@ test("strict subsets and merged alternatives cannot satisfy accepted claim suppo
         disclosures: [], knowledgeTransitions: []
     }, [acceptedClaim], identity, [first, second, third], [owned(first), owned(second), owned(third)]);
     assert.equal(merged.accepted.observations.length, 0);
+});
+
+
+test("duplicate references inside one conjunctive support group are rejected", async () => {
+    const src = source("m-duplicate-ref", "Mira opened the vault.", 0);
+    const acceptedClaim = claim("event-vault-duplicate-ref", [[ref(src)]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [observation(acceptedClaim.id, src, "saw", [[ref(src), ref(src)]])],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.accepted.observations.length, 0);
+    assert.equal(result.rejected.length, 1);
+});
+
+async function makeSharedEvidencePlane(src, secondSrc = src) {
+    const acceptedClaim = claim("event-vault-erasure-" + src.messageId, [[ref(src)], [ref(secondSrc)]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [
+            observation(acceptedClaim.id, src, "saw"),
+            observation(acceptedClaim.id, secondSrc, "heard")
+        ],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, src === secondSrc ? [src] : [src, secondSrc],
+    src === secondSrc ? [owned(src)] : [owned(src), owned(secondSrc)]);
+    assert.equal(result.accepted.observations.length, 2);
+    return { ...planeWith(), observations: result.accepted.observations };
+}
+
+test("explicit source-wide erasure tombstones erase every record citing that source", async () => {
+    const src = source("m-source-wide", "Mira opened the vault.", 0);
+    const plane = await makeSharedEvidencePlane(src);
+    const { tombstones } = await eraseKnowledgeRecords(plane, { sourceHashes: [src.sourceHash] });
+    assert.equal(tombstones.length, 1);
+    assert.equal(tombstones[0].knowledgeScope, "source");
+    const restored = await applyKnowledgeErasureLedger(plane, { tombstones });
+    assert.equal(restored.observations.length, 0);
+});
+
+test("explicit evidence-wide erasure tombstones erase matching quotes across sources", async () => {
+    const first = source("m-evidence-wide-a", "Mira opened the vault.", 0);
+    const second = source("m-evidence-wide-b", "Mira opened the vault.", 1);
+    const plane = await makeSharedEvidencePlane(first, second);
+    const evidenceHash = await sha256Hex("Mira opened the vault.".normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase());
+    const { tombstones } = await eraseKnowledgeRecords(plane, { evidenceHashes: [evidenceHash] });
+    assert.equal(tombstones.length, 1);
+    assert.equal(tombstones[0].knowledgeScope, "evidence");
+    const restored = await applyKnowledgeErasureLedger(plane, { tombstones });
+    assert.equal(restored.observations.length, 0);
+});
+
+test("legacy typed source and evidence tombstones without scope markers remain effective only for verified hashes", async () => {
+    const src = source("m-legacy-tombstone", "Mira opened the vault.", 0);
+    const plane = await makeSharedEvidencePlane(src);
+    const sourceTombstone = {
+        claimHash: "knowledge-source:" + await sha256Hex(src.sourceHash),
+        sourceHashes: [src.sourceHash], evidenceHashes: []
+    };
+    const evidenceHash = await sha256Hex("Mira opened the vault.");
+    const evidenceTombstone = {
+        claimHash: "knowledge-evidence:" + evidenceHash,
+        sourceHashes: [], evidenceHashes: [evidenceHash]
+    };
+    const sourceResult = await applyKnowledgeErasureLedger(plane, { tombstones: [sourceTombstone] });
+    const evidenceResult = await applyKnowledgeErasureLedger(plane, { tombstones: [evidenceTombstone] });
+    assert.equal(sourceResult.observations.length, 0);
+    assert.equal(evidenceResult.observations.length, 0);
+    const forged = await applyKnowledgeErasureLedger(plane, { tombstones: [{
+        ...sourceTombstone, claimHash: "knowledge-source:" + "0".repeat(64)
+    }] });
+    assert.equal(forged.observations.length, 2,
+        "a typed legacy prefix with a mismatched digest must not erase evidence");
+});
+
+test("record tombstones and unscoped historical arrays never become broad erasure instructions", async () => {
+    const src = source("m-unscoped-tombstone", "Mira opened the vault.", 0);
+    const plane = await makeSharedEvidencePlane(src);
+    const unrelatedRecordTombstone = {
+        claimHash: "knowledge-record:" + await sha256Hex("unrelated-record"),
+        sourceHashes: [src.sourceHash],
+        evidenceHashes: [await sha256Hex("Mira opened the vault.")]
+    };
+    const restored = await applyKnowledgeErasureLedger(plane, { tombstones: [unrelatedRecordTombstone] });
+    assert.equal(restored.observations.length, 2);
 });
