@@ -234,7 +234,7 @@ export function validateConversationMemory(memory, identity) {
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 (claim.subject !== null && claim.subject !== undefined && typeof claim.subject !== "string") ||
                 (claim.attribution.schemaVersion !== undefined && (claim.attribution.schemaVersion !== 2 ||
-                    !["resolved-from-host-registry-and-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence", "not-named-in-claim"].includes(claim.subjectAttributionStatus) ||
+                    !["resolved-from-host-registry-and-evidence", "resolved-from-host-registry-and-role-evidence", "unresolved", "ambiguous", "not-mentioned-in-evidence", "not-named-in-claim", "role-not-established"].includes(claim.subjectAttributionStatus) ||
                     (claim.subjectCharacterId != null && typeof claim.subjectCharacterId !== "string") ||
                     !Array.isArray(claim.attribution.speakerIdentityStatuses) ||
                     claim.attribution.speakerIdentityStatuses.some(value => typeof value !== "string") ||
