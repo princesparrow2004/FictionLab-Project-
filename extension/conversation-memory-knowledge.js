@@ -330,7 +330,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
                 new Set(item.limitations).size !== item.limitations.length))) {
             reject("observation", index, "observation-shape-or-event-reference-invalid"); continue;
         }
-        const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned, true);
+        const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
         if (!checked.groups.flat().some(ref => ref.evidenceQuote.includes(item.scope))) {
             reject("observation", index, "perceived-scope-not-exactly-source-supported"); continue;
@@ -637,7 +637,7 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             errors.push("Knowledge " + kind + " admission metadata is invalid.");
         }
         if (sourceMap) {
-            const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
+            const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned, true);
             if (!checked.valid || JSON.stringify(checked.groups) !== JSON.stringify(item.supportGroups)) {
                 errors.push("Knowledge " + kind + " contains stale or non-canonical evidence.");
             }
