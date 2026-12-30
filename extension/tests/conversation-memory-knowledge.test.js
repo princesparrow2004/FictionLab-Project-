@@ -173,6 +173,23 @@ test("merged cross-chunk claims preserve canonical earlier observation evidence 
         [earlier, later], [owned(earlier), owned(later)]);
     assert.equal(finalValidation.valid, true, JSON.stringify(finalValidation.errors));
 
+    const unrelated = source("m-unrelated-observation", "Mira opened the vault.", 2);
+    const forgedPlane = {
+        ...persistedPlane,
+        observations: [{
+            ...admitted.accepted.observations[0],
+            supportGroups: [[ref(unrelated)]],
+            chronology: {
+                firstSourceOrdinal: 2, firstSourceOffset: 0,
+                lastSourceOrdinal: 2, lastSourceOffset: unrelated.text.length
+            }
+        }]
+    };
+    const forgedValidation = validateKnowledgePlane(forgedPlane, [mergedClaim], identity,
+        [earlier, later, unrelated], [owned(earlier), owned(later), owned(unrelated)]);
+    assert.equal(forgedValidation.valid, false,
+        "evidence outside every merged claim support group must remain rejected");
+
     const durableChunkValidation = validateKnowledgeChunkRecords({
         observations: admitted.accepted.observations, disclosures: [], transitions: []
     }, [mergedClaim], identity, [earlier, later], [owned(earlier), owned(later)]);
