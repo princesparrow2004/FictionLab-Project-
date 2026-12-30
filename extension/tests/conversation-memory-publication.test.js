@@ -9,7 +9,7 @@ import { collectConversationSources, createEmptyConversationMemory, resolveConve
 import { sha256Hex } from "../runtime-contract.js";
 import { validateProposedKnowledgeRecords, validateKnowledgeChunkRecords } from "../conversation-memory-knowledge.js";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
-import { createConversationMemoryChunkWorker } from "../conversation-memory-chunk-worker.js";
+import { createConversationMemoryChunkWorker, MEMORY_CHUNK_PIPELINE_VERSION } from "../conversation-memory-chunk-worker.js";
 
 const PIPELINE = "r4b-chunk-2";
 
@@ -512,6 +512,11 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         })
     });
     await adapter.selectProfile("memory-profile");
+    const captured = await collectConversationSources(context.chat, identity, context);
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
+    });
     const worker = createConversationMemoryChunkWorker({
         getContext: () => context, store: memory, jobs, chunkStore: chunks,
         profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000
