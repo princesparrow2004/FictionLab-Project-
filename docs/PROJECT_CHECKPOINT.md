@@ -822,3 +822,15 @@ Every future audit or implementation prompt must require the following:
 - Next work remains within R4B: continue the independent narrative-fidelity audit; re-verify the dialogue archive capacity/reconciliation failure path before changing it. R4C, R5 and R6 remain sequenced after the remaining R4B acceptance.
 
 **Documentation-only decision record.** No production knowledge validators, schema, prompt path or runtime behavior were changed by this deferral.
+
+
+## R4C visibility-scope semantics decision — 2026-12-31
+
+**Decision recorded: scope tags describe accessibility/circulation, not how many characters know a fact.** The proposed R4C annotation direction is documented in `docs/BUILD_PLAN.md` and the R4B firewall requirements in `docs/R4B_NARRATIVE_KNOWLEDGE_PLAN.md`.
+
+- `public` means broadly accessible/common-world information; it does not require more than two people (or any minimum number) to have encountered it. One character may currently know a public fact while others remain unaware.
+- `private` means restricted access to a defined context/circle; it does not mean a two-person secret. A private fact may be shared with dozens or hundreds while remaining non-public.
+- `rumor` describes an informal, potentially unverified report and grounded origin/channel. Origin does not establish receipt by every member of that group; truth, circulation and individual awareness remain separate.
+- Tags are per-claim prompt-rendering hints, not a knowledge ledger or trusted acquisition proof. Participants/location/origin must be grounded; unresolved fields remain unresolved. Mixed-scope summaries must retain per-claim boundaries.
+- The narrative model may propose plausible rumor/disclosure propagation, but hypothetical spread is not an established event. No scope tag or simulated propagation grants trusted `knows`; the existing fail-closed validators and R4B deferral remain unchanged.
+- **Status:** documentation-only architectural direction, not R4C implementation authorization. Required adversarial acceptance cases are listed in the build plan.
