@@ -255,6 +255,10 @@ export function validateConversationMemory(memory, identity) {
                 !["affirmative", "negative", "mixed", "unknown"].includes(claim.polarity) ||
                 typeof claim.sceneKey !== "string" || !claim.sceneKey || claim.sceneKey.length > 120 ||
                 typeof claim.chapterKey !== "string" || !claim.chapterKey || claim.chapterKey.length > 120 ||
+                (claim.arcKey != null && (typeof claim.arcKey !== "string" || !claim.arcKey || claim.arcKey.length > 120)) ||
+                (claim.volumeKey != null && (typeof claim.volumeKey !== "string" || !claim.volumeKey || claim.volumeKey.length > 120)) ||
+                (claim.volumeKey && !claim.arcKey) ||
+                (claim.groupingStatus !== undefined && !["model-proposed", "not-proposed"].includes(claim.groupingStatus)) ||
                 !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
                 (claim.subject !== null && claim.subject !== undefined && typeof claim.subject !== "string") ||
@@ -317,16 +321,22 @@ export function validateConversationMemory(memory, identity) {
     }
     for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
         let invalid = !summary || typeof summary.id !== "string" || !summary.id ||
-            !["scene", "chapter"].includes(summary.kind) || !Array.isArray(summary.claimIds) ||
+            !["scene", "chapter", "arc", "volume"].includes(summary.kind) || !Array.isArray(summary.claimIds) ||
             summary.claimIds.some(id => !ids.has(id));
         if (!invalid && summary.modelVersion === MEMORY_MODEL_VERSION) {
-            if ((summary.boundaryStatus !== undefined && summary.boundaryStatus !== "model-proposed") ||
+            if ((summary.boundaryStatus !== undefined && !["model-proposed", "unassigned"].includes(summary.boundaryStatus)) ||
                 typeof summary.text !== "string" || summary.text.length > 10000 ||
+                (summary.sourceFingerprint !== memory.sourceFingerprint) ||
+                (summary.schemaVersion !== undefined && summary.schemaVersion !== 1) ||
+                (summary.groupingKey !== undefined && summary.groupingKey !== summary.key) ||
+                (summary.partIndex !== undefined && summary.partIndex !== summary.part) ||
                 !Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length ||
                 !Number.isSafeInteger(summary.revision) || summary.revision < 1 ||
                 typeof summary.contentHash !== "string" ||
                 !([JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges }),
-                    JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId: summary.parentId || null })]
+                    JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId: summary.parentId || null }),
+                    JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId: summary.parentId || null,
+                        kind: summary.kind, key: summary.key, partIndex: summary.partIndex })]
                     .includes(summary.contentHash))) {
                 invalid = true;
             } else {
@@ -352,11 +362,25 @@ export function validateConversationMemory(memory, identity) {
     const summariesById = new Map((Array.isArray(memory.summaries) ? memory.summaries : [])
         .filter(summary => summary && typeof summary.id === "string").map(summary => [summary.id, summary]));
     for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
-        if (!summary || summary.modelVersion !== MEMORY_MODEL_VERSION || summary.kind !== "scene" || !summary.parentId) continue;
-        const parent = summariesById.get(summary.parentId);
-        if (!parent || parent.kind !== "chapter" || parent.chapterKey !== summary.chapterKey ||
-            summary.claimIds.some(id => !parent.claimIds.includes(id))) {
-            errors.push("A scene summary has a dangling, stale or mismatched chapter parent.");
+        if (!summary || summary.modelVersion !== MEMORY_MODEL_VERSION) continue;
+        if (summary.parentId) {
+            const parent = summariesById.get(summary.parentId);
+            const expectedParent = { scene: "chapter", chapter: "arc", arc: "volume" }[summary.kind] || null;
+            if (!parent || !expectedParent || parent.modelVersion !== MEMORY_MODEL_VERSION ||
+                parent.kind !== expectedParent || summary.claimIds.some(id => !parent.claimIds.includes(id))) {
+                errors.push("A hierarchy summary has a dangling, cyclic, mismatched or incomplete parent relationship.");
+            }
+        }
+        const expectedId = typeof summary.key === "string" && Number.isSafeInteger(summary.part)
+            ? "memory-summary:" + summary.kind + ":" + encodeURIComponent(summary.key) + ":" + summary.part : null;
+        if (expectedId && summary.id !== expectedId) errors.push("A hierarchy summary has a non-deterministic ID.");
+    }
+    for (const summary of Array.isArray(memory.summaries) ? memory.summaries : []) {
+        const visited = new Set(); let current = summary;
+        while (current?.parentId) {
+            if (visited.has(current.id)) { errors.push("Summary hierarchy contains a cycle."); break; }
+            visited.add(current.id); current = summariesById.get(current.parentId);
+            if (!current) break;
         }
     }
     if (memory.extractionCoverage !== undefined) {

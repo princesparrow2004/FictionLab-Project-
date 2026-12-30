@@ -406,7 +406,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
         volumeClaims.set(volumeKey, group);
     }
 
-    function emitParts(kind, key, items, limit, parentId = null, metadata = {}) {
+    function emitParts(kind, key, items, limit, parentId = null, metadata = {}, parentByClaim = null) {
         const parts = []; let part = [], length = 0;
         const renderLine = claim => {
             const speakers = claim.attribution?.sourceSpeakers || [];
@@ -448,7 +448,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
                 updatedAt: unchanged ? old.updatedAt : timestamp
             };
             parts.push(summary); specs.push(summary);
-            if (kind === "chapter") for (const claim of part) chapterByClaim.set(claim.id, id);
+            if (parentByClaim) for (const claim of part) parentByClaim.set(claim.id, id);
             part = []; length = 0;
         };
         for (const claim of items) {
@@ -468,7 +468,10 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
     for (const [key, items] of [...volumeClaims].sort(([a],[b]) => a.localeCompare(b))) {
         const emitted = emitParts("volume", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS,
             null, { boundaryStatus: "model-proposed", volumeKey: key });
-        for (const claim of items) if (emitted.length) volumeParent.set(claim.arcKey, emitted[0].id);
+        for (const arcKey of new Set(items.map(claim => claim.arcKey).filter(Boolean))) {
+            const arcIds = new Set((arcClaims.get(arcKey) || []).map(claim => claim.id));
+            if (emitted[0] && [...arcIds].every(id => emitted[0].claimIds.includes(id))) volumeParent.set(arcKey, emitted[0].id);
+        }
     }
     const arcParent = new Map();
     for (const [key, items] of [...arcClaims].sort(([a],[b]) => a.localeCompare(b))) {
@@ -476,15 +479,18 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
         const parentId = volumeKey ? volumeParent.get(key) || null : null;
         const emitted = emitParts("arc", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS,
             parentId, { boundaryStatus: "model-proposed", arcKey: key, volumeKey });
-        if (emitted.length) arcParent.set(key, emitted[0].id);
+        const allIds = new Set(items.map(claim => claim.id));
+        if (emitted[0] && [...allIds].every(id => emitted[0].claimIds.includes(id))) arcParent.set(key, emitted[0].id);
     }
     for (const [key, items] of [...chapters].sort(([a],[b]) => a.localeCompare(b))) {
         const arcKey = chapterArc.get(key);
-        const parentId = arcKey ? arcParent.get(arcKey) || null : null;
-        const emitted = emitParts("chapter", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS,
+        const candidateParent = arcKey ? arcParent.get(arcKey) || null : null;
+        const arcClaimsForParent = arcKey ? new Set((arcClaims.get(arcKey) || []).map(claim => claim.id)) : new Set();
+        const chapterIds = new Set(items.map(claim => claim.id));
+        const parentId = candidateParent && [...chapterIds].every(id => arcClaimsForParent.has(id)) ? candidateParent : null;
+        emitParts("chapter", key, items.sort(chronological), MAX_CHAPTER_SUMMARY_CHARACTERS,
             parentId, { boundaryStatus: arcKey ? "model-proposed" : "unassigned",
-                arcKey, volumeKey: arcKey ? arcVolume.get(arcKey) : null });
-        for (const claim of items) if (emitted.length) chapterByClaim.set(claim.id, emitted[0].id);
+                arcKey, volumeKey: arcKey ? arcVolume.get(arcKey) : null }, chapterByClaim);
     }
     const scenes = new Map();
     for (const claim of structured) {
