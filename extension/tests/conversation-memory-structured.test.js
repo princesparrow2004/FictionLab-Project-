@@ -330,7 +330,11 @@ test("chapter parts own deterministic scene parents across splits and boundary c
             })
         ], sources, identity, [owned(sources[index])]);
         assert.equal(result.rejected.length, 0);
-        claims.push(result.accepted[0]);
+        const persistedClaim = result.accepted[0];
+        persistedClaim.supportGroups = persistedClaim.supportGroups.map(group => group.map(ref => ({
+            ...ref, ownerChunkId: "hierarchy-owner-" + index
+        })));
+        claims.push(persistedClaim);
     }
     const now = () => "2026-12-30T00:00:00.000Z";
     const first = buildIncrementalMemorySummaries([], claims, { now, sourceFingerprint: "hierarchy-fingerprint" });
