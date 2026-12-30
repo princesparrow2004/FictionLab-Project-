@@ -711,3 +711,10 @@ test("unrecognized or ambiguous role syntax remains explicitly unresolved", asyn
     assert.equal(claim.subjectCharacterId, null);
     assert.equal(claim.subjectAttributionStatus, "role-not-established");
 });
+
+
+test("postposed direct-speech dialogue tags resolve the character performing the speech act", async () => {
+    const { claim } = await validateRoleCase('"I took the key," Celeste said.', "Celeste said she took the key.", "Celeste", "Celeste", "role-dialogue-tag");
+    assert.equal(claim.reportedSpeakerCharacterId, "character:celeste.png");
+    assert.equal(claim.reportedSpeakerStatus, "resolved-from-host-registry-and-role-evidence");
+});
