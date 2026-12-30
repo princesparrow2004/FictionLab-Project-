@@ -166,7 +166,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             kind: proposal.kind,
             text: proposal.text.trim(),
             subject: proposal.subject == null ? null : proposal.subject.trim(),
-            attribution: { sourceSpeakers: [...sourceSpeakers], subject: proposal.subject == null ? null : proposal.subject.trim() },
+            attribution: { sourceSpeakers: [...sourceSpeakers].sort(), subject: proposal.subject == null ? null : proposal.subject.trim() },
             certainty: proposal.certainty,
             polarity: proposal.polarity,
             eventTime: proposal.eventTime == null ? null : proposal.eventTime.trim(),
