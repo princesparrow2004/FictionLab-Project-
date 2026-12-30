@@ -465,3 +465,90 @@ test("structured claims pass the chunk-store barrier and publish traceable scene
     const storedChunks = await chunks.listChunks(resolved, created.generation.generationId);
     assert.ok(storedChunks.chunks.every(chunk => chunk.resultClaims === null));
 });
+
+
+test("cross-chunk structured claims remain invisible until all owner chunks validate and publish", async () => {
+    const indexedDB = new IDBFactory();
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const context = {
+        chatId: "cross-chunk-atomic-chat", characterId: 0,
+        characters: [{ avatar: "mira.png", name: "Mira" }],
+        chatMetadata: { integrity: "cross-chunk-atomic-branch" },
+        chat: [
+            { mes: "Mira holds the silver key. ".repeat(25), name: "Mira", is_user: false,
+                extra: { fictionlabMemorySourceId: "cross-chunk-source-a" } },
+            { mes: "Mira still holds the silver key. ".repeat(25), name: "Mira", is_user: false,
+                extra: { fictionlabMemorySourceId: "cross-chunk-source-b" } }
+        ]
+    };
+    const resolved = resolveConversationMemoryIdentity(context);
+    const captured = await collectConversationSources(context.chat, resolved, context);
+    const memory = createConversationMemoryStore({ indexedDB, now });
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const chunks = createConversationMemoryChunkStore({ indexedDB, now });
+    await memory.write(resolved, createEmptyConversationMemory(resolved), 0);
+    const initialMemory = await memory.read(resolved);
+    const ledger = await memory.readLedger(resolved);
+    await jobs.enqueue(resolved, { kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+        pipelineVersion: "r4b-chunk-2" });
+    const parent = await jobs.claimNext(resolved, {
+        owner: "cross-chunk-test", leaseMs: 12000, kind: "extract", pipelineVersion: "r4b-chunk-2"
+    });
+    const planned = await planConversationMemoryChunks(captured.sources, resolved, captured.sourceFingerprint,
+        { maxPromptCharacters: 1800 });
+    assert.equal(planned.chunks.length, 2);
+    const generation = await chunks.createGeneration(resolved, parent.job, planned.manifest, {
+        baseMemoryRevision: initialMemory.record.revision,
+        baseErasureLedgerRevision: ledger.record?.revision || 0,
+        structuredSchemaVersion: 2
+    });
+    const sourceTexts = new Map(captured.sources.map(item => [item.messageId, {
+        text: item.text, role: item.role, speaker: item.speaker,
+        speakerId: item.speakerId, speakerStatus: item.speakerStatus,
+        recipientId: item.recipientId, characterRegistry: item.characterRegistry
+    }]));
+    for (let index = 0; index < planned.chunks.length; index++) {
+        const lease = await chunks.claimChunk(resolved, parent.job, generation.generation.generationId, {
+            owner: "cross-chunk-owner-" + index, leaseMs: 12000
+        });
+        assert.equal(lease.status, "claimed");
+        const range = lease.chunk.ownedRanges[0];
+        const source = captured.sources.find(item => item.messageId === range.messageId);
+        const quote = source.text.slice(range.start, range.end);
+        const extracted = await validateStructuredMemoryClaims([{
+            id: "provider-unstable-id-" + index,
+            kind: "fact", text: "Mira holds the silver key.", subject: "Mira",
+            certainty: "explicit", polarity: "affirmative",
+            sceneKey: "same-scene", chapterKey: "same-chapter",
+            relation: { type: "none", targetClaimId: null },
+            supportGroups: [[{
+                messageId: source.messageId, sourceHash: source.sourceHash,
+                chatId: resolved.chatId, branchId: resolved.branchId,
+                evidenceQuote: quote, start: range.start, end: range.end
+            }]]
+        }], captured.sources, resolved, lease.chunk.ownedRanges);
+        assert.equal(extracted.rejected.length, 0);
+        assert.equal(extracted.accepted.length, 1);
+        const written = await chunks.writeChunkResult(resolved, parent.job, generation.generation.generationId,
+            lease.chunk.chunkId, lease.chunk.leaseToken, extracted.accepted, sourceTexts);
+        assert.equal(written.status, "updated");
+        if (index === 0) {
+            const early = await chunks.publishGeneration(resolved, parent.job, generation.generation.generationId, {
+                pipelineVersion: "r4b-chunk-2", sourceFingerprint: captured.sourceFingerprint, sourceTexts
+            });
+            assert.equal(early.status, "completion-barrier-failed");
+            assert.equal((await memory.read(resolved)).record.revision, initialMemory.record.revision);
+        }
+    }
+    const published = await chunks.publishGeneration(resolved, parent.job, generation.generation.generationId, {
+        pipelineVersion: "r4b-chunk-2", sourceFingerprint: captured.sourceFingerprint, sourceTexts
+    });
+    assert.equal(published.status, "published");
+    const persisted = (await memory.read(resolved)).record.memory;
+    const claim = persisted.claims.find(item => item.text === "Mira holds the silver key.");
+    assert.ok(claim);
+    assert.equal(claim.supportGroups.length, 1);
+    assert.equal(claim.supportGroups[0].length, 2);
+    assert.equal(new Set(claim.supportGroups[0].map(ref => ref.ownerChunkId)).size, 2);
+    assert.equal(validateConversationMemory(persisted, resolved).valid, true);
+});
