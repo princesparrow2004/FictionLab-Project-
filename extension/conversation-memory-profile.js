@@ -1,6 +1,7 @@
 import { validateGroundedMemoryClaims } from "./conversation-memory.js";
 import { validateStructuredMemoryClaims } from "./conversation-memory-structured.js";
 import { validateProposedKnowledgeRecords, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
+import { sha256Hex } from "./runtime-contract.js";
 
 export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
 
@@ -160,6 +161,41 @@ Knowledge transition proposal shape:
 
 Every claimId must identify a claim in this same response. Support groups are alternatives (OR); references inside each group are conjunctive (AND). Provide only the source message ID and exact source quote for knowledge evidence. Do not provide offsets; the adapter locates a unique exact occurrence inside chunk-owned ranges. Repeated or ambiguous occurrences are rejected. Do not invent or normalize quotes. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. The adapter derives all identity and provenance fields.
 `;
+
+async function mapProviderKnowledgeClaimReferences(knowledge, proposals, acceptedClaims) {
+    const providerToStable = new Map();
+    const acceptedIds = new Set(acceptedClaims.map(claim => claim.id));
+    for (const proposal of proposals) {
+        const relation = typeof proposal.relation === "string"
+            ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
+            : proposal.relation;
+        const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
+        const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
+        const stableId = "memory-claim:" + await sha256Hex(JSON.stringify({
+            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\\s+/g, " "),
+            subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
+            reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
+            certainty: proposal.certainty, polarity: proposal.polarity,
+            eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
+            sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
+            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
+        }));
+        if (typeof proposal.id !== "string" || providerToStable.has(proposal.id) || !acceptedIds.has(stableId)) {
+            throw Object.assign(new Error("Provider claim reference mapping is ambiguous or inconsistent."), { code: "invalid-response" });
+        }
+        providerToStable.set(proposal.id, stableId);
+    }
+    const resolve = record => {
+        if (!record || typeof record !== "object" || typeof record.claimId !== "string") return record;
+        const claimId = providerToStable.get(record.claimId) || (acceptedIds.has(record.claimId) ? record.claimId : null);
+        return { ...record, claimId };
+    };
+    return {
+        observations: knowledge.observations.map(resolve),
+        disclosures: knowledge.disclosures.map(resolve),
+        knowledgeTransitions: knowledge.knowledgeTransitions.map(resolve)
+    };
+}
 
 function profileAvailabilityStatus(error) {
     return /Connection Manager is not available/i.test(error?.message || "") ? "manager-disabled" : "profile-unavailable";
@@ -381,11 +417,15 @@ export function createMemoryProfileAdapter({
                 if (grounded.rejected.length || grounded.accepted.length !== parsed.claims.length) {
                     throw Object.assign(new Error("Memory response failed source/evidence validation; no claims were accepted."), { code: "invalid-response" });
                 }
-                const knowledge = await validateProposedKnowledgeRecords({
-                    observations: parsed.observations,
-                    disclosures: parsed.disclosures,
-                    knowledgeTransitions: parsed.knowledgeTransitions
-                }, grounded.accepted, identity, sources, ownedRanges);
+                const normalizedKnowledge = structured
+                    ? await mapProviderKnowledgeClaimReferences({
+                        observations: parsed.observations,
+                        disclosures: parsed.disclosures,
+                        knowledgeTransitions: parsed.knowledgeTransitions
+                    }, parsed.claims, grounded.accepted)
+                    : { observations: [], disclosures: [], knowledgeTransitions: [] };
+                const knowledge = await validateProposedKnowledgeRecords(normalizedKnowledge,
+                    grounded.accepted, identity, sources, ownedRanges);
                 if (knowledge.rejected.length) {
                     throw Object.assign(new Error("Memory response failed complete knowledge-plane validation."), { code: "invalid-response" });
                 }
