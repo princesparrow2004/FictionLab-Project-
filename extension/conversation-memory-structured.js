@@ -43,6 +43,24 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
     if (!identity?.valid || !Array.isArray(proposals) || !Array.isArray(sources) || !Array.isArray(ownedRanges)) {
         return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Structured claims require a valid identity, source snapshot and owned ranges."] }] };
     }
+    const rangesBySource = new Map();
+    for (const range of ownedRanges) {
+        if (!range || typeof range.messageId !== "string" || !range.messageId ||
+            !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+            range.start < 0 || range.end <= range.start || range.chatId !== identity.chatId ||
+            range.branchId !== identity.branchId || typeof range.sourceHash !== "string") {
+            return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Owned source ranges are malformed."] }] };
+        }
+        const list = rangesBySource.get(range.messageId) || [];
+        list.push(range);
+        rangesBySource.set(range.messageId, list);
+    }
+    for (const list of rangesBySource.values()) {
+        list.sort((a, b) => a.start - b.start || a.end - b.end);
+        for (let i = 1; i < list.length; i++) if (list[i].start < list[i - 1].end) {
+            return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Owned source ranges overlap."] }] };
+        }
+    }
     const sourceMap = new Map(sources.map((source, index) => [source.messageId, { ...source,
         sourceOrdinal: Number.isSafeInteger(source.sourceOrdinal) ? source.sourceOrdinal : index }]));
     const priorIds = new Set((Array.isArray(priorClaims) ? priorClaims : [])
