@@ -347,7 +347,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 return;
             }
             const duplicate = existing.find(item => item.parentJobId === parent.jobId && item.manifestHash === manifest.manifestHash &&
-                ACTIVE_GENERATIONS.has(item.status));
+                item.structuredSchemaVersion === structuredSchemaVersion && ACTIVE_GENERATIONS.has(item.status));
             if (duplicate) {
                 created = { status: "deduplicated", generation: structuredClone(duplicate) };
                 return;
@@ -355,7 +355,8 @@ export function createConversationMemoryChunkStore(options = {}) {
             if (existing.some(item => ACTIVE_GENERATIONS.has(item.status) &&
                 item.sourceFingerprint === manifest.sourceFingerprint && item.pipelineVersion === parent.pipelineVersion &&
                 item.manifest.plannerVersion === manifest.plannerVersion &&
-                item.manifest.schemaHash === manifest.schemaHash)) {
+                item.manifest.schemaHash === manifest.schemaHash &&
+                item.structuredSchemaVersion === structuredSchemaVersion)) {
                 abort(Object.assign(new Error("An active generation already exists for this source and pipeline."), { code: "generation-conflict" }));
                 return;
             }
