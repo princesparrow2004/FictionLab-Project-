@@ -233,8 +233,9 @@ function attrPrefixTag(value) {
         || value.match(/(?:^|[\s.!?])([A-Z][\p{L}'’-]{1,50})\s*:\s*$/u)?.[1]?.trim() || null;
 }
 function attrTrailingTag(value) {
-    const match=value.match(/^\s*,?\s*(?:\[([^\]]+)\]|([A-Z][\p{L}'’-]{1,50})|(she|he|they))\s+(said|says|asked|asks|told|replied|whispered|muttered|called|shouted|reminded|answered|thought)\b/iu);
-    return match?{name:match[1]||match[2]||match[3],verb:match[4]}:null;
+    const match=value.match(/^\s*,?\s*(?:\[([^\]]+)\]|([A-Z][\p{L}'’-]{1,50})|(she|he|they))\s+(said|says|asked|asks|told|replied|whispered|muttered|called|shouted|reminded|answered|thought)\b/iu)
+        || value.match(/^\s*,?\s*(said|says|asked|asks|told|replied|whispered|called|shouted)\s+([A-Z][\p{L}'’-]{1,50})\b/iu);
+    return match ? (match[4] ? {name:match[1]||match[2]||match[3],verb:match[4]} : {name:match[2],verb:match[1]}) : null;
 }
 function attrActionBeat(value) {
     return value.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:set|glanced|shrugged|nodded|turned|looked|smiled|sighed|laughed|gestured|leaned|stood|sat|raised|lowered|folded|paused|watched|closed|opened)\b[^.!?]*$/u)?.[1] || null;
