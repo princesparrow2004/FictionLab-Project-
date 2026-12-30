@@ -13,7 +13,7 @@ const identity = resolveConversationMemoryIdentity({
     chatMetadata: { integrity: "dialogue-test-branch" }
 });
 const source = text => ({
-    messageId: "message-1", sourceHash: "source-revision-1", sourceOrdinal: 0, text,
+    messageId: "message-1", sourceHash: "source-revision-1", sourceOrdinal: 0, chatId: identity.chatId, branchId: identity.branchId, text,
     role: "assistant", speaker: "Mira", speakerId: "character:mira", speakerStatus: "unique-host-name"
 });
 const classify = (text, extra = {}) => {
