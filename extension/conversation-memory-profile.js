@@ -180,7 +180,8 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
             sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
             relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
         }));
-        if (typeof proposal.id !== "string" || providerToStable.has(proposal.id) || !acceptedIds.has(stableId)) {
+        if (typeof proposal.id !== "string" || providerToStable.has(proposal.id) ||
+            (acceptedIds.has(proposal.id) && proposal.id !== stableId) || !acceptedIds.has(stableId)) {
             throw Object.assign(new Error("Provider claim reference mapping is ambiguous or inconsistent."), { code: "invalid-response" });
         }
         providerToStable.set(proposal.id, stableId);
@@ -411,6 +412,9 @@ export function createMemoryProfileAdapter({
                     aborted
                 ]);
                 const parsed = parseStructuredResponse(response, structured);
+                if (!structured && (parsed.observations.length || parsed.disclosures.length || parsed.knowledgeTransitions.length)) {
+                    throw Object.assign(new Error("Legacy claim-only requests cannot publish knowledge-plane records."), { code: "invalid-response" });
+                }
                 const grounded = structured
                     ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
