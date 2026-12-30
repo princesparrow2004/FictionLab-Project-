@@ -244,6 +244,30 @@ test("a missing summary parent removes its child without removing an unrelated s
     assert.equal(result.summaries.some(item => item.id === "summary-sibling"), true);
 });
 
+test("retrieval includes the complete summary ancestor chain for a selected descendant", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-ancestor-chain-chat", characterAvatar: "retrieval-ancestor-chain.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(
+        retrievalClaim("claim-parent-chain", localIdentity, "The parent chapter claim."),
+        retrievalClaim("claim-child-chain", localIdentity, "The selected child scene claim.")
+    );
+    localMemory.summaries.push(
+        { id: "summary-parent-chain", kind: "chapter", claimIds: ["claim-parent-chain"] },
+        { id: "summary-child-chain", kind: "scene", parentId: "summary-parent-chain", claimIds: ["claim-child-chain"] }
+    );
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-child-chain"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: retrievalLedger(localIdentity)
+    });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.summaries.map(item => item.id).sort(),
+        ["summary-child-chain", "summary-parent-chain"]);
+    assert.ok(result.summaries.some(item => item.id === "summary-parent-chain"));
+    assert.ok(result.summaries.some(item => item.id === "summary-child-chain" &&
+        item.parentId === "summary-parent-chain"));
+});
+
 test("conflict groups are excluded atomically when the complete group exceeds the item budget", async () => {
     const localIdentity = resolveConversationMemoryIdentity({
         chatId: "retrieval-atomic-budget-chat", characterAvatar: "retrieval-atomic-budget.png"
