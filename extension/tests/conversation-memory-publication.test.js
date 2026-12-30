@@ -529,12 +529,9 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                             contradictions: [], dialogueReferences: []
                         }) };
                     }
-                    const sources = [
-                        ["provider-worker-source", context.chat[0].mes],
-                        ["provider-worker-source-later", "Mira says Celeste believes the vault is open."],
-                        ["provider-worker-source-third", "Celeste entered the eastern archive."],
-                        ["provider-worker-source-fourth", "Mira sealed the archive door."]
-                    ];
+                                    const sources = context.chat.map(item => [
+                        item.extra.fictionlabMemorySourceId, item.mes
+                    ]);
                     const claims = sources.map(([messageId, evidenceQuote], index) => ({
                         id: "provider-claim-" + (index + 1),
                         kind: "event",
@@ -542,7 +539,8 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                             "Mira told Celeste the vault is open.",
                             "Mira reported that Celeste believes the vault is open.",
                             "Celeste entered the eastern archive.",
-                            "Mira sealed the archive door."
+                            "Mira sealed the archive door.",
+                            "The corridor clock chimed once."
                         ][index],
                         reportedSpeaker: index === 2 ? "Celeste" : "Mira",
                         certainty: "reported", polarity: "affirmative",
@@ -693,7 +691,10 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     const generationSnapshot = structuredClone(generationRows);
     const completedChunkSnapshot = structuredClone(chunkRows);
 
-    context.chat[0].mes += " The eastern lamps remain lit.";
+    context.chat.push({
+        name: "Mira", mes: "The corridor clock chimed once.", is_user: false,
+        extra: { fictionlabMemorySourceId: "provider-worker-source-fifth" }
+    });
     const changedSources = await collectConversationSources(context.chat, identity, context);
     assert.notEqual(changedSources.sourceFingerprint, captured.sourceFingerprint,
         "the canonical source mutation must require a genuinely new generation");
