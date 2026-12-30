@@ -218,10 +218,9 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
         sourceSpeakers: JSON.stringify(sourceSpeakers) === JSON.stringify(claim.attribution.sourceSpeakers),
         mentioned: JSON.stringify(mentionIds) === JSON.stringify(claim.mentionedCharacterIds) &&
             JSON.stringify(mentionIds) === JSON.stringify(claim.attribution.mentionedCharacterIds),
-        participants: JSON.stringify(mentionIds) === JSON.stringify(claim.participantCharacterIds) &&
-            JSON.stringify(mentionIds) === JSON.stringify(claim.attribution.participantCharacterIds) &&
-            claim.participantAttributionStatus === "mentioned-not-witnessed" &&
-            claim.attribution.participantStatus === "mentioned-not-witnessed",
+        participants: Array.isArray(claim.participantCharacterIds) && claim.participantCharacterIds.length === 0 &&
+            Array.isArray(claim.attribution.participantCharacterIds) && claim.attribution.participantCharacterIds.length === 0 &&
+            claim.participantAttributionStatus === "unresolved" && claim.attribution.participantStatus === "unresolved",
         addressee: (recipientIds.length === 1 ? recipientIds[0] : null) === (claim.addresseeCharacterId || null) &&
             claim.attribution.addresseeCharacterId === (claim.addresseeCharacterId || null) &&
             claim.attribution.addresseeStatus === (recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved"),
@@ -260,8 +259,8 @@ function rebuildPersistedAttribution(claim, refs, sourceTexts) {
         reportedSpeakerStatus: reported.status,
         addresseeCharacterId,
         mentionedCharacterIds: mentionIds,
-        participantCharacterIds: mentionIds,
-        participantAttributionStatus: "mentioned-not-witnessed",
+        participantCharacterIds: [],
+        participantAttributionStatus: "unresolved",
         witnessCharacterIds: [],
         attribution: {
             ...claim.attribution,
@@ -276,8 +275,8 @@ function rebuildPersistedAttribution(claim, refs, sourceTexts) {
             addresseeCharacterId,
             addresseeStatus: addresseeCharacterId ? "host-recipient-metadata" : "unresolved",
             mentionedCharacterIds: mentionIds,
-            participantCharacterIds: mentionIds,
-            participantStatus: "mentioned-not-witnessed",
+            participantCharacterIds: [],
+            participantStatus: "unresolved",
             witnessCharacterIds: []
         }
     };
@@ -326,8 +325,8 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                     claim.attribution.speakerCharacterIds.some(value => typeof value !== "string") ||
                     !Array.isArray(claim.attribution.mentionedCharacterIds) ||
                     claim.attribution.mentionedCharacterIds.some(value => typeof value !== "string") ||
-                    !Array.isArray(claim.participantCharacterIds) || claim.participantCharacterIds.some(value => typeof value !== "string") ||
-                    claim.participantAttributionStatus !== "mentioned-not-witnessed" ||
+                    !Array.isArray(claim.participantCharacterIds) || claim.participantCharacterIds.length !== 0 ||
+                    claim.participantAttributionStatus !== "unresolved" ||
                     !Array.isArray(claim.attribution.witnessCharacterIds) || claim.attribution.witnessCharacterIds.length !== 0 ||
                     !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
                     claim.sourceContentStatus !== "source-attested-truth-not-established")) ||
