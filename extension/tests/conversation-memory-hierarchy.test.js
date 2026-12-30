@@ -9,3 +9,14 @@ test("rejects fabricated, duplicate, cross-chat, cross-branch and non-owned refe
 test("rejects incorrect chronology and fabricated dialogue provenance",()=>{const c=claim("c1"),r=c.supportGroups[0][0],expected={id:"id",kind:"chapter",childIds:[],claimIds:["c1"],sourceRanges:[r],pipelineVersion:"p"},base=response({expectedClaimIds:["c1"],expectedChildIds:[],sourceRanges:[r]}),map=new Map([["c1",c]]);assert.throws(()=>validateGeneratedHierarchyRecord({...base,chronology:{startOrdinal:8,endOrdinal:9}},expected,identity,map,new Map(),"b".repeat(64)));assert.throws(()=>validateGeneratedHierarchyRecord({...base,dialogueReferences:[{claimId:"c1",quote:"fabricated",sourceRange:r}]},expected,identity,map,new Map(),"b".repeat(64)));});
 test("partial provider failure returns no publishable hierarchy",async()=>{let n=0;const result=await buildModelGeneratedHierarchy({claims:[claim("c1"),claim("c2",1)],identity,sourceFingerprint:"b".repeat(64),profileAdapter:{requestHierarchy:async x=>++n===2?{status:"timeout"}:{status:"success",record:response(x.input)}}});assert.equal(result.status,"timeout");assert.deepEqual(result.summaries,[]);});
 test("duplicate accepted claim IDs fail closed before provider dispatch",async()=>{const result=await buildModelGeneratedHierarchy({claims:[claim("same"),claim("same",1)],identity,sourceFingerprint:"b".repeat(64),profileAdapter:{requestHierarchy:async()=>{throw Error("must not run");}}});assert.equal(result.status,"invalid-response");});
+
+test("oversized chapter groups split deterministically into bounded parent-linked nodes",async()=>{
+ const claims=Array.from({length:85},(_,i)=>claim("c"+i,i,"Evidence "+i));
+ const result=await buildModelGeneratedHierarchy({claims,identity,sourceFingerprint:"c".repeat(64),profileAdapter:{requestHierarchy:async x=>({status:"success",record:response(x.input)})}});
+ assert.equal(result.status,"success");
+ const chapters=result.summaries.filter(x=>x.kind==="chapter");
+ assert.equal(chapters.length,3);
+ assert.ok(chapters.every(x=>x.claimIds.length<=40&&x.summary.length<=6000));
+ assert.ok(chapters.every(x=>result.summaries.some(p=>p.id===x.parentId)));
+ assert.equal(new Set(chapters.flatMap(x=>x.claimIds)).size,85);
+});
