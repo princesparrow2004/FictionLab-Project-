@@ -239,7 +239,9 @@ function attrTrailingTag(value) {
     return match ? (match[4] ? {name:match[1]||match[2]||match[3],verb:match[4]} : {name:match[2],verb:match[1]}) : null;
 }
 function attrActionBeat(value) {
-    return value.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:set|glanced|shrugged|nodded|turned|looked|smiled|sighed|laughed|gestured|leaned|stood|sat|raised|lowered|folded|paused|watched|closed|opened)\b[^.!?]*(?:[.!?]+)?\s*$/u)?.[1] || null;
+    const match=value.match(/(?:^|[.!?]\s+)([A-Z][\p{L}'’-]{1,50})\s+(?:set|glanced|shrugged|nodded|turned|looked|smiled|sighed|laughed|gestured|leaned|stood|sat|raised|lowered|folded|paused|watched|closed|opened)\b([^.!?]*)(?:[.!?]+)?\s*$/u);
+    if(!match || /(?:,|\band\b)\s+[A-Z][\p{L}'’-]{1,50}\b/u.test(match[2])) return null;
+    return match[1];
 }
 function attrResolve(name, registry) {
     if(!name || /^(?:she|he|they|a voice)$/iu.test(name)) return {status:"unknown",speaker:null,speakerId:null};
@@ -292,7 +294,7 @@ export function parseDialogueAttributions(input,{characterRegistry=[]}={}) {
             const content=text.slice(q.start+1,Math.max(q.start+1,q.end-(q.closed?1:0)));
             const thought=Boolean(q.italic) || trailing?.verb?.toLowerCase()==="thought" || /\bthought\b/iu.test(after.slice(0,50));
             const hypothetical=/^\s*(?:if\s+(?!(?:you|i|we)\b)[^,]{1,80},|what if\b|suppose\b|supposing\b|imagine\b|hypothetically\b)/iu.test(content);
-            const mode=parent?"hypothetical":thought?"thought":hypothetical?"hypothetical":"direct";
+            const mode=parent?"reported":thought?"thought":hypothetical?"hypothetical":"direct";
             const resolved=attrResolve(label,characterRegistry);
             const listenerMatch=before.match(/\b(?:told|asked|asks|replied to|answered)\s+((?:the\s+)?(?:girl|boy|woman|man|guard|soldier|stranger|child|doctor|teacher)\b[^,.;!?]*)/iu)
                 || before.match(/\b(?:told|asked|asks|answered)\s+([A-Z][\p{L}'’-]{1,50})\b/u);
