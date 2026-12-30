@@ -518,8 +518,27 @@ test("real profile adapter and chunk worker validate and atomically publish prov
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
     const workerErrors = [];
+    const chunkTrace = [];
+    const chunkStore = new Proxy(chunks, {
+        get(target, key) {
+            const value = target[key];
+            if (typeof value !== "function") return value;
+            return async (...args) => {
+                try {
+                    const result = await value.apply(target, args);
+                    if (["claimChunk", "writeChunkResult", "listChunks", "publishGeneration", "fenceGeneration"].includes(String(key))) {
+                        chunkTrace.push({ method: String(key), status: result?.status });
+                    }
+                    return result;
+                } catch (error) {
+                    chunkTrace.push({ method: String(key), error: error?.code || error?.message || "unknown" });
+                    throw error;
+                }
+            };
+        }
+    });
     const worker = createConversationMemoryChunkWorker({
-        getContext: () => context, store: memory, jobs, chunkStore: chunks,
+        getContext: () => context, store: memory, jobs, chunkStore,
         profileAdapter: adapter, concurrency: 1, leaseMs: 90000, timeoutMs: 60000,
         onError: (_error, metadata) => workerErrors.push(metadata.code)
     });
@@ -549,7 +568,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     assert.equal(saved.status, "valid", "worker errors: " + JSON.stringify(workerErrors) +
         "; jobs: " + JSON.stringify(await jobs.list(identity)) +
         "; generations: " + JSON.stringify(generationRows) +
-        "; chunks: " + JSON.stringify(chunkRows));
+        "; chunks: " + JSON.stringify(chunkRows) + "; trace: " + JSON.stringify(chunkTrace));
     assert.equal(saved.record.memory.claims.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.observations.length, 1);
     assert.equal(saved.record.memory.knowledgePlane.disclosures.length, 0);
