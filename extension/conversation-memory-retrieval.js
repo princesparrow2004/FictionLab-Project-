@@ -67,12 +67,20 @@ function validLedger(ledger, identity) {
         !Number.isSafeInteger(ledger.revision) || ledger.revision < 0 ||
         !(ledger.updatedAt === null || (typeof ledger.updatedAt === "string" && ledger.updatedAt.length > 0)) ||
         !Array.isArray(ledger.tombstones)) return false;
-    return ledger.tombstones.every(item => plainObject(item) &&
-        typeof item.claimHash === "string" && item.claimHash.length > 0 && item.claimHash.length <= 400 &&
-        Array.isArray(item.sourceHashes) && item.sourceHashes.every(hash => typeof hash === "string" && HASH.test(hash)) &&
-        (item.evidenceHashes === undefined ||
-            (Array.isArray(item.evidenceHashes) && item.evidenceHashes.every(hash => typeof hash === "string" && HASH.test(hash)))) &&
-        (item.knowledgeScope === undefined || ["source", "evidence"].includes(item.knowledgeScope)));
+    return ledger.tombstones.every(item => {
+        if (!plainObject(item) || typeof item.claimHash !== "string" ||
+            !(HASH.test(item.claimHash) || /^dialogue-entry:.{1,300}$/.test(item.claimHash) ||
+                /^knowledge-(record|source|evidence):[a-f0-9]{64}$/i.test(item.claimHash)) ||
+            !Array.isArray(item.sourceHashes) || !item.sourceHashes.every(hash => typeof hash === "string" && HASH.test(hash)) ||
+            (item.evidenceHashes !== undefined &&
+                (!Array.isArray(item.evidenceHashes) || !item.evidenceHashes.every(hash => typeof hash === "string" && HASH.test(hash))))) return false;
+        if (item.knowledgeScope !== undefined) {
+            if (!["source", "evidence"].includes(item.knowledgeScope)) return false;
+            if (item.knowledgeScope === "source" && !item.claimHash.startsWith("knowledge-source:")) return false;
+            if (item.knowledgeScope === "evidence" && !item.claimHash.startsWith("knowledge-evidence:")) return false;
+        }
+        return true;
+    });
 }
 function validateRequest(query, options) {
     if (!plainObject(query) || !plainObject(options)) return false;

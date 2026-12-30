@@ -25,7 +25,8 @@ test("retrieval rejects absent, empty, malformed, and mismatched current fingerp
 test("retrieval requires a structurally valid identity-bound erasure ledger", async () => {
     for (const value of [undefined, null, {}, { ...ledger, revision: -1 },
         { ...ledger, tombstones: [null] },
-        { ...ledger, tombstones: [{ claimHash: "x", sourceHashes: "bad" }] },
+        { ...ledger, tombstones: [{ claimHash: "x", sourceHashes: [] }] },
+        { ...ledger, tombstones: [{ claimHash: "x", sourceHashes: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }] },
         { ...ledger, storageKey: "another-chat" }]) {
         const result = await retrieveConversationMemory(memory, {}, { identity, sourceFingerprint: fingerprint, erasureLedger: value });
         assert.equal(result.status, "erasure-ledger-unavailable");
