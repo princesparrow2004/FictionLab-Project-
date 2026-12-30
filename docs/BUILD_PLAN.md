@@ -789,7 +789,7 @@ Add adversarial tests through the real production adapter, chunk worker, hierarc
 
 **Single completion criterion:** the current chat can asynchronously produce, validate, atomically publish and incrementally maintain a complete chapter→arc→volume hierarchy; a real runtime retrieval call returns only current, non-erased, correctly budgeted world memory; and the dedicated memory section is safely integrated into the actual prompt path without mutating or hiding the transcript. All of this is demonstrated by exact-SHA GitHub Actions evidence.
 
-**Post-Slice-4 sequencing (current):** Slice 4 is accepted; do not assign it again as the next implementation task. The next milestone remains within R4B and is the remaining narrative-fidelity/character-knowledge contract in `R4B_NARRATIVE_KNOWLEDGE_PLAN.md`. Its broader witness/disclosure/epistemic and exact-dialogue requirements must be implemented and independently accepted without treating review-required/addressed-only evidence as POV permission. After R4B is independently complete, proceed in order to R4C, then R5, then R6. Keep live SillyTavern/provider/Android testing deferred until after R1–R6 automated development and acceptance.
+**Post-Slice-4 sequencing (current):** Slice 4 is accepted; do not assign it again as the next implementation task. The next milestone remains within R4B and is the remaining narrative-fidelity/character-knowledge contract in `R4B_NARRATIVE_KNOWLEDGE_PLAN.md`. Its broader witness/disclosure/epistemic and exact-dialogue requirements must be implemented and independently accepted without treating review-required/addressed-only evidence as POV permission. After R4B is independently complete, implement and accept R4C. Trusted character-knowledge acquisition is a separate post-R4C stage; `knows` remains fail-closed until that stage is independently accepted. Then proceed to R5 and R6. Keep live SillyTavern/provider/Android testing deferred until after R1–R6 automated development and acceptance.
 
 
 ## R4B Slice 4 delivery checkpoint — 2026-12-31
@@ -809,16 +809,78 @@ Add adversarial tests through the real production adapter, chunk worker, hierarc
 - **Next R4B work:** continue the remaining narrative-fidelity audit independently of `knows` admission. The dialogue archive's capacity/reconciliation failure path is a candidate next integrity correction and must be re-verified against live source before implementation.
 
 
-## R4C narrative visibility and circulation annotation direction — 2026-12-31
+## Phase R4C — AI-compacted narrative context and visibility annotations
 
-**Status: proposed architecture direction; not implementation authorization.** R4C may render compact, source-grounded scope/circulation annotations in injected prompt context, without replacing or weakening the deferred/fail-closed trusted `knows` mechanism.
+**Specification status: finalized. Implementation status: not yet accepted.** R4C follows independent completion and acceptance of the remaining R4B narrative-fidelity work. It introduces bounded AI-only compaction of already validated summary material and source-grounded visibility/circulation tags in prompt context. It does not implement trusted character-knowledge acquisition.
 
-- **Independent dimensions:** (1) visibility/access scope, (2) report/circulation type and origin, and (3) individual character epistemic state must remain distinct. `public` means broadly accessible/common-world information, not that more than two (or any minimum number of) characters know it. `private` means access is restricted to a supported circle/context, which may contain two, twenty or hundreds of people. Neither label is inferred from audience size, participant count, mention count or recipient count.
-- **Rumours:** `rumor` identifies an informal, potentially unverified report and a grounded origin/channel. Origin does not mean every person in that location/group received it. Preserve report truth-status separately from the underlying event and from individual awareness.
-- **Illustrative prompt forms:** `[public] …`; `[private | participants: … | location: …] …`; `[rumor | origin: …] …`. These are illustrative renderings, not a new persistent schema. Attach annotations per validated claim/event/report; never apply one tag to a mixed-scope scene/chapter summary.
-- **Grounding:** emit participants, locations and origins only when supported by validated source evidence. Existing speaker/mention attribution is not participant/witness evidence; unresolved metadata stays unresolved. Do not fabricate a location, witness, recipient, audience or rumour origin.
-- **Narrative propagation:** the model may simulate plausible future gossip, betrayal, disclosure and rumor spread, but must label hypothetical developments as possibilities until they occur in the story. A proposed spread is not an established historical event and does not itself grant trusted knowledge. Public availability is not universal awareness; private information may be shared widely within a restricted circle.
-- **Firewall:** scope tags are compact narrative visibility hints only. They do not grant trusted `knows`, do not make world memory automatically available to every character, and do not bypass knowledge validators. Current `knows` admission remains deferred/fail-closed; no receipt substitute, model-generated proof or automatic trusted propagation is authorized.
-- **Safety/consistency:** preserve source provenance, claim identity, chronology, contradiction/uncertainty, erasure and branch boundaries. Scope changes invalidate dependent summaries and prompt caches. A missing/ambiguous scope must be omitted or represented as unresolved, never guessed.
-- **Acceptance tests required before implementation:** public information with one currently aware character; private information shared with a large restricted circle; rumor origin without universal group receipt; rumor that remains false/uncertain; plausible propagation proposal not yet an event; later source-grounded spread event; mixed public/private claims in one scene summary; unresolved participant/location/origin; aliases and identity collisions; edits/deletes/erasure; branch/chat isolation; prompt cache invalidation; proof that annotations cannot mutate or bypass the knowledge plane.
-- **Sequencing:** finish and independently accept remaining R4B narrative-fidelity work first. This direction does not change R4B's existing sequence or authorize R4C production changes. Trusted `knows` remains a separate deferred decision.
+### 1. Input and authority boundary
+
+- Compaction input is restricted to validated summary ranges with stable summary/claim identities, source ranges, chronology, provenance, validation status and current dependency revisions. The range must be validated against the active chat/branch and current non-erased source state before it is eligible.
+- AI/provider generation is the only permitted semantic compaction mechanism. Deterministic code may select and order eligible ranges, enforce budgets, validate output shape and provenance, fence publication, and reject output; it must not replace AI compaction with heuristic summarization, extractive rewriting or silent truncation.
+- Do not send raw transcript ranges, unvalidated provider proposals, rejected claims, unresolved evidence or erased material to the compaction prompt. A validated summary may refer to source claims, but the compactor cannot expand its authority by reading beyond the supplied validated ranges.
+- The model output is a proposal. Validate every retained claim/reference against the supplied ranges; reject invented facts, changed chronology, altered quote text, unsupported causal links, merged contradictions, fabricated participants/origins/locations, or unsupported confidence. Preserve uncertainty and report truth-status.
+- If compaction is unavailable, malformed, incomplete, over budget, ungrounded or fails validation, do not fall back to a lossy deterministic rewrite. Keep the last valid compacted result only if all its dependencies remain current; otherwise omit the stale compacted context and use the existing safe retrieval fallback.
+- Compaction is context preparation, not a new canonical memory layer. It cannot mutate validated summaries, claims, dialogue archive, source transcript, world ledger, knowledge plane, erasure ledger or UI-visible chat.
+
+### 2. Range and provenance preservation
+
+- Every compacted segment must retain the exact input summary IDs, validated range IDs, claim IDs, source references, source hashes/revisions, chronology bounds, scope labels and compaction version that support it.
+- Compaction must preserve exact verbatim dialogue as exact quoted text or an explicit stable reference to the validated excerpt; it must never paraphrase text represented as verbatim.
+- Do not combine ranges across chat, branch, character, story-time, visibility or report-truth boundaries. Keep contradictory accounts and separate reports distinct unless the validated input explicitly establishes their relationship.
+- Partial provider output, missing references, duplicate/reordered references, fabricated references, unsupported claims, or a response that cannot be mapped back to the supplied validated ranges is rejected atomically. Never publish a partial compaction as if complete.
+- Compaction may reduce wording, not evidence requirements. It cannot upgrade a candidate/review-required claim to validated, infer witnesses from scene presence, infer participants from speaker mentions, or convert a report into an event.
+
+### 3. Visibility and circulation semantics
+
+Treat three dimensions independently: (a) accessibility scope, (b) report/circulation type and origin, and (c) individual character epistemic state.
+
+- **Public:** broadly accessible/common-world information. It does not require a minimum number of characters to have encountered it. A fact can be public while only one character is currently aware of it; public availability never implies universal awareness.
+- **Private:** information restricted to a grounded context or circle. It is not limited by headcount: a private fact may be shared with dozens or hundreds while remaining non-public. Never infer public/private from audience size, participant count, mentions, group membership or recipient count.
+- **Rumor:** an informal, potentially unverified report with a grounded origin/channel. Origin does not establish receipt by every person in that place/group. Preserve the underlying event, report content, truth-status, circulation and individual awareness as distinct records/dimensions. A rumor may be false, uncertain, contradicted or later corrected.
+- A narrative model may propose plausible future gossip, disclosure, betrayal or spread, but hypothetical propagation remains explicitly hypothetical until established by a source-grounded story event. A generated possibility is not historical fact, proof of circulation or evidence that a character received it.
+- Apply visibility/circulation annotations to individually validated claims, events or reports. A scene/chapter/arc/volume summary containing mixed scopes must retain per-claim/per-segment boundaries; never stamp the whole aggregate with one scope tag.
+- Emit only grounded compact prompt tags, for example:
+  - `[public] The eastern gate was found unlocked this morning.`
+  - `[private | participants: Julian, Marcus | location: Locked Study] Julian hid the ledger behind the bookshelf.`
+  - `[rumor | origin: Dorm B] Word is spreading that a professor took a bribe.`
+- Participant, location and origin fields are optional and may be emitted only when validated source evidence supports the exact field. Do not fabricate a field to complete a tag. If scope is absent or ambiguous, omit the tag or preserve an explicit unresolved state; never guess.
+- These tags are prompt-rendering hints, not a new persistent knowledge ledger, permission token or evidence of individual awareness.
+
+### 4. Deterministic prompt-cache fencing
+
+- Cache keys and publication fences must deterministically bind the active chat/branch identity; target prompt mode/viewpoint; story-time boundary; ordered summary and validated-range identities; claim/source hashes and revisions; erasure-ledger revision/state; visibility/circulation annotation version and values; compaction prompt/model/pipeline version; and relevant budget/tokenizer configuration.
+- Build the key from canonical, stable serialization with explicit ordering and unambiguous field boundaries. Do not rely on object insertion order, display names, timestamps alone or non-deterministic hashes.
+- Snapshot all dependencies before provider work. Re-read/revalidate them immediately before publication and prompt injection. Reject stale results if any dependency, identity, source fingerprint, range, scope, erasure state, viewpoint or cache generation changed while the provider was running.
+- Invalidate dependent compacted contexts and cache entries on source edit/delete/swipe/truncate/reorder, summary or claim revision, changed range ownership, changed visibility/circulation metadata, erasure/tombstone changes, branch/chat switch, viewpoint/target change, story-time change, tokenizer/budget change, or compaction prompt/model/pipeline version change.
+- Cache entries must be isolated by chat and branch and must never be reused across characters/viewpoints or between narrator and character POV. A cache hit is not authority: validate its complete dependency fence again before use.
+- Concurrent overlapping compactions, delayed older provider responses, retries, lease expiry/replacement and runtime lifecycle changes must not publish stale results or overwrite newer valid context. Use the existing revision/CAS and lease-fencing contracts; a failed fence rejects the whole publication.
+- Prompt insertion is atomic. On stale, empty, invalid, over-budget or failed compaction, omit the R4C section without changing ordinary prompt sections, active chat, transcript, profile or UI state.
+
+### 5. Explicit separation from trusted character knowledge
+
+- R4C scope tags and compacted context do not grant or imply trusted `knows`, beliefs, suspicions, receipt, perception, witness status or disclosure.
+- Keep the existing trusted `knows` validators fail-closed throughout R4C. No receipt substitute, exposure ledger, model-generated proof, scene-presence inference, message-order inference, group-membership inference, provider assertion or automatic/transitive gossip/news propagation is introduced by this phase.
+- **Trusted character-knowledge acquisition is a separate post-R4C stage.** It requires its own independently reviewed acquisition contract, grounded receipt/transfer evidence model, identity and chronology rules, adversarial tests, persistence/concurrency/erasure design and independent acceptance. Do not fold that stage into R4C or claim it is complete because visibility tags exist.
+
+### 6. Required adversarial acceptance
+
+- Public information with only one currently aware character; public information with no evidence that a target character encountered it.
+- Private information shared with a large restricted circle; proof that headcount never changes its scope.
+- Rumor origin without universal group receipt; false/uncertain rumor; contradictory reports; later correction; origin alias collision.
+- Hypothetical propagation rejected as established event/receipt; later source-grounded spread event retained as a separate event/report.
+- Mixed public/private/rumor claims in one summary retain distinct tags and evidence references through compaction and prompt rendering.
+- Missing, ambiguous or conflicting scope/participants/location/origin produces no fabricated tag fields.
+- Compaction receives only validated summary ranges; attempts to inject raw transcript, unvalidated claims, erased ranges or out-of-range references are rejected.
+- Provider output with invented facts, changed chronology, rewritten verbatim dialogue, dropped contradictions, fabricated causal links, duplicate/missing/reordered references, partial output or excessive length is rejected atomically.
+- Source/range/summary/claim/scope/erasure changes during provider work invalidate publication; delayed old responses cannot replace newer compacted state.
+- Deterministic cache keys are stable across equivalent serialization and differ for every relevant identity, branch, viewpoint, story-time, range, source, scope, erasure, version and budget change.
+- Chat/branch/viewpoint/cache isolation; concurrent compaction; lease expiry/replacement; retry; cancellation; backup restore; erasure; and no resurrection of erased text or references.
+- Prompt injection remains atomic and cannot mutate ordinary prompt sections, transcript, active profile, UI or the knowledge plane.
+- Public availability does not make a character know; private circle membership and rumor origin do not make a character know; no R4C path can grant trusted `knows`.
+
+### 7. Sequencing and delivery
+
+- Complete and independently accept remaining R4B narrative-fidelity requirements first.
+- Implement and independently accept R4C against this specification and exact-SHA GitHub Actions evidence.
+- Only after R4C acceptance may the separate trusted character-knowledge acquisition stage be designed and considered. Until that stage is independently accepted, `knows` remains fail-closed.
+- R5 and R6 follow the accepted R4C stage and the separately scheduled knowledge stage according to their own dependency gates. Live SillyTavern/provider/Android acceptance remains deferred until the planned automated phases are complete.
