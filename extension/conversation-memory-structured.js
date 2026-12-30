@@ -1,3 +1,4 @@
+import { sha256Hex } from "./runtime-contract.js";
 export const MEMORY_MODEL_VERSION = 2;
 export const MEMORY_CLAIM_KINDS = Object.freeze([
     "fact", "event", "decision", "promise", "relationship", "goal", "unresolved_thread"
@@ -209,7 +210,22 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 mentioned.add(character.id);
             }
         }
-        seen.add(proposal.id);
+        const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
+        const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
+        const stableClaimId = "memory-claim:" + await sha256Hex(JSON.stringify({
+            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\\s+/g, " "),
+            subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
+            reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
+            certainty: proposal.certainty, polarity: proposal.polarity,
+            eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
+            sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
+            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
+        }));
+        if (seen.has(stableClaimId)) {
+            rejected.push(reject(index, proposal.id, "Duplicate semantic claim in one chunk."));
+            continue;
+        }
+        seen.add(stableClaimId);
         accepted.push({
             modelVersion: MEMORY_MODEL_VERSION,
             id: proposal.id,
@@ -219,7 +235,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             subjectCharacterId: subjectResolution.id,
             subjectAttributionStatus: subjectResolution.status,
             attribution: {
-                sourceSpeakers: [...sourceSpeakers].sort(),
+                schemaVersion: 2,\n                sourceSpeakers: [...sourceSpeakers].sort(),
                 speakerCharacterIds: speakerIds,
                 speakerIdentityStatuses: [...new Set(orderedRefs.map(ref => ref.sourceSpeakerStatus))].sort(),
                 subject: subjectResolution.name,
