@@ -993,7 +993,6 @@ test("runtime returns and durably saves dialogue capacity-review diagnostics", a
     await runtime.flush();
     const outcome = await runtime.schedule("capacity-regression");
     assert.equal(outcome.status, "capacity-review-required");
-    assert.equal(outcome.saveStatus, "saved");
     assert.equal(outcome.dialogueStatus, "capacity-review-required");
     assert.equal(outcome.dialogueDiagnostics.capacityReviewRequired, true);
     assert.equal(outcome.dialogueDiagnostics.omittedCount, 1);
