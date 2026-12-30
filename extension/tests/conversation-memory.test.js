@@ -10,6 +10,7 @@ import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 import { createEmptyKnowledgePlane, validateProposedKnowledgeRecords } from "../conversation-memory-knowledge.js";
+import { validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
 import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
 class Names {
@@ -1202,10 +1203,20 @@ test("restoring a backup with stale knowledge acquisition evidence fails without
         sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
         recipientId: source.recipientId ?? null, evidenceQuote: text
     };
-    const claim = {
+    const ownedRanges = [{
+        messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: identity.chatId, branchId: identity.branchId, start: 0, end: text.length
+    }];
+    const extracted = await validateStructuredMemoryClaims([{
         id: "restore-knowledge-claim", kind: "event", text,
-        groundingStatus: "verified", supportGroups: [[evidence]]
-    };
+        subject: "Mira", certainty: "explicit", polarity: "affirmative",
+        eventTime: null, temporalQualifier: null,
+        sceneKey: "restore-scene", chapterKey: "restore-chapter",
+        relation: { type: "none", targetClaimId: null },
+        supportGroups: [[{ messageId: source.messageId, evidenceQuote: text }]]
+    }], collected.sources, identity, ownedRanges);
+    assert.equal(extracted.rejected.length, 0, JSON.stringify(extracted.rejected));
+    const claim = extracted.accepted[0];
     const checked = await validateProposedKnowledgeRecords({
         observations: [{
             claimId: claim.id, characterCandidate: "Mira", mode: "saw",
@@ -1213,10 +1224,7 @@ test("restoring a backup with stale knowledge acquisition evidence fails without
             supportGroups: [[{ messageId: source.messageId, evidenceQuote: text }]]
         }],
         disclosures: [], knowledgeTransitions: []
-    }, [claim], identity, collected.sources, [{
-        messageId: source.messageId, sourceHash: source.sourceHash,
-        chatId: identity.chatId, branchId: identity.branchId, start: 0, end: text.length
-    }]);
+    }, [claim], identity, collected.sources, ownedRanges);
     assert.equal(checked.rejected.length, 0, JSON.stringify(checked.rejected));
     assert.equal(checked.accepted.observations.length, 1);
 
