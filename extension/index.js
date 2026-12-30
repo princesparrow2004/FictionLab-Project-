@@ -52,6 +52,11 @@ function getContext() {
     return window.SillyTavern?.getContext?.() || {};
 }
 
+function latestContextTokenCounter(context) {
+    const counter=context?.getTokenCountAsync||globalThis.getTokenCountAsync;
+    return typeof counter==="function"?counter:null;
+}
+
 function getScenarioAdapterConfig(source=blueprint){if(!source)return{};const id=String(source.id??source.displayName??"default");const adapters=getExtensionSettings().adapters||{};if(adapters[id])return structuredClone(adapters[id]);try{return JSON.parse(localStorage.getItem(ADAPTER_CONFIG_PREFIX+id)||"{}");}catch{return{};}}
 
 export function setScenarioAdapterConfig(scenarioId, config = {}) {
@@ -677,19 +682,39 @@ if (typeof globalThis.jQuery === "function") {
                         const loaded=await conversationMemoryStore.read(memoryIdentity);
                         if(loaded.status==="valid"&&loaded.record.memory.sourceFingerprint===snapshot.sourceFingerprint){
                             const recent=snapshot.sources.slice(-8).map(item=>item.text).join("\n").slice(-12000);
-                            const retrieved=await retrieveConversationMemory(loaded.record.memory,{mode:"world",text:recent,terms:recent},
+                            const chapterKey=typeof state.currentChapterKey==="string"?state.currentChapterKey:
+                                (typeof state.currentSceneKey==="string"?state.currentSceneKey:undefined);
+                            const explicitIds=Array.isArray(state.conversationMemoryClaimIds)?state.conversationMemoryClaimIds.filter(x=>typeof x==="string").slice(0,40):[];
+                            const entityIds=Array.isArray(state.activeEntityIds)?state.activeEntityIds.filter(x=>typeof x==="string").slice(0,40):[];
+                            const threadIds=Array.isArray(state.unresolvedThreadIds)?state.unresolvedThreadIds.filter(x=>typeof x==="string").slice(0,40):[];
+                            const retrieved=await retrieveConversationMemory(loaded.record.memory,
+                                {mode:"world",text:recent,terms:recent,currentChapterKey:chapterKey,claimIds:explicitIds,
+                                    entityIds,threadIds,recentChapterKeys:Array.isArray(state.recentChapterKeys)?state.recentChapterKeys.filter(x=>typeof x==="string").slice(0,20):[]},
                                 {identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}});
-                            const latest=getContext(), latestIdentity=resolveConversationMemoryIdentity(latest||{});
-                            const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
-                                ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
-                            if(retrieved.status==="ok"&&retrieved.claims.length&&fresh?.sourceFingerprint===snapshot.sourceFingerprint&&
-                                requestIsCurrent()&&requestEpoch===interceptorEpoch&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
+                            if(retrieved.status==="ok"&&retrieved.claims.length){
                                 const selected=new Set(retrieved.claims.map(item=>item.claimId));
                                 const content="[Conversation Memory — current world context; source-grounded claims only]\n"+
                                     loaded.record.memory.claims.filter(item=>selected.has(item.id)).map(item=>"- "+item.text).join("\n");
-                                if(content.length<=6500)sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
-                                    type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
-                                    tokenAccounting:{tokens:Math.ceil(content.length/4),isEstimate:true}});
+                                const counter=latestContextTokenCounter(memoryContext);
+                                const baseText=sections.sections.filter(item=>item.content).map(item=>item.content).join("\n\n");
+                                if(content.length<=6500&&typeof counter==="function"&&providerLimit>reservedTokens){
+                                    const [baseTokens,memoryTokens,totalTokens]=await Promise.all([
+                                        counter.call(memoryContext,baseText),counter.call(memoryContext,content),
+                                        counter.call(memoryContext,baseText+"\n\n"+content)
+                                    ]);
+                                    const counts=[baseTokens,memoryTokens,totalTokens];
+                                    const validCounts=counts.every(value=>Number.isFinite(value)&&value>=0);
+                                    const latest=getContext(),latestIdentity=resolveConversationMemoryIdentity(latest||{});
+                                    const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
+                                        ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
+                                    if(validCounts&&Math.ceil(totalTokens)<=providerLimit-reservedTokens&&
+                                        fresh?.sourceFingerprint===snapshot.sourceFingerprint&&requestIsCurrent()&&
+                                        requestEpoch===interceptorEpoch&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
+                                        sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
+                                            type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
+                                            tokenAccounting:{tokens:Math.ceil(memoryTokens),isEstimate:false}});
+                                    }
+                                }
                             }
                         }
                     }
