@@ -172,7 +172,7 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
         const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
         const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
         const stableId = "memory-claim:" + await sha256Hex(JSON.stringify({
-            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\\s+/g, " "),
+            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
             subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
             reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
             certainty: proposal.certainty, polarity: proposal.polarity,
