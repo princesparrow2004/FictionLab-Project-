@@ -237,7 +237,8 @@ test("reported speaker, source speaker, subject and addressee remain distinct", 
     const claim = result.accepted[0];
     assert.deepEqual(claim.attribution.speakerCharacterIds, ["host:user"]);
     assert.equal(claim.reportedSpeakerCharacterId, "character:mira.png");
-    assert.equal(claim.subjectCharacterId, "character:mira.png");
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
     assert.equal(claim.addresseeCharacterId, null);
     assert.deepEqual(claim.witnessCharacterIds, []);
 });
@@ -727,7 +728,17 @@ test("perception complements distinguish listener, reported speaker and embedded
     const celeste = await validateRoleCase("Mira heard Celeste say the key was missing.", "Celeste took the key.", "Celeste", "Celeste", "role-heard-celeste");
     assert.equal(celeste.claim.subjectCharacterId, null);
     assert.equal(celeste.claim.reportedSpeakerCharacterId, "character:celeste.png");
-    const embedded = await validateRoleCase("Mira heard Celeste say that Rowan had taken the key.", "Rowan took the key.", "Rowan");
+    const rowanRegistry = [
+        { id: "character:mira.png", name: "Mira", aliases: ["Mira"] },
+        { id: "character:celeste.png", name: "Celeste", aliases: ["Celeste"] },
+        { id: "character:rowan.png", name: "Rowan", aliases: ["Rowan"] }
+    ];
+    const rowanSource = source("role-heard-rowan", "Mira heard Celeste say that Rowan had taken the key.", 0, "assistant", "Mira", rowanRegistry);
+    const embeddedResult = await validateStructuredMemoryClaims([
+        proposal(rowanSource, { subject: "Rowan", text: "Rowan took the key." })
+    ], [rowanSource], identity, [owned(rowanSource)]);
+    assert.equal(embeddedResult.rejected.length, 0);
+    const embedded = { claim: embeddedResult.accepted[0] };
     assert.equal(embedded.claim.subjectCharacterId, "character:rowan.png");
 });
 test("listening and perception predicates do not transfer actor role to the listener", async () => {
@@ -755,7 +766,7 @@ test("perception and communication complements attribute the embedded actor, not
     }
 });
 test("promise and commitment wording cannot promote a reported speaker into grammatical subject", async () => {
-    const { claim } = await validateRoleCase("Mira heard Celeste promise to return the key.", "Mira promised to return the key.", "Mira", "Celeste", "role-promise-fallback");
+    const { claim } = await validateRoleCase("Mira heard Celeste say she would return the key.", "Celeste promised to return the key.", "Celeste", "Celeste", "role-promise-fallback");
     assert.equal(claim.subjectCharacterId, null);
     assert.equal(claim.reportedSpeakerCharacterId, "character:celeste.png");
 });

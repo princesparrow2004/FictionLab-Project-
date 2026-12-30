@@ -3,7 +3,7 @@ const CLAUSE_BREAKS = /\b(?:while|when|because|although|whereas|after|before|sin
 const IRREGULAR = new Map([
     ["stole","steal"],["stolen","steal"],["took","take"],["taken","take"],["gave","give"],["given","give"],
     ["went","go"],["gone","go"],["was","be"],["were","be"],["is","be"],["are","be"],["been","be"],
-    ["has","have"],["had","have"],["heard","hear"],["saw","see"],["seen","see"],["said","say"],
+    ["has","have"],["had","have"],["heard","hear"],["saw","see"],["seen","see"],["said","say"],["noticed","notice"],
     ["told","tell"],["asked","ask"],["wrote","write"],["written","write"],["ran","run"],["bought","buy"],
     ["brought","bring"],["left","leave"],["found","find"],["kept","keep"],["made","make"],["sent","send"]
 ]);
@@ -34,6 +34,7 @@ function aliasesForReference(candidate, ref, sourceMap) {
         typeof item.name === "string" && Array.isArray(item.aliases) &&
         [item.name, ...item.aliases].some(alias => typeof alias === "string" &&
             alias.trim().toLocaleLowerCase().normalize("NFKC") === key));
+    if (matches.length > 1) return { ambiguous: true, aliases: matches.flatMap(item => [item.name, ...item.aliases]).filter(Boolean) };
     return matches.length === 1 ? { character: matches[0], aliases: [matches[0].name, ...matches[0].aliases].filter(Boolean) } : null;
 }
 function occurrences(tokens, alias) {
@@ -95,6 +96,7 @@ export function resolveCharacterRole(candidate, refs, sourceMap, role, claimText
         if (!ref || typeof ref.messageId !== "string" || typeof ref.evidenceQuote !== "string") continue;
         const identity = aliasesForReference(candidate, ref, sourceMap);
         if (!identity) continue;
+        if (identity.ambiguous) return { id: null, name: null, status: "ambiguous", evidence: [] };
         const validClauses = [];
         for (const clause of splitClauses(ref.evidenceQuote)) {
             const valid = role === "reported-speaker"
