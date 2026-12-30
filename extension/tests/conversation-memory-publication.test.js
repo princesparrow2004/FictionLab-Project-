@@ -25,7 +25,7 @@ async function makeHarness(options = {}) {
         characters: [{ avatar: "publication.png" }],
         chatMetadata: { integrity: "publication-branch" },
         chat: [{
-            mes: options.text || ("Mira promised to return the silver key tomorrow. ").repeat(30),
+            mes: options.text || ("Mira promised to return the silver key tomorrow. ").repeat(100),
             is_user: true, extra: { fictionlabMemorySourceId: "publication-source-1" }
         }]
     };
@@ -54,7 +54,7 @@ async function makeHarness(options = {}) {
     const claimed = await jobs.claimNext(identity, { owner: "publication-test", leaseMs: 12000, kind: "extract", pipelineVersion: PIPELINE });
     assert.equal(claimed.status, "claimed");
     const planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
-        maxPromptCharacters: options.maxPromptCharacters || 500
+        maxPromptCharacters: options.maxPromptCharacters || 1800
     });
     const created = await chunks.createGeneration(identity, claimed.job, planned.manifest, {
         baseMemoryRevision: memoryRead.record.revision,
