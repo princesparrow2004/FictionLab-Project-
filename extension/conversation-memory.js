@@ -1,6 +1,6 @@
 import { sha256Hex } from "./runtime-contract.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
-import { createEmptyDialoguePlane, validateDialoguePlane, filterDialoguePlaneByErasureLedger } from "./conversation-memory-dialogue.js";
+import { createEmptyDialoguePlane, validateDialoguePlane, filterDialoguePlaneByErasureLedger, reconcileDialoguePlaneSources } from "./conversation-memory-dialogue.js";
 
 export const CONVERSATION_MEMORY_SCHEMA_VERSION = 1;
 export const MEMORY_SOURCE_ID_FIELD = "fictionlabMemorySourceId";
@@ -475,6 +475,7 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         memory: {
             ...memory, modelVersion: memory.modelVersion || 1, claims: nextClaims, summaries,
             sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, extractionCoverage,
+            ...(memory.dialoguePlane ? { dialoguePlane: reconcileDialoguePlaneSources(memory.dialoguePlane, currentSources || [], identity) } : {}),
             updatedAt: options.now?.() ?? new Date().toISOString()
         },
         removedClaimIds, changedClaimIds, summariesToRegenerate, sourceChanged,
