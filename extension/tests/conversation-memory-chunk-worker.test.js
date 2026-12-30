@@ -144,12 +144,26 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
     };
 }
 
-test("chunk worker issues independent provider requests concurrently within its configured bound", async () => {
-    const h = makeHarness({ concurrency: 2 });
+test("chunk worker issues independent provider requests concurrently within its configured bound", async t => {
+    let release;
+    let markTwoStarted;
+    const twoStarted = new Promise(resolve => { markTwoStarted = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({
+        concurrency: 2,
+        provider: async () => {
+            if (h.providerCalls.length === 2) markTwoStarted();
+            await gate;
+            return { status: "success", claims: [] };
+        }
+    });
+    t.after(() => h.worker.stop());
     await h.worker.wake(h.identity);
+    await twoStarted;
+    assert.equal(h.maximumActive, 2);
+    release();
     await h.worker.flush();
     assert.ok(h.providerCalls.length >= 2, "fixture must produce multiple planned chunks");
-    assert.equal(h.maximumActive, 2);
     assert.equal(h.writes, h.providerCalls.length);
     assert.ok(h.providerCalls.every(call => call.generationId && call.chunkId && call.chunkLeaseToken));
     assert.equal(new Set(h.providerCalls.map(call => call.chunkId)).size, h.providerCalls.length);
