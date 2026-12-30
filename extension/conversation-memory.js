@@ -175,6 +175,8 @@ export function validateConversationMemory(memory, identity) {
                 typeof claim.sceneKey !== "string" || !claim.sceneKey || claim.sceneKey.length > 120 ||
                 typeof claim.chapterKey !== "string" || !claim.chapterKey || claim.chapterKey.length > 120 ||
                 !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
+                claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
+                (claim.subject !== null && claim.subject !== undefined && typeof claim.subject !== "string") ||
                 !claim.relation || !["none", "correction", "contradiction", "update"].includes(claim.relation.type) ||
                 !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)) {
                 errors.push("A structured memory claim has invalid type, attribution, chronology or relationship metadata.");
@@ -194,6 +196,10 @@ export function validateConversationMemory(memory, identity) {
                 ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
                 (ref.evidenceQuote !== undefined && typeof ref.evidenceQuote !== "string") ||
                 (ref.evidenceHash !== undefined && typeof ref.evidenceHash !== "string") ||
+                (claim.modelVersion === MEMORY_MODEL_VERSION && (!Number.isSafeInteger(ref.start) ||
+                    !Number.isSafeInteger(ref.end) || ref.start < 0 || ref.end <= ref.start ||
+                    !Number.isSafeInteger(ref.sourceOrdinal) || typeof ref.sourceRole !== "string" ||
+                    typeof ref.sourceSpeaker !== "string")) ||
                 (claim.groundingStatus === "verified" &&
                     (typeof ref.evidenceQuote !== "string" || !ref.evidenceQuote.trim() ||
                         typeof ref.evidenceHash !== "string" || !ref.evidenceHash))
