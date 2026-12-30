@@ -446,10 +446,12 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
         const claim = claims?.get(item?.claimId), descriptor = item?.acquisitionDescriptor;
         const allowedKeys = new Set(["id", "claimId", "characterId", "state", "acquisitionDescriptor",
             "supportGroups", "chronology", "effectivePosition", "admissionStatus", "reasonCode"]);
+        const descriptorKeys = new Set(["kind", "claimId", "characterId", "supportGroups"]);
         if (!item || Object.keys(item).some(key => !allowedKeys.has(key)) || !validRecordId(item.id) ||
             ids.has(item.id) || !claim || !bounded(item.characterId, 300) ||
             !TRANSITION_STATES.has(item.state) || item.state === "knows" || item.state === "unaware" ||
-            !descriptor || !["observation", "disclosure"].includes(descriptor.kind) ||
+            !descriptor || Object.keys(descriptor).some(key => !descriptorKeys.has(key)) ||
+            !["observation", "disclosure"].includes(descriptor.kind) ||
             descriptor.claimId !== claim.id || descriptor.characterId !== item.characterId ||
             !Array.isArray(item.supportGroups) || !Array.isArray(descriptor.supportGroups) ||
             !ADMISSION_STATUSES.has(item.admissionStatus) || item.admissionStatus === "deterministically-established" ||
@@ -470,7 +472,12 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
         }
         const expected = chronology(transitionGroups.groups);
         const acquired = chronology(acquisitionGroups.groups);
-        if (JSON.stringify(expected) !== JSON.stringify(item.chronology) ||
+        const descriptorIdentityValid = acquisitionGroups.groups.flat().every(ref => {
+            const registry = uniqueRegistry(sourceMap.get(ref.messageId));
+            return Boolean(registry?.byId.has(descriptor.characterId) &&
+                (descriptor.kind !== "disclosure" || ref.recipientId === descriptor.characterId));
+        });
+        if (!descriptorIdentityValid || JSON.stringify(expected) !== JSON.stringify(item.chronology) ||
             item.effectivePosition.ordinal !== expected.firstSourceOrdinal ||
             item.effectivePosition.offset !== expected.firstSourceOffset ||
             item.effectivePosition.ordinal < acquired.lastSourceOrdinal ||
