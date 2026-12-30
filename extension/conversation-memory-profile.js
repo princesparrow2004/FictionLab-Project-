@@ -119,8 +119,8 @@ function buildSamplerPayload(family, settings) {
 
 function parseStructuredResponse(result) {
     const raw = typeof result === "string" ? result : result?.content;
-    if (typeof raw !== "string" || !raw.trim()) {
-        throw Object.assign(new Error("Memory provider returned an empty or non-text response."), { code: "invalid-response" });
+    if (typeof raw !== "string" || !raw.trim() || raw.length > 4_000_000) {
+        throw Object.assign(new Error("Memory provider returned an empty, non-text or oversized response."), { code: "invalid-response" });
     }
     const cleaned = raw.trim().replace(/^\u0060{3}(?:json)?\s*/i, "").replace(/\s*\u0060{3}$/i, "");
     let parsed;
@@ -129,7 +129,7 @@ function parseStructuredResponse(result) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
         !Array.isArray(parsed.claims) || !Array.isArray(parsed.observations) ||
         !Array.isArray(parsed.disclosures) || !Array.isArray(parsed.knowledgeTransitions) ||
-        parsed.claims.length > 4000 ||
+        parsed.claims.length > 2000 ||
         parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations ||
         parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
         parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions) {
