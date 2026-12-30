@@ -353,23 +353,42 @@ export function createConversationMemoryChunkStore(options = {}) {
             fail("identity-mismatch", "Manifest identity differs from the requested chat and branch.");
         }
         const db = await openDatabase();
-        const tx = db.transaction(["conversationMemoryJobs", "conversationMemoryGenerations", "conversationMemoryChunks"], "readwrite");
+        const tx = db.transaction(["conversationMemoryJobs", "conversationMemoryGenerations", "conversationMemoryChunks", "conversationMemories"], "readwrite");
         const done = transactionDone(tx);
         const jobs = tx.objectStore("conversationMemoryJobs");
         const generations = tx.objectStore("conversationMemoryGenerations");
         const chunks = tx.objectStore("conversationMemoryChunks");
+        const memories = tx.objectStore("conversationMemories");
         const parentRequest = jobs.get(parentLease.jobId);
         const generationsRequest = generations.index("byStorageKey").getAll(identity.storageKey);
-        let created = null, failure = null, received = 0, parent = null, existing = [];
+        const memoryRequest = memories.get(identity.storageKey);
+        let created = null, failure = null, received = 0, parent = null, existing = [], memoryEnvelope = null;
         const supersededIds = [];
         const abort = error => { failure = error; try { tx.abort(); } catch {} };
         const finish = () => {
-            if (++received !== 2 || failure) return;
+            if (++received !== 3 || failure) return;
             const currentTime = timestampMs(now);
             if (!validParentLease(parent, identity, parentLease, currentTime) ||
                 parent.sourceFingerprint !== manifest.sourceFingerprint) {
                 abort(Object.assign(new Error("Parent job lease or source fingerprint is no longer valid."), { code: "parent-lease-lost" }));
                 return;
+            }
+            if ((memoryEnvelope?.revision || 0) !== baseMemoryRevision ||
+                (memoryEnvelope && !(sameIdentity(memoryEnvelope, identity) && memoryEnvelope.schemaVersion === 1 &&
+                    validateConversationMemory(memoryEnvelope.memory, identity).valid))) {
+                abort(Object.assign(new Error("Memory changed or is invalid during generation initialization."), { code: "memory-revision-conflict" }));
+                return;
+            }
+            const existingCoverage = memoryEnvelope?.memory?.extractionCoverage || [];
+            for (const range of manifest.reusedRanges || []) {
+                const covered = existingCoverage.some(item => item.messageId === range.messageId &&
+                    item.sourceHash === range.sourceHash && item.chatId === range.chatId &&
+                    item.branchId === range.branchId && item.start === range.start && item.end === range.end &&
+                    item.schemaHash === manifest.schemaHash && item.plannerVersion === manifest.plannerVersion);
+                if (!covered) {
+                    abort(Object.assign(new Error("Manifest attempts to reuse an uncommitted extraction range."), { code: "stale-extraction-coverage" }));
+                    return;
+                }
             }
             if (existing.some(item => !validGeneration(item, identity))) {
                 abort(Object.assign(new Error("An existing generation record is corrupt."), { code: "corrupt-generation" }));
@@ -435,7 +454,8 @@ export function createConversationMemoryChunkStore(options = {}) {
         };
         parentRequest.onsuccess = () => { parent = parentRequest.result; finish(); };
         generationsRequest.onsuccess = () => { existing = generationsRequest.result || []; finish(); };
-        parentRequest.onerror = generationsRequest.onerror = () => abort(Object.assign(new Error("Generation initialization read failed."), { code: "storage-error" }));
+        memoryRequest.onsuccess = () => { memoryEnvelope = memoryRequest.result || null; finish(); };
+        parentRequest.onerror = generationsRequest.onerror = memoryRequest.onerror = () => abort(Object.assign(new Error("Generation initialization read failed."), { code: "storage-error" }));
         await done;
         if (failure) throw failure;
         for (const generationId of supersededIds) await cleanupGeneration(identity, generationId);
