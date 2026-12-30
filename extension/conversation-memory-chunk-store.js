@@ -1095,6 +1095,124 @@ export function createConversationMemoryChunkStore(options = {}) {
                     },
                     sourceFingerprint: "", claims: [], summaries: [], updatedAt: null, pendingGeneration: null
                 };
+                const sourceSnapshot = generation.manifest.sources.map((source, index) => {
+                    const supplied = sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId];
+                    return { ...source, ...(supplied || {}), messageId: source.messageId,
+                        sourceOrdinal: index, text: supplied?.text ?? source.text };
+                });
+                const previousKnowledge = previous.knowledgePlane || createEmptyKnowledgePlane(identity);
+                const priorKnowledgeCheck = validateKnowledgePlane(previousKnowledge, previous.claims || [], identity);
+                if (!priorKnowledgeCheck.valid) {
+                    result = { status: "corrupt-knowledge-plane", memory: null };
+                    return;
+                }
+                const reconciledKnowledge = reconcileKnowledgePlane(previousKnowledge, previous.claims || [],
+                    sourceSnapshot, identity);
+                if (reconciledKnowledge.invalid) {
+                    result = { status: "corrupt-knowledge-plane", memory: null };
+                    return;
+                }
+                const availableAfterMerge = new Set(claims.map(claim => claim.id));
+                const chunkKnowledge = ordered.map(chunk => chunk.resultKnowledge);
+                const rawObservations = [...reconciledKnowledge.plane.observations,
+                    ...chunkKnowledge.flatMap(item => item.observations)];
+                const rawDisclosures = [...reconciledKnowledge.plane.disclosures,
+                    ...chunkKnowledge.flatMap(item => item.disclosures)];
+                const rawTransitions = [...reconciledKnowledge.plane.transitions.map(item => {
+                    const acquired = item.acquisition.kind === "observation"
+                        ? rawObservations.find(record => record.id === item.acquisition.recordId)
+                        : rawDisclosures.find(record => record.id === item.acquisition.recordId);
+                    if (!acquired) return null;
+                    return { ...item, acquisitionDescriptor: {
+                        kind: item.acquisition.kind, claimId: item.claimId, characterId: item.characterId,
+                        supportGroups: acquired.supportGroups
+                    }};
+                }).filter(Boolean), ...chunkKnowledge.flatMap(item => item.transitions)];
+                const uniqueRecords = (records, kind) => {
+                    const byId = new Map();
+                    for (const record of records) {
+                        if (!record || !availableAfterMerge.has(record.claimId)) continue;
+                        const existing = byId.get(record.id);
+                        if (existing && JSON.stringify(existing) !== JSON.stringify(record)) return null;
+                        byId.set(record.id, record);
+                    }
+                    return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+                };
+                const observations = uniqueRecords(rawObservations, "observation");
+                const disclosures = uniqueRecords(rawDisclosures, "disclosure");
+                const transitions = uniqueRecords(rawTransitions, "transition");
+                if (!observations || !disclosures || !transitions ||
+                    observations.length > KNOWLEDGE_LIMITS.maxObservations ||
+                    disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures ||
+                    transitions.length > KNOWLEDGE_LIMITS.maxTransitions) {
+                    result = { status: "knowledge-merge-conflict", memory: null };
+                    return;
+                }
+                // Apply the captured erasure ledger to the complete candidate set.
+                const erasedRecordHashes = new Set(tombstones.map(item => item.claimHash)
+                    .filter(value => typeof value === "string" && value.startsWith("knowledge-record:")));
+                const erasedSources = new Set(), erasedEvidence = new Set();
+                for (const tombstone of tombstones) {
+                    if (!tombstone || typeof tombstone !== "object") continue;
+                    const sources = Array.isArray(tombstone.sourceHashes) ? tombstone.sourceHashes : [];
+                    const evidence = Array.isArray(tombstone.evidenceHashes) ? tombstone.evidenceHashes : [];
+                    if (tombstone.knowledgeScope === "source" &&
+                        tombstone.claimHash === "knowledge-source:" + sha256Sync(sources.join("\u0000"))) {
+                        for (const hash of sources) erasedSources.add(hash);
+                    }
+                    if (tombstone.knowledgeScope === "evidence" &&
+                        tombstone.claimHash === "knowledge-evidence:" + sha256Sync(evidence.join("\u0000"))) {
+                        for (const hash of evidence) erasedEvidence.add(hash);
+                    }
+                }
+                const erasedKnowledge = record => erasedRecordHashes.has("knowledge-record:" + sha256Sync(record.id)) ||
+                    record.supportGroups.flat().some(ref => erasedSources.has(ref.sourceHash) ||
+                        erasedEvidence.has(sha256Sync(String(ref.evidenceQuote || "").normalize("NFKC").trim().replace(/\\s+/g, " ").toLowerCase())));
+                const keptObservations = observations.filter(record => !erasedKnowledge(record));
+                const keptDisclosures = disclosures.filter(record => !erasedKnowledge(record));
+                const keptIds = new Set([...keptObservations, ...keptDisclosures].map(record => record.id));
+                const keptTransitions = transitions.filter(record => {
+                    const acquired = record.acquisition
+                        ? record.acquisition.recordId
+                        : (() => {
+                            const descriptor = record.acquisitionDescriptor;
+                            const matches = [...keptObservations, ...keptDisclosures].filter(candidate =>
+                                (descriptor?.kind === "observation" ? candidate.characterId :
+                                    candidate.recipientCharacterIds?.length === 1 ? candidate.recipientCharacterIds[0] : null) === descriptor?.characterId &&
+                                candidate.claimId === descriptor?.claimId &&
+                                JSON.stringify(candidate.supportGroups) === JSON.stringify(descriptor?.supportGroups));
+                            return matches.length === 1 ? matches[0].id : null;
+                        })();
+                    return Boolean(acquired && keptIds.has(acquired));
+                });
+                const resolved = resolveKnowledgeAcquisitionReferences(keptObservations, keptDisclosures,
+                    keptTransitions.map(item => {
+                        if (item.acquisitionDescriptor) return item;
+                        const acquired = item.acquisition.kind === "observation"
+                            ? keptObservations.find(record => record.id === item.acquisition.recordId)
+                            : keptDisclosures.find(record => record.id === item.acquisition.recordId);
+                        return acquired ? { ...item, acquisitionDescriptor: {
+                            kind: item.acquisition.kind, claimId: item.claimId, characterId: item.characterId,
+                            supportGroups: acquired.supportGroups
+                        }} : item;
+                    }));
+                if (!resolved.valid) {
+                    result = { status: "knowledge-reference-" + resolved.reason, memory: null };
+                    return;
+                }
+                const knowledgePlane = {
+                    ...previousKnowledge,
+                    revision: previousKnowledge.revision + 1,
+                    observations: keptObservations,
+                    disclosures: keptDisclosures,
+                    transitions: resolved.transitions
+                };
+                const knowledgeValidation = validateKnowledgePlane(knowledgePlane, claims, identity);
+                if (!knowledgeValidation.valid) {
+                    result = { status: "invalid-knowledge-plane", memory: null };
+                    return;
+                }
+
                 // Manual claims survive source revisions. Automatically grounded
                 // claims survive only when they were grounded against this exact
                 // source snapshot. Contradictions remain separate claim records.
@@ -1192,7 +1310,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                         scopeKind: identity.scopeKind, scopeId: identity.scopeId,
                         chatId: identity.chatId, branchId: identity.branchId
                     },
-                    sourceFingerprint, claims, summaries, extractionCoverage,
+                    sourceFingerprint, claims, summaries, extractionCoverage, knowledgePlane,
                     pendingGeneration: null, updatedAt: now()
                 };
                 const validation = validateConversationMemory(nextMemory, identity);
