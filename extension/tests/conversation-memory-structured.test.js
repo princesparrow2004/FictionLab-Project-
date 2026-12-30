@@ -927,6 +927,8 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
     assert.equal(grounded.rejected.length, 0);
     const claim = structuredClone(grounded.accepted[0]);
     assert.equal(claim.subjectCharacterId, null);
+    claim.subjectCandidate = "Mira";
+    claim.attribution.schemaVersion = 2;
     claim.subject = "Mira";
     claim.subjectCharacterId = "character:mira.png";
     claim.subjectAttributionStatus = "resolved-from-host-registry-and-role-evidence";
