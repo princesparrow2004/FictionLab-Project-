@@ -68,34 +68,42 @@ function uniqueRegistry(source) {
     }
     return { byId, aliasOwners };
 }
-function resolveCandidate(candidate, refs, sourceMap) {
-    if (!bounded(candidate, 240)) return { id: null, status: "unresolved" };
-    const key = normalizeAlias(candidate);
-    const resolved = new Set();
-    let mentioned = false;
-    for (const ref of refs) {
-        const source = sourceMap.get(ref.messageId);
-        const registry = uniqueRegistry(source);
-        if (!registry) return { id: null, status: "unresolved" };
-        const owners = registry.aliasOwners.get(key);
-        if (owners?.size > 1) return { id: null, status: "ambiguous" };
-        if (owners?.size === 1 && aliasOccurs(ref.evidenceQuote, candidate)) {
-            mentioned = true;
-            resolved.add([...owners][0]);
+function resolveCandidate(candidate, groups, sourceMap) {
+    if (!bounded(candidate, 240) || !Array.isArray(groups) || !groups.length) return { id: null, status: "unresolved" };
+    const resolvedByGroup = [], key = normalizeAlias(candidate);
+    for (const group of groups) {
+        const resolved = new Set();
+        for (const ref of group) {
+            const registry = uniqueRegistry(sourceMap.get(ref.messageId));
+            if (!registry) return { id: null, status: "unresolved" };
+            const owners = registry.aliasOwners.get(key);
+            if (owners?.size > 1) return { id: null, status: "ambiguous" };
+            if (owners?.size === 1 && aliasOccurs(ref.evidenceQuote, candidate)) resolved.add([...owners][0]);
         }
+        if (resolved.size !== 1) return { id: null, status: resolved.size > 1 ? "ambiguous" : "unresolved" };
+        resolvedByGroup.push([...resolved][0]);
     }
-    if (resolved.size !== 1) return { id: null, status: mentioned || resolved.size > 1 ? "ambiguous" : "unresolved" };
-    const id = [...resolved][0];
-    // The same stable ID must be present and uniquely named in every supporting source.
-    for (const ref of refs) {
+    if (new Set(resolvedByGroup).size !== 1) return { id: null, status: "ambiguous" };
+    const id = resolvedByGroup[0];
+    for (const group of groups) for (const ref of group) {
         const registry = uniqueRegistry(sourceMap.get(ref.messageId));
-        if (!registry || !registry.byId.has(id)) return { id: null, status: "unresolved" };
-        const aliases = registry.byId.get(id).aliases || [];
-        if (!aliases.some(alias => normalizeAlias(alias) === key) || !aliasOccurs(ref.evidenceQuote, candidate)) {
+        if (!registry?.byId.has(id) || !registry.byId.get(id).aliases.some(alias => normalizeAlias(alias) === key)) {
             return { id: null, status: "unresolved" };
         }
     }
     return { id, status: "resolved" };
+}
+function resolveRecipientCandidate(candidate, groups, sourceMap) {
+    if (!bounded(candidate, 240)) return { id: null, status: "unresolved" };
+    const key = normalizeAlias(candidate), ids = new Set();
+    for (const group of groups) for (const ref of group) {
+        const registry = uniqueRegistry(sourceMap.get(ref.messageId));
+        if (!registry) return { id: null, status: "unresolved" };
+        const owners = registry.aliasOwners.get(key);
+        if (owners?.size > 1) return { id: null, status: "ambiguous" };
+        if (owners?.size === 1 && ref.recipientId === [...owners][0]) ids.add([...owners][0]);
+    }
+    return ids.size === 1 ? { id: [...ids][0], status: "resolved" } : { id: null, status: "unresolved" };
 }
 function sourceIndex(sources, identity) {
     if (!Array.isArray(sources) || !identity?.valid) return null;
@@ -186,8 +194,8 @@ function chronology(groups) {
         lastSourceOrdinal: last.sourceOrdinal, lastSourceOffset: last.end
     };
 }
-function stableKey(prefix, value) {
-    return prefix + sha256Hex(JSON.stringify(value));
+async function stableKey(prefix, value) {
+    return prefix + await sha256Hex(JSON.stringify(value));
 }
 function claimMap(claims) {
     if (!Array.isArray(claims)) return null;
@@ -251,7 +259,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
-        const character = resolveCandidate(item.characterCandidate, checked.groups.flat(), sourceMap);
+        const character = resolveCandidate(item.characterCandidate, checked.groups, sourceMap);
         const status = character.id ? "source-grounded-review-required" : "unresolved";
         const record = {
             claimId: claim.id, characterId: character.id, mode: item.mode,
@@ -273,8 +281,8 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("disclosure", index, checked.error || "support-not-linked-to-claim"); continue; }
-        const provider = resolveCandidate(item.providerCandidate, checked.groups.flat(), sourceMap);
-        const recipients = item.recipientCandidates.map(candidate => resolveCandidate(candidate, checked.groups.flat(), sourceMap));
+        const provider = resolveCandidate(item.providerCandidate, checked.groups, sourceMap);
+        const recipients = item.recipientCandidates.map(candidate => resolveRecipientCandidate(candidate, checked.groups, sourceMap));
         const recipientIds = [...new Set(recipients.map(result => result.id).filter(Boolean))];
         const uniqueRecipients = recipientIds.length === recipients.length && recipientIds.length === item.recipientCandidates.length;
         const hostRecipients = new Set(checked.groups.flat().map(ref => ref.recipientId).filter(Boolean));
@@ -298,10 +306,11 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
     for (let index = 0; index < rawTransitions.length; index++) {
         const item = rawTransitions[index], claim = claims.get(item?.claimId);
         const acquisition = item?.acquisition;
-        const acquired = acquisition?.kind === "observation" ? observationById.get(acquisition.recordId) :
-            acquisition?.kind === "disclosure" ? disclosureById.get(acquisition.recordId) : null;
+        const acquired = acquisition?.kind === "observation" ? observations[acquisition.recordIndex] :
+            acquisition?.kind === "disclosure" ? disclosures[acquisition.recordIndex] : null;
         if (!item || !claim || !TRANSITION_STATES.has(item.state) || !acquired ||
-            acquired.claimId !== claim.id || !["observation", "disclosure"].includes(acquisition.kind)) {
+            acquired.claimId !== claim.id || !["observation", "disclosure"].includes(acquisition.kind) ||
+            !Number.isSafeInteger(acquisition.recordIndex) || acquisition.recordIndex < 0) {
             reject("transition", index, "transition-acquisition-path-invalid"); continue;
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
@@ -396,7 +405,9 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             !OBSERVATION_MODES.has(item.mode) || !bounded(item.scope, KNOWLEDGE_LIMITS.maxScopeLength) ||
             !Array.isArray(item.limitations) || item.limitations.length > 20 ||
             item.limitations.some(value => !bounded(value, KNOWLEDGE_LIMITS.maxLimitationLength)) ||
-            !OBSERVATION_STATUSES.has(item.admissionStatus)) errors.push("Observation record is malformed.");
+            !OBSERVATION_STATUSES.has(item.admissionStatus) || item.admissionStatus === "deterministically-established") {
+            errors.push("Observation record is malformed or asserts unsupported deterministic admission.");
+        }
         if (item) { checkCommon(item, claim, "observation"); observations.set(item.id, item); }
     }
     for (const item of plane.disclosures) {
@@ -406,7 +417,8 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
             item.recipientCharacterIds.length > KNOWLEDGE_LIMITS.maxRecipients ||
             item.recipientCharacterIds.some(id => !bounded(id, 300)) ||
             new Set(item.recipientCharacterIds).size !== item.recipientCharacterIds.length ||
-            !DISCLOSURE_CHANNELS.has(item.channel) || !DELIVERY_STATUSES.has(item.deliveryStatus)) {
+            !DISCLOSURE_CHANNELS.has(item.channel) || !["addressed-only", "unresolved"].includes(item.deliveryStatus) ||
+            item.admissionStatus === "deterministically-established") {
             errors.push("Disclosure record is malformed.");
         }
         if (item) { checkCommon(item, claim, "disclosure"); disclosures.set(item.id, item); }
@@ -456,18 +468,26 @@ export function reconcileKnowledgePlane(plane, acceptedClaims, currentSources, i
     const current = sourceIndex(currentSources, identity);
     if (!current) return { plane, invalid: true, errors: ["Current source snapshot is invalid."], removedObservationIds: [], removedDisclosureIds: [], removedTransitionIds: [] };
     const claims = claimMap(acceptedClaims);
-    const keepRecord = record => record.supportGroups.some(group => group.every(ref => {
+    const retainGroups = record => record.supportGroups.filter(group => group.every(ref => {
         const source = current.get(ref.messageId);
         return Boolean(source && source.sourceHash === ref.sourceHash && source.sourceOrdinal === ref.sourceOrdinal &&
             source.chatId === ref.chatId && source.branchId === ref.branchId &&
             ref.end <= source.text.length && isUtf16Boundary(source.text, ref.start) &&
             isUtf16Boundary(source.text, ref.end) && source.text.slice(ref.start, ref.end) === ref.evidenceQuote);
     }));
-    const observations = plane.observations.filter(item => claims.has(item.claimId) && keepRecord(item));
-    const disclosures = plane.disclosures.filter(item => claims.has(item.claimId) && keepRecord(item));
+    const refresh = record => {
+        const groups = retainGroups(record);
+        return groups.length ? { ...record, supportGroups: groups, chronology: chronology(groups) } : null;
+    };
+    const observations = plane.observations.map(item => claims.has(item.claimId) ? refresh(item) : null).filter(Boolean);
+    const disclosures = plane.disclosures.map(item => claims.has(item.claimId) ? refresh(item) : null).filter(Boolean);
     const obsIds = new Set(observations.map(item => item.id)), disIds = new Set(disclosures.map(item => item.id));
-    const transitions = plane.transitions.filter(item => claims.has(item.claimId) && keepRecord(item) &&
-        (item.acquisition.kind === "observation" ? obsIds.has(item.acquisition.recordId) : disIds.has(item.acquisition.recordId)));
+    const transitions = plane.transitions.map(item => {
+        if (!claims.has(item.claimId)) return null;
+        const refreshed = refresh(item);
+        return refreshed && (item.acquisition.kind === "observation" ? obsIds.has(item.acquisition.recordId) :
+            disIds.has(item.acquisition.recordId)) ? refreshed : null;
+    }).filter(Boolean);
     const kept = { ...plane, revision: plane.revision +
         (observations.length !== plane.observations.length || disclosures.length !== plane.disclosures.length ||
             transitions.length !== plane.transitions.length ? 1 : 0),
@@ -533,9 +553,13 @@ export async function applyKnowledgeErasureLedger(plane, ledger) {
     const records = [...plane.observations, ...plane.disclosures, ...plane.transitions];
     const erasedIds = new Set();
     for (const item of records) {
-        if (erasedRecordHashes.has("knowledge-record:" + await sha256Hex(item.id)) ||
-            item.supportGroups.flat().some(ref => erasedSourceHashes.has(ref.sourceHash) ||
-                erasedEvidenceHashes.has(await recordEvidenceHash(ref)))) erasedIds.add(item.id);
+        let erased = erasedRecordHashes.has("knowledge-record:" + await sha256Hex(item.id));
+        for (const ref of item.supportGroups.flat()) {
+            if (erased || erasedSourceHashes.has(ref.sourceHash) || erasedEvidenceHashes.has(await recordEvidenceHash(ref))) {
+                erased = true; break;
+            }
+        }
+        if (erased) erasedIds.add(item.id);
     }
     let changed = true;
     while (changed) {
