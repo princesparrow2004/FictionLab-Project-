@@ -282,13 +282,33 @@ function claimContainsSupport(claim, groups) {
         !Array.isArray(groups) || !groups.length || groups.length > KNOWLEDGE_LIMITS.maxSupportGroups) return false;
     const acceptedKeys = claim.supportGroups.map(supportGroupKey);
     if (acceptedKeys.some(key => key === null) || new Set(acceptedKeys).size !== acceptedKeys.length) return false;
-    const accepted = claim.supportGroups.map(group => new Set(group.map(supportReferenceKey)));
-    const proposed = groups.map(supportGroupKey);
-    if (proposed.some(key => key === null) || new Set(proposed).size !== proposed.length) return false;
-    return groups.every(group => {
-        const keys = group.map(supportReferenceKey);
-        return accepted.some(whole => keys.every(key => whole.has(key)));
-    });
+    const proposedKeys = groups.map(supportGroupKey);
+    if (proposedKeys.some(key => key === null) || new Set(proposedKeys).size !== proposedKeys.length) return false;
+
+    const completeChunkGroups = [];
+    for (const acceptedGroup of claim.supportGroups) {
+        const hasOwner = acceptedGroup.some(ref => typeof ref.ownerChunkId === "string" && ref.ownerChunkId.length > 0);
+        if (!hasOwner) {
+            // Unmerged claims have no chunk-owner metadata; preserve the original
+            // exact whole-AND-group rule for those records.
+            completeChunkGroups.push(supportGroupKey(acceptedGroup));
+            continue;
+        }
+        if (acceptedGroup.some(ref => typeof ref.ownerChunkId !== "string" || !ref.ownerChunkId.length)) return false;
+        const byOwner = new Map();
+        for (const ref of acceptedGroup) {
+            const ownerRefs = byOwner.get(ref.ownerChunkId) || [];
+            ownerRefs.push(ref);
+            byOwner.set(ref.ownerChunkId, ownerRefs);
+        }
+        for (const ownerRefs of byOwner.values()) {
+            const key = supportGroupKey(ownerRefs);
+            if (key === null) return false;
+            completeChunkGroups.push(key);
+        }
+    }
+    if (new Set(completeChunkGroups).size !== completeChunkGroups.length) return false;
+    return proposedKeys.every(key => completeChunkGroups.includes(key));
 }
 function validRecordId(id) { return bounded(id, 180) && /^[a-z0-9][a-z0-9:_-]{7,179}$/i.test(id); }
 function recordEvidenceHash(ref) {
