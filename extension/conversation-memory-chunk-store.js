@@ -229,7 +229,12 @@ function validatePersistedAttribution(claim, refs, sourceTexts) {
             Array.isArray(claim.attribution.witnessCharacterIds) && claim.attribution.witnessCharacterIds.length === 0,
         sourceContent: claim.sourceContentStatus === "source-attested-truth-not-established"
     };
-    return Object.entries(checks).filter(([, valid]) => !valid).map(([key]) => key);
+    return Object.entries(checks).filter(([, valid]) => !valid).map(([key]) => {
+        if (key === "subjectId") return key + "-" + Boolean(subject.id) + "-" + Boolean(claim.subjectCharacterId);
+        if (key === "subjectStatus") return key + "-" + subject.status + "-" + claim.subjectAttributionStatus;
+        if (key === "subjectName") return key + "-" + Boolean(subject.name) + "-" + Boolean(claim.subject);
+        return key;
+    });
 }
 
 function rebuildPersistedAttribution(claim, refs, sourceTexts) {
