@@ -427,7 +427,7 @@ const withEntry = (memory, entry) => {
     const archived = ["critical", "high"].includes(entry.tier);
     next.dialoguePlane.candidates = next.dialoguePlane.candidates.filter(item => item.entryId !== entry.entryId);
     next.dialoguePlane.archive = next.dialoguePlane.archive.filter(item => item.entryId !== entry.entryId);
-    (archived ? next.dialoguePlane.archive : next.dialoguePlane.candidates).push(entry);
+    (archived ? next.dialoguePlane.archive : next.dialoguePlane.candidates).push(structuredClone(entry));
     next.dialoguePlane.revision++;
     return next;
 };
