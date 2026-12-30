@@ -597,7 +597,7 @@ export function createConversationMemoryChunkStore(options = {}) {
         generationsRequest.onsuccess = () => { existing = generationsRequest.result || []; finish(); };
         memoryRequest.onsuccess = () => { memoryEnvelope = memoryRequest.result || null; finish(); };
         parentRequest.onerror = generationsRequest.onerror = memoryRequest.onerror = () => abort(Object.assign(new Error("Generation initialization read failed."), { code: "storage-error" }));
-        await done;
+        try { await done; } catch (error) { if (failure) throw failure; throw error; }
         if (failure) throw failure;
         for (const generationId of supersededIds) await cleanupGeneration(identity, generationId);
         if (!created) fail("generation-initialization-failed", "Generation initialization did not complete.");
