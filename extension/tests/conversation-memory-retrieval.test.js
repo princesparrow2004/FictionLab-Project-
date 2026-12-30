@@ -196,3 +196,83 @@ test("an erasure committed during token-budget construction invalidates the retr
     assert.deepEqual(result.claims, []);
     assert.deepEqual(result.summaries, []);
 });
+
+
+test("erasing a relation target removes transitive dependants but preserves unrelated claims", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-transitive-chat", characterAvatar: "retrieval-transitive.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    const root = retrievalClaim("claim-root", localIdentity);
+    const middle = { ...retrievalClaim("claim-middle", localIdentity), relation: { type: "update", targetClaimId: "claim-root" } };
+    const leaf = { ...retrievalClaim("claim-leaf", localIdentity), relation: { type: "correction", targetClaimId: "claim-middle" } };
+    const unrelated = retrievalClaim("claim-unrelated", localIdentity);
+    localMemory.claims.push(root, middle, leaf, unrelated);
+    const erased = await eraseMemoryClaims(localMemory, ["claim-root"]);
+    const currentLedger = retrievalLedger(localIdentity, 1, erased.tombstones);
+    await persistRetrievalLedger(currentLedger);
+    const result = await retrieveConversationMemory(localMemory, {
+        claimIds: ["claim-root", "claim-middle", "claim-leaf", "claim-unrelated"]
+    }, { identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: currentLedger });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.claims.map(item => item.claimId), ["claim-unrelated"]);
+});
+
+test("a missing summary parent removes its child without removing an unrelated sibling", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-hierarchy-chat", characterAvatar: "retrieval-hierarchy.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(
+        retrievalClaim("claim-parent", localIdentity),
+        retrievalClaim("claim-child", localIdentity),
+        retrievalClaim("claim-sibling", localIdentity)
+    );
+    localMemory.summaries.push(
+        { id: "summary-parent", kind: "chapter", claimIds: ["claim-parent"] },
+        { id: "summary-child", kind: "scene", parentId: "summary-parent", claimIds: ["claim-child"] },
+        { id: "summary-sibling", kind: "scene", claimIds: ["claim-sibling"] }
+    );
+    const erased = await eraseMemoryClaims(localMemory, ["claim-parent"]);
+    const currentLedger = retrievalLedger(localIdentity, 1, erased.tombstones);
+    await persistRetrievalLedger(currentLedger);
+    const result = await retrieveConversationMemory(localMemory, {
+        claimIds: ["claim-child", "claim-sibling"]
+    }, { identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: currentLedger });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.summaries.map(item => item.id), ["summary-sibling"]);
+});
+
+test("conflict groups are excluded atomically when the complete group exceeds the item budget", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-atomic-budget-chat", characterAvatar: "retrieval-atomic-budget.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    const target = retrievalClaim("claim-target", localIdentity);
+    const related = {
+        ...retrievalClaim("claim-related", localIdentity),
+        relation: { type: "correction", targetClaimId: "claim-target" }
+    };
+    localMemory.claims.push(target, related);
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-related"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint,
+        erasureLedger: retrievalLedger(localIdentity), budget: { maxItems: 1 }
+    });
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.claims, []);
+    assert.deepEqual(result.excluded.map(item => item.claimId).sort(), ["claim-related", "claim-target"]);
+});
+
+test("tokenizer exceptions fail closed for non-empty retrieval", async () => {
+    const localIdentity = resolveConversationMemoryIdentity({
+        chatId: "retrieval-tokenizer-error-chat", characterAvatar: "retrieval-tokenizer-error.png"
+    });
+    const localMemory = { ...createEmptyConversationMemory(localIdentity), sourceFingerprint: fingerprint };
+    localMemory.claims.push(retrievalClaim("claim-tokenizer", localIdentity));
+    const result = await retrieveConversationMemory(localMemory, { claimIds: ["claim-tokenizer"] }, {
+        identity: localIdentity, sourceFingerprint: fingerprint, erasureLedger: retrievalLedger(localIdentity),
+        budget: { maxTokens: 10 }, countTokens: async () => { throw new Error("tokenizer unavailable"); }
+    });
+    assert.equal(result.status, "budget-unavailable");
+    assert.deepEqual(result.claims, []);
+});
