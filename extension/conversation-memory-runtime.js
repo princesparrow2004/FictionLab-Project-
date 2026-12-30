@@ -43,7 +43,7 @@ export function createConversationMemoryRuntime(options = {}) {
         if (!identity.valid || identity.storageKey !== expectedStorageKey) return { status: "stale-chat" };
         if (!Array.isArray(context.chat)) return { status: "chat-unavailable" };
 
-        let collected = await collectConversationSources(context.chat, identity, options);
+        let collected = await collectConversationSources(context.chat, identity, context);
         const loaded = await store.read(identity);
         if (loaded.status === "corrupt") return { status: "corrupt-memory", error: loaded.error };
         if (!["valid", "missing"].includes(loaded.status)) {
