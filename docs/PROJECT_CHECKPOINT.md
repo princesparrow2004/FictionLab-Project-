@@ -431,3 +431,11 @@ Every future audit or implementation prompt must require the following:
 - **Verification provenance:** GitHub Actions only. No local tests or local syntax checks were run or claimed. Earlier failed runs were superseded by this successful exact-SHA run; their results do not apply to the final SHA.
 - **Backup branch:** `backup/pre-r3-prompt-assembler` remains at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
 - **Review status:** Builder implementation and automated verification only. No independent audit approval is claimed. R4C, R5, and live host/device testing remain unstarted/deferred.
+
+
+### Final R4B role-attribution verification refresh
+
+- Final source/test tree including the postposed dialogue-tag regression: `fafc03ea2c419319590725724d6054a030c8be8b`.
+- GitHub Actions run [#865](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52711507395), run ID `52711507395`, job `163134627345`, checked out that exact SHA and succeeded. The added dialogue-tag test passed.
+- Final counts: R3 focused 57/57; chunk worker 7/7; structured-memory 34/34; atomic publication 15/15; focused Conversation Memory 107/107; R4 integration 144/144; full extension 513/513. All suites report zero failures, skips and cancellations. Configured syntax checks passed.
+- No workflow files were changed. This remains a Builder/CI checkpoint, not independent audit approval.
