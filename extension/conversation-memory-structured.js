@@ -236,7 +236,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
                 const contentHash = JSON.stringify({ text, sourceRanges });
                 const old = previous.get(id);
                 specs.push({
-                    id, kind, key, part: partIndex - 1,
+                    id, kind, key, part: partIndex - 1, boundaryStatus: "model-proposed",
                     chapterKey: kind === "chapter" ? key : part[0].chapterKey,
                     sceneKey: kind === "scene" ? key : null,
                     parentId: kind === "scene" ? summaryId("chapter", part[0].chapterKey, 0) : null,
