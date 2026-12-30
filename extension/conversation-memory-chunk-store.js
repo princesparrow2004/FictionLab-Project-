@@ -1116,6 +1116,59 @@ export function createConversationMemoryChunkStore(options = {}) {
                     },
                     sourceFingerprint: "", claims: [], summaries: [], updatedAt: null, pendingGeneration: null
                 };
+                // Manual claims survive source revisions. Automatically grounded
+                // claims survive only when they were grounded against this exact
+                // source snapshot. Contradictions remain separate claim records.
+                const currentSources = new Map(generation.manifest.sources.map((source, index) =>
+                    [source.messageId, { ...source, sourceOrdinal: index }]));
+                const retained = [];
+                for (const claim of previous.claims || []) {
+                    if (isErased(claim)) continue;
+                    if (claim.groundingStatus === "manual") { retained.push(claim); continue; }
+                    if (claim.modelVersion !== MEMORY_MODEL_VERSION) {
+                        if (previous.sourceFingerprint === sourceFingerprint) retained.push({ ...claim, legacyUnstructured: true });
+                        continue;
+                    }
+                    const retainedGroups = [];
+                    for (const group of claim.supportGroups || []) {
+                        const nextGroup = [];
+                        for (const ref of group) {
+                            const source = currentSources.get(ref.messageId);
+                            if (!source || source.sourceHash !== ref.sourceHash ||
+                                ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
+                                !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+                                ref.start < 0 || ref.end <= ref.start || ref.end > source.length) break;
+                            nextGroup.push({ ...ref, sourceOrdinal: source.sourceOrdinal });
+                        }
+                        if (nextGroup.length === group.length && nextGroup.length) retainedGroups.push(nextGroup);
+                    }
+                    if (!retainedGroups.length) continue;
+                    const ordered = retainedGroups.flat().sort((a, b) =>
+                        a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
+                    const refreshed = reconcileStructuredClaimAttribution({ ...claim, supportGroups: retainedGroups },
+                        generation.manifest.sources.map(source => ({
+                            ...source, ...(sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId])
+                        })));
+                    if (validatePersistedAttribution(refreshed, ordered, sourceTexts).length) continue;
+                    retained.push({ ...refreshed, firstSourceOrdinal: ordered[0].sourceOrdinal,
+                        firstSourceOffset: ordered[0].start });
+                }
+                const byId = new Map(retained.map(claim => [claim.id, claim]));
+                for (const claim of chunkClaims) {
+                    const existing = byId.get(claim.id);
+                    if (!existing) {
+                        byId.set(claim.id, claim);
+                        continue;
+                    }
+                    if (existing.groundingStatus === "manual") continue;
+                    const merged = mergeStructuredChunkClaims([[existing], [claim]]);
+                    if (merged.conflicts.length || merged.claims.length !== 1) {
+                        result = { status: "cross-chunk-claim-conflict", memory: null };
+                        return;
+                    }
+                    byId.set(claim.id, merged.claims[0]);
+                }
+                const claims = [...byId.values()];
                 const sourceSnapshot = generation.manifest.sources.map((source, index) => {
                     const supplied = sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId];
                     return { ...source, ...(supplied || {}), messageId: source.messageId,
@@ -1246,59 +1299,6 @@ export function createConversationMemoryChunkStore(options = {}) {
                     return;
                 }
 
-                // Manual claims survive source revisions. Automatically grounded
-                // claims survive only when they were grounded against this exact
-                // source snapshot. Contradictions remain separate claim records.
-                const currentSources = new Map(generation.manifest.sources.map((source, index) =>
-                    [source.messageId, { ...source, sourceOrdinal: index }]));
-                const retained = [];
-                for (const claim of previous.claims || []) {
-                    if (isErased(claim)) continue;
-                    if (claim.groundingStatus === "manual") { retained.push(claim); continue; }
-                    if (claim.modelVersion !== MEMORY_MODEL_VERSION) {
-                        if (previous.sourceFingerprint === sourceFingerprint) retained.push({ ...claim, legacyUnstructured: true });
-                        continue;
-                    }
-                    const retainedGroups = [];
-                    for (const group of claim.supportGroups || []) {
-                        const nextGroup = [];
-                        for (const ref of group) {
-                            const source = currentSources.get(ref.messageId);
-                            if (!source || source.sourceHash !== ref.sourceHash ||
-                                ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
-                                !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
-                                ref.start < 0 || ref.end <= ref.start || ref.end > source.length) break;
-                            nextGroup.push({ ...ref, sourceOrdinal: source.sourceOrdinal });
-                        }
-                        if (nextGroup.length === group.length && nextGroup.length) retainedGroups.push(nextGroup);
-                    }
-                    if (!retainedGroups.length) continue;
-                    const ordered = retainedGroups.flat().sort((a, b) =>
-                        a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
-                    const refreshed = reconcileStructuredClaimAttribution({ ...claim, supportGroups: retainedGroups },
-                        generation.manifest.sources.map(source => ({
-                            ...source, ...(sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId])
-                        })));
-                    if (validatePersistedAttribution(refreshed, ordered, sourceTexts).length) continue;
-                    retained.push({ ...refreshed, firstSourceOrdinal: ordered[0].sourceOrdinal,
-                        firstSourceOffset: ordered[0].start });
-                }
-                const byId = new Map(retained.map(claim => [claim.id, claim]));
-                for (const claim of chunkClaims) {
-                    const existing = byId.get(claim.id);
-                    if (!existing) {
-                        byId.set(claim.id, claim);
-                        continue;
-                    }
-                    if (existing.groundingStatus === "manual") continue;
-                    const merged = mergeStructuredChunkClaims([[existing], [claim]]);
-                    if (merged.conflicts.length || merged.claims.length !== 1) {
-                        result = { status: "cross-chunk-claim-conflict", memory: null };
-                        return;
-                    }
-                    byId.set(claim.id, merged.claims[0]);
-                }
-                const claims = [...byId.values()];
                 const availableClaimIds = new Set(claims.map(claim => claim.id));
                 if (chunkClaims.some(claim => claim.relation?.targetClaimId && !availableClaimIds.has(claim.relation.targetClaimId))) {
                     result = { status: "invalid-claim-relationship", memory: null };
