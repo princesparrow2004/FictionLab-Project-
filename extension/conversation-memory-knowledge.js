@@ -477,7 +477,9 @@ export function validateKnowledgeChunkRecords(records, acceptedClaims, identity,
         const acquired = chronology(acquisitionGroups.groups);
         const descriptorIdentityValid = acquisitionGroups.groups.flat().every(ref => {
             const registry = uniqueRegistry(sourceMap.get(ref.messageId));
-            return Boolean(registry?.byId.has(descriptor.characterId) &&
+            const character = registry?.byId.get(descriptor.characterId);
+            return Boolean(character && (descriptor.kind !== "observation" ||
+                character.aliases.some(alias => aliasOccurs(ref.evidenceQuote, alias))) &&
                 (descriptor.kind !== "disclosure" || ref.recipientId === descriptor.characterId));
         });
         if (!descriptorIdentityValid || JSON.stringify(expected) !== JSON.stringify(item.chronology) ||
@@ -654,8 +656,11 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
         if (item) {
             checkCommon(item, claim, "observation");
             if (sourceMap && Array.isArray(item.supportGroups) && Array.isArray(item.limitations) &&
-                (!item.supportGroups.flat().every(ref => uniqueRegistry(sourceMap.get(ref.messageId))?.byId.has(item.characterId)) ||
-                !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(item.scope)) ||
+                (!item.supportGroups.flat().every(ref => {
+                    const registry = uniqueRegistry(sourceMap.get(ref.messageId));
+                    const character = registry?.byId.get(item.characterId);
+                    return Boolean(character && character.aliases.some(alias => aliasOccurs(ref.evidenceQuote, alias)));
+                }) || !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(item.scope)) ||
                 item.limitations.some(value => !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(value))))) {
                 errors.push("Observation identity or perceived scope is not supported by its canonical evidence.");
             }
@@ -686,8 +691,9 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
                 (item.deliveryStatus === "addressed-only" && (!Array.isArray(item.recipientCharacterIds) || !item.recipientCharacterIds.some(id => refs.some(ref => ref.recipientId === id)))) ||
                 (sourceMap && !refs.every(ref => {
                     const registry = uniqueRegistry(sourceMap.get(ref.messageId));
-                    return registry?.byId.has(item.providerCharacterId) &&
-                        item.recipientCharacterIds.every(id => registry.byId.has(id));
+                    const provider = registry?.byId.get(item.providerCharacterId);
+                    return Boolean(provider && provider.aliases.some(alias => aliasOccurs(ref.evidenceQuote, alias)) &&
+                        item.recipientCharacterIds.every(id => registry.byId.has(id)));
                 }))) {
                 errors.push("Disclosure provider or recipient identity is not source-grounded.");
             }
