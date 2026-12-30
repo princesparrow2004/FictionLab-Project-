@@ -1,6 +1,6 @@
 # R4B Slice 2 — witness, disclosure and character-knowledge ledger
 
-**Status:** Auditor-authored implementation contract. Not implemented or accepted.  
+**Status:** Implemented and independently accepted (Gates 2A/2B/2C) at code/test SHA `71f77c093d5d34cd102e01e2ba57fb366a98181d`; see the final acceptance record in `docs/PROJECT_CHECKPOINT.md`. 
 **Baseline:** `main` at `a7383345f43dc984ed251d4d929ea04a0f09cf60`.  
 **Protected backup:** `backup/pre-r3-prompt-assembler` at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`; do not modify.
 
@@ -179,3 +179,9 @@ The production integration is committed at implementation SHA 967beb352d72c84475
 **Exact-SHA CI:** run #1047 (https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52806807414), run ID 52806807414, job ID 163458041328, checked out and explicitly verified 704a65bdf34c5d70f66d93eed36bc86c5dd46b5e. Focused R3 suites passed 57/57; chunk worker passed 7/7; structured extraction passed 50/51 with the cross-chunk positive case failing. Atomic publication, focused Conversation Memory, R4 integration, full extension suite and syntax checks were skipped by the workflow after the failure. This run does not establish complete regression or syntax success.
 
 **Next action:** Builder must correct the two acquisition-evidence linkage checks without weakening transition-local claim support or canonical candidate validation. The auditor will then add/retain end-to-end publication and lifecycle regressions, independently inspect the production diff, and rerun focused and full GitHub Actions verification against the exact final SHA. Do not start Slice 3, R4C or R5; Gate 2C remains outstanding.
+
+## Final implementation and acceptance record (2026-12-30)
+
+Slice 2 was implemented on the existing schema-v5 conversation-memory, chunk-worker and atomic-publication paths. Gate 2A's pure validators and compatibility boundary, Gate 2B's real provider-to-worker integration and stale-evidence backup restore, and Gate 2C's prompt/POV firewall criterion were independently reviewed and accepted. The exact scope, test evidence, limitations and CI logs are recorded in `docs/PROJECT_CHECKPOINT.md` under “R4B Slice 2 — final independent acceptance”.
+
+Acceptance is intentionally bounded: observations are review-required, disclosures are addressed-only/unresolved, and `knows`/`unaware` are rejected because the current host contract provides no deterministic sensory or delivery/read receipt. Slice 2 is an evidence ledger, not a character-POV permission system or a claim of full epistemic admission. Hierarchical summaries/consolidation and relevance retrieval remain subsequent R4B work; prompt compaction/reconstruction remains R4C.
