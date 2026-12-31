@@ -996,3 +996,19 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Adversarial coverage:** delayed state-load resolution; delayed state-load rejection with unhandled-rejection observation; timeout while final prompt preparation is pending; timeout immediately before the publication mutex; timeout cancellation during playthrough persistence; and an independent overlapping same-chat invocation with a distinct ephemeral prompt array.
 - **Execution policy:** no local tests or local syntax checks were run.
 - **Scope/limitations:** this does not provide SillyTavern host dispatch acknowledgement or end-to-end isolation for its shared global extension-prompt registry. The FIFO mutex still serializes FictionLab registration only. Non-cancellable asynchronous reads may finish after timeout, but ownership checks prevent their continuations from publishing. R4C remains **NOT ACCEPTED** pending its separate host-contract, provider-dispatch, accounting, and live-host requirements.
+
+
+### R4 timeout hardening — persistence transaction cancellation regression follow-up
+
+- **Production implementation SHA:** `bd7194e26342acfe5333edf5b21ffa6d957501a6`.
+- **Final regression-test SHA:** `6af7a0bd20682d8834577ea53fdb6daaf679af9b` (adds a direct in-flight IndexedDB transaction-abort regression; production source is unchanged from the implementation SHA above).
+- **Documentation/checkpoint SHA:** pending identification of the checkpoint commit that first adds this follow-up record; the identifier is pinned in the immediate follow-up checkpoint commit.
+- **GitHub Actions:** Run [#1500 / 52924882188](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52924882188), job ID `163853492040`, completed successfully.
+- **Workflow head_sha:** `6af7a0bd20682d8834577ea53fdb6daaf679af9b`.
+- **Raw checkout evidence:** `Verified checkout SHA: 6af7a0bd20682d8834577ea53fdb6daaf679af9b`; exact match with the regression-test SHA.
+- **Focused suites:** all 15 focused commands passed. The production callback timeout suite passed 6/6; the playthrough-state integration stage passed 164/164. **Focused total: 603 passed, zero failed, zero skipped, zero todos.**
+- **Complete extension suite:** 782/782 passed; zero failures, zero skipped tests, zero todos.
+- **Syntax:** configured JavaScript syntax-check stage passed.
+- **Workflow completion:** all configured stages and cleanup steps succeeded; no skipped or cancelled stage.
+- **Additional persistence evidence:** a pending generation-owned save receives the invocation AbortSignal; cancellation is propagated through the runtime mutation queue to the IndexedDB read/write transaction. The transaction aborts before its durable put and the uncommitted in-memory mutation is rolled back when it remains the latest mutation.
+- **Scope:** this remains an extension-side timeout hardening result only. It does not establish host dispatch acknowledgement or global SillyTavern prompt-registry isolation. R4C remains **NOT ACCEPTED** pending its independent host-contract, provider-dispatch, accounting, and live-host requirements.
