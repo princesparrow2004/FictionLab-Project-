@@ -5,7 +5,7 @@ export const AI_COMPACTED_SUMMARY_PREFIX =
     "[AI-compacted summary — derived prompt aid; source claims remain authoritative]";
 
 function sameArray(left, right) {
-    return JSON.stringify(left) === JSON.stringify(right);
+    return canonicalPromptFenceSerialization(left) === canonicalPromptFenceSerialization(right);
 }
 
 function stableRef(ref) {

@@ -1236,6 +1236,10 @@ test("visibility metadata survives memory validation, summary hashing and retrie
     memory.modelVersion = MEMORY_MODEL_VERSION;
     memory.sourceFingerprint = "b".repeat(64);
     memory.claims = extracted.accepted;
+    for (const group of memory.claims[0].supportGroups) for (const ref of group) {
+        ref.ownerChunkId = "visibility-chunk";
+        ref.evidenceHash = "d".repeat(64);
+    }
     memory.summaries = buildIncrementalMemorySummaries([], memory.claims, {
         sourceFingerprint: memory.sourceFingerprint
     }).summaries;
