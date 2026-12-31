@@ -53,6 +53,7 @@ test("actual production callback fences delayed state-load resolution after invo
     let statusRenders = 0;
     const interceptor = makeInterceptor(context, {
         blueprint,
+        getContext: () => context,
         loadChatState: () => stateLoad.promise,
         renderStatus: () => { statusRenders++; },
         onRequest: value => { request = value; requestReady.resolve(value); }
@@ -88,6 +89,8 @@ test("actual production callback observes delayed state-load rejection after tim
     try {
         const interceptor = makeInterceptor(context, {
             blueprint,
+            getContext: () => context,
+            renderStatus: () => {},
             loadChatState: () => stateLoad.promise,
             onRequest: value => { request = value; requestReady.resolve(value); }
         });
@@ -116,6 +119,7 @@ test("actual production callback cannot reach prompt registration when its final
     let statusRenders = 0;
     const interceptor = makeInterceptor(context, {
         blueprint,
+        getContext: () => context,
         loadChatState: async () => ({ state, status: "ok" }),
         persistChatState: async () => {},
         applyProviderTokenBudget: () => budget.promise,
@@ -145,6 +149,7 @@ test("one timed-out production invocation does not abort an independent invocati
     const firstRequestReady = deferred();
     const interceptor = makeInterceptor(context, {
         blueprint,
+        getContext: () => context,
         loadChatState: () => ++loads === 1 ? delayed.promise : Promise.resolve({ state, status: "ok" }),
         persistChatState: async () => {},
         applyProviderTokenBudget: async () => null,
