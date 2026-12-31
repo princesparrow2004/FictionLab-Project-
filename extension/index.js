@@ -784,7 +784,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                 return;
             }
             let memoryFenceState = null;
-            if (conversationMemoryStore && hostGenerationDispatchCapability.available) {
+            if (conversationMemoryStore && conversationMemoryProfileAdapter && hostGenerationDispatchCapability.available) {
                 try {
                     const liveContext=getLiveContext(), memoryIdentity=resolveConversationMemoryIdentity(liveContext||{});
                     if(memoryIdentity.valid&&Array.isArray(liveContext.chat)){
@@ -835,7 +835,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                     sourceFingerprint:snapshot.sourceFingerprint,erasureLedgerRevision:ledgerRevision,
                                     state,context:liveContext,budget:fenceBudget,promptMode:"world:"+String(type||"default"),compactionModel
                                 });
-                                if(compactionInput.status==="ok"&&dependencies&&counter&&typeof conversationMemoryProfileAdapter!=="undefined"&&
+                                if(compactionInput.status==="ok"&&dependencies&&counter&&conversationMemoryProfileAdapter&&
                                     typeof conversationMemoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
                                     const providerFence=await createPromptGenerationFence(dependencies,
                                         JSON.stringify(compactionInput.segments),memoryGeneration);
