@@ -363,3 +363,17 @@ All R5 security guarantees preserved:
 
 **Final disposition:** All security requirements verified through existing `r5-assets.test.js` and `r5-compatibility.test.js` plus new identity/isolation tests.
 
+
+---
+
+## Follow-up — scenario introduction and linked-record navigation (2026-12-31)
+
+A live reinspection of the Lunmere fixture and the Android screenshots identified two presentation defects not covered by the original R5 closure record:
+
+1. `scenario.customIntroduction` is Quill HTML in the authoritative API packet. Escaping the whole value exposed HTML tags and entity references. The view now converts it to readable inert text, decodes numeric/common named entities, preserves paragraph/heading breaks, and substitutes a neutral marker for embedded images. No imported HTML or event attributes are executed.
+2. `linkedPieces` relationships were rendered as raw IDs. The view now resolves them against the same imported record set and displays named, typed links in record cards and Lore cards. Selecting a link switches to Lore, opens the target record and scrolls it into view. Unresolved IDs remain explicit; relationships are not inferred or fabricated.
+
+Fixture evidence: Celeste Rothwell (`lp-1797300000000-160`) links to Intimacy: Celeste Rothwell (`lp-1797300000000-161`); Dmitri Vereshchagin (`lp-1797300000000-162`) links to Intimacy: Dmitri Vereshchagin (`lp-1797300000000-163`). Rule records such as Combat Outcomes and Size and Volume Scale remain separate `rule` records and are not reclassified as characters.
+
+Changed production/test files: `extension/fictionlab-ui.js`, `extension/index.js`, `extension/style.css`, `extension/tests/r5-ui.test.js`, and `extension/tests/r5-compatibility.test.js`. Exact-SHA CI evidence is pending for final `main` SHA `d0be08b49b9a153d96bd6c9315a619477efbb080`. Local Node verification was not run: the available container cannot resolve GitHub to materialize the repository, so CI results must not be described as local test results.
+

@@ -1,5 +1,14 @@
 # FictionLab Project Checkpoint
 
+## R5 scenario presentation follow-up — 2026-12-31
+
+- Live fixture inspection confirmed that `scenarioRoot` / the authoritative `apiPackets[].data` includes `customIntroduction` as Quill HTML with numeric/named HTML entities. The prior view escaped that serialized markup as text, producing visible tags and entity codes.
+- `renderRichIntroduction()` now decodes numeric and common named entities, converts exported paragraph/heading/line-break structure into readable paragraphs, strips source markup, and replaces embedded image tags with a neutral illustration marker. Imported markup is never executed.
+- Record cards now resolve each declared `linkedPieces` ID against the imported record index and display the target's title and type as a keyboard-focusable link. The delegated production view handler opens the Lore tab, expands the exact target entry and scrolls it into view. Lore cards also expose their own declared relationships. Dangling IDs remain visibly marked unavailable; no relationships are invented.
+- Fixture-backed compatibility coverage asserts the real introduction field is retained. UI regressions cover entity decoding, inert markup, named character-to-intimacy relationships and linked relationships within Lore cards.
+- The follow-up is implemented on `main` at `d0be08b49b9a153d96bd6c9315a619477efbb080`. Exact-SHA CI verification is pending. Local Node execution was not possible in this environment because the container could not resolve `github.com`; do not report local test execution. CI evidence will be recorded separately.
+
+
 > Rolling, evidence-based project status. This file is the quick handoff record; `docs/BUILD_PLAN.md` remains the detailed requirements and acceptance checklist.
 >
 > **Update rule:** After every repository audit or implementation stage, verify the live `main` HEAD, inspect the relevant source/tests and exact-commit CI, then update this file. Never trust a prior checkpoint or implementation report without rechecking it. If this file conflicts with the repository, the repository and verified evidence win.
