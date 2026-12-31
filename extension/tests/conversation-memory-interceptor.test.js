@@ -39,13 +39,16 @@ async function invokeProductionGuard({ prompt = makePrompt(), sources = [source]
     const context = { chatId: "chat-a", chatMetadata: {
         functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "hash" }
     }, chat: canonical };
+    const liveFingerprint = await sha256Hex(sources.map(item => item.messageId + ":" + item.sourceHash).join("\n"));
+    const liveSummaries = summaries.map(item => ({ ...item, sourceFingerprint: liveFingerprint }));
     let prepared = null;
     const interceptor = createFictionLabGenerateInterceptor({
         getContext: () => context, getStorage: () => ({}),
         resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
         onReady: async (_blueprint, _context, ephemeralChat) => {
             prepared = await prepareConversationMemoryPrompt({
-                promptMessages: ephemeralChat, identity, sources, claims, summaries, sourceFingerprint,
+                promptMessages: ephemeralChat, identity, sources, claims, summaries: liveSummaries,
+                sourceFingerprint: liveFingerprint,
                 excludedMessageIds, content: "Compacted memory", segments: [segment],
                 countTokens, providerLimit, reservedTokens: 100, promptSections
             });
@@ -75,13 +78,13 @@ test("partially covered source remains raw in the actual callback prompt", async
 
 test("uncovered messages between eligible turns cannot be crossed or dropped", async () => {
     const secondText = "Bob opened the door.";
-    const second = { ...source, messageId: "m2", sourceOrdinal: 2, messageIndex: 2,
+    const second = { ...source, messageId: "m2", sourceOrdinal: 1, messageIndex: 2,
         sourceHash: "b".repeat(64), text: secondText };
-    const secondRef = { ...ref, messageId: "m2", sourceOrdinal: 2, sourceHash: second.sourceHash,
+    const secondRef = { ...ref, messageId: "m2", sourceOrdinal: 1, sourceHash: second.sourceHash,
         end: secondText.length, evidenceQuote: secondText };
-    const secondRange = { ...range, messageId: "m2", sourceOrdinal: 2, sourceHash: second.sourceHash,
+    const secondRange = { ...range, messageId: "m2", sourceOrdinal: 1, sourceHash: second.sourceHash,
         end: secondText.length };
-    const secondClaim = { ...claim, id: "c2", supportGroups: [[secondRef]], firstSourceOrdinal: 2 };
+    const secondClaim = { ...claim, id: "c2", supportGroups: [[secondRef]], firstSourceOrdinal: 1 };
     const secondSummary = { ...summary, id: "s2", claimIds: ["c2"], sourceRanges: [secondRange],
         text: secondText, contentHash: JSON.stringify({ text: secondText, sourceRanges: [secondRange] }) };
     const prompt = [
