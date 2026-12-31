@@ -56,7 +56,9 @@ Before coding, inspect current `main` and live source, not this assignment's bas
 
 Add focused `node:test` files using repository conventions, e.g. `extension/tests/r5-dashboard.test.js` and `r5-assets.test.js`. Tests must assert observable behaviour and non-mutation/isolation invariants, not merely mock call counts.
 
-**Dashboard/data:** no blueprint; malformed blueprint; missing optional/null fields; unknown future fields; empty/large collections; duplicate IDs; deterministic ordering; search/filter boundaries; no-result/error states; no mutation of blueprint or unknown fields.
+**UI parity/visual regression:** create a traceable inventory of every reference page, section, component, state and interaction; assert implementation coverage; compare screenshots at representative desktop and narrow Android viewport sizes; verify typography, colours, spacing, section ordering, image aspect/cropping, map/illustration placement, portrait galleries, long content, navigation, loading/empty/error states and host-theme isolation.
+
+**Scenario compatibility/data integrity:** use multiple real authorized scenario fixtures of differing complexity; account for every source field, record and declared asset as rendered, preserved-but-unsupported, or explicitly rejected with a reason; cover no blueprint, malformed blueprint, missing optional/null fields, unknown future fields, empty/large collections, duplicate IDs, deterministic ordering, search/filter boundaries, no-result/error states, source checksum preservation and no mutation of blueprint/unknown fields.
 
 **State/isolation/concurrency:** two chats sharing one blueprint; branch/duplicate clean-start semantics; delayed reads/writes after chat switch; stale revision/CAS conflicts; reset/restore; invalid values; no cross-chat or blueprint mutation.
 
