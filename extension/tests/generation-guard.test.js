@@ -184,17 +184,24 @@ test("two overlapping Quiet generations have independent request identities", as
 test("cancelling one overlapping invocation prevents only its dispatch", async () => {
     const context = makeContext("cancel-chat");
     let firstRequest;
+    let releaseFirst;
+    const firstGate = new Promise(resolve => { releaseFirst = resolve; });
     const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
         resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
         onReady: async (...args) => {
-            if (args[5] === "normal") firstRequest = args[6];
+            if (args[5] === "normal") {
+                firstRequest = args[6];
+                await firstGate;
+            }
         } });
     const firstDispatched = [];
     const secondDispatched = [];
     const first = hostRun(interceptor, [], "normal", () => firstDispatched.push("first"));
     const second = hostRun(interceptor, [], "quiet", () => secondDispatched.push("second"));
-    await Promise.resolve();
+    for (let i = 0; i < 5 && !firstRequest; i++) await Promise.resolve();
+    assert.ok(firstRequest, "first invocation reached its awaited interceptor");
     assert.equal(firstRequest.reject(), true);
+    releaseFirst();
     const [a, b] = await Promise.all([first, second]);
     assert.deepEqual(a, { dispatched: false, aborted: true });
     assert.deepEqual(b, { dispatched: true, aborted: false });
