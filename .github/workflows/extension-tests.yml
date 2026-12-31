@@ -1,6 +1,7 @@
 name: FictionLab extension tests
 # Gate 3 auditor regressions run independently before the full suite.
 # R5 plan, assignment, and checkpoint changes are exact-SHA CI-gated.
+# Keep local verification mandatory in the implementation handoff; Actions remains authoritative.
 
 on:
   push:
