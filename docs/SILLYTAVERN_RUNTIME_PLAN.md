@@ -443,3 +443,12 @@ Reviewed SillyTavern 1.20.2 at commit `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`
 The smallest robust host change is an invocation-scoped generation context shared by ordinary and raw paths: opaque ID, generation type, dry-run state, immutable provider/API snapshot, final mutable structured payload, request-local awaited abort/replacement gate, and an authoritative shape-aware tokenizer result with an explicit estimate/failure indicator. Prompt-section injection must be request-local rather than backed only by the shared extension-prompt registry. The dispatch function must consume the same captured provider snapshot and signal.
 
 **Decision:** R4C remains **NOT ACCEPTED**. The ordinary pre-dispatch ownership and abort route is now implemented and tested against the reviewed source contract. Raw request-specific rejection, provider snapshot isolation, request-local extension-prompt sections, authoritative structured counting and live-host integration remain unproven. Do not reopen R4A/R4B or start R5, R6 or trusted character-knowledge acquisition.
+
+### R4 extension-side final hardening — 2026-12-31
+
+- FictionLab's generation guard now provides an invocation-scoped FIFO mutex for prompt-registration critical sections and an active-owner/aborted-signal predicate. Timeout-late continuations are fenced after awaited work and before prompt registration, evaluation-state publication, ephemeral prompt-array replacement and UI side effects.
+- The race retains a rejection handler on the underlying callback promise, so a callback rejection after timeout is observed and does not become an unhandled rejection.
+- The mutex serializes FictionLab's registration callbacks but cannot isolate the host's global extension-prompt registry across provider dispatch. The host has no request-correlated consumed-registration acknowledgement; therefore no-overwrite/no-leak behaviour across complete overlapping dispatch lifetimes is not proven.
+- Regression tests cover timeout followed by late resolution and attempted prompt/chat/runtime-state mutation, plus FIFO registration order for overlapping invocations.
+- The repository owner intentionally deleted the historical backup branch; `main` is the sole working branch. No backup branch is required or should be recreated.
+- R4C remains NOT ACCEPTED. Issues #6092 and #6547 and provider-wire HTTP byte inspection remain external host/runtime boundaries for post-R6 live SillyTavern/Android validation.
