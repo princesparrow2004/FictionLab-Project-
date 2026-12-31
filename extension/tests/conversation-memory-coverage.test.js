@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deriveWholeMessageCoverage, reconstructPromptMessages } from "../extension/conversation-memory-coverage.js";
-import { sha256Hex } from "../extension/runtime-contract.js";
+import { deriveWholeMessageCoverage, reconstructPromptMessages } from "../conversation-memory-coverage.js";
+import { sha256Hex } from "../runtime-contract.js";
 
 const identity = { valid: true, chatId: "chat-a", branchId: "branch-a" };
 const source = { messageId: "m1", chatId: "chat-a", branchId: "branch-a", sourceHash: "a".repeat(64),
