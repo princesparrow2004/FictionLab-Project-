@@ -5,6 +5,11 @@ const stableRange = ref => ({
     branchId: ref.branchId, start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal
 });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function isUtf16Boundary(value, offset) {
+    if (offset <= 0 || offset >= value.length) return true;
+    const before = value.charCodeAt(offset - 1), after = value.charCodeAt(offset);
+    return !(before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF);
+}
 
 /**
  * Re-derives whole-message coverage from current canonical source and validated
@@ -86,6 +91,7 @@ export async function deriveWholeMessageCoverage({
                     ref.branchId !== identity.branchId || ref.sourceOrdinal !== source.sourceOrdinal ||
                     !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
                     ref.start < 0 || ref.end <= ref.start || ref.end > source.text.length ||
+                    !isUtf16Boundary(source.text, ref.start) || !isUtf16Boundary(source.text, ref.end) ||
                     typeof ref.evidenceQuote !== "string" || source.text.slice(ref.start, ref.end) !== ref.evidenceQuote) continue;
                 const list = refsBySource.get(source.messageId) || [];
                 list.push({ start: ref.start, end: ref.end, kind: "memory", claimId: claim.id, summaryIds });
@@ -128,8 +134,10 @@ export async function deriveWholeMessageCoverage({
         const usedSummaryIds = [...new Set(unique.flatMap(item => item.summaryIds))].sort();
         result.push({
             messageId: source.messageId, chatId: source.chatId, branchId: source.branchId,
-            sourceHash: source.sourceHash, sourceOrdinal: source.sourceOrdinal, messageIndex: source.messageIndex,
-            sourceLength: source.text.length, sourceText: source.text, intervals: classified,
+            sourceHash: source.sourceHash, sourceRevision: source.sourceHash,
+            dependencyFingerprint: sourceFingerprint, sourceOrdinal: source.sourceOrdinal, messageIndex: source.messageIndex,
+            role: source.role, speaker: source.speaker, sourceLength: source.text.length,
+            sourceText: source.text, intervals: classified,
             claimIds: usedClaimIds, summaryIds: usedSummaryIds, dialoguePreserved: false
         });
     }
@@ -166,8 +174,12 @@ export function reconstructPromptMessages(messages, coverage, options = {}) {
         const id = message?.extra?.fictionlabMemorySourceId;
         const proof = typeof id === "string" ? covered.get(id) : null;
         const original = typeof message?.original_mes === "string" ? message.original_mes : message?.mes;
+        const promptRole = message?.is_user ? "user" : message?.is_system ? "system" : "assistant";
+        const promptSpeaker = typeof message?.name === "string" ? message.name : "";
         if (proof && original === proof.sourceText &&
             (proof.messageIndex === undefined || message?.index === proof.messageIndex) &&
+            (proof.role === undefined || proof.role === promptRole) &&
+            (proof.speaker === undefined || proof.speaker === promptSpeaker) &&
             !message.is_system && !message.is_tool) run.push({ index: i, message, proof });
         else {
             if (run.length) runs.push(run);
