@@ -964,3 +964,17 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **No local tests or syntax checks were run.**
 - **Acceptance boundary:** passing tests verify the implemented extension-side guards and serialization ordering, not end-to-end isolation of the host's global extension-prompt registry across overlapping dispatch lifetimes. R4C remains NOT ACCEPTED; do not report all R4A/R4B/R4C requirements as newly implemented by this hardening increment.
 - **Branch state:** GitHub's branch listing exposes only `main`. The repository owner intentionally deleted the historical backup ref; it is not required and must not be recreated.
+
+
+### Historical exact-SHA verification — checkpoint commit after R4 timeout fencing
+
+- **Implementation SHA:** `06eae776d422f65bb2223c538ae4a084c9afe9c6` (the preceding R4 extension-side timeout-fencing implementation; its Run #1461 record above is retained unchanged).
+- **Checkpoint/documentation SHA:** `ae7ba1994232ea66d8b76ac3b0b66aa8cbc46508`.
+- **GitHub Actions:** push run [#1462 / 52922421113](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52922421113), job ID `163845475794`, completed successfully.
+- **Workflow head_sha:** `ae7ba1994232ea66d8b76ac3b0b66aa8cbc46508`.
+- **Raw checkout evidence:** the job log's checkout command and exact-SHA assertion both target this commit; it prints `Verified checkout SHA: ae7ba1994232ea66d8b76ac3b0b66aa8cbc46508`.
+- **Focused suite results:** R3 16/16, scheduled prompt 1/1, runtime preview 32/32, generation guard 23/23, legacy SillyTavern adapter 5/5, R4C host capability 6/6, compaction/prompt fence/coverage 29/29, production generation-interceptor helper 14/14, R4B chunk worker 7/7, structured extraction/summaries 59/59, hierarchical generation 7/7, atomic publication 17/17, Conversation Memory/dialogue/runtime 217/217, and R4 playthrough integration 162/162. All focused commands passed (595 focused test executions in total; some test files are intentionally exercised by more than one focused stage).
+- **Complete extension suite:** 774/774 passed; 0 failures, 0 skipped, 0 todos.
+- **Syntax:** configured JavaScript syntax-check step passed.
+- **Workflow completion:** the single `extension-tests` job and all configured steps completed successfully; no skipped or cancelled stage.
+- **Execution policy:** no local tests or syntax checks were run. This is historical verification of the checkpoint SHA, not evidence for any later implementation.
