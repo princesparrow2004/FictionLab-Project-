@@ -680,7 +680,7 @@ Semantic retrieval is not wired into the SillyTavern extension runtime. The only
 
 The authoritative specification, 34 acceptance criteria and regression matrix are in [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md). Stage 2 adds schema-v5 generation/chunk stores, deterministic owned source ranges, chunk-level leases/retries/recovery, a completion barrier and atomic publication. Raw source text and prompts are not persisted in the new stores.
 
-**Status:** Stage 2 Gates 1–4 are implemented and independently audited. Gate 4's exact-SHA verification is recorded in [PROJECT_CHECKPOINT.md](PROJECT_CHECKPOINT.md) and [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md): run #680 checked out exact SHA `1c4b23c05073612504e79761fcf4c460687da751`, passed 474/474 complete-suite tests, all focused suites, and configured syntax checks with zero failures, cancellations or skips. This completes R4B Stage 2 automated work, not all R4B work. R5 remains blocked by the required R4C/build-plan sequencing. Live host/device verification remains deferred until after R6.
+**Status:** Stage 2 Gates 1–4 are implemented and independently audited. Gate 4's exact-SHA verification is recorded in [PROJECT_CHECKPOINT.md](PROJECT_CHECKPOINT.md) and [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md): run #680 checked out exact SHA `1c4b23c05073612504e79761fcf4c460687da751`, passed 474/474 complete-suite tests, all focused suites, and configured syntax checks with zero failures, cancellations or skips. This completes R4B Stage 2 automated work, not all R4B work. R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout by the required R4C/build-plan sequencing. Live host/device verification remains deferred until after R6.
 ### R4B Slice 4 — consolidated end-to-end hierarchical generation, publication and runtime retrieval
 
 **Status:** independently accepted on pre-documentation `main` SHA `3ec0691a9297cb9ce0d2370488433ba536851f35`; exact-SHA GitHub Actions run [#1280](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52852234586) passed all configured focused suites, complete extension suite 690/690, and syntax checks. This section is now an acceptance record, not an active Builder assignment. The detailed checklist below is reconciled against the implemented scope and regression evidence; open items are called out explicitly.
@@ -888,7 +888,7 @@ Treat three dimensions independently: (a) accessibility scope, (b) report/circul
 - Treat Phase R4B's authorized non-deferred implementation scope as complete at the verified baseline above; do not reopen it as an R4C prerequisite. Trusted `knows` acquisition remains separate and deferred.
 - Implement and independently accept R4C against this specification and exact-SHA GitHub Actions evidence.
 - Only after R4C acceptance may the separate trusted character-knowledge acquisition stage be designed and considered. Until that stage is independently accepted, `knows` remains fail-closed.
-- R5 and R6 follow the accepted R4C stage and the separately scheduled knowledge stage according to their own dependency gates. Live SillyTavern/provider/Android acceptance remains deferred until the planned automated phases are complete.
+- At this historical checkpoint R5 and R6 were sequenced after R4C and the separate knowledge stage; the later Option A closeout removes the R4C dependency for R5, while R6 follows R5. Live SillyTavern/provider/Android acceptance remains deferred until the planned automated phases are complete.
 
 
 ### R4C source-coverage architecture investigation (2026-12-31)
@@ -943,7 +943,7 @@ Exact-SHA automated verification of the dialogue-rendering integration and legac
 - Tokenizer accuracy is not provider-wire accuracy: even a host tokenizer count cannot account for backend framing, tool schemas, multimodal serialization or provider-side transformations unless the provider supplies authoritative request counting.
 - Automated tests added for missing, complete, partial and incompatible capability descriptors and estimate-only/malformed counts. These tests establish the adapter's fail-closed behaviour only; they do not establish a SillyTavern integration.
 - Audit boundary: this commit does not claim completion of the full R4A/R4B/R4C adversarial matrix. The broader generation-overlap matrix, structured/non-text prompt preservation matrix, backup/restore erasure matrix, and full FictionLab export immutability audit remain unverified by this checkpoint. Existing R4A/R4B acceptance is not reopened absent a demonstrated regression; R4C remains unaccepted.
-- Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Do not begin trusted character knowledge acquisition, R5 or R6.
+- Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Do not begin trusted character knowledge acquisition or R6 at that historical checkpoint; the R5 restriction is superseded by Option A.
 
 
 ### R4 correction — legacy SillyTavern integration routes investigated (2026-12-31)
@@ -1010,7 +1010,7 @@ Reviewed SillyTavern 1.20.2 at commit `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`
 
 The smallest robust host change is an invocation-scoped generation context shared by ordinary and raw paths: opaque ID, generation type, dry-run state, immutable provider/API snapshot, final mutable structured payload, request-local awaited abort/replacement gate, and an authoritative shape-aware tokenizer result with an explicit estimate/failure indicator. Prompt-section injection must be request-local rather than backed only by the shared extension-prompt registry. The dispatch function must consume the same captured provider snapshot and signal.
 
-**Decision:** R4C remains **NOT ACCEPTED**. The ordinary pre-dispatch ownership and abort route is now implemented and tested against the reviewed source contract. Raw request-specific rejection, provider snapshot isolation, request-local extension-prompt sections, authoritative structured counting and live-host integration remain unproven. Do not reopen R4A/R4B or start R5, R6 or trusted character-knowledge acquisition.
+**Decision:** R4C remains **NOT ACCEPTED**. The ordinary pre-dispatch ownership and abort route is now implemented and tested against the reviewed source contract. Raw request-specific rejection, provider snapshot isolation, request-local extension-prompt sections, authoritative structured counting and live-host integration remain unproven. Do not reopen R4A/R4B through this checkpoint. The R5 restriction is superseded by Option A; R6 follows R5, and trusted character-knowledge acquisition remains deferred.
 
 ### R4 extension-side final hardening — 2026-12-31
 
@@ -1029,7 +1029,7 @@ The smallest robust host change is an invocation-scoped generation context share
 - Tightened the existing capability validator to a version-2 descriptor requiring ordinary and raw paths, opaque generation identity, final mutable payload, request-local abort, atomic replacement, provider snapshot, request-local prompt injection, shape-aware counting, explicit exact-count reliability and deterministic cleanup. Missing production descriptor remains fail-closed. The capability tests cover complete, partial, incompatible and estimate-only descriptors/counts.
 - Re-reviewed SillyTavern 1.20.2 source at `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`. The ordinary interceptor is an invocation-local early abort only. The raw path remains separate; its global stop listener is not request-specific. The final ordinary payload hook is not enough to snapshot routing or isolate the global prompt registry.
 - **Concrete blocker:** a safe companion patch has not been produced. Ordinary and raw dispatch currently depend on mutable module-global provider/abort state, and FictionLab prompt sections are assembled through a global registry. An invocation ID and pre-dispatch event alone cannot bind all downstream provider helpers to a captured routing snapshot or isolate prompt sections across overlapping dispatch lifetimes. A narrow event-only patch would falsely advertise guarantees it cannot enforce. No patch or apply/reverse test is claimed.
-- **Verification status:** implementation SHA `27c7a3a5e2cb590ffdfc68e637dc22decb878fa5` passed exact-SHA Actions Run #1517 (details in the follow-up record below). This verifies the persistence regression and capability-gate work only. Task 1 remains **NOT ACCEPTED**; R4C remains **NOT ACCEPTED**; R5 remains blocked. Do not infer provider-wire count reliability from frontend tokenizer counts. Live SillyTavern/provider/Android validation remains deferred until after R6.
+- **Verification status:** implementation SHA `27c7a3a5e2cb590ffdfc68e637dc22decb878fa5` passed exact-SHA Actions Run #1517 (details in the follow-up record below). This verifies the persistence regression and capability-gate work only. Task 1 remains **NOT ACCEPTED**; R4C remains **NOT ACCEPTED**; R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout. Do not infer provider-wire count reliability from frontend tokenizer counts. Live SillyTavern/provider/Android validation remains deferred until after R6.
 
 
 ### R4 Task 1 — exact-SHA persistence/capability verification follow-up
@@ -1041,7 +1041,7 @@ The smallest robust host change is an invocation-scoped generation context share
 - **Complete extension suite:** 781/781 passed; zero failures, zero skipped, zero todos.
 - **Syntax:** configured JavaScript syntax check completed successfully. All workflow steps, including cleanup, completed successfully; no skipped/cancelled steps.
 - **Dependency reproducibility:** `npm ci` passed against the committed `fake-indexeddb@6.2.5` manifest and lockfile.
-- **Acceptance boundary:** this verifies the real IndexedDB rollback regression and stricter fail-closed capability validator. It does not supply the required companion host patch, raw/ordinary dispatch isolation, provider snapshot binding or prompt-registry isolation. Task 1 remains **NOT ACCEPTED**. R4C remains **NOT ACCEPTED** and R5 remains blocked. This evidence does not establish live SillyTavern/provider/Android acceptance.
+- **Acceptance boundary:** this verifies the real IndexedDB rollback regression and stricter fail-closed capability validator. It does not supply the required companion host patch, raw/ordinary dispatch isolation, provider snapshot binding or prompt-registry isolation. Task 1 remains **NOT ACCEPTED**. R4C remains **NOT ACCEPTED** and R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout. This evidence does not establish live SillyTavern/provider/Android acceptance.
 
 
 ### R4 Task 1 — final scheduled-write abort-event verification
@@ -1051,7 +1051,7 @@ The smallest robust host change is an invocation-scoped generation context share
 - **Raw checkout:** `Verified checkout SHA: 61ac2a4fb63f6994f2d46b63e33414f9110f837e`, exact match.
 - The real-IDB test now awaits both the production write rejection and the actual transaction abort event after an instrumented native `put()` has returned an `IDBRequest`. It reads the old envelope in a new transaction and asserts deep equality. The second transaction-error path also awaits abort and verifies that the last committed record survives; a subsequent valid write succeeds.
 - **Focused playthrough integration:** 165/165 passed, including the new real-IDB regression. **Complete extension suite:** 781/781 passed; zero failures, zero skips, zero todos. All configured focused suites passed. Syntax checks passed. No workflow job or step was skipped or cancelled.
-- **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 remains blocked.
+- **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout.
 
 
 ## Option A pure-extension R4 closeout — R4B additive injection restored, R4C turn replacement deferred (2026-12-31)
