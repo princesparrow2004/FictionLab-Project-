@@ -411,7 +411,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                 if (!cue || !claim.supportGroups.flat().some(ref => {
                     const quote = ref.evidenceQuote || "", match = cue.exec(quote);
                     const before = match ? quote.slice(Math.max(0, match.index - 32), match.index) : "";
-                    return Boolean(match) && !/(?:not|never|isn't|is not|no longer)\s+(?:(?:a|an|really|widely|generally)\s+){0,2}$/i.test(before);
+                return !/(?:\bnot\b|\bnever\b|\bis not\b|\bno longer\b)[^.!?]{0,24}$/i.test(before);
                 })) {
                     fail("invalid-chunk-result", "Claim visibility classification is not explicit in its owned evidence.");
                 }

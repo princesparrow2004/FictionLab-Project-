@@ -309,7 +309,7 @@ export function validateConversationMemory(memory, identity) {
             if (!visibilityCues[claim.visibility] || !refs.some(ref => {
                 const quote = ref.evidenceQuote || "", match = visibilityCues[claim.visibility].exec(quote);
                 const before = match ? quote.slice(Math.max(0, match.index - 32), match.index) : "";
-                return Boolean(match) && !/(?:not|never|isn't|is not|no longer)\s+(?:(?:a|an|really|widely|generally)\s+){0,2}$/i.test(before);
+                return !/(?:\bnot\b|\bnever\b|\bis not\b|\bno longer\b)[^.!?]{0,24}$/i.test(before);
             })) {
                 errors.push("A visibility classification is not explicitly grounded in its support evidence.");
             }

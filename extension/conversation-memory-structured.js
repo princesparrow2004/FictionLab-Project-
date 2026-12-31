@@ -22,7 +22,7 @@ function visibilityCueMatches(value, quote) {
     const match = patterns[value]?.exec(quote);
     if (!match) return false;
     const before = quote.slice(Math.max(0, match.index - 32), match.index);
-    return !/(?:not|never|isn't|is not|no longer)\s+(?:(?:a|an|really|widely|generally)\s+){0,2}$/i.test(before);
+                return !/(?:\bnot\b|\bnever\b|\bis not\b|\bno longer\b)[^.!?]{0,24}$/i.test(before);
 }
 function uniquelyQuoteGrounded(value, groups) {
     if (value == null) return true;

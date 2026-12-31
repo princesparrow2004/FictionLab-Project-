@@ -1253,12 +1253,16 @@ test("visibility metadata survives memory validation, summary hashing and retrie
 
 test("negated visibility cues are omitted and repeated origin substrings are ambiguous", async () => {
     const negated = source("visibility-negated", "This record is not private and is not publicly accessible.", 29);
-    const result = await validateStructuredMemoryClaims([
-        proposal(negated, { visibility: "private" }),
-        proposal(negated, { visibility: "public", id: "negated-public" })
+    const privateResult = await validateStructuredMemoryClaims([
+        proposal(negated, { visibility: "private" })
     ], [negated], identity, [owned(negated)]);
-    assert.equal(result.rejected.length, 0);
-    assert.equal(result.accepted.every(claim => claim.visibility === undefined), true);
+    const publicResult = await validateStructuredMemoryClaims([
+        proposal(negated, { visibility: "public" })
+    ], [negated], identity, [owned(negated)]);
+    assert.equal(privateResult.rejected.length, 0);
+    assert.equal(publicResult.rejected.length, 0);
+    assert.equal(privateResult.accepted[0].visibility, undefined);
+    assert.equal(publicResult.accepted[0].visibility, undefined);
 
     const repeated = source("visibility-repeated", "A rumor from Dorm B says Dorm B saw the letter.", 30);
     const ambiguous = await validateStructuredMemoryClaims([
