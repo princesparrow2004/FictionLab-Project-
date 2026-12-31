@@ -299,6 +299,21 @@ export function validateConversationMemory(memory, identity) {
             !["verified", "manual", "legacy-unverified"].includes(claim.groundingStatus)) {
             errors.push("A memory claim has an invalid grounding status.");
         }
+        if (claim.modelVersion === MEMORY_MODEL_VERSION && claim.visibility != null) {
+            const visibilityCues = {
+                public: /\\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\\b/i,
+                private: /\\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\\b/i,
+                rumor: /\\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\\b/i
+            };
+            const refs = claim.supportGroups.flat();
+            if (!visibilityCues[claim.visibility] || !refs.some(ref => visibilityCues[claim.visibility].test(ref.evidenceQuote || ""))) {
+                errors.push("A visibility classification is not explicitly grounded in its support evidence.");
+            }
+            if ((claim.visibility !== "rumor" && claim.circulationOrigin != null) ||
+                (claim.visibility !== "private" && claim.visibilityLocation != null)) {
+                errors.push("A visibility metadata field is inconsistent with its classification.");
+            }
+        }
         if (claim.modelVersion === MEMORY_MODEL_VERSION) {
             const refs = claim.supportGroups.flat();
             for (const key of ["circulationOrigin", "visibilityLocation"]) if (claim[key] != null &&

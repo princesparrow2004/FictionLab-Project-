@@ -1222,3 +1222,23 @@ test("visibility metadata participates in stable identity and cross-chunk confli
     assert.equal(merged.conflicts.length, 0);
     assert.equal(merged.claims.length, 2);
 });
+
+test("visibility metadata survives memory validation, summary hashing and retrieval projection", async () => {
+    const src = source("visibility-roundtrip", "This private record is in the Locked Study.", 26);
+    const extracted = await validateStructuredMemoryClaims([
+        proposal(src, { visibility: "private", visibilityLocation: "Locked Study" })
+    ], [src], identity, [owned(src)]);
+    assert.equal(extracted.rejected.length, 0);
+    const memory = createEmptyConversationMemory(identity);
+    memory.modelVersion = MEMORY_MODEL_VERSION;
+    memory.sourceFingerprint = "b".repeat(64);
+    memory.claims = extracted.accepted;
+    memory.summaries = buildIncrementalMemorySummaries([], memory.claims, {
+        sourceFingerprint: memory.sourceFingerprint
+    }).summaries;
+    assert.equal(validateConversationMemory(memory, identity).valid, true);
+    assert.ok(memory.summaries[0].text.includes("[private | location: Locked Study]"));
+    const tampered = structuredClone(memory);
+    tampered.claims[0].visibility = "public";
+    assert.equal(validateConversationMemory(tampered, identity).valid, false);
+});
