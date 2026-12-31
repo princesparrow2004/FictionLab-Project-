@@ -225,7 +225,7 @@ test("dialogue archive cannot certify uncovered narrative around an exact excerp
 });
 
 test("reported dialogue remains explicitly reported after archive verification", async () => {
-    const text='She said, "I promise I will return."';
+    const text="“I heard the guard say, ‘I promise I will return.’”";
     const current={...source,sourceHash:"8".repeat(64),text,sourceOrdinal:0};
     const start=text.indexOf('"');
     const classified=await classifyDialogueUnit({identity,source:current,startOffset:start,endOffset:text.length});

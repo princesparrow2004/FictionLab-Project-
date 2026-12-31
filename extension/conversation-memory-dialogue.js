@@ -1157,7 +1157,7 @@ export async function verifyDialogueArchiveForRendering({ identity, plane, canon
         list.push({ start: item.source.startOffset, end: item.source.endOffset, entryId: item.entryId });
         rangesBySource.set(source.messageId, list);
         const attribution = parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) })
-            .find(record => !record.nested && record.start === item.source.startOffset && record.end === item.source.endOffset);
+            .find(record => record.start === item.source.startOffset && record.end === item.source.endOffset);
         entries.push({ entryId: item.entryId, messageId: source.messageId, chatId: source.chatId, branchId: source.branchId,
             sourceHash: source.sourceHash, sourceRevision: source.sourceHash, sourceOrdinal: source.sourceOrdinal,
             startOffset: item.source.startOffset, endOffset: item.source.endOffset, exactText, tier: item.tier,
