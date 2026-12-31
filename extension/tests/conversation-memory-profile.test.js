@@ -302,3 +302,30 @@ test("Vertex AI and Azure profiles without saved endpoint settings are rejected"
     await assert.rejects(h.adapter.selectProfile("vertex"), error => error.code === "unsupported-profile");
     await assert.rejects(h.adapter.selectProfile("azure"), error => error.code === "unsupported-profile");
 });
+test("AI compaction adapter sends only the validated segment payload and keeps the response transient", async () => {
+    const h = harness({ sendRequest: async (...args) => {
+        const input = JSON.parse(args[1].split("\n").at(-1));
+        return { content: JSON.stringify({ segments: input.segments.map(segment => ({
+            ...segment, text: "Alice is in Oslo."
+        })) }) };
+    } });
+    await h.adapter.selectProfile("memory-profile");
+    const input = { status: "ok", identity: { chatId: h.identity.chatId, branchId: h.identity.branchId },
+        sourceFingerprint: "a".repeat(64), segments: [{
+            claimId: "c1", text: "Alice is currently residing in Oslo.",
+            summaryIds: ["s1"], sourceRefs: [{ messageId: "m1", sourceHash: "b".repeat(64),
+                chatId: h.identity.chatId, branchId: h.identity.branchId, start: 0, end: 8, sourceOrdinal: 0 }],
+            chronology: { sourceOrdinal: 0, sourceOffset: 0 }, certainty: "explicit", polarity: "affirmative",
+            sourceContentStatus: "source-attested-truth-not-established",
+            relation: { type: "none", targetClaimId: null }, attribution: { sourceSpeakers: ["Alice"] },
+            visibility: null, circulationOrigin: null, visibilityLocation: null
+        }] };
+    const result = await h.adapter.requestCompaction({ input, identity: h.identity,
+        sourceFingerprint: input.sourceFingerprint, fenceHash: "c".repeat(64), generation: 1 });
+    assert.equal(result.status, "success");
+    assert.equal(result.record.segments[0].claimId, "c1");
+    assert.equal(h.calls.length, 1);
+    assert.match(h.calls[0][1], /validated claim segments/);
+    assert.equal(h.calls[0][3].includePreset, false);
+    assert.equal(h.calls[0][3].includeInstruct, false);
+});
