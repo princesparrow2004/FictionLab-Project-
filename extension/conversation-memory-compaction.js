@@ -16,9 +16,11 @@ function stableRef(ref) {
 }
 
 /**
- * Builds the only provider-visible compaction payload. It contains validated
- * claim text and provenance identities, never transcript messages or evidence
- * quote text. Hierarchy summary prose is intentionally excluded.
+ * Builds the provider-visible compaction payload from current validated
+ * hierarchy-summary prose. Claim records remain attached as immutable
+ * epistemic/provenance metadata; they are not substituted for the summary
+ * material being compacted. Raw transcript text and evidence quotes are never
+ * sent. Structural references do not establish semantic equivalence.
  */
 export function buildValidatedCompactionInput(memory, retrieved, identity, sourceFingerprint) {
     if (!memory || !identity?.valid || memory.sourceFingerprint !== sourceFingerprint ||
@@ -26,18 +28,34 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
         retrieved?.status !== "ok" || !Array.isArray(retrieved.claims) || !retrieved.claims.length) {
         return { status: "rejected", reason: "invalid-memory-or-retrieval-snapshot", segments: [] };
     }
-    const claims = new Map(memory.claims.map(item => [item.id, item]));
-    const summaries = new Map(memory.summaries.map(item => [item.id, item]));
+    if (!memory.identity || memory.identity.chatId !== identity.chatId || memory.identity.branchId !== identity.branchId) {
+        return { status: "rejected", reason: "memory-identity-mismatch", segments: [] };
+    }
+    const claims = new Map();
+    for (const item of memory.claims) {
+        if (!item || typeof item.id !== "string" || !item.id || claims.has(item.id)) {
+            return { status: "rejected", reason: "duplicate-or-invalid-claim-id", segments: [] };
+        }
+        claims.set(item.id, item);
+    }
+    const summaries = new Map();
+    for (const item of memory.summaries) {
+        if (!item || typeof item.id !== "string" || !item.id || summaries.has(item.id)) {
+            return { status: "rejected", reason: "duplicate-or-invalid-summary-id", segments: [] };
+        }
+        summaries.set(item.id, item);
+    }
+    const seenClaims = new Set();
     const segments = [];
     for (const selected of retrieved.claims) {
         const claim = claims.get(selected.claimId);
-        if (!claim || claim.modelVersion !== 2 || claim.groundingStatus !== "verified" ||
+        if (!claim || seenClaims.has(selected.claimId) || claim.modelVersion !== 2 || claim.groundingStatus !== "verified" ||
             !Array.isArray(claim.supportGroups) || !claim.supportGroups.length ||
             !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)) {
             return { status: "rejected", reason: "claim-not-validated", segments: [] };
         }
         const summaryIds = (selected.summaryIds || []).slice();
-        if (!summaryIds.length || summaryIds.some(id => {
+        if (!summaryIds.length || new Set(summaryIds).size !== summaryIds.length || summaryIds.some(id => {
             const summary = summaries.get(id);
             if (!summary || summary.sourceFingerprint !== sourceFingerprint ||
                 !Array.isArray(summary.claimIds) || !summary.claimIds.includes(claim.id) ||
@@ -64,13 +82,24 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
         })) return { status: "rejected", reason: "summary-range-not-current-or-validated", segments: [] };
         const refs = claim.supportGroups.flat().map(stableRef).sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.messageId.localeCompare(b.messageId));
+        const summaryMaterial = summaryIds.map(id => {
+            const summary = summaries.get(id);
+            return { summaryId: summary.id, text: summary.text, revision: summary.revision,
+                contentHash: summary.contentHash, kind: summary.kind, key: summary.key,
+                partIndex: summary.partIndex, parentId: summary.parentId ?? null };
+        });
+        if (summaryMaterial.some(item => typeof item.text !== "string" || !item.text.trim())) {
+            return { status: "rejected", reason: "summary-material-invalid", segments: [] };
+        }
+        seenClaims.add(claim.id);
         if (refs.some(ref => ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
             !/^[a-f0-9]{64}$/i.test(ref.sourceHash) || !Number.isSafeInteger(ref.start) ||
             !Number.isSafeInteger(ref.end) || ref.start < 0 || ref.end <= ref.start)) {
             return { status: "rejected", reason: "source-reference-invalid", segments: [] };
         }
         segments.push({
-            claimId: claim.id, text: claim.text, summaryIds,
+            claimId: claim.id, text: summaryMaterial.map(item => item.text).join("\n"),
+            summaryMaterial, summaryIds, claimText: claim.text,
             sourceRefs: refs, chronology: { sourceOrdinal: claim.firstSourceOrdinal, sourceOffset: claim.firstSourceOffset },
             certainty: claim.certainty, polarity: claim.polarity,
             eventTime: claim.eventTime ?? null, temporalQualifier: claim.temporalQualifier ?? null,
@@ -116,6 +145,7 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
             !candidate.text.trim() || candidate.text.length > 4000 ||
             candidate.claimId !== source.claimId || seen.has(candidate.claimId) ||
             !sameArray(candidate.summaryIds, source.summaryIds) ||
+            !sameArray(candidate.summaryMaterial, source.summaryMaterial) ||
             !sameArray(candidate.sourceRefs, source.sourceRefs) ||
             !sameArray(candidate.chronology, source.chronology) ||
             candidate.certainty !== source.certainty || candidate.polarity !== source.polarity ||
@@ -167,9 +197,16 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
         return tag + segment.text;
     }).join("\n");
     const content = AI_COMPACTED_SUMMARY_PREFIX + "\n" + serialized;
+    let renderedTokens;
+    try { renderedTokens = await options.countTokens(content); }
+    catch { return reject("rendered-compacted-token-count-failed"); }
+    if (!Number.isFinite(renderedTokens) || renderedTokens < 0) return reject("rendered-compacted-token-count-invalid");
+    renderedTokens = Math.ceil(renderedTokens);
+    if (renderedTokens > options.maxTokens) return reject("rendered-compacted-context-over-budget");
     const contentHash = await sha256Hex(canonicalPromptFenceSerialization({
         content, segments: accepted, sourceFingerprint: input.sourceFingerprint
     }));
     return { status: "ok", content, contentHash, segments: accepted,
-        budget: { sourceCharacters, compactedCharacters, sourceTokens, compactedTokens, maxTokens: options.maxTokens } };
+        budget: { sourceCharacters, compactedCharacters, sourceTokens, compactedTokens,
+            renderedTokens, maxTokens: options.maxTokens } };
 }
