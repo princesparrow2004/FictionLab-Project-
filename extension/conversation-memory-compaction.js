@@ -28,7 +28,9 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
         retrieved?.status !== "ok" || !Array.isArray(retrieved.claims) || !retrieved.claims.length) {
         return { status: "rejected", reason: "invalid-memory-or-retrieval-snapshot", segments: [] };
     }
-    if (!memory.identity || memory.identity.chatId !== identity.chatId || memory.identity.branchId !== identity.branchId) {
+    if (!memory.identity || memory.identity.chatId !== identity.chatId || memory.identity.branchId !== identity.branchId ||
+        (identity.scopeKind !== undefined && memory.identity.scopeKind !== identity.scopeKind) ||
+        (identity.scopeId !== undefined && memory.identity.scopeId !== identity.scopeId)) {
         return { status: "rejected", reason: "memory-identity-mismatch", segments: [] };
     }
     const claims = new Map();
@@ -109,15 +111,13 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
             threadId: claim.threadId ?? null,
             sourceContentStatus: claim.sourceContentStatus || "source-attested-truth-not-established",
             relation: structuredClone(claim.relation),
-            attribution: {
-                sourceSpeakers: structuredClone(claim.attribution?.sourceSpeakers || []),
-                subject: claim.subject ?? null, subjectCharacterId: claim.subjectCharacterId ?? null,
-                subjectAttributionStatus: claim.subjectAttributionStatus ?? null,
-                reportedSpeakerCandidate: claim.reportedSpeakerCandidate ?? null,
-                reportedSpeakerCharacterId: claim.reportedSpeakerCharacterId ?? null,
-                reportedSpeakerStatus: claim.reportedSpeakerStatus ?? null,
-                addresseeCharacterId: claim.addresseeCharacterId ?? null
-            },
+            attribution: structuredClone(claim.attribution),
+            subject: claim.subject ?? null, subjectCharacterId: claim.subjectCharacterId ?? null,
+            subjectAttributionStatus: claim.subjectAttributionStatus ?? null,
+            reportedSpeakerCandidate: claim.reportedSpeakerCandidate ?? null,
+            reportedSpeakerCharacterId: claim.reportedSpeakerCharacterId ?? null,
+            reportedSpeakerStatus: claim.reportedSpeakerStatus ?? null,
+            addresseeCharacterId: claim.addresseeCharacterId ?? null,
             visibility: claim.visibility ?? null,
             circulationOrigin: claim.circulationOrigin ?? null,
             visibilityLocation: claim.visibilityLocation ?? null
@@ -125,7 +125,8 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
     }
     segments.sort((a, b) => a.chronology.sourceOrdinal - b.chronology.sourceOrdinal ||
         a.chronology.sourceOffset - b.chronology.sourceOffset || a.claimId.localeCompare(b.claimId));
-    return { status: "ok", identity: { chatId: identity.chatId, branchId: identity.branchId },
+    return { status: "ok", identity: { scopeKind: identity.scopeKind ?? null,
+        scopeId: identity.scopeId ?? null, chatId: identity.chatId, branchId: identity.branchId },
         sourceFingerprint, segments };
 }
 
