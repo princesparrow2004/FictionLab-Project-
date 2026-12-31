@@ -28,7 +28,7 @@
 
 ## R5 implementation record — Nemotron 3.5 Super (2026-12-31)
 
-- **Implementation commit SHA:** pending push to `main`.
+- **Implementation commit SHA:** `8a4449894443b9e98aac16f81312c0c9f56b1ea6` (pushed to `main`).
 - **Files added:** `extension/scenario-compatibility.js`, `extension/fictionlab-ui.js`, `extension/tests/r5-compatibility.test.js`, `extension/tests/r5-assets.test.js`, `extension/tests/r5-ui.test.js`, `extension/tests/r5-isolation.test.js`.
 - **Files modified:** `extension/index.js`, `extension/style.css`, `.github/workflows/extension-tests.yml`, `docs/R5_IMPLEMENTATION_ASSIGNMENT.md`, `docs/SILLYTAVERN_RUNTIME_PLAN.md`, `docs/BUILD_PLAN.md`, `docs/PROJECT_CHECKPOINT.md`, `README.md`.
 - **New tests:** 34 (r5-compatibility 13, r5-assets 6, r5-ui 11, r5-isolation 4).
