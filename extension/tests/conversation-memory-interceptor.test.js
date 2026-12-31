@@ -61,7 +61,7 @@ async function invokeProductionGuard({ prompt = makePrompt(), sources = [source]
 
 test("real generation-guard callback replaces a fully covered older prompt turn", async () => {
     const { prompt, canonical, prepared } = await invokeProductionGuard();
-    assert.equal(prepared.status, "ok");
+    assert.equal(prepared.status, "ok", prepared.reason);
     assert.equal(prompt[0].mes, "Compacted memory");
     assert.equal(prompt[0].is_system, true);
     assert.equal(prompt[1].mes, "A recent user turn.");
