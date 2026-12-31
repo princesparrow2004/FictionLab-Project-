@@ -58,7 +58,10 @@ jobs:
           node --test tests/generation-guard.test.js
         working-directory: extension
       - name: Run focused R4C compaction and prompt-fence regressions
-        run: node --test tests/conversation-memory-compaction.test.js tests/conversation-memory-prompt-fence.test.js tests/conversation-memory-coverage.test.js tests/conversation-memory-interceptor.test.js
+        run: node --test tests/conversation-memory-compaction.test.js tests/conversation-memory-prompt-fence.test.js tests/conversation-memory-coverage.test.js
+        working-directory: extension
+      - name: Run production generation-interceptor integration regressions
+        run: node --test tests/conversation-memory-interceptor.test.js
         working-directory: extension
       - name: Run focused R4B chunk worker regressions
         run: node --test tests/conversation-memory-chunk-worker.test.js
