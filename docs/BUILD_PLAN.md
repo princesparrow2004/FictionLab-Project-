@@ -1063,31 +1063,31 @@ The smallest robust host change is an invocation-scoped generation context share
 - **Verification boundary:** exact-SHA verification is performed through GitHub Actions `.github/workflows/extension-tests.yml` (no local test or syntax execution). Live SillyTavern, provider-wire HTTP byte inspection, and Android validation remain deferred until after R6. Trusted character `knows` acquisition remains deferred and fail-closed.
 
 
-## Phase R5 — UI, scenario browsing and assets (current execution authority)
+## Phase R5 — FictionLab UI parity, scenario compatibility and assets (current execution authority)
 
-**Status:** UNBLOCKED — next implementation phase. The pure-extension Option A decision allows R5 to proceed without a SillyTavern core patch. R4C remains deferred and must stay fail-closed. R5 must not depend on raw-turn replacement, trusted character-knowledge acquisition, or conversation-memory prompt injection.
+**Status:** UNBLOCKED — next implementation phase. R5 is a pure-extension implementation and does not depend on R4C raw-turn replacement, trusted character-knowledge acquisition, or R4B conversation-memory prompt injection.
 
-**Implementation agent:** Nemotron 3.5 Super in OpenCode, as selected by the project owner. Do not substitute another model/agent without explicit authorization. Do not introduce this model as a package, API, provider, or runtime dependency.
+**Implementation agent:** Nemotron 3.5 Super in OpenCode, as selected by the project owner. Build-time only; never a package, API, provider, or runtime dependency.
 
-**Authoritative task:** [R5 Implementation Assignment](R5_IMPLEMENTATION_ASSIGNMENT.md). It supersedes older R5 sequencing notes and contains the implementation order, test matrix, security requirements, and exact-SHA acceptance gate.
+**Authoritative task:** [R5 Implementation Assignment](R5_IMPLEMENTATION_ASSIGNMENT.md).
 
-### R5A — Scenario dashboard and read-only browser
-- Build a compact, accessible, mobile-first dashboard using the extension's existing drawer/mounting conventions and current design tokens.
-- Present verified blueprint data (characters/NPCs, locations, factions, items, lore records, links, and conditions) only where the imported schema actually provides it. Unknown/unsupported fields must be labelled or omitted, never inferred.
-- Keep immutable source blueprint data visibly separate from mutable per-chat playthrough state. All edits must go through existing validated state APIs; never mutate imported source objects.
-- Add bounded search/filtering, record detail, activation/exclusion trace, and existing manual state controls. Preserve lore-mode and budget controls already present; do not duplicate them.
-- Handle empty, malformed, partial, large, and unavailable data without blocking generation or hiding the rest of the extension.
+### R5A — Faithful FictionLab website UI and scenario loading
+- Recreate the complete user-visible FictionLab scenario UI as a faithful 1:1 experience inside the existing extension drawer. A generic dashboard, JSON browser, or approximate themed substitute is not acceptable.
+- Build a verified reference inventory from accessible website pages and user-supplied screenshots, including sections, components, styling, interactions, responsive breakpoints and loading/empty/error states.
+- Match layout, typography, colours, spacing, maps/illustrations, character cards, portrait galleries, rarity/group sections, navigation and interactions wherever authorized scenario data/assets provide the content.
+- Preserve all source fields and unknown structures. Every record/field/asset must be rendered, preserved as unsupported, or explicitly rejected with a diagnostic; never silently discard data.
+- Bind presentation to verified source fields and explicit asset references only. Keep blueprint immutable and per-chat state separate; use existing validated state/CAS/persistence APIs.
+- Test screenshot parity at representative desktop and narrow Android viewports, plus scenario fixture compatibility, lifecycle, concurrency, accessibility and graceful failure.
 
 ### R5B — Explicit asset and portrait resolution
-- Resolve assets only through canonical package manifest/source references and validated relative paths. No filename guessing, display-name matching, implicit directory scans, or remote URL fetching.
-- Validate path traversal, encoded traversal, absolute paths, URL schemes, MIME/type, size limits, missing files, duplicate IDs, and ambiguous mappings before rendering.
-- Keep package-owned source assets immutable. Any derived/cache copy must have explicit ownership, bounded lifecycle, and safe invalidation.
-- Render safe placeholders and actionable diagnostics for missing/invalid/ambiguous assets. Asset failure must never block chat generation or scenario browsing.
+- Resolve assets only through canonical package manifest/source references and validated relative paths. No filename guessing, display-name matching, implicit directory scans, or untrusted remote fetches.
+- Validate traversal (including encoded/double-encoded and mixed separators), absolute paths, schemes, MIME/type, size, decode errors, missing files, duplicate IDs and ambiguous mappings.
+- Keep package-owned source assets immutable; define cache ownership/invalidation and deterministic placeholders/diagnostics.
 
 ### R5 acceptance gates
-- R5 scope is limited to R5A and R5B. ICA is explicitly out of scope; do not add ICA research, adapters, dependencies, hooks, or tests.
-- R5A is independently accepted only after dashboard rendering, state isolation, accessibility, and adversarial UI tests pass.
-- R5B is accepted only after safe asset mapping, traversal/XSS/MIME/size and failure-fallback tests pass.
-- ICA is not part of R5 and has no R5 acceptance criterion. Any future ICA integration requires a separately authorized phase.
-- Full R5 acceptance requires all accepted sub-stages, no silent data loss, no cross-chat/branch leakage, no source-blueprint mutation, no unsafe imported-data rendering, and exact-SHA CI success.
-- R6 remains the separate final integration/release phase. Live SillyTavern/provider/Android validation remains scheduled after automated R1–R6 acceptance unless a test is explicitly needed to establish an R5 adapter contract.
+- R5A fails if it delivers only a generic dashboard/record browser or does not cover the verified FictionLab UI reference inventory.
+- Scenario compatibility fails if any source field, record or declared asset is silently dropped. Unsupported data must be preserved and reported; malformed data must be rejected explicitly and safely.
+- R5B requires safe explicit mapping and traversal/XSS/MIME/size/fallback regression coverage.
+- R5 is complete only when R5A and R5B both pass, state isolation and lifecycle invariants hold, local tests/syntax checks pass, and exact-SHA GitHub Actions evidence is inspected.
+- ICA is explicitly outside R5. There is no R5C and no ICA acceptance criterion. Future ICA work requires separate authorization.
+
