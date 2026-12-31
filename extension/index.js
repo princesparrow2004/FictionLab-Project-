@@ -773,8 +773,11 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                 state.currentStoryDate = result.currentStoryDate;
                 state.currentStoryDateSource = result.currentStoryDateSource;
                 if (!requestIsOwned()) return;
-                try { await (dependencies.persistChatState || persistChatState)(context); }
-                catch (error) { console.warn("[FictionLab] Automatic story-date state update was not persisted:", error); }
+                try { await (dependencies.persistChatState || persistChatState)(context, { signal: request.signal }); }
+                catch (error) {
+                    if (!requestIsOwned()) return;
+                    console.warn("[FictionLab] Automatic story-date state update was not persisted:", error);
+                }
                 if (!requestIsOwned()) return;
             }
             const providerLimit = Number.isFinite(Number(contextSize)) && Number(contextSize) > 0 ? Math.floor(Number(contextSize))
