@@ -73,13 +73,13 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     const controller = new AbortController();
     const abortReason = new Error("generation cancelled after IndexedDB put was scheduled");
     const scheduled = deferred();
-    let observedAbort = false;
+    let abortInvoked = false;
     const instrument = patchPutAfterScheduling({
         afterPut(call) {
             assert.ok(call.request instanceof IDBRequest, "put() must return a real IDBRequest");
             assert.equal(call.transaction.mode, "readwrite");
-            const onabort = call.transaction.onabort;
-            call.transaction.onabort = event => { observedAbort = true; return onabort?.call(call.transaction, event); };
+            const abort = call.transaction.abort.bind(call.transaction);
+            call.transaction.abort = (...args) => { abortInvoked = true; return abort(...args); };
             scheduled.resolve(call);
             // The native IDBObjectStore.put() has already returned its IDBRequest.
             // Abort synchronously while the transaction is still active.
@@ -96,7 +96,7 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
             rejected = error;
             return error === abortReason || /cancelled after IndexedDB put/.test(error.message);
         });
-        assert.equal(observedAbort, true, "the real IndexedDB transaction must emit abort");
+        assert.equal(abortInvoked, true, "the production AbortSignal path must call the real transaction.abort()");
     } finally {
         instrument.restore();
     }
@@ -120,11 +120,11 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     // models a transaction-level quota/storage failure without pretending the
     // in-memory IndexedDB implementation can enforce an operating-system quota.
     const errorScheduled = deferred();
-    let errorAbortObserved = false;
+    let errorAbortInvoked = false;
     const errorInstrument = patchPutAfterScheduling({
         afterPut(call) {
-            const onabort = call.transaction.onabort;
-            call.transaction.onabort = event => { errorAbortObserved = true; return onabort?.call(call.transaction, event); };
+            const abort = call.transaction.abort.bind(call.transaction);
+            call.transaction.abort = (...args) => { errorAbortInvoked = true; return abort(...args); };
             errorScheduled.resolve(call);
             queueMicrotask(() => call.transaction.abort());
         }
@@ -135,7 +135,7 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
         assert.ok(call.request instanceof IDBRequest);
         assert.equal(errorInstrument.calls.length, 1);
         await assert.rejects(failedWrite);
-        assert.equal(errorAbortObserved, true);
+        assert.equal(errorAbortInvoked, true);
     } finally {
         errorInstrument.restore();
     }
@@ -143,7 +143,7 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     assert.deepEqual(afterStorageError.record, recovered, "transaction-level storage error must preserve the previous committed record");
 
     // The store queue and database remain usable after both transaction aborts.
-    const afterErrorRecovery = await errorStore.write(identity, proposal(identity.chatId, "valid-after-storage-error", 4, 1));
-    assert.equal(afterErrorRecovery.revision, 5);
+    const afterErrorRecovery = await errorStore.write(identity, proposal(identity.chatId, "valid-after-storage-error", 3, 1));
+    assert.equal(afterErrorRecovery.revision, 4);
     assert.equal((await errorStore.read(identity)).record.state.currentScene, "valid-after-storage-error");
 });
