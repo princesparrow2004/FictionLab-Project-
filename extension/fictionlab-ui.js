@@ -129,6 +129,20 @@ export function renderScenarioHeader(scenario) {
     `;
 }
 
+export function renderLinkedPieceReferences(record, recordsById = new Map()) {
+    const links = Array.isArray(record?.source?.linkedPieces) ? record.source.linkedPieces : [];
+    if (!links.length) return "";
+    const items = links.map(link => {
+        const id = String(link && typeof link === "object" ? link.id ?? "" : link ?? "").trim();
+        const target = recordsById.get(id);
+        if (!id || !target) return `<span class="fl-linked-unresolved">${escapeHtml(id || "Unknown record")} (unavailable)</span>`;
+        const label = target.title || target.source?.title || id;
+        const kind = target.type || "record";
+        return `<button class="fl-linked-record" type="button" data-fl-link-record-id="${escapeHtml(id)}">Open ${escapeHtml(kind)}: ${escapeHtml(label)}</button>`;
+    }).join("");
+    return `<div class="fl-linked" aria-label="Linked records">${items}</div>`;
+}
+
 export function renderCharacterCard(record, asset, recordsById = new Map()) {
     const title = escapeHtml(record.title || "Untitled character");
     const type = escapeHtml(record.type || "character");
@@ -137,16 +151,7 @@ export function renderCharacterCard(record, asset, recordsById = new Map()) {
     const triggers = Array.isArray(record.source.triggers) && record.source.triggers.length
         ? `<span class="fl-triggers">triggers: ${record.source.triggers.map(t => escapeHtml(t)).join(", ")}</span>`
         : "";
-    const linked = Array.isArray(record.source.linkedPieces) && record.source.linkedPieces.length
-        ? `<div class="fl-linked" aria-label="Linked records">${record.source.linkedPieces.map(link => {
-            const id = String(link && typeof link === "object" ? link.id ?? "" : link ?? "").trim();
-            const target = recordsById.get(id);
-            if (!id || !target) return `<span class="fl-linked-unresolved">${escapeHtml(id || "Unknown record")} (unavailable)</span>`;
-            const label = target.title || target.source?.title || id;
-            const kind = target.type || "record";
-            return `<button class="fl-linked-record" type="button" data-fl-link-record-id="${escapeHtml(id)}">Open ${escapeHtml(kind)}: ${escapeHtml(label)}</button>`;
-        }).join("")}</div>`
-        : "";
+    const linked = renderLinkedPieceReferences(record, recordsById);
     return `
       <article class="fl-character-card" data-fl-record-id="${escapeHtml(String(record.id))}" data-fl-type="${escapeHtml(type)}">
         <div class="fl-character-portrait">${image}</div>
