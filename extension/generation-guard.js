@@ -6,7 +6,11 @@ export function createFictionLabGenerateInterceptor({
     onReady
 }) {
     let invocationEpoch = 0;
-    const chatKey = context => String(context?.chatId ?? context?.chatMetadata?.chatId ?? context?.groupId ?? context?.characterId ?? "active-chat");
+    const chatKey = context => {
+        const chat = String(context?.chatId ?? context?.chatMetadata?.chatId ?? context?.groupId ?? context?.characterId ?? "active-chat");
+        const branch = typeof context?.chatMetadata?.integrity === "string" ? context.chatMetadata.integrity : "";
+        return chat + "::" + branch;
+    };
     return async function functionLabGenerateInterceptor(chat, contextSize, abort, type) {
         const requestEpoch = ++invocationEpoch;
         const context = getContext();
