@@ -132,9 +132,22 @@ export function createPlaythroughStateStore(options = {}) {
             throw Object.assign(new Error("Refusing to write an invalid schema-v1 state proposal or revision token."), { code: "invalid-proposal" });
         }
         return enqueue(identity.storageKey, async () => {
+            if (proposal.signal?.aborted) {
+                throw proposal.signal.reason instanceof Error ? proposal.signal.reason
+                    : Object.assign(new Error("Playthrough state write was cancelled."), { name: "AbortError" });
+            }
             const db = await openDatabase();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction(STATE_STORE, "readwrite");
+                const signal = proposal.signal;
+                const abortTransaction = () => {
+                    conflict = signal.reason instanceof Error ? signal.reason
+                        : Object.assign(new Error("Playthrough state write was cancelled."), { name: "AbortError" });
+                    try { tx.abort(); } catch { /* transaction already completed */ }
+                };
+                if (signal?.aborted) abortTransaction();
+                else signal?.addEventListener("abort", abortTransaction, { once: true });
+                const cleanup = () => signal?.removeEventListener("abort", abortTransaction);
                 const store = tx.objectStore(STATE_STORE);
                 let committed = null, conflict = null;
                 const getRequest = store.get(identity.storageKey);
@@ -165,8 +178,8 @@ export function createPlaythroughStateStore(options = {}) {
                     store.put(committed);
                 };
                 getRequest.onerror = () => { conflict = getRequest.error; };
-                tx.oncomplete = () => resolve(structuredClone(committed));
-                tx.onabort = tx.onerror = () => reject(conflict || tx.error || new Error("IndexedDB state write aborted."));
+                tx.oncomplete = () => { cleanup(); resolve(structuredClone(committed)); };
+                tx.onabort = tx.onerror = () => { cleanup(); reject(conflict || tx.error || new Error("IndexedDB state write aborted.")); };
             });
         });
     }
