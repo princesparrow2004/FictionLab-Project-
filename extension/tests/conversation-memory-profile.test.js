@@ -332,3 +332,18 @@ test("AI compaction adapter sends only the validated segment payload and keeps t
     assert.equal(h.calls[0][3].includePreset, false);
     assert.equal(h.calls[0][3].includeInstruct, false);
 });
+
+test("AI compaction adapter aborts before dispatch when its generation is cancelled", async () => {
+    const h = harness();
+    await h.adapter.selectProfile("memory-profile");
+    const controller = new AbortController();
+    controller.abort("generation-superseded");
+    const result = await h.adapter.requestCompaction({
+        input: { status: "ok", identity: { chatId: h.identity.chatId, branchId: h.identity.branchId },
+            sourceFingerprint: "a".repeat(64), segments: [{ claimId: "c1" }] },
+        identity: h.identity, sourceFingerprint: "a".repeat(64),
+        fenceHash: "b".repeat(64), generation: 2, signal: controller.signal
+    });
+    assert.equal(result.status, "cancelled");
+    assert.equal(h.calls.length, 0);
+});
