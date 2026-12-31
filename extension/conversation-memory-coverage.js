@@ -1,3 +1,5 @@
+import { sha256Hex } from "./runtime-contract.js";
+
 const stableRange = ref => ({
     messageId: ref.messageId, sourceHash: ref.sourceHash, chatId: ref.chatId,
     branchId: ref.branchId, start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal
@@ -48,7 +50,8 @@ export async function deriveWholeMessageCoverage({
             !summary.sourceRanges.length || !Number.isSafeInteger(summary.revision) || summary.revision < 1) continue;
         const memberClaims = summary.claimIds.map(id => claimMap.get(id));
         if (memberClaims.some(item => item.modelVersion !== 2 || item.groundingStatus !== "verified" ||
-            !Array.isArray(item.supportGroups) || item.supportGroups.some(group => !Array.isArray(group)))) continue;
+            !Array.isArray(item.supportGroups) || item.supportGroups.some(group => !Array.isArray(group) ||
+                group.some(ref => !ref || typeof ref !== "object" || Array.isArray(ref))))) continue;
         if (summary.sourceRanges.some(ref => !ref || typeof ref !== "object" || Array.isArray(ref))) continue;
         const expected = [...new Map(memberClaims.flatMap(item => item.supportGroups.flat().map(stableRange))
             .map(ref => [JSON.stringify(ref), ref])).values()].sort((a, b) =>
