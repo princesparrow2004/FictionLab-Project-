@@ -4,6 +4,14 @@
 >
 > **Update rule:** After every repository audit or implementation stage, verify the live `main` HEAD, inspect the relevant source/tests and exact-commit CI, then update this file. Never trust a prior checkpoint or implementation report without rechecking it. If this file conflicts with the repository, the repository and verified evidence win.
 
+## R5 UI-parity requirement correction — 2026-12-31
+
+- Project owner requires the complete user-visible FictionLab scenario interface to be recreated with faithful 1:1 visual and interaction parity inside the SillyTavern extension, using supplied screenshots and a verified reference inventory of accessible website pages/states.
+- A generic dashboard or JSON record browser is not acceptable as R5A.
+- UI parity alone does not guarantee scenario compatibility: every source field, record and declared asset must be rendered, preserved as unsupported, or explicitly rejected with a reason. No silent data loss; no fabricated semantics or associations; no bypass of access controls.
+- R5 consists only of R5A (FictionLab UI parity + robust scenario presentation/loading) and R5B (explicit secure asset/portrait mapping). No R5C and no ICA work, tests, hooks, dependencies or acceptance gate.
+- R5 remains unimplemented until the full R5A+R5B assignment, local verification and exact-SHA CI acceptance are complete.
+
 ## Current verified baseline
 
 ## Current execution directive — R5 / Nemotron 3.5 Super (2026-12-31)
