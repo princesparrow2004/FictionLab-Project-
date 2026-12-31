@@ -31,7 +31,7 @@ if (!hostGenerationDispatchCapability.available) {
 }
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
-import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
+import { selectScenarioImportFiles, readScenarioFileText, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 import { parseAndPreserveFictionLabExport, resolveAssetReference, summarizeAccounting } from "./scenario-compatibility.js";
 import { renderFictionLabScenarioView, TABS } from "./fictionlab-ui.js";
 
@@ -595,6 +595,7 @@ function mountDrawer() {
         trace.classList.add("fl-runtime-error");
         trace.setAttribute("role", "alert");
         trace.setAttribute("aria-live", "assertive");
+        globalThis.toastr?.error?.(blueprintLoadError, "FictionLab import failed");
     };
     const loadFiles = async files => {
         const epoch = ++chatEpoch;
@@ -629,11 +630,11 @@ function mountDrawer() {
             } else {
                 const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
                 if (!sourceFile) throw new Error("Choose a scenario JSON file, a .zip canonical package, or a package folder containing raw/source.json.");
-                rawSourceText = await sourceFile.text();
+                rawSourceText = await readScenarioFileText(sourceFile);
                 if (!fenceStillCurrent()) return;
                 parsed = JSON.parse(rawSourceText);
                 if (isPackageFolder) {
-                    const manifest = JSON.parse(await manifestFile.text());
+                    const manifest = JSON.parse(await readScenarioFileText(manifestFile));
                     if (!fenceStillCurrent()) return;
                     const packageFiles = new Map();
                     for (const file of files) {
@@ -642,7 +643,7 @@ function mountDrawer() {
                     }
                     const integrity = await validateCanonicalPackage(manifest, packageFiles);
                     const indexPath = manifest?.files?.normalizedIndex?.path;
-                    if (indexPath && packageFiles.has(indexPath)) { const value = packageFiles.get(indexPath); suppliedIndex = JSON.parse(typeof value.text === "function" ? await value.text() : new TextDecoder().decode(value)); }
+                    if (indexPath && packageFiles.has(indexPath)) { const value = packageFiles.get(indexPath); suppliedIndex = JSON.parse(await readScenarioFileText(value)); }
                     if (!fenceStillCurrent()) return;
                     if (!integrity.valid) throw new Error("Canonical package integrity validation failed: " + integrity.errors.join("; "));
                     for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
