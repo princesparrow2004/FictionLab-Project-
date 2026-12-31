@@ -146,8 +146,6 @@ export function createPlaythroughStateStore(options = {}) {
                         : Object.assign(new Error("Playthrough state write was cancelled."), { name: "AbortError" });
                     try { tx.abort(); } catch { /* transaction already completed */ }
                 };
-                if (signal?.aborted) abortTransaction();
-                else signal?.addEventListener("abort", abortTransaction, { once: true });
                 const cleanup = () => signal?.removeEventListener("abort", abortTransaction);
                 const store = tx.objectStore(STATE_STORE);
                 const getRequest = store.get(identity.storageKey);
@@ -180,6 +178,8 @@ export function createPlaythroughStateStore(options = {}) {
                 getRequest.onerror = () => { conflict = getRequest.error; };
                 tx.oncomplete = () => { cleanup(); resolve(structuredClone(committed)); };
                 tx.onabort = tx.onerror = () => { cleanup(); reject(conflict || tx.error || new Error("IndexedDB state write aborted.")); };
+                if (signal?.aborted) abortTransaction();
+                else signal?.addEventListener("abort", abortTransaction, { once: true });
             });
         });
     }
