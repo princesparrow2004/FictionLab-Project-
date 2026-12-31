@@ -47,11 +47,25 @@ export async function prepareConversationMemoryPrompt({
     const finalPromptMaterial = JSON.stringify(serializedMessages) + "\n\n" + promptSections
         .filter(item => item?.content && item.id !== "conversationMemory")
         .map(item => item.content).join("\n\n");
-    let tokens;
-    try { tokens = await countTokens(finalPromptMaterial); }
-    catch { return reject("final-prompt-tokenizer-failed"); }
-    if (!Number.isFinite(tokens) || tokens < 0) return reject("final-prompt-token-count-invalid");
+    const originalMessages = promptMessages.map(message => ({
+        role: message?.is_user ? "user" : message?.is_system ? "system" : message?.is_tool ? "tool" : "assistant",
+        name: typeof message?.name === "string" ? message.name : "",
+        text: typeof message?.original_mes === "string" ? message.original_mes :
+            typeof message?.mes === "string" ? message.mes : ""
+    }));
+    const originalPromptMaterial = JSON.stringify(originalMessages) + "\n\n" + promptSections
+        .filter(item => item?.content).map(item => item.content).join("\n\n");
+    let tokens, originalTokens;
+    try {
+        [tokens, originalTokens] = await Promise.all([
+            countTokens(finalPromptMaterial), countTokens(originalPromptMaterial)
+        ]);
+    } catch { return reject("final-prompt-tokenizer-failed"); }
+    if (!Number.isFinite(tokens) || tokens < 0 || !Number.isFinite(originalTokens) || originalTokens < 0) {
+        return reject("final-prompt-token-count-invalid");
+    }
     if (Math.ceil(tokens) > providerLimit - reservedTokens) return reject("final-provider-prompt-over-budget");
+    if (Math.ceil(tokens) > Math.ceil(originalTokens)) return reject("reconstruction-increased-prompt-budget");
     return { status: "ok", messages: reconstructed.messages, replacedMessageIds: [...replacedIds],
-        finalPromptTokens: Math.ceil(tokens), coverage };
+        finalPromptTokens: Math.ceil(tokens), originalPromptTokens: Math.ceil(originalTokens), coverage };
 }
