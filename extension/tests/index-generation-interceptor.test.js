@@ -263,8 +263,12 @@ test("one timed-out production invocation does not abort an independent invocati
     });
     const firstAbort = hostAbortRecorder();
     const secondAbort = hostAbortRecorder();
-    const first = interceptor(context.chat, 4096, firstAbort.abort, "normal");
-    const second = interceptor(context.chat, 4096, secondAbort.abort, "quiet");
+    const firstPrompt = [{ mes: "first ephemeral prompt" }];
+    const secondPrompt = [{ mes: "second ephemeral prompt" }];
+    const firstPromptSnapshot = structuredClone(firstPrompt);
+    const secondPromptSnapshot = structuredClone(secondPrompt);
+    const first = interceptor(firstPrompt, 4096, firstAbort.abort, "normal");
+    const second = interceptor(secondPrompt, 4096, secondAbort.abort, "quiet");
     await second;
     assert.equal(secondAbort.record.calls, 0);
     assert.equal(firstAbort.record.calls, 0);
@@ -277,4 +281,6 @@ test("one timed-out production invocation does not abort an independent invocati
     assert.equal(firstAbort.record.calls, 1);
     assert.equal(secondAbort.record.calls, 0);
     assert.equal(requests.length, 2);
+    assert.deepEqual(firstPrompt, firstPromptSnapshot);
+    assert.deepEqual(secondPrompt, secondPromptSnapshot);
 });
