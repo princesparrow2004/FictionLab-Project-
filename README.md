@@ -53,15 +53,18 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 **Current main baseline before the R5 implementation:** `39d17bb7eeeabce23c676a7458876e9ed37d684f`.
 
-**Phase R5 — implemented.** R5A (faithful FictionLab scenario UI parity + scenario presentation/loading) and R5B (secure explicit asset/portrait mapping) are implemented on `main`. The selected build agent was **Nemotron 3.5 Super through OpenCode** (build-time only; not a runtime dependency). ICA is not required or in scope for R5. See [R5 Implementation Assignment](docs/R5_IMPLEMENTATION_ASSIGNMENT.md).
+**Phase R5 — implemented and repaired.** R5A (faithful FictionLab scenario UI parity + scenario presentation/loading) and R5B (secure explicit asset/portrait mapping) are implemented on `main`. R5 P0/P1 defects identified in the post-implementation audit have been repaired end to end. The selected build agent was **Nemotron 3.5 Super through OpenCode** (build-time only; not a runtime dependency). ICA is not required or in scope for R5. See [R5 Post-Implementation Audit and Repair Assignment](docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md).
 
 **R5 implementation summary:**
 - `extension/scenario-compatibility.js` — R5B compatibility layer: parses the real Lunmere FictionLab export envelope, preserves every top-level field and nested record, maps image/portrait references to explicit validated asset references via the `resolvedImages` catalogue, rejects unsafe paths/schemes/traversal, and accounts for every field as rendered, preserved, or rejected.
-- `extension/fictionlab-ui.js` + `extension/style.css` — R5A UI: Details/Story/Lore/Settings tabs, scenario header, character/portrait gallery, lore cards, empty/loading/error states, responsive desktop/narrow-Android layout, safe text rendering.
-- `extension/index.js` — wires the compatibility layer and scenario view into the drawer, with per-chat data isolation on chat switch/detach.
-- Tests: `tests/r5-compatibility.test.js`, `tests/r5-assets.test.js`, `tests/r5-ui.test.js`, `tests/r5-isolation.test.js` (34 new tests; complete suite 820/820).
+- `extension/fictionlab-ui.js` + `extension/style.css` — R5A UI: Details/Story/Lore/Settings tabs consuming captured `tabsData`, scenario header, character/portrait gallery, lore cards, empty/loading/error states, responsive desktop/narrow-Android layout, safe text rendering, unsupported-content accounting.
+- `extension/index.js` — wires compatibility layer and scenario view into the drawer, with stable chat identity, atomic import, epoch-fenced async isolation, disposable UI event lifecycle, and per-chat data isolation on chat switch/detach.
+- `extension/playthrough-store.js` — centralized stable chat-identity resolution (`resolvePlaythroughIdentity`) with fail-closed validation and actionable diagnostics.
+- `extension/runtime-contract.js` — atomic scenario import (`importScenarioAtomically`) with rollback, plus `getChatKey` delegation to centralized identity.
+- `extension/playthrough-runtime.js` — `chatIdOf` delegates to centralized identity resolver.
+- Tests: `tests/r5-compatibility.test.js`, `tests/r5-assets.test.js`, `tests/r5-ui.test.js`, `tests/r5-isolation.test.js`, `tests/r5-identity.test.js`, `tests/r5-atomic-import.test.js`, `tests/r5-import-isolation.test.js`, `tests/r5-ui-lifecycle.test.js`, `tests/r5-tabsdata.test.js` (51 new R5 regression tests; complete suite 871/871).
 
-**Boundaries:** R4C raw-turn replacement remains deferred/fail-closed. Trusted character `knows` acquisition remains fail-closed. R5 does not depend on either capability or on R4B memory prompt injection. No ICA scope, no SillyTavern core modification.
+**Boundaries:** R4C raw-turn replacement remains deferred/fail-closed. Trusted character `knows` acquisition remains fail-closed. R5 does not depend on either capability or on R4B memory prompt injection. No ICA scope, no SillyTavern core modification. Live browser/visual-regression verification requires a live SillyTavern/Android host and is deferred to the post-R6 integration milestone; Node tests cover structure, labels, responsive classes, and safe rendering.
 
 Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Live SillyTavern/provider/Android validation remains a later integration milestone.
 

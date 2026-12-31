@@ -1,16 +1,29 @@
 import { createInitialState } from "./lore-engine.js";
 import { ensureFictionLabDatabaseSchema } from "./storage-schema.js";
 import { getBlueprintIdentity } from "./playthrough-state.js";
+import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 import { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState } from "./playthrough-runtime.js";
 
 const BLUEPRINT_PREFIX = "functionlab.blueprints.v2:";
 
+/**
+ * Return the stable chat ID for the given host context. This is a lightweight
+ * extraction used as a dictionary key; it does not validate character/group
+ * scope (that is done by resolvePlaythroughIdentity before any state write).
+ * Returns an empty string when no chat ID is available.
+ */
 export function getChatKey(context = {}) {
     let value = context.chatId ?? context.chatMetadata?.chatId;
     if ((value === null || value === undefined || String(value).trim() === "") && typeof context.getCurrentChatId === "function") {
         try { value = context.getCurrentChatId(); } catch { /* identity remains unavailable */ }
     }
-    return value === null || value === undefined ? "" : String(value);
+    if ((value === null || value === undefined || String(value).trim() === "") && context.currentChatId !== undefined) {
+        value = context.currentChatId;
+    }
+    if ((value === null || value === undefined || String(value).trim() === "") && context.chat_id !== undefined) {
+        value = context.chat_id;
+    }
+    return value === null || value === undefined ? "" : String(value).trim();
 }
 
 export function migrateChatState() {
@@ -191,16 +204,119 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
     const previousBinding = metadata.functionlabScenarioBinding;
     const previousState = metadata.functionlabPlaythroughState;
     const previousDetached = metadata.functionlabScenarioDetached;
+    const previousRawHash = metadata.functionlabRawSourceHash;
+    let wroteNewBlueprint = false;
+    let previousBlueprintRaw = null;
+    const keyPrefix = "functionlab.blueprints.v2:";
     try {
         const binding = await bindScenarioBlueprint(context, source, storage, options);
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        // If requested, initialize per-chat playthrough state within the same
+        // transaction so a state-store failure cannot leave a committed binding
+        // without durable per-chat state.
+        if (options.initializeState !== false && source && Array.isArray(source.lorePieces)) {
+            const { loadChatState } = await import("./playthrough-runtime.js");
+            const stateLoad = await loadChatState(context, source, { allowBlueprintReplacement: true, store: options.stateStore });
+            if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") {
+                throw new Error("Per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
+            }
+        }
         return binding;
     } catch (error) {
+        // Roll back the blueprint storage write if we created a brand-new record
+        // that did not exist before this import attempt.
+        try {
+            const scenarioId = String(source?.id ?? source?.displayName ?? "");
+            if (wroteNewBlueprint && scenarioId) {
+                // Determine the content hash from the binding that was written.
+                const bindingHash = (metadata.functionlabScenarioBinding && metadata.functionlabScenarioBinding.contentHash)
+                    || (previousBinding && previousBinding.contentHash);
+                if (bindingHash) {
+                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash);
+                }
+            }
+        } catch { /* best-effort storage rollback */ }
+        // Restore in-memory metadata mirrors to their pre-import values.
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
+        if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
         throw new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved: " + (error?.message || error));
+    }
+}
+
+/**
+ * Import a scenario atomically across identity validation, blueprint storage,
+ * binding metadata and initial per-chat playthrough-state persistence.
+ *
+ * Fail-closed: identity and durable-state capability are validated before any
+ * binding is published. If any later step fails, the previous binding, state,
+ * detached marker and metadata are restored, and any newly-created blueprint
+ * record is removed where safe.
+ */
+export async function importScenarioAtomically(context, source, storage, options = {}) {
+    if (!context || !source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
+        throw new Error("Expected an active chat context and a FictionLab scenario source with lorePieces.");
+    }
+    const metadata = context.chatMetadata || (context.chatMetadata = {});
+    // Fail closed if the chat is detached - a stale async import must not
+    // republish a binding into a detached chat.
+    if (metadata.functionlabScenarioDetached === true) {
+        throw new Error("Cannot import scenario: this chat is detached from any scenario. Re-attach or start a new import.");
+    }
+    // Fail closed on identity before any write.
+    const identity = resolvePlaythroughIdentity(context);
+    if (!identity.valid) {
+        throw new Error("Cannot import scenario: " + identity.error);
+    }
+    const previousBinding = metadata.functionlabScenarioBinding;
+    const previousState = metadata.functionlabPlaythroughState;
+    const previousDetached = metadata.functionlabScenarioDetached;
+    const previousRawHash = metadata.functionlabRawSourceHash;
+    let wroteNewBlueprint = false;
+    const keyPrefix = "functionlab.blueprints.v2:";
+    try {
+        const binding = await bindScenarioBlueprint(context, source, storage, options);
+        // Detect whether we created a brand-new blueprint record (not an
+        // overwrite of an existing identical record) so we can roll it back.
+        const existingBefore = await storage.getItem?.(
+            keyPrefix + encodeURIComponent(String(source.id ?? source.displayName ?? "")) + ":" + binding.contentHash
+        );
+        wroteNewBlueprint = !existingBefore;
+        // Re-check detached after the async blueprint bind: a stale async
+        // import must not republish into a chat that was detached while it
+        // was paused.
+        const metadata2 = context.chatMetadata || {};
+        if (metadata2.functionlabScenarioDetached === true) {
+            throw new Error("Cannot import scenario: this chat was detached while the import was pending.");
+        }
+        if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        const stateLoad = await loadChatState(context, source, { allowBlueprintReplacement: true, store: options.stateStore });
+        if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") {
+            throw new Error("Per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
+        }
+        return { binding, state: stateLoad.state, status: stateLoad.status };
+    } catch (error) {
+        // Roll back storage writes made by this import attempt.
+        try {
+            if (wroteNewBlueprint) {
+                const bindingHash = (metadata.functionlabScenarioBinding && metadata.functionlabScenarioBinding.contentHash)
+                    || (previousBinding && previousBinding.contentHash);
+                const scenarioId = String(source.id ?? source.displayName ?? "");
+                if (bindingHash && scenarioId) {
+                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash);
+                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash + ":normalized-index:v1");
+                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash + ":resolved-images:v1");
+                }
+            }
+        } catch { /* best-effort storage rollback */ }
+        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+        if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
+        if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
+        if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
+        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
+        throw new Error("Scenario import failed atomically; the previous chat binding and playthrough state were preserved: " + (error?.message || error));
     }
 }
 

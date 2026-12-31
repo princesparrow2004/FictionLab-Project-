@@ -19,8 +19,8 @@ const ROOT_STATE_PAYLOAD_KEYS = new Set([
 ]);
 
 function chatIdOf(context) {
-    const value = context?.chatId ?? context?.chatMetadata?.chatId;
-    return value == null ? "" : String(value);
+    const identity = resolvePlaythroughIdentity(context);
+    return identity.valid ? identity.chatId : "";
 }
 
 function metadataCandidates(metadata) {

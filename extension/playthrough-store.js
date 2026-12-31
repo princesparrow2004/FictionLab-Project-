@@ -12,32 +12,82 @@ function encodeKeyPart(value) {
     return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
+// Supported SillyTavern host context identity shapes, checked in order.
+// Only stable, host-provided identifiers are accepted. Chat title, character
+// index, array index, timestamp and generated IDs are never used as a substitute.
+const CHAT_ID_ACCESSORS = [
+    context => context.chatId,
+    context => context.chatMetadata?.chatId,
+    context => typeof context.getCurrentChatId === "function" ? context.getCurrentChatId() : undefined,
+    context => context.currentChatId,
+    context => context.chat_id
+];
+
+/**
+ * Resolve a stable per-chat identity from the SillyTavern host context.
+ *
+ * Returns { valid: true, chatId, scopeKind, scopeId, scopeKey, storageKey,
+ *   identitySource, missing } on success, or { valid: false, error, missing }
+ * on failure. The error distinguishes a missing chat ID from a missing
+ * character/group scope so the import UI can surface an actionable diagnostic.
+ *
+ * Fail-closed: if no supported chat-ID accessor yields a non-empty value, no
+ * binding or state write may proceed.
+ */
 export function resolvePlaythroughIdentity(context = {}) {
-    let chatId = context.chatId ?? context.chatMetadata?.chatId;
-    if ((chatId === null || chatId === undefined || String(chatId).trim() === "") && typeof context.getCurrentChatId === "function") {
-        try { chatId = context.getCurrentChatId(); } catch { /* identity remains unavailable */ }
+    const missing = [];
+    let chatId = undefined;
+    let identitySource = null;
+
+    for (const accessor of CHAT_ID_ACCESSORS) {
+        let value;
+        try { value = accessor(context); } catch { value = undefined; }
+        if (value !== null && value !== undefined && String(value).trim() !== "") {
+            chatId = String(value).trim();
+            identitySource = accessor.name || "host-context-accessor";
+            break;
+        }
     }
-    if (chatId === null || chatId === undefined || String(chatId).trim() === "") {
-        return { valid: false, error: "SillyTavern did not provide a stable chat ID." };
+
+    if (chatId === undefined || chatId === "") {
+        missing.push("chatId");
+        return {
+            valid: false,
+            error: "SillyTavern did not provide a stable chat ID. The host context exposes no supported identity property (chatId, chatMetadata.chatId, getCurrentChatId(), currentChatId or chat_id).",
+            missing
+        };
     }
+
     let scopeKind, scopeId;
     if (context.groupId !== null && context.groupId !== undefined && String(context.groupId).trim()) {
         scopeKind = "group";
-        scopeId = String(context.groupId);
+        scopeId = String(context.groupId).trim();
     } else {
         scopeKind = "character";
         const character = context.characters?.[context.characterId];
-        scopeId = character?.avatar || context.characterAvatar || null;
-        if (typeof scopeId !== "string" || !scopeId.trim()) {
-            return { valid: false, error: "A stable character avatar identifier is unavailable for this chat." };
+        scopeId = (character?.avatar || context.characterAvatar || "").trim();
+        if (!scopeId) {
+            missing.push("characterAvatar");
+            return {
+                valid: false,
+                error: "A stable character avatar identifier is unavailable for this chat. Provide a character avatar or a group-scoped chat context.",
+                missing
+            };
         }
     }
+
     const normalizedChatId = String(chatId);
     const normalizedScopeId = String(scopeId);
     const scopeKey = scopeKind + ":" + encodeKeyPart(normalizedScopeId);
     return {
-        valid: true, scopeKind, scopeId: normalizedScopeId, chatId: normalizedChatId, scopeKey,
-        storageKey: KEY_PREFIX + scopeKind + ":" + encodeKeyPart(normalizedScopeId) + ":" + encodeKeyPart(normalizedChatId)
+        valid: true,
+        scopeKind,
+        scopeId: normalizedScopeId,
+        chatId: normalizedChatId,
+        scopeKey,
+        storageKey: KEY_PREFIX + scopeKind + ":" + encodeKeyPart(normalizedScopeId) + ":" + encodeKeyPart(normalizedChatId),
+        identitySource,
+        missing: []
     };
 }
 

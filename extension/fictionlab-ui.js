@@ -183,6 +183,54 @@ export function renderErrorState(message) {
 }
 
 // ---------------------------------------------------------------------------
+// Tab data rendering (captured export tab snapshots)
+// ---------------------------------------------------------------------------
+
+/**
+ * Render the captured rawText of an exported tab as escaped paragraphs.
+ * Imported content is always escaped text, never executable HTML.
+ */
+export function renderTabRawText(tab) {
+    if (!tab || typeof tab !== "object") return renderEmptyState("No tab content captured for this section.");
+    const rawText = tab.rawText;
+    if (typeof rawText !== "string" || !rawText.trim()) {
+        return renderEmptyState("This tab has no captured text content.");
+    }
+    return renderSection("Exported content", renderParagraphs(rawText), { collapsible: false });
+}
+
+/**
+ * Render the image catalogue entries captured for a tab.
+ * Only explicitly validated URLs are rendered as images; everything else is
+ * shown as a deterministic placeholder with a reason.
+ */
+export function renderTabImages(images) {
+    if (!Array.isArray(images) || images.length === 0) return "";
+    const items = images.map(img => {
+        const label = escapeHtml(img.label || img.path || "Image");
+        if (img.status === "valid" && img.url) {
+            return `<div class="fl-tab-image"><img class="fl-image" src="${escapeHtml(img.url)}" alt="${label}" loading="lazy" decoding="async" /><span class="fl-image-caption">${label}</span></div>`;
+        }
+        return `<div class="fl-tab-image fl-image-empty"><span class="fl-image fl-image-missing" aria-label="${label}">${escapeHtml(img.reason || "Image unavailable")}</span><span class="fl-image-caption">${label}</span></div>`;
+    }).join("");
+    return `<section class="fl-tab-images" aria-label="Tab images"><h3 class="fl-section-title">Captured images (${images.length})</h3><div class="fl-card-grid">${items}</div></section>`;
+}
+
+/**
+ * Render an explicit notice that some exported content is preserved but not
+ * rendered in this view (for example form inputs, rich editors, or unknown
+ * tab structures). Prevents silent data loss by making the omission visible.
+ */
+export function renderUnsupportedTabNotice(tab, kind) {
+    const details = [];
+    if (tab && Array.isArray(tab.inputs) && tab.inputs.length) details.push(`${tab.inputs.length} input field(s)`);
+    if (tab && Array.isArray(tab.textareas) && tab.textareas.length) details.push(`${tab.textareas.length} textarea field(s)`);
+    if (tab && Array.isArray(tab.richEditors) && tab.richEditors.length) details.push(`${tab.richEditors.length} rich editor(s)`);
+    const detailText = details.length ? " (" + details.join(", ") + ")" : "";
+    return `<p class="fl-paragraph fl-unsupported-notice"><span class="fl-badge fl-badge-unsupported">preserved, not rendered</span> Captured ${kind} tab data is stored with the blueprint but not rendered as executable content${detailText}.</p>`;
+}
+
+// ---------------------------------------------------------------------------
 // Full scenario view
 // ---------------------------------------------------------------------------
 
@@ -199,32 +247,57 @@ export function renderErrorState(message) {
  */
 export function renderFictionLabScenarioView({ scenario = {}, records = [], images = [], tabsData = {}, activeTab = "Details" } = {}) {
     const characters = records.filter(r => r.type === "character");
+    const monsters = records.filter(r => r.type === "monster");
     const hasScenario = Boolean(scenario && (scenario.title || scenario.displayName || scenario.description));
     const header = hasScenario ? renderScenarioHeader(scenario) : renderEmptyState("No scenario is loaded. Import a FictionLab scenario to view its Details, Story, Lore and Settings.");
     const nav = renderTabNav(activeTab);
 
+    const tabFor = name => (tabsData && typeof tabsData === "object" ? tabsData[name] : null);
+
     let tabBody = "";
     if (activeTab === "Details") {
+        const detailsTab = tabFor("Details");
         tabBody = `
           ${hasScenario ? renderSection("Introduction", renderParagraphs(scenario.customIntroduction || scenario.description || ""), { collapsible: false }) : ""}
+          ${detailsTab ? renderTabRawText(detailsTab) : renderEmptyState("No Details tab content captured in the export.")}
+          ${detailsTab ? renderTabImages(detailsTab.images) : ""}
+          ${detailsTab ? renderUnsupportedTabNotice(detailsTab, "Details") : ""}
           <section class="fl-details-meta" aria-label="Scenario details">
             <div class="fl-meta-row"><span class="fl-meta-label">Records</span><span class="fl-meta-value">${records.length}</span></div>
             <div class="fl-meta-row"><span class="fl-meta-label">Characters</span><span class="fl-meta-value">${characters.length}</span></div>
+            <div class="fl-meta-row"><span class="fl-meta-label">Monsters</span><span class="fl-meta-value">${monsters.length}</span></div>
             <div class="fl-meta-row"><span class="fl-meta-label">Assets</span><span class="fl-meta-value">${images.length}</span></div>
           </section>
           ${renderCharacterGallery(records)}
         `;
     } else if (activeTab === "Story") {
-        tabBody = renderSection("Story", renderParagraphs(scenario.customGreeting || scenario.scenario || scenario.description || ""), { collapsible: false });
+        const storyTab = tabFor("Story");
+        tabBody = `
+          ${storyTab ? renderTabRawText(storyTab) : renderSection("Story", renderParagraphs(scenario.customGreeting || scenario.scenario || scenario.description || ""), { collapsible: false })}
+          ${storyTab ? renderTabImages(storyTab.images) : ""}
+          ${storyTab ? renderUnsupportedTabNotice(storyTab, "Story") : ""}
+        `;
     } else if (activeTab === "Lore") {
-        tabBody = renderLoreCards(records);
+        const loreTab = tabFor("Lore");
+        tabBody = `
+          ${loreTab ? renderTabRawText(loreTab) : renderSection("Lore", "", { collapsible: false })}
+          ${loreTab ? renderTabImages(loreTab.images) : ""}
+          ${loreTab ? renderUnsupportedTabNotice(loreTab, "Lore") : ""}
+          ${renderLoreCards(records)}
+        `;
     } else if (activeTab === "Settings") {
-        tabBody = renderSection("Settings", `
-          <p class="fl-paragraph">Scenario ID: ${escapeHtml(scenario.id || "")}</p>
-          <p class="fl-paragraph">Format: ${escapeHtml(scenario.sourceFormat || "fictionlab-export-v1")}</p>
-          <p class="fl-paragraph">Records accounted: ${records.length}</p>
-          <p class="fl-paragraph">Assets accounted: ${images.length}</p>
-        `, { collapsible: false });
+        const settingsTab = tabFor("Settings");
+        tabBody = `
+          <section class="fl-section" aria-label="Scenario settings"><h2 class="fl-section-title">Settings</h2><div class="fl-section-body">
+            <p class="fl-paragraph">Scenario ID: ${escapeHtml(scenario.id || "")}</p>
+            <p class="fl-paragraph">Format: ${escapeHtml(scenario.sourceFormat || "fictionlab-export-v1")}</p>
+            <p class="fl-paragraph">Records accounted: ${records.length}</p>
+            <p class="fl-paragraph">Assets accounted: ${images.length}</p>
+          </div></section>
+          ${settingsTab ? renderTabRawText(settingsTab) : ""}
+          ${settingsTab ? renderTabImages(settingsTab.images) : ""}
+          ${settingsTab ? renderUnsupportedTabNotice(settingsTab, "Settings") : ""}
+        `;
     }
 
     return `

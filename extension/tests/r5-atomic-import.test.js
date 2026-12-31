@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
+import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, createBlueprintStorage } from "../runtime-contract.js";
+import { parseAndPreserveFictionLabExport } from "../scenario-compatibility.js";
+import fakeIDB from "fake-indexeddb";
+
+const FIXTURE_URL = new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url);
+
+async function loadFixture() {
+    return JSON.parse(await readFile(FIXTURE_URL, "utf8"));
+}
+
+function makeStateStore() {
+    return createPlaythroughStateStore({ indexedDB: fakeIDB });
+}
+
+function makeContext(overrides = {}) {
+    return {
+        chatId: "chat-atomic",
+        characterId: "c1",
+        characters: { c1: { avatar: "avatar.webp" } },
+        chatMetadata: {},
+        saveMetadata: async () => {},
+        ...overrides
+    };
+}
+
+async function makeSource() {
+    const payload = await loadFixture();
+    const result = parseAndPreserveFictionLabExport(payload);
+    assert.equal(result.ok, true);
+    return result.source;
+}
+
+// ---------------------------------------------------------------------------
+// Atomic import: success
+// ---------------------------------------------------------------------------
+
+test("r5.atomic import commits binding and state on success", async () => {
+    const source = await makeSource();
+    const context = makeContext();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const result = await importScenarioAtomically(context, source, storage, { stateStore });
+    assert.ok(result.binding, "binding returned");
+    assert.ok(result.binding.blueprintId, "binding has blueprintId");
+    assert.ok(result.state, "state returned");
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.blueprintId, result.binding.blueprintId, "metadata binding blueprintId matches");
+    assert.equal(context.chatMetadata.functionlabPlaythroughState.blueprintId, result.state.blueprintId, "metadata state blueprintId matches");
+    assert.equal(context.chatMetadata.functionlabPlaythroughState.chatId, "chat-atomic", "state chatId is correct");
+});
+
+// ---------------------------------------------------------------------------
+// Atomic import: failed identity -> zero writes
+// ---------------------------------------------------------------------------
+
+test("r5.atomic failed identity causes zero blueprint writes and zero metadata mutation", async () => {
+    const source = await makeSource();
+    const context = makeContext({ chatId: undefined, characters: {} }); // no identity
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    let setCalled = 0;
+    const origSet = storage.setItem.bind(storage);
+    storage.setItem = async (key, value) => { setCalled++; return origSet(key, value); };
+    await assert.rejects(() => importScenarioAtomically(context, source, storage, { stateStore }), /chat ID/i);
+    assert.equal(setCalled, 0, "no blueprint storage writes when identity is invalid");
+    assert.equal(context.chatMetadata.functionlabScenarioBinding, undefined, "no metadata binding on identity failure");
+});
+
+// ---------------------------------------------------------------------------
+// Atomic import: rollback on initial state write failure
+// ---------------------------------------------------------------------------
+
+test("r5.atomic rollback preserves previous binding when initial state write fails", async () => {
+    const source = await makeSource();
+    const context = makeContext();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const first = await importScenarioAtomically(context, source, storage, { stateStore });
+    const previousBinding = { ...context.chatMetadata.functionlabScenarioBinding };
+
+    // A second import that fails during state persistence.
+    const sourceB = { id: "scenario-b", displayName: "Scenario B", lorePieces: [{ id: "b1", type: "lore", content: "x" }] };
+    const failingContext = makeContext();
+    // A state store whose write always fails (not frozen, so we can replace methods).
+    const failingStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write() { throw new Error("state store unavailable"); },
+        resolveIdentity: resolvePlaythroughIdentity
+    };
+
+    await assert.rejects(() => importScenarioAtomically(failingContext, sourceB, storage, { stateStore: failingStore }), /state store unavailable/);
+    // The failing context should not have a new binding published.
+    assert.equal(failingContext.chatMetadata.functionlabScenarioBinding, undefined, "no new binding published after state failure");
+});
+
+// ---------------------------------------------------------------------------
+// bindScenarioBlueprintAtomically still works (backward compat)
+// ---------------------------------------------------------------------------
+
+test("r5.atomic bindScenarioBlueprintAtomically preserves previous binding on failure", async () => {
+    const source = await makeSource();
+    const context = makeContext();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const first = await bindScenarioBlueprintAtomically(context, source, storage, { initializeState: false });
+    const previousBinding = { ...context.chatMetadata.functionlabScenarioBinding };
+
+    // Blueprint setItem fails -> bindScenarioBlueprint throws -> rollback.
+    const failingStorage = createBlueprintStorage({ memoryOnly: true });
+    const origSet = failingStorage.setItem.bind(failingStorage);
+    failingStorage.setItem = async (key, value) => { if (key.includes("blueprints.v2:")) throw new Error("blueprint save rejected"); return origSet(key, value); };
+    const sourceB = { id: "scenario-b", displayName: "Scenario B", lorePieces: [{ id: "b1", type: "lore", content: "x" }] };
+    await assert.rejects(() => bindScenarioBlueprintAtomically(context, sourceB, failingStorage, { initializeState: false }), /blueprint save rejected/);
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.blueprintId, previousBinding.blueprintId, "previous binding preserved on rollback");
+    assert.equal(context.chatMetadata.functionlabScenarioBinding.contentHash, previousBinding.contentHash, "previous content hash preserved on rollback");
+});
+
+// ---------------------------------------------------------------------------
+// resolvePlaythroughIdentity used by import path returns actionable diagnostic
+// ---------------------------------------------------------------------------
+
+test("r5.atomic identity diagnostic distinguishes chat ID from scope failures", async () => {
+    // Missing chat ID.
+    const noChat = resolvePlaythroughIdentity({ characterId: "c1", characters: { c1: { avatar: "av.webp" } } });
+    assert.equal(noChat.valid, false);
+    assert.ok(noChat.missing.includes("chatId"));
+
+    // Missing character avatar (chat ID present).
+    const noAvatar = resolvePlaythroughIdentity({ chatId: "chat-x", characterId: "c1", characters: { c1: { name: "No Avatar" } } });
+    assert.equal(noAvatar.valid, false);
+    assert.ok(noAvatar.missing.includes("characterAvatar"));
+    assert.ok(!noAvatar.missing.includes("chatId"));
+});

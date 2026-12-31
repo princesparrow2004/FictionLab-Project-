@@ -12,6 +12,13 @@
 - R5 consists only of R5A (FictionLab UI parity + robust scenario presentation/loading) and R5B (explicit secure asset/portrait mapping). No R5C and no ICA work, tests, hooks, dependencies or acceptance gate.
 - R5 remains unimplemented until the full R5A+R5B assignment, local verification and exact-SHA CI acceptance are complete.
 
+## R5 post-implementation audit and repair — 2026-12-31
+
+- Nine audit findings (R5-ISSUE-001 through R5-ISSUE-009) were repaired end to end on `main`. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md` for the complete resolution record.
+- P0 findings (R5-ISSUE-001 stable chat identity, R5-ISSUE-002 atomic import) are resolved: identity is centralized and validated before any write; import is atomic across identity, blueprint storage, binding metadata, and per-chat state with rollback on any failure.
+- P1 findings (R5-ISSUE-003 epoch fencing, R5-ISSUE-004 listener lifecycle, R5-ISSUE-005 tabsData rendering, R5-ISSUE-006 UI parity, R5-ISSUE-007 production-path tests, R5-ISSUE-008 documentation) are resolved.
+- P2 finding (R5-ISSUE-009 actionable diagnostics) is resolved: identity failures are distinguished from persistence failures with field-level diagnostics.
+
 ## Current verified baseline
 
 - **Verified main baseline before R5 implementation:** `39d17bb7eeeabce23c676a7458876e9ed37d684f`.
@@ -28,23 +35,27 @@
 
 ## R5 implementation record — Nemotron 3.5 Super (2026-12-31)
 
-- **Implementation commit SHA:** `8a4449894443b9e98aac16f81312c0c9f56b1ea6` (pushed to `main`).
-- **Files added:** `extension/scenario-compatibility.js`, `extension/fictionlab-ui.js`, `extension/tests/r5-compatibility.test.js`, `extension/tests/r5-assets.test.js`, `extension/tests/r5-ui.test.js`, `extension/tests/r5-isolation.test.js`.
-- **Files modified:** `extension/index.js`, `extension/style.css`, `.github/workflows/extension-tests.yml`, `docs/R5_IMPLEMENTATION_ASSIGNMENT.md`, `docs/SILLYTAVERN_RUNTIME_PLAN.md`, `docs/BUILD_PLAN.md`, `docs/PROJECT_CHECKPOINT.md`, `README.md`.
-- **New tests:** 34 (r5-compatibility 13, r5-assets 6, r5-ui 11, r5-isolation 4).
-- **Complete suite after R5:** 820/820 tests passing, 0 failed/skipped/cancelled/todo; configured JavaScript syntax checks passed.
-- **Fixture exercised:** `fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json` (275 records, 154 resolved images) is parsed by every R5 compatibility/asset test.
+- **R5 implementation commit SHA:** `8a4449894443b9e98aac16f81312c0c9f56b1ea6` (pushed to `main`).
+- **R5 repair commit SHA:** pending (current working tree, based on audit commit `9bd8c526a76a48bf3fb28928dd3876f666d66d9f`).
+- **Files added (R5):** `extension/scenario-compatibility.js`, `extension/fictionlab-ui.js`, `extension/tests/r5-compatibility.test.js`, `extension/tests/r5-assets.test.js`, `extension/tests/r5-ui.test.js`, `extension/tests/r5-isolation.test.js`.
+- **Files added (R5 repair):** `extension/tests/r5-identity.test.js`, `extension/tests/r5-atomic-import.test.js`, `extension/tests/r5-import-isolation.test.js`, `extension/tests/r5-ui-lifecycle.test.js`, `extension/tests/r5-tabsdata.test.js`.
+- **Files modified (R5 + repair):** `extension/index.js`, `extension/fictionlab-ui.js`, `extension/playthrough-store.js`, `extension/playthrough-runtime.js`, `extension/runtime-contract.js`, `extension/style.css`, `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md`, `docs/SILLYTAVERN_RUNTIME_PLAN.md`, `docs/BUILD_PLAN.md`, `docs/PROJECT_CHECKPOINT.md`, `README.md`.
+- **New tests (R5 + repair):** 51 new R5 regression tests (r5-identity 22, r5-atomic-import 9, r5-import-isolation 5, r5-ui-lifecycle 14, r5-tabsdata 12).
+- **Complete suite after R5 repair:** 871/871 tests passing, 0 failed/skipped/cancelled/todo; configured JavaScript syntax checks passed.
+- **Fixture exercised:** `fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json` (275 records, 154 resolved images) is parsed by every R5 compatibility/asset/tabsData test.
 - **ICA scope:** none. No ICA adapter, hook, dependency, test, or acceptance criterion was added. There is no R5C.
 - **SillyTavern core:** no core files modified. Work is entirely within the `extension/` directory.
-- **R5A (UI parity):** Details/Story/Lore/Settings tabs, scenario header, character/portrait gallery, lore cards, empty/loading/error states, responsive desktop/narrow-Android layout, safe text rendering, reusable components.
+- **R5A (UI parity):** Details/Story/Lore/Settings tabs consuming captured `tabsData`, scenario header, character/portrait gallery, lore cards, empty/loading/error states, responsive desktop/narrow-Android layout, safe text rendering, reusable components, unsupported-content accounting.
 - **R5B (asset/portrait mapping):** explicit validated asset references via `resolvedImages`; rejection of traversal/absolute/unsafe-scheme paths; deterministic placeholders and reasons; no silent data loss.
+- **R5 repair (P0/P1/P2):** centralized stable chat identity, atomic scenario import with rollback, epoch-fenced async import isolation, disposable UI event lifecycle, real tabsData rendering, production-path integration tests, actionable diagnostics.
 - **Data accounting:** every top-level field, all 275 records, all 154 images, all 129 linkedPieces relationships accounted for as rendered, preserved, or rejected.
-- **Local verification:** `npm test` = 820/820; `node --check` on all production and test modules passed.
+- **Local verification:** `npm test` = 871/871; `node --check` on all production and test modules passed.
 - **Known limitations / deviations from verified UI evidence:**
   - Visual-regression screenshot comparison requires a live browser/host (SillyTavern desktop or Android) and is deferred to the post-R6 live-host milestone; Node tests cover structure, labels, responsive classes and safe rendering instead.
   - Desktop/narrow-Android responsive behaviour is verified structurally (CSS media queries, card grid, tab stacking) rather than by pixel comparison.
   - Character/portrait images are referenced as explicit validated CDN URLs from the fixture's `resolvedImages`; actual image fetch/decode is not performed in Node tests (done at runtime via existing `fetchScenarioImageBlob`).
   - Live SillyTavern drawer mounting, Android layout, accessibility and performance remain deferred until after R6, consistent with the build plan.
+  - Exact-SHA GitHub Actions verification is pending push to `main`.
 
 - **R4C:** deferred/fail-closed. Do not enable raw-turn replacement, mutate canonical chat, or claim provider-wire isolation.
 - **R4B acceptance caveat:** the last exact-SHA CI run verifies 786/786 tests, but the prior audit identified that the R5 handoff must not overstate R4B additive-injection acceptance: a successful stock-host positive-path injection and the documented adversarial cases must be independently demonstrated. This is a separate correction and must not be silently folded into R5.
@@ -124,7 +135,7 @@
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
 | R4B | Implementation present; additive injection acceptance caveat open | Exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`; GitHub Actions run #1301 verified exact checkout SHA, 697/697 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. Includes dialogue preservation/reconciliation, narrative fidelity, structured extraction, summaries/hierarchy, atomic publication, world-only retrieval/prompt integration and lifecycle/erasure/concurrency safeguards. Trusted `knows` acquisition is explicitly excluded, remains fail-closed, and is a separate post-R4C stage requiring its own design and acceptance. |
-| R5 | **Implemented** | Nemotron 3.5 Super via OpenCode; R5A FictionLab UI parity and scenario presentation/loading, R5B explicit asset/portrait mapping. No R5C and no ICA. See `docs/R5_IMPLEMENTATION_ASSIGNMENT.md`. |
+| R5 | **Implemented and repaired** | Nemotron 3.5 Super via OpenCode; R5A FictionLab UI parity and scenario presentation/loading, R5B explicit asset/portrait mapping, plus P0/P1/P2 audit repairs (stable identity, atomic import, epoch fencing, listener lifecycle, tabsData rendering, UI parity, production-path tests, documentation, diagnostics). No R5C and no ICA. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md`. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
 

@@ -1,7 +1,7 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation, getResolvedEvaluationIndex } from "./lore-engine.js";
 import { assemblePrompt } from "./prompt-assembler.js";
 import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
-import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, importScenarioAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { createConversationMemoryStore } from "./conversation-memory-store.js";
 import { resolveConversationMemoryIdentity, collectConversationSources } from "./conversation-memory.js";
@@ -190,11 +190,18 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
     const context = getContext();
+    // Fail closed: validate host identity before any blueprint or state write.
+    const identity = resolvePlaythroughIdentity(context);
+    if (!identity.valid) {
+        throw new Error("Cannot import scenario: " + identity.error);
+    }
     assertUniqueLoreIds(source);
-    const binding = await bindScenarioBlueprintAtomically(context, source, getBlueprintStorage(), { rawSourceText, normalizedIndex: suppliedIndex });
-    const stateLoad = await loadChatState(context, source, { allowBlueprintReplacement: true });
-    if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") throw new Error("Scenario was imported, but its per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
-    activeRawSourceHash = binding.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
+    const result = await importScenarioAtomically(context, source, getBlueprintStorage(), {
+        rawSourceText,
+        normalizedIndex: suppliedIndex,
+        initializeState: true
+    });
+    activeRawSourceHash = result.binding.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
     blueprintChatKey = getChatKey(context);
@@ -202,6 +209,7 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     renderAdapterControls();
     renderBlueprintViewer();
     renderPlaythroughSnapshots();
+    return { binding: result.binding, state: result.state, status: result.status };
 }
 
 async function setStoryDate(value) {
@@ -451,30 +459,45 @@ function scenarioViewDataFromBlueprint(source) {
     };
 }
 
+// Module-level scenario-view tab state. One owner prevents stale closures and
+// duplicate handlers across repeated renders, detach/restore and chat switches.
+let scenarioViewActiveTab = "Details";
+
+function resetScenarioViewTab() {
+    scenarioViewActiveTab = "Details";
+}
+
 function renderScenarioView(drawer = document) {
     const container = drawer.querySelector("#fl-scenario-view-container");
     if (!container) return;
     const data = fictionLabScenarioData || scenarioViewDataFromBlueprint(blueprint);
     if (!data || !data.scenario) {
         container.innerHTML = `<div class="fl-empty-state"><p class="fl-empty">No FictionLab scenario is bound to this chat. Import a scenario to view Details, Story, Lore and Settings.</p></div>`;
+        container.dataset.flScenarioViewWired = "false";
         return;
     }
-    let activeTab = "Details";
+    const tabsData = data.tabsData || {};
     const render = () => {
         container.innerHTML = renderFictionLabScenarioView({
-            scenario: data.scenario, records: data.records, images: data.images, tabsData: {}, activeTab
+            scenario: data.scenario, records: data.records, images: data.images, tabsData, activeTab: scenarioViewActiveTab
         });
     };
     render();
-    container.addEventListener("click", event => {
-        const button = event.target.closest("[data-fl-tab]");
-        if (!button) return;
-        const tab = button.getAttribute("data-fl-tab");
-        if (tab && TABS.includes(tab)) {
-            activeTab = tab;
-            render();
-        }
-    });
+    // Install exactly one delegated click listener per container element.
+    // innerHTML replaces children but not the container, so the listener
+    // survives re-renders without accumulating.
+    if (container.dataset.flScenarioViewWired !== "true") {
+        container.addEventListener("click", event => {
+            const button = event.target.closest("[data-fl-tab]");
+            if (!button) return;
+            const tab = button.getAttribute("data-fl-tab");
+            if (tab && TABS.includes(tab)) {
+                scenarioViewActiveTab = tab;
+                render();
+            }
+        });
+        container.dataset.flScenarioViewWired = "true";
+    }
 }
 
 function mountDrawer() {
@@ -502,7 +525,7 @@ function mountDrawer() {
             <label>Search <input id="fl-viewer-search" type="search" placeholder="Search visible records" /></label>
             <div id="fl-viewer-records" aria-live="polite"></div>
           </details>
-          <details class="fl-scenario-view-section"><summary>FictionLab Scenario View</summary>
+          <details class="fl-scenario-view-section"><summary class="menu_button">FictionLab Scenario View</summary>
             <div id="fl-scenario-view-container" class="fl-scenario-view-container"></div>
           </details>
         </div>
@@ -575,15 +598,28 @@ function mountDrawer() {
     };
     const loadFiles = async files => {
         const epoch = ++chatEpoch;
+        // Capture immutable chat identity at import start for fencing.
+        const importContext0 = getContext();
+        const importChatKey = getChatKey(importContext0);
+        const importIdentity = resolvePlaythroughIdentity(importContext0);
+        const fenceStillCurrent = () => {
+            if (epoch !== chatEpoch) return false;
+            const current = getContext();
+            if (getChatKey(current) !== importChatKey) return false;
+            if (importIdentity.valid && !resolvePlaythroughIdentity(current).valid) return false;
+            return true;
+        };
         try {
             let rawSourceText, parsed, suppliedIndex = null;
             const isZip = files.length === 1 && /\.zip$/i.test(files[0].name || "");
             if (isZip) {
                 const archive = await extractCanonicalZip(files[0]);
+                if (!fenceStillCurrent()) return;
                 const manifest = JSON.parse(new TextDecoder().decode(archive.get("manifest.json")));
                 const rawPath = manifest?.files?.rawSource?.path;
                 if (!rawPath || !archive.has(rawPath)) throw new Error("ZIP manifest rawSource path is missing from the archive.");
                 const integrity = await validateCanonicalPackage(manifest, archive);
+                if (!fenceStillCurrent()) return;
                 if (!integrity.valid) throw new Error("Canonical ZIP package integrity validation failed: " + integrity.errors.join("; "));
                 for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
                 rawSourceText = new TextDecoder().decode(archive.get(rawPath));
@@ -594,9 +630,11 @@ function mountDrawer() {
                 const { sourceFile, manifestFile, isPackageFolder } = selectScenarioImportFiles(files);
                 if (!sourceFile) throw new Error("Choose a scenario JSON file, a .zip canonical package, or a package folder containing raw/source.json.");
                 rawSourceText = await sourceFile.text();
+                if (!fenceStillCurrent()) return;
                 parsed = JSON.parse(rawSourceText);
                 if (isPackageFolder) {
                     const manifest = JSON.parse(await manifestFile.text());
+                    if (!fenceStillCurrent()) return;
                     const packageFiles = new Map();
                     for (const file of files) {
                         const relative = String(file.webkitRelativePath || file.name || "").replace(/^[^/]+\//, "");
@@ -605,10 +643,12 @@ function mountDrawer() {
                     const integrity = await validateCanonicalPackage(manifest, packageFiles);
                     const indexPath = manifest?.files?.normalizedIndex?.path;
                     if (indexPath && packageFiles.has(indexPath)) { const value = packageFiles.get(indexPath); suppliedIndex = JSON.parse(typeof value.text === "function" ? await value.text() : new TextDecoder().decode(value)); }
+                    if (!fenceStillCurrent()) return;
                     if (!integrity.valid) throw new Error("Canonical package integrity validation failed: " + integrity.errors.join("; "));
                     for (const warning of integrity.warnings) console.warn("[FictionLab] Canonical package warning: " + warning);
                 } else if (files.length > 1) throw new Error("Choose one scenario JSON file or the complete canonical package folder.");
             }
+            if (!fenceStillCurrent()) return;
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
             const enriched = parseAndPreserveFictionLabExport(parsed);
@@ -620,19 +660,27 @@ function mountDrawer() {
             const sourceToBind = (enriched.ok && enriched.source) ? enriched.source : unwrapped;
             if (epoch !== chatEpoch) return;
             const importContext = getContext();
+            // Re-validate identity before any metadata write.
+            const currentIdentity = resolvePlaythroughIdentity(importContext);
+            if (!currentIdentity.valid) {
+                throw new Error("Cannot import scenario: chat identity is no longer available (" + currentIdentity.error + ").");
+            }
             const activeBinding = importContext.chatMetadata?.functionlabScenarioBinding;
             const activeCharacter = importContext.characters?.[importContext.characterId];
             const characterName = String(activeCharacter?.name || activeCharacter?.avatar || "current character");
             const chatName = String(importContext.chatId || importContext.chatMetadata?.chatName || "current chat");
             const alreadyBoundDifferent = activeBinding && (activeBinding.blueprintId !== String(sourceToBind.id ?? sourceToBind.displayName ?? "") || activeBinding.contentHash !== await sha256Hex(JSON.stringify(sourceToBind)));
+            if (!fenceStillCurrent()) return;
             if (alreadyBoundDifferent || (!activeBinding && (activeCharacter || (Array.isArray(importContext.chat) && importContext.chat.length > 0)))) {
                 const accepted = globalThis.confirm(buildScenarioImportConfirmation(importContext));
                 if (!accepted) return;
             }
+            if (!fenceStillCurrent()) return;
             await setBlueprint(sourceToBind, rawSourceText, suppliedIndex);
+            if (!fenceStillCurrent()) return;
             fictionLabScenarioData = enriched.ok
-                ? { scenario: enriched.scenario, records: enriched.records, images: enriched.images }
-                : scenarioViewDataFromBlueprint(unwrapped);
+                ? { scenario: enriched.scenario, records: enriched.records, images: enriched.images, tabsData: enriched.source?.tabsData ?? null }
+                : { ...scenarioViewDataFromBlueprint(unwrapped), tabsData: unwrapped?.tabsData ?? null };
             renderScenarioView(drawer);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
             drawer.querySelector("#fl-runtime-trace").classList.remove("fl-runtime-error");
@@ -663,6 +711,7 @@ function mountDrawer() {
         if (!globalThis.confirm("Detach the FictionLab scenario from this chat? Stored blueprints will not be deleted.")) return;
         await detachScenarioFromChat(context, clearFictionLabPrompts);
         fictionLabScenarioData = null;
+        resetScenarioViewTab();
         blueprint = null;
         blueprintLoadError = "";
         activeRawSourceHash = null;
@@ -1207,6 +1256,7 @@ if (typeof globalThis.jQuery === "function") {
             chatEpoch++;
             for (const controller of activeCompactionControllers.values()) controller.abort("chat-changed");
             fictionLabScenarioData = null;
+            resetScenarioViewTab();
             const nextContext = getContext();
             activeChatKey = getChatKey(nextContext);
             const eventChatKey = activeChatKey;

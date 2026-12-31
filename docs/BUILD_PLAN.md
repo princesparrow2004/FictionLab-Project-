@@ -1065,7 +1065,7 @@ The smallest robust host change is an invocation-scoped generation context share
 
 ## Phase R5 — FictionLab UI parity, scenario compatibility and assets (current execution authority)
 
-**Status:** UNBLOCKED — next implementation phase. R5 is a pure-extension implementation and does not depend on R4C raw-turn replacement, trusted character-knowledge acquisition, or R4B conversation-memory prompt injection.
+**Status:** IMPLEMENTED AND REPAIRED. R5 is a pure-extension implementation and does not depend on R4C raw-turn replacement, trusted character-knowledge acquisition, or R4B conversation-memory prompt injection. Nine post-implementation audit findings (R5-ISSUE-001 through R5-ISSUE-009) have been repaired end to end. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md` for the complete resolution record.
 
 **Implementation agent:** Nemotron 3.5 Super in OpenCode, as selected by the project owner. Build-time only; never a package, API, provider, or runtime dependency.
 

@@ -1,0 +1,184 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { importScenarioAtomically, createBlueprintStorage, getChatKey } from "../runtime-contract.js";
+import { resolvePlaythroughIdentity, createPlaythroughStateStore } from "../playthrough-store.js";
+import { parseAndPreserveFictionLabExport } from "../scenario-compatibility.js";
+import fakeIDB from "fake-indexeddb";
+
+const FIXTURE_URL = new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url);
+
+async function loadFixture() {
+    return JSON.parse(await readFile(FIXTURE_URL, "utf8"));
+}
+
+function makeStateStore() {
+    return createPlaythroughStateStore({ indexedDB: fakeIDB });
+}
+
+function makeContext(chatId, avatar = "avatar.webp") {
+    return {
+        chatId,
+        characterId: "c1",
+        characters: { c1: { avatar } },
+        chatMetadata: {},
+        saveMetadata: async () => {}
+    };
+}
+
+async function makeSource() {
+    const payload = await loadFixture();
+    const result = parseAndPreserveFictionLabExport(payload);
+    assert.equal(result.ok, true);
+    return result.source;
+}
+
+function importOpts(stateStore = makeStateStore()) {
+    return { stateStore };
+}
+
+// ---------------------------------------------------------------------------
+// Cross-chat isolation: two chats sharing one blueprint
+// ---------------------------------------------------------------------------
+
+test("r5.isolation two chats maintain independent bindings and metadata", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const ctxA = makeContext("chat-a");
+    const ctxB = makeContext("chat-b");
+    const resultA = await importScenarioAtomically(ctxA, source, storage, importOpts());
+    const resultB = await importScenarioAtomically(ctxB, source, storage, importOpts());
+    assert.equal(resultA.binding.blueprintId, resultB.binding.blueprintId, "same blueprint ID");
+    assert.equal(getChatKey(ctxA), "chat-a");
+    assert.equal(getChatKey(ctxB), "chat-b");
+    assert.equal(ctxA.chatMetadata.functionlabScenarioBinding.chatId, "chat-a", "chat A binding chatId");
+    assert.equal(ctxB.chatMetadata.functionlabScenarioBinding.chatId, "chat-b", "chat B binding chatId");
+    assert.notEqual(ctxA.chatMetadata.functionlabScenarioBinding.chatId, ctxB.chatMetadata.functionlabScenarioBinding.chatId, "bindings have distinct chat IDs");
+});
+
+// ---------------------------------------------------------------------------
+// Chat switch during import: no cross-chat publication
+// ---------------------------------------------------------------------------
+
+test("r5.isolation delayed import does not publish into a different chat", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const ctxA = makeContext("chat-a");
+    const ctxB = makeContext("chat-b");
+
+    // Start import on chat A but pause during the blueprint write.
+    let release;
+    const paused = new Promise(res => { release = res; });
+    const pauseStorage = createBlueprintStorage({ memoryOnly: true });
+    const origSet = pauseStorage.setItem.bind(pauseStorage);
+    pauseStorage.setItem = async (key, value) => {
+        if (key.includes("blueprints.v2:") && !key.includes(":normalized-index") && !key.includes(":resolved-images")) {
+            await paused; // pause the blueprint write
+        }
+        return origSet(key, value);
+    };
+
+    const importPromise = importScenarioAtomically(ctxA, source, pauseStorage, importOpts());
+
+    // Switch to chat B and import there while A is paused.
+    const resultB = await importScenarioAtomically(ctxB, source, storage, importOpts());
+    assert.equal(resultB.binding.blueprintId, source.id, "chat B import completes");
+
+    // Release chat A's import.
+    release();
+    const resultA = await importPromise.catch(err => { throw err; });
+    assert.ok(resultA, "chat A import completes after release");
+    assert.equal(resultA.binding.blueprintId, source.id, "chat A import completes after release");
+
+    // Each chat retains only its own binding.
+    assert.equal(getChatKey(ctxA), "chat-a");
+    assert.equal(getChatKey(ctxB), "chat-b");
+    assert.equal(ctxA.chatMetadata.functionlabScenarioBinding.blueprintId, source.id);
+    assert.equal(ctxB.chatMetadata.functionlabScenarioBinding.blueprintId, source.id);
+    assert.equal(ctxA.chatMetadata.functionlabScenarioBinding.chatId, "chat-a", "chat A binding chatId");
+    assert.equal(ctxB.chatMetadata.functionlabScenarioBinding.chatId, "chat-b", "chat B binding chatId");
+    assert.notEqual(ctxA.chatMetadata.functionlabScenarioBinding.chatId, ctxB.chatMetadata.functionlabScenarioBinding.chatId, "bindings have distinct chat IDs");
+});
+
+// ---------------------------------------------------------------------------
+// Detach during import: stale writes do not restore cleared data
+// ---------------------------------------------------------------------------
+
+test("r5.isolation detach during import prevents stale write from republishing", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const ctx = makeContext("chat-detach");
+
+    // Pause during the blueprint write.
+    let release;
+    const paused = new Promise(res => { release = res; });
+    const pauseStorage = createBlueprintStorage({ memoryOnly: true });
+    const origSet = pauseStorage.setItem.bind(pauseStorage);
+    pauseStorage.setItem = async (key, value) => {
+        if (key.includes("blueprints.v2:") && !key.includes(":normalized-index")) {
+            await paused;
+        }
+        return origSet(key, value);
+    };
+
+    const importPromise = importScenarioAtomically(ctx, source, pauseStorage, importOpts());
+
+    // Detach while the import is paused.
+    ctx.chatMetadata.functionlabScenarioDetached = true;
+    ctx.chatMetadata.functionlabScenarioBinding = undefined;
+
+    // Release the paused import so it reaches the post-bind detached check.
+    release();
+    // The stale import continuation must fail closed on a detached chat.
+    await assert.rejects(importPromise, /detached/);
+    assert.equal(ctx.chatMetadata.functionlabScenarioBinding, undefined, "detached chat has no active binding republished");
+});
+
+// ---------------------------------------------------------------------------
+// Concurrent imports: overlapping imports on the same chat
+// ---------------------------------------------------------------------------
+
+test("r5.isolation overlapping imports on same chat leave consistent state", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const ctx = makeContext("chat-concurrent-" + Math.random().toString(36).slice(2));
+
+    const importA = importScenarioAtomically(ctx, source, storage, importOpts());
+    const importB = importScenarioAtomically(ctx, { id: "scenario-b", displayName: "Scenario B", lorePieces: [{ id: "b1", type: "lore", content: "x" }] }, storage, importOpts());
+
+    // Both imports must complete without throwing unhandled errors.
+    await Promise.all([importA.catch(() => {}), importB.catch(() => {})]);
+
+    // After concurrent imports on the same chat, state is consistent: if a
+    // binding exists, its playthrough state matches. If both failed, no
+    // partial binding/state is left.
+    const finalBinding = ctx.chatMetadata.functionlabScenarioBinding;
+    const finalState = ctx.chatMetadata.functionlabPlaythroughState;
+    if (finalBinding) {
+        assert.ok(finalBinding.blueprintId === source.id || finalBinding.blueprintId === "scenario-b", "published binding is one of the two scenarios");
+        assert.ok(finalState, "playthrough state is published with binding");
+        assert.equal(finalState.blueprintId, finalBinding.blueprintId, "state blueprintId matches binding");
+    } else {
+        // Both imports failed - no binding should exist.
+        assert.equal(finalBinding, undefined, "no binding left when both imports fail");
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Identity fencing: invalid identity blocks all writes
+// ---------------------------------------------------------------------------
+
+test("r5.isolation invalid identity storageKey is never used for writes", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const writes = [];
+    const trackingStorage = createBlueprintStorage({ memoryOnly: true });
+    const origSet = trackingStorage.setItem.bind(trackingStorage);
+    trackingStorage.setItem = async (key, value) => { writes.push(key); return origSet(key, value); };
+
+    const noIdentityCtx = { chatMetadata: {}, saveMetadata: async () => {} };
+    await assert.rejects(() => importScenarioAtomically(noIdentityCtx, source, trackingStorage, importOpts(stateStore)), /chat ID/i);
+    assert.equal(writes.length, 0, "no storage writes for invalid identity");
+    assert.equal(noIdentityCtx.chatMetadata.functionlabScenarioBinding, undefined, "no binding published");
+});

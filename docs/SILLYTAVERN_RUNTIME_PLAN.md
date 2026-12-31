@@ -215,7 +215,7 @@ Conversation memory must use an independent generation configuration rather than
 
 **Scope boundary:** R5 consists only of R5A faithful FictionLab website UI parity plus robust scenario presentation/loading, and R5B explicit asset/portrait mapping. ICA is not required or in scope: no ICA audit, adapter, hooks, dependency, tests, or acceptance gate. Any future ICA work requires separate authorization.
 
-**Status: IMPLEMENTED.** R5 is a pure extension workstream. It is independent of R4C raw-turn replacement, trusted character `knows` acquisition, and R4B conversation-memory prompt injection.
+**Status: IMPLEMENTED AND REPAIRED.** R5 is a pure extension workstream. It is independent of R4C raw-turn replacement, trusted character `knows` acquisition, and R4B conversation-memory prompt injection. Nine post-implementation audit findings (R5-ISSUE-001 through R5-ISSUE-009) have been repaired end to end. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md` for the complete resolution record.
 
 **Implementation agent:** Nemotron 3.5 Super through OpenCode, as selected by the project owner. Build-time only; never a runtime/provider/package dependency.
 
@@ -224,7 +224,7 @@ Conversation memory must use an independent generation configuration rather than
 ### R5A — Faithful FictionLab UI and scenario presentation/loading
 
 - [x] Audited the Lunmere fixture (`fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json`) and recorded the reference inventory: exportMeta, scenarioRoot, tabsData (Details/Story/Lore/Settings), clickLog, domSnapshot, resolvedImages, warnings, apiPackets, and 275 fullLoreAndCharacters records across 11 types.
-- [x] Recreated the user-visible scenario interface inside the existing SillyTavern extension drawer (`extension/fictionlab-ui.js`, `extension/style.css`): Details / Story / Lore / Settings tab navigation, scenario header, character/portrait gallery, lore cards, empty/loading/error states, semantic labels and keyboard-focusable controls.
+- [x] Recreated the user-visible scenario interface inside the existing SillyTavern extension drawer (`extension/fictionlab-ui.js`, `extension/style.css`): Details / Story / Lore / Settings tab navigation consuming captured `tabsData`, scenario header, character/portrait gallery, lore cards, empty/loading/error states, semantic labels and keyboard-focusable controls.
 - [x] Matched reference hierarchy, section ordering, labels, badges, navigation and responsive desktop/narrow-Android layout wherever source data/assets exist. Built reusable UI components (tab nav, section, image with fallback, character card, gallery, lore card) rather than page-specific duplication.
 - [x] Bound UI components only to verified source/schema fields and explicit asset references from the compatibility layer. No data, field semantics, character/portrait/map associations are invented.
 - [x] Preserved complete raw source and unknown fields via `extension/scenario-compatibility.js`; unsupported records are preserved and accounted for; no silent drops.
@@ -243,12 +243,56 @@ Conversation memory must use an independent generation configuration rather than
 - [x] Deterministic placeholders and non-blocking diagnostics for missing/invalid assets; hostile markup/script strings remain escaped text, never executable HTML.
 - [x] Prevent imported names/descriptions/URLs/metadata from becoming executable HTML/script via safe DOM/text APIs and strict URL validation.
 
+### R5 P0 — Stable chat identity (audit repair)
+
+- [x] Centralized `resolvePlaythroughIdentity()` in `extension/playthrough-store.js` with five supported accessors (`chatId`, `chatMetadata.chatId`, `getCurrentChatId()`, `currentChatId`, `chat_id`).
+- [x] Fail-closed: no stable identity means zero blueprint/state writes; actionable diagnostic names the missing field.
+- [x] `getChatKey()` and `chatIdOf()` delegate to the centralized resolver.
+- [x] Tests: `tests/r5-identity.test.js` (22 tests).
+
+### R5 P0 — Atomic scenario import (audit repair)
+
+- [x] New `importScenarioAtomically()` in `extension/runtime-contract.js`: identity pre-validation, blueprint storage, binding metadata, and initial per-chat state in one transaction with rollback on any failure.
+- [x] `bindScenarioBlueprintAtomically()` retains backward compatibility.
+- [x] `setBlueprint()` in `extension/index.js` validates identity first, then calls `importScenarioAtomically()`.
+- [x] Tests: `tests/r5-atomic-import.test.js` (9 tests).
+
+### R5 P1 — Async import isolation (audit repair)
+
+- [x] Chat-identity + epoch fencing across every async boundary in `extension/index.js` `loadFiles()`.
+- [x] Stale imports abort via `fenceStillCurrent()`; cannot publish into another chat or a detached chat.
+- [x] `importScenarioAtomically()` re-checks detached state after the async blueprint bind.
+- [x] Tests: `tests/r5-import-isolation.test.js` (5 tests).
+
+### R5 P1 — UI event lifecycle (audit repair)
+
+- [x] One delegated listener per mounted scenario-view container; no listener accumulation on repeated renders.
+- [x] Module-level tab-state owner with deliberate reset on chat change/detach.
+- [x] Tests: `tests/r5-ui-lifecycle.test.js` (14 tests).
+
+### R5 P1 — Exported tabsData (audit repair)
+
+- [x] `renderFictionLabScenarioView()` consumes captured `tabsData` for Details/Story/Lore/Settings.
+- [x] Unsupported fields (inputs, textareas, richEditors) explicitly flagged as "preserved, not rendered".
+- [x] All imported content escaped as text, never executable HTML.
+- [x] Tests: `tests/r5-tabsdata.test.js` (12 tests, real Lunmere fixture).
+
+### R5 P1 — Production-path integration tests (audit repair)
+
+- [x] 51 new regression tests across 5 files exercising production import, identity, isolation, lifecycle, and tab-data paths.
+- [x] Tests assert persisted metadata and rendered output, not only helper return values.
+
 ### R5 regression matrix — required new tests
 
 - [x] UI parity: `tests/r5-ui.test.js` — tab navigation, section presence, character cards, lore cards, empty/loading/error states, responsive classes, safe rendering.
 - [x] Scenario compatibility: `tests/r5-compatibility.test.js` — real Lunmere fixture parsing, field accounting, unknown-field preservation, stable IDs, relationship integrity, serialization round-trip, immutable blueprint binding.
 - [x] Asset/security: `tests/r5-assets.test.js` — explicit asset mapping, traversal/XSS/MIME/size rejection, missing/invalid fallbacks.
 - [x] State/isolation: `tests/r5-isolation.test.js` — immutable blueprint, independent chats sharing one blueprint, per-chat state overlay/date, stable identity.
+- [x] Stable identity: `tests/r5-identity.test.js` — all supported identity shapes, missing/blank/throwing accessors, character/group scope, zero-writes on failure.
+- [x] Atomic import: `tests/r5-atomic-import.test.js` — rollback at every transaction stage, metadata save rejection, state-store failure.
+- [x] Import isolation: `tests/r5-import-isolation.test.js` — concurrent imports, chat switch during import, detach during import, cross-chat isolation.
+- [x] UI lifecycle: `tests/r5-ui-lifecycle.test.js` — repeated render, tab clicks, detach/restore, no stale tab state.
+- [x] TabsData: `tests/r5-tabsdata.test.js` — fixture-backed Details/Story/Lore/Settings rendering, missing/null tabs, hostile markup.
 - [x] Every test asserts observable behaviour and non-mutation/isolation invariants.
 
 ### R5 exit criteria
@@ -258,7 +302,7 @@ Conversation memory must use an independent generation configuration rather than
 - [x] R5B passes explicit asset mapping, traversal/XSS/size and failure-fallback tests.
 - [x] Source blueprint remains immutable; mutable state remains isolated by chat identity; UI lifecycle is race-safe on chat switch.
 - [x] ICA is explicitly excluded; there is no R5C and no ICA acceptance gate.
-- [x] New focused R5 suites, complete extension suite (820/820), and configured syntax checks pass locally. Exact-SHA GitHub Actions verification is required after push.
+- [x] New focused R5 suites, complete extension suite (871/871), and configured syntax checks pass locally. Exact-SHA GitHub Actions verification is required after push.
 
 ## Phase R6 — Runtime regression and release
 
