@@ -788,9 +788,9 @@ Add adversarial tests through the real production adapter, chunk worker, hierarc
 
 - Deliver the complete integrated scope in one implementation sequence and one final acceptance review. Do not create extra Slice 4 sub-gates, sub-slices or staged approval checkpoints.
 - Work directly on `main` from the current baseline; no feature branches or pull requests. Do not alter/delete branches.
-- GitHub Actions is the only permitted test/syntax environment. Trigger a fresh workflow against the exact resulting commit SHA and verify its checkout assertion. Inspect every job, step and relevant raw log; record run URL/ID, event, `head_sha`, checked-out SHA, runtime, suite counts and all failure/skip/cancel counts. No local tests or syntax checks.
+- Run focused regressions, affected integration suites, the full extension suite, and configured syntax/lint/type checks locally during implementation. Record exact commands and results; local success is preliminary only. Then run the same required checks through GitHub Actions against the exact resulting commit SHA. Verify the checkout assertion, inspect every job/step and raw logs, and record run URL/ID, event, `head_sha`, checked-out SHA, runtime, suite counts, and all failure/skip/cancel counts.
 - Any correction requires a new commit and a fresh complete exact-SHA Actions run. Prior run evidence does not transfer. Do not mark Slice 4 complete until the integrated runtime path and all required suites pass on the exact final SHA.
-- Keep R4C, R5, R6, live host/provider/Android testing, new epistemic permissions and unrelated UI redesign out of scope.
+- For the historical Slice 4 increment only, keep R4C, R5, R6, live host/provider/Android testing, new epistemic permissions and unrelated UI redesign out of scope. The later Option A closeout supersedes the R5 hold and authorizes the current R5 phase.
 
 **Single completion criterion:** the current chat can asynchronously produce, validate, atomically publish and incrementally maintain a complete chapter→arc→volume hierarchy; a real runtime retrieval call returns only current, non-erased, correctly budgeted world memory; and the dedicated memory section is safely integrated into the actual prompt path without mutating or hiding the transcript. All of this is demonstrated by exact-SHA GitHub Actions evidence.
 
