@@ -122,7 +122,7 @@ test("r5.ui renders rich introduction as readable decoded text, not serialized H
     const rich = '<h3 class="ql-align-center">&#x263d; &quot;Lunmere&quot;</h3><p><strong>Welcome</strong> to <em>the academy</em>.</p><script>alert(1)</script>';
     const html = renderFictionLabScenarioView({ scenario: { ...scenario, customIntroduction: rich }, records, images, activeTab: "Details" });
     assert.ok(html.includes("☽"));
-    assert.ok(html.includes('"Lunmere"'));
+    assert.ok(html.includes("&quot;Lunmere&quot;"), "quotes are safely escaped in the generated HTML and display as text");
     assert.ok(html.includes("Welcome to the academy."));
     assert.ok(!html.includes("<h3") && !html.includes("<strong") && !html.includes("<script"));
     assert.ok(html.includes("alert(1)"));
