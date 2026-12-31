@@ -1002,7 +1002,7 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 - **Production implementation SHA:** `bd7194e26342acfe5333edf5b21ffa6d957501a6`.
 - **Final regression-test SHA:** `6af7a0bd20682d8834577ea53fdb6daaf679af9b` (adds a direct in-flight IndexedDB transaction-abort regression; production source is unchanged from the implementation SHA above).
-- **Documentation/checkpoint SHA:** pending identification of the checkpoint commit that first adds this follow-up record; the identifier is pinned in the immediate follow-up checkpoint commit.
+- **Documentation/checkpoint SHA:** `30befce0f2732c50eada8aba616edd068243116c` (the checkpoint commit that first added this follow-up record; this identifier is pinned by the subsequent checkpoint commit).
 - **GitHub Actions:** Run [#1500 / 52924882188](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52924882188), job ID `163853492040`, completed successfully.
 - **Workflow head_sha:** `6af7a0bd20682d8834577ea53fdb6daaf679af9b`.
 - **Raw checkout evidence:** `Verified checkout SHA: 6af7a0bd20682d8834577ea53fdb6daaf679af9b`; exact match with the regression-test SHA.
