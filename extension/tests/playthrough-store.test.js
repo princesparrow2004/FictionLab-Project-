@@ -129,7 +129,13 @@ function createControlledRuntimeStore() {
             if (!gate) return durableStore.write(identity, proposal);
             gates.delete(identity.storageKey);
             gate.started.resolve();
-            return gate.release.promise.then(() => durableStore.write(identity, proposal));
+            return gate.release.promise.then(() => {
+                if (proposal.signal?.aborted) {
+                    throw proposal.signal.reason instanceof Error ? proposal.signal.reason
+                        : Object.assign(new Error("Controlled playthrough write cancelled."), { name: "AbortError" });
+                }
+                return durableStore.write(identity, proposal);
+            });
         }
     };
     return {
@@ -524,6 +530,27 @@ test("a null-only legacy wrapper is treated as empty state but retained for reco
     assert.equal(proposal.rawRecovery[0].raw, null);
 });
 
+
+test("runtime aborts a pending generation-owned playthrough save before durable publication", async () => {
+    const context = characterContext("runtime-aborted-generation-save");
+    const source = blueprint();
+    const identity = resolvePlaythroughIdentity(context);
+    const controlled = createControlledRuntimeStore();
+    await loadChatState(context, source, { store: controlled.store });
+    const live = readChatState(context);
+    live.currentScene = "uncommitted generation mutation";
+    const gate = controlled.delayNext(identity);
+    const controller = new AbortController();
+    const pending = persistChatState(context, { store: controlled.store, signal: controller.signal });
+    await gate.started.promise;
+    controller.abort(new Error("generation invocation timed out"));
+    gate.release.resolve();
+    await assert.rejects(pending, /generation invocation timed out/);
+    const stored = await controlled.durableStore.read(identity);
+    assert.equal(stored.record.revision, 1);
+    assert.notEqual(stored.record.state.currentScene, "uncommitted generation mutation");
+    assert.notEqual(readChatState(context).currentScene, "uncommitted generation mutation");
+});
 
 test("runtime serializes concurrent state captures and rebases each commit revision", async () => {
     const context = characterContext("runtime-concurrent-updates");
