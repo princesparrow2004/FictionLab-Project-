@@ -950,3 +950,17 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Concurrency limitation:** the mutex prevents interleaving inside FictionLab's registration critical section. It does **not** make SillyTavern's global extension-prompt registry invocation-local, nor does it provide a host dispatch acknowledgement/lease proving that one generation has consumed its registration before another generation changes the registry. Therefore it cannot establish end-to-end no-overwrite/no-leak isolation at the provider dispatch boundary. Do not represent the mutex test as proving provider prompt isolation.
 - **R4 status:** the extension-side timeout and registration safeguards are implemented. R4A/R4B accepted scope is not reopened. R4C remains **NOT ACCEPTED** until shared-registry dispatch isolation, raw request cancellation/correlation, provider snapshot consistency, authoritative counting and live host validation are demonstrated. Issue #6092/#6547 and provider-wire HTTP request inspection are external host/runtime boundaries for the consolidated post-R6 live SillyTavern/Android smoke test.
 - **Branch policy reconciliation:** the repository owner intentionally deleted the historical backup branch. `main` is the sole working branch; no backup branch is required, expected or to be recreated. Historical checkpoint statements about preserving that branch are superseded.
+
+
+### Exact-SHA verification — timeout fencing and prompt-registration mutex
+
+- **Final implementation/docs SHA tested:** `06eae776d422f65bb2223c538ae4a084c9afe9c6`.
+- **GitHub Actions run:** [#1461 / 52922312350](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52922312350), job `163845112188`, push event, completed successfully.
+- **Checkout evidence:** raw job log reports `Verified checkout SHA: 06eae776d422f65bb2223c538ae4a084c9afe9c6`, matching run `head_sha`.
+- **New generation-interceptor suite:** 23/23 passed, including late resolution after timeout with zero prompt/chat/runtime-state side effects, late rejection handling, and overlapping FIFO prompt-registration callbacks.
+- **Other focused suites:** 16/16, 1/1, 32/32, 5/5, 6/6, 29/29, 14/14, 7/7, 59/59, 7/7, 17/17, 217/217 and 162/162; all passed.
+- **Complete extension suite:** 774/774 passed; failures 0, skips 0, todos 0.
+- **Syntax:** configured JavaScript syntax-check step passed. Every workflow step completed successfully.
+- **No local tests or syntax checks were run.**
+- **Acceptance boundary:** passing tests verify the implemented extension-side guards and serialization ordering, not end-to-end isolation of the host's global extension-prompt registry across overlapping dispatch lifetimes. R4C remains NOT ACCEPTED; do not report all R4A/R4B/R4C requirements as newly implemented by this hardening increment.
+- **Branch state:** GitHub's branch listing exposes only `main`. The repository owner intentionally deleted the historical backup ref; it is not required and must not be recreated.
