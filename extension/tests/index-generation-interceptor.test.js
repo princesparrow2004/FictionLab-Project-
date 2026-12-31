@@ -224,7 +224,10 @@ test("actual production callback cannot enter the publication mutex after timeou
         onRequest: value => { request = value; requestReady.resolve(value); }
     });
     const abort = hostAbortRecorder();
-    const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
+    const ephemeralPrompt = [{ mes: "ephemeral prompt before publication" }];
+    const ephemeralSnapshot = structuredClone(ephemeralPrompt);
+    const canonicalSnapshot = structuredClone(context.chat);
+    const invocation = interceptor(ephemeralPrompt, 4096, abort.abort, "normal");
     await requestReady.promise;
     await publicationStarted.promise;
     await waitForAbort(request);
@@ -233,6 +236,7 @@ test("actual production callback cannot enter the publication mutex after timeou
         sinks: { ...sinks },
         promptWrites: context.promptWrites || 0,
         chat: structuredClone(context.chat),
+        ephemeral: structuredClone(ephemeralPrompt),
         runtime: structuredClone(getProductionGenerationStateSnapshot())
     };
     publicationGate.resolve();
@@ -241,6 +245,9 @@ test("actual production callback cannot enter the publication mutex after timeou
     assert.deepEqual(sinks, timeoutSnapshot.sinks);
     assert.equal(context.promptWrites || 0, timeoutSnapshot.promptWrites);
     assert.deepEqual(context.chat, timeoutSnapshot.chat);
+    assert.deepEqual(context.chat, canonicalSnapshot);
+    assert.deepEqual(ephemeralPrompt, ephemeralSnapshot);
+    assert.deepEqual(ephemeralPrompt, timeoutSnapshot.ephemeral);
     assert.deepEqual(getProductionGenerationStateSnapshot(), timeoutSnapshot.runtime);
 });
 
