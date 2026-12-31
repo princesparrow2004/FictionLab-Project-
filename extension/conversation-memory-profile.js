@@ -521,7 +521,7 @@ export function createMemoryProfileAdapter({
                 const prompt = [
                     "Compact only the supplied validated claim segments. Return JSON only with a segments array.",
                     "Return exactly one segment for each input claim, in the same order. Do not add, omit, merge, split or reorder claims.",
-                    "Each output segment must echo claimId, summaryIds, sourceRefs, chronology, certainty, polarity, sourceContentStatus, relation, attribution, visibility, circulationOrigin and visibilityLocation exactly.",
+                    "Each output segment must echo claimId, summaryIds, summaryMaterial, sourceRefs, chronology, certainty, polarity, sourceContentStatus, relation, attribution, visibility, circulationOrigin and visibilityLocation exactly.",
                     "Only shorten the text field. Do not add facts, causality, chronology, participants, locations, origins, certainty or awareness.",
                     "Do not rewrite verbatim dialogue. No source transcript or evidence quote is supplied.",
                     "Fence: " + fenceHash + " | generation: " + generation,
