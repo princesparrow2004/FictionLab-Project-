@@ -78,7 +78,8 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
         afterPut(call) {
             assert.ok(call.request instanceof IDBRequest, "put() must return a real IDBRequest");
             assert.equal(call.transaction.mode, "readwrite");
-            call.transaction.addEventListener("abort", () => { observedAbort = true; }, { once: true });
+            const onabort = call.transaction.onabort;
+            call.transaction.onabort = event => { observedAbort = true; return onabort?.call(call.transaction, event); };
             scheduled.resolve(call);
             // The native IDBObjectStore.put() has already returned its IDBRequest.
             // Abort synchronously while the transaction is still active.
@@ -122,7 +123,8 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     let errorAbortObserved = false;
     const errorInstrument = patchPutAfterScheduling({
         afterPut(call) {
-            call.transaction.addEventListener("abort", () => { errorAbortObserved = true; }, { once: true });
+            const onabort = call.transaction.onabort;
+            call.transaction.onabort = event => { errorAbortObserved = true; return onabort?.call(call.transaction, event); };
             errorScheduled.resolve(call);
             queueMicrotask(() => call.transaction.abort());
         }
