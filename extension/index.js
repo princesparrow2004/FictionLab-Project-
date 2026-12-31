@@ -495,6 +495,21 @@ function renderScenarioView(drawer = document) {
     // survives re-renders without accumulating.
     if (container.dataset.flScenarioViewWired !== "true") {
         container.addEventListener("click", event => {
+            const linked = event.target.closest("[data-fl-link-record-id]");
+            if (linked) {
+                const id = linked.getAttribute("data-fl-link-record-id");
+                if (!id || !data.records.some(record => String(record.id) === id)) return;
+                scenarioViewActiveTab = "Lore";
+                render();
+                const target = Array.from(container.querySelectorAll(".fl-lore-card[data-fl-record-id]"))
+                    .find(element => element.getAttribute("data-fl-record-id") === id);
+                if (target) {
+                    target.open = true;
+                    target.scrollIntoView?.({ behavior: "smooth", block: "start" });
+                    target.focus?.();
+                }
+                return;
+            }
             const button = event.target.closest("[data-fl-tab]");
             if (!button) return;
             const tab = button.getAttribute("data-fl-tab");

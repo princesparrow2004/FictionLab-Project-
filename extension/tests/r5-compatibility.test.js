@@ -96,6 +96,9 @@ test("r5.compatibility scenario metadata is fully accounted", async () => {
     assert.equal(result.scenario.title, "Lunmere Magic Academy (Modified)");
     assert.equal(typeof result.scenario.description, "string");
     assert.equal(typeof result.scenario.customGreeting, "string");
+    assert.equal(typeof result.scenario.customIntroduction, "string");
+    assert.ok(result.scenario.customIntroduction.includes("<h1"));
+    assert.ok(result.scenario.customIntroduction.includes("&#x263d;"));
 });
 
 test("r5.compatibility relationship integrity: linkedPieces all resolve, none dangling", async () => {

@@ -116,3 +116,28 @@ test("r5.ui uses responsive classes for narrow viewports", () => {
     assert.ok(html.includes('data-fl-record-id="c1"'), "record id attribute present");
     assert.ok(html.includes('data-fl-type="character"'), "record type attribute present");
 });
+
+
+test("r5.ui renders rich introduction as readable decoded text, not serialized HTML", () => {
+    const rich = '<h3 class="ql-align-center">&#x263d; &quot;Lunmere&quot;</h3><p><strong>Welcome</strong> to <em>the academy</em>.</p><script>alert(1)</script>';
+    const html = renderFictionLabScenarioView({ scenario: { ...scenario, customIntroduction: rich }, records, images, activeTab: "Details" });
+    assert.ok(html.includes("☽"));
+    assert.ok(html.includes('"Lunmere"'));
+    assert.ok(html.includes("Welcome to the academy."));
+    assert.ok(!html.includes("<h3") && !html.includes("<strong") && !html.includes("<script"));
+    assert.ok(html.includes("alert(1)"));
+});
+
+test("r5.ui renders linked lore IDs as named navigable record references", () => {
+    const linkedRecords = [
+        { id: "c1", title: "Celeste Rothwell", type: "character", source: { description: "A character.", linkedPieces: ["i1"] }, asset: null },
+        { id: "i1", title: "Intimacy: Celeste Rothwell", type: "intimacy", source: { content: "Separate linked record.", linkedPieces: [] }, asset: null }
+    ];
+    const details = renderFictionLabScenarioView({ scenario, records: linkedRecords, activeTab: "Details" });
+    assert.ok(details.includes('data-fl-link-record-id="i1"'));
+    assert.ok(details.includes("Intimacy: Celeste Rothwell"));
+    assert.ok(!details.includes("linked: i1"));
+    const lore = renderFictionLabScenarioView({ scenario, records: linkedRecords, activeTab: "Lore" });
+    assert.ok(lore.includes('data-fl-record-id="i1"'));
+    assert.ok(lore.includes("Separate linked record."));
+});

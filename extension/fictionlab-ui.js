@@ -42,6 +42,29 @@ export function renderLine(text) {
     return escaped ? `<p class="fl-paragraph">${escaped.replace(/\n/g, "<br>")}</p>` : "<p class=\"fl-empty\">(no content)</p>";
 }
 
+export function decodeHtmlEntities(value) {
+    const named = { amp: '&', lt: '<', gt: '>', quot: String.fromCharCode(34), apos: String.fromCharCode(39), nbsp: String.fromCharCode(160) };
+    return String(value ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+        if (entity[0] === '#') {
+            const hex = entity[1]?.toLowerCase() === 'x';
+            const number = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+            try { return Number.isFinite(number) && number >= 0 && number <= 0x10ffff ? String.fromCodePoint(number) : match; } catch { return match; }
+        }
+        return Object.hasOwn(named, entity.toLowerCase()) ? named[entity.toLowerCase()] : match;
+    });
+}
+
+/** Convert FictionLab's exported Quill HTML into readable, inert text. */
+export function renderRichIntroduction(value) {
+    const source = String(value ?? '');
+    if (!source.trim()) return '';
+    const readable = decodeHtmlEntities(source
+        .replace(/<img\b[^>]*>/gi, ' [Illustration] ')
+        .replace(/<br\s*\/?\s*>/gi, '\n')
+        .replace(/<\/(p|h1|h2|h3|li|blockquote)>/gi, '\n\n')
+        .replace(/<[^>]*>/g, ''));
+    return renderParagraphs(readable.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n'));
+}
 // ---------------------------------------------------------------------------
 // Asset / image helpers
 // ---------------------------------------------------------------------------
@@ -106,7 +129,7 @@ export function renderScenarioHeader(scenario) {
     `;
 }
 
-export function renderCharacterCard(record, asset) {
+export function renderCharacterCard(record, asset, recordsById = new Map()) {
     const title = escapeHtml(record.title || "Untitled character");
     const type = escapeHtml(record.type || "character");
     const desc = record.source.description ? renderLine(record.source.description) : "";
@@ -115,7 +138,14 @@ export function renderCharacterCard(record, asset) {
         ? `<span class="fl-triggers">triggers: ${record.source.triggers.map(t => escapeHtml(t)).join(", ")}</span>`
         : "";
     const linked = Array.isArray(record.source.linkedPieces) && record.source.linkedPieces.length
-        ? `<span class="fl-linked">linked: ${record.source.linkedPieces.map(l => String(l && typeof l === "object" ? l.id : l)).join(", ")}</span>`
+        ? `<div class="fl-linked" aria-label="Linked records">${record.source.linkedPieces.map(link => {
+            const id = String(link && typeof link === "object" ? link.id ?? "" : link ?? "").trim();
+            const target = recordsById.get(id);
+            if (!id || !target) return `<span class="fl-linked-unresolved">${escapeHtml(id || "Unknown record")} (unavailable)</span>`;
+            const label = target.title || target.source?.title || id;
+            const kind = target.type || "record";
+            return `<button class="fl-linked-record" type="button" data-fl-link-record-id="${escapeHtml(id)}">Open ${escapeHtml(kind)}: ${escapeHtml(label)}</button>`;
+        }).join("")}</div>`
         : "";
     return `
       <article class="fl-character-card" data-fl-record-id="${escapeHtml(String(record.id))}" data-fl-type="${escapeHtml(type)}">
@@ -132,6 +162,7 @@ export function renderCharacterCard(record, asset) {
 }
 
 export function renderCharacterGallery(records) {
+    const recordsById = new Map(records.map(record => [String(record.id), record]));
     const characters = records.filter(r => r.type === "character");
     const monsters = records.filter(r => r.type === "monster");
     const others = records.filter(r => r.type !== "character" && r.type !== "monster");
@@ -140,18 +171,18 @@ export function renderCharacterGallery(records) {
     let html = `<section class="fl-gallery fl-character-gallery" aria-label="Characters">`;
     html += `<h2 class="fl-section-title">Characters (${characters.length})</h2>`;
     html += `<div class="fl-card-grid">`;
-    for (const r of characters) html += renderCharacterCard(r, r.asset);
+    for (const r of characters) html += renderCharacterCard(r, r.asset, recordsById);
     html += `</div></section>`;
     if (monsters.length) {
         html += `<section class="fl-gallery fl-monster-gallery" aria-label="Monsters">`;
         html += `<h2 class="fl-section-title">Monsters (${monsters.length})</h2><div class="fl-card-grid">`;
-        for (const r of monsters) html += renderCharacterCard(r, r.asset);
+        for (const r of monsters) html += renderCharacterCard(r, r.asset, recordsById);
         html += `</div></section>`;
     }
     for (const [type, items] of Object.entries(byType)) {
         html += `<section class="fl-gallery" aria-label="${escapeHtml(type)}">`;
         html += `<h2 class="fl-section-title">${escapeHtml(type)} (${items.length})</h2><div class="fl-card-grid">`;
-        for (const r of items) html += renderCharacterCard(r, r.asset);
+        for (const r of items) html += renderCharacterCard(r, r.asset, recordsById);
         html += `</div></section>`;
     }
     return html;
@@ -165,7 +196,7 @@ export function renderLoreCards(records) {
         const content = r.source.content ? renderParagraphs(r.source.content) : "";
         const hidden = r.source.hidden === true ? ` <span class="fl-badge fl-badge-hidden">hidden</span>` : "";
         const pinned = r.source.pinned === true ? ` <span class="fl-badge fl-badge-pinned">pinned</span>` : "";
-        return `<details class="fl-lore-card"><summary class="fl-lore-summary" role="button">${title} <span class="fl-lore-type">${type}</span>${hidden}${pinned}</summary><div class="fl-lore-body">${content}</div></details>`;
+        return `<details class="fl-lore-card" data-fl-record-id="${escapeHtml(String(r.id))}"><summary class="fl-lore-summary" role="button">${title} <span class="fl-lore-type">${type}</span>${hidden}${pinned}</summary><div class="fl-lore-body">${content}</div></details>`;
     }).join("");
     return `<section class="fl-lore" aria-label="Lore cards"><div class="fl-lore-grid">${bodies}</div></section>`;
 }
@@ -258,7 +289,7 @@ export function renderFictionLabScenarioView({ scenario = {}, records = [], imag
     if (activeTab === "Details") {
         const detailsTab = tabFor("Details");
         tabBody = `
-          ${hasScenario ? renderSection("Introduction", renderParagraphs(scenario.customIntroduction || scenario.description || ""), { collapsible: false }) : ""}
+          ${hasScenario ? renderSection("Introduction", (scenario.customIntroduction ? renderRichIntroduction(scenario.customIntroduction) : renderParagraphs(scenario.description || "")), { collapsible: false }) : ""}
           ${detailsTab ? renderTabRawText(detailsTab) : renderEmptyState("No Details tab content captured in the export.")}
           ${detailsTab ? renderTabImages(detailsTab.images) : ""}
           ${detailsTab ? renderUnsupportedTabNotice(detailsTab, "Details") : ""}
