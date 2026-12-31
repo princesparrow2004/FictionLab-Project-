@@ -53,7 +53,7 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 **Current main baseline before the R5 planning update:** `58ea0f179ff932658c843ac2db52ff1c1f70fd82`. Its exact-SHA GitHub Actions run #1525 passed 786/786 tests and configured syntax checks. This automated result does not by itself establish live SillyTavern/provider/Android acceptance.
 
-**Next implementation:** Phase R5 is unblocked. The selected build agent is **Nemotron 3.5 Super through OpenCode** (build-time only; not a runtime dependency). R5 is limited to dashboard/browser (R5A) and secure explicit asset/portrait mapping (R5B). ICA is not required or in scope for R5. See [R5 Implementation Assignment](docs/R5_IMPLEMENTATION_ASSIGNMENT.md).
+**Next implementation:** Phase R5 is unblocked. The selected build agent is **Nemotron 3.5 Super through OpenCode** (build-time only; not a runtime dependency). R5 requires faithful 1:1 FictionLab scenario UI parity and reliable scenario presentation/loading (R5A), plus secure explicit asset/portrait mapping (R5B). ICA is not required or in scope for R5. See [R5 Implementation Assignment](docs/R5_IMPLEMENTATION_ASSIGNMENT.md).
 
 **Boundaries:** R4C raw-turn replacement remains deferred/fail-closed. Trusted character `knows` acquisition remains fail-closed. R5 must not depend on either capability or on R4B memory prompt injection. R4B's successful stock-host additive-injection path still has a separate acceptance caveat; do not infer acceptance solely from the 786-test CI pass.
 
