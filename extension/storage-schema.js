@@ -1,5 +1,5 @@
 export const FICTIONLAB_DATABASE_NAME = "FictionLabBlueprints";
-export const FICTIONLAB_DATABASE_VERSION = 5;
+export const FICTIONLAB_DATABASE_VERSION = 6;
 
 function ensureIndex(store, name, keyPath) {
     if (!store.indexNames.contains(name)) store.createIndex(name, keyPath, { unique: false });
