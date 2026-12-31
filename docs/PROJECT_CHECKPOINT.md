@@ -1012,3 +1012,13 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Workflow completion:** all configured stages and cleanup steps succeeded; no skipped or cancelled stage.
 - **Additional persistence evidence:** a pending generation-owned save receives the invocation AbortSignal; cancellation is propagated through the runtime mutation queue to the IndexedDB read/write transaction. The transaction aborts before its durable put and the uncommitted in-memory mutation is rolled back when it remains the latest mutation.
 - **Scope:** this remains an extension-side timeout hardening result only. It does not establish host dispatch acknowledgement or global SillyTavern prompt-registry isolation. R4C remains **NOT ACCEPTED** pending its independent host-contract, provider-dispatch, accounting, and live-host requirements.
+
+
+### R4 Task 1 — implementation checkpoint (verification pending)
+
+- **Starting main SHA:** `1d031664de40870d360c6243ff03158975a1bd1a`.
+- **Changes pushed directly to main:** pinned `fake-indexeddb@6.2.5` and lockfile; real IndexedDB rollback regression; reproducible `npm ci`; stricter version-2 host capability descriptor and adversarial validator tests; CI path filter includes `docs/SILLYTAVERN_RUNTIME_PLAN.md`.
+- **Real IndexedDB test design:** uses `IDBFactory` and instruments `IDBObjectStore.prototype.put`; the AbortSignal fires synchronously after the native `put()` returns an `IDBRequest`. It awaits production write rejection and the real transaction abort event, then reads in a new transaction and compares the full prior record. It also covers transaction-error abort and post-abort recovery writes. No local test or syntax execution was performed.
+- **Pinned host:** SillyTavern 1.20.2, `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`. Ordinary early interceptor cancellation is request-local; raw cancellation and dispatch routing remain coupled to global state. Global extension-prompt registration cannot prove per-request isolation.
+- **Blocker:** a companion patch that does not thread invocation-specific provider snapshots and cancellation through every relevant downstream dispatch path, and does not isolate global prompt sections, would be unsafe and misleading. No patch, patch helper or apply/reverse test is claimed in this increment.
+- **Status:** Task 1 NOT ACCEPTED. R4C NOT ACCEPTED. R5 blocked. Await exact-SHA CI; this is not a passing-run record.
