@@ -1250,3 +1250,20 @@ test("visibility metadata survives memory validation, summary hashing and retrie
     tampered.claims[0].visibility = "public";
     assert.equal(validateConversationMemory(tampered, identity).valid, false);
 });
+
+test("negated visibility cues are omitted and repeated origin substrings are ambiguous", async () => {
+    const negated = source("visibility-negated", "This record is not private and is not publicly accessible.", 29);
+    const result = await validateStructuredMemoryClaims([
+        proposal(negated, { visibility: "private" }),
+        proposal(negated, { visibility: "public", id: "negated-public" })
+    ], [negated], identity, [owned(negated)]);
+    assert.equal(result.rejected.length, 0);
+    assert.equal(result.accepted.every(claim => claim.visibility === undefined), true);
+
+    const repeated = source("visibility-repeated", "A rumor from Dorm B says Dorm B saw the letter.", 30);
+    const ambiguous = await validateStructuredMemoryClaims([
+        proposal(repeated, { visibility: "rumor", circulationOrigin: "Dorm B" })
+    ], [repeated], identity, [owned(repeated)]);
+    assert.equal(ambiguous.accepted.length, 0);
+    assert.equal(ambiguous.rejected.length, 1);
+});
