@@ -51,10 +51,12 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 ## Current status
 
-**Automated verification:** main at f1c022a — **215/215 tests passing** in the extension CI suite. The implemented runtime includes validated JSON/canonical-folder/ZIP imports; immutable blueprint storage and per-chat binding; deterministic trigger, cleaned-title, date, pinned, and Full-Scenario matching; one-hop primary-parent linked traversal and deduplication; hidden-lore and multi-window date gates; descriptive character matching with demographic nouns and > 2 tie suppression; deterministic non-overlapping score bands and merged provenance; activation inspection; immutable pinned-safe prompt trimming; active date-event `SCHEDULED:` warnings; concealed secrecy header; and per-line `/fl-inspect` skipped-record output.
+**Current main baseline before the R5 planning update:** `58ea0f179ff932658c843ac2db52ff1c1f70fd82`. Its exact-SHA GitHub Actions run #1525 passed 786/786 tests and configured syntax checks. This automated result does not by itself establish live SillyTavern/provider/Android acceptance.
 
-**Not verified by Node CI:** live SillyTavern 1.20.1 host behaviour, Android UI/performance, and browser lifecycle. These remain open manual/runtime checks.
+**Next implementation:** Phase R5 is unblocked. The selected build agent is **Nemotron 3.5 Super through OpenCode** (build-time only; not a runtime dependency). R5 is staged as dashboard/browser (R5A), secure explicit asset/portrait mapping (R5B), and optional ICA integration after an upstream API/licence/ownership audit (R5C). See [R5 Implementation Assignment](docs/R5_IMPLEMENTATION_ASSIGNMENT.md).
 
-**Deliberate boundaries:** the optional `evaluateScenarioAsync()` hook is an external-call interface only; built-in embeddings and runtime semantic retrieval are not wired in. NexusMemory-ICA portrait hooks and inline portrait rendering are not wired into the core extension. The dedicated FictionLab exporter is not implemented; its E1–E5 work remains planned. The player-facing lore browser/search UI also remains open.
+**Boundaries:** R4C raw-turn replacement remains deferred/fail-closed. Trusted character `knows` acquisition remains fail-closed. R5 must not depend on either capability or on R4B memory prompt injection. R4B's successful stock-host additive-injection path still has a separate acceptance caveat; do not infer acceptance solely from the 786-test CI pass.
 
-See the runtime and exporter plans for the exact completed evidence and remaining acceptance criteria.
+Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Live SillyTavern/provider/Android validation remains a later integration milestone.
+
+See the runtime and exporter plans for detailed acceptance criteria.
