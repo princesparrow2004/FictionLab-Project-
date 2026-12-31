@@ -191,6 +191,7 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
             claimId: source.claimId,
             text: candidate.text,
             summaryIds: source.summaryIds,
+            summaryMaterial: source.summaryMaterial,
             sourceRefs: source.sourceRefs,
             chronology: source.chronology,
             certainty: source.certainty, polarity: source.polarity,
