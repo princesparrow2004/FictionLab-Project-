@@ -952,6 +952,7 @@ if (typeof globalThis.jQuery === "function") {
         const onChange = async () => {
             chatEpoch++;
             interceptorEpoch++;
+            for (const controller of activeCompactionControllers.values()) controller.abort("chat-changed");
             const nextContext = getContext();
             activeChatKey = getChatKey(nextContext);
             const eventChatKey = activeChatKey;
