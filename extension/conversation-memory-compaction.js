@@ -86,9 +86,12 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
             const summary = summaries.get(id);
             return { summaryId: summary.id, text: summary.text, revision: summary.revision,
                 contentHash: summary.contentHash, kind: summary.kind, key: summary.key,
-                partIndex: summary.partIndex, parentId: summary.parentId ?? null };
+                partIndex: summary.partIndex, parentId: summary.parentId ?? null,
+                sourceRefs: summary.sourceRanges.map(stableRef) };
         });
-        if (summaryMaterial.some(item => typeof item.text !== "string" || !item.text.trim())) {
+        if (summaryMaterial.some(item => typeof item.text !== "string" || !item.text.trim() ||
+            !Array.isArray(item.sourceRefs) || item.sourceRefs.some(ref => ref.chatId !== identity.chatId ||
+                ref.branchId !== identity.branchId || !/^[a-f0-9]{64}$/i.test(ref.sourceHash)))) {
             return { status: "rejected", reason: "summary-material-invalid", segments: [] };
         }
         seenClaims.add(claim.id);
