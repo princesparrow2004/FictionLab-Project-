@@ -131,8 +131,8 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
     }
     if (seen.size !== input.segments.length) return reject("claim-coverage-incomplete");
     if (compactedCharacters >= sourceCharacters) return reject("deterministic-contraction-not-achieved");
-    if (compactedTokens >= sourceTokens) return reject("token-contraction-not-achieved");
     if (compactedTokens > options.maxTokens) return reject("compacted-context-over-budget");
+    if (compactedTokens >= sourceTokens) return reject("token-contraction-not-achieved");
     const serialized = accepted.map(segment => {
         const tag = segment.visibility === "public" ? "[public] " : segment.visibility === "private"
             ? "[private" + (segment.visibilityLocation ? " | location: " + segment.visibilityLocation : "") + "] "
