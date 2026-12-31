@@ -121,6 +121,7 @@ test("actual production callback cannot reach prompt registration when its final
     const interceptor = makeInterceptor(context, {
         blueprint,
         getContext: () => context,
+        getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
         loadChatState: async () => ({ state, status: "ok" }),
         persistChatState: async () => {},
         applyProviderTokenBudget: () => budget.promise,
@@ -151,6 +152,7 @@ test("one timed-out production invocation does not abort an independent invocati
     const interceptor = makeInterceptor(context, {
         blueprint,
         getContext: () => context,
+        getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
         loadChatState: () => ++loads === 1 ? delayed.promise : Promise.resolve({ state, status: "ok" }),
         persistChatState: async () => {},
         applyProviderTokenBudget: async () => null,
