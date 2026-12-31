@@ -1,5 +1,5 @@
 import { createInitialState } from "./lore-engine.js";
-import { ensureFictionLabDatabaseSchema } from "./storage-schema.js";
+import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { getBlueprintIdentity } from "./playthrough-state.js";
 import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 import { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState } from "./playthrough-runtime.js";
@@ -48,7 +48,7 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
     let databasePromise;
     const open = () => databasePromise ||= new Promise((resolve, reject) => {
         let wasBlocked = false;
-        const request = indexedDb.open("FictionLabBlueprints", 3);
+        const request = indexedDb.open(FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION);
         request.onupgradeneeded = () => ensureFictionLabDatabaseSchema(request.result, request.transaction);
         request.onsuccess = () => {
             const db = request.result;
