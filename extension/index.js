@@ -33,6 +33,7 @@ let chatEpoch = 0;
 let activeChatKey = "";
 let conversationMemoryStore = null;
 let promptFenceGeneration = 0;
+const activeCompactionControllers = new Map();
 const tokenizerFenceIds = new WeakMap();
 let nextTokenizerFenceId = 1;
 let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: false, futureLoreMode: "concealed" };
@@ -707,6 +708,9 @@ if (typeof globalThis.jQuery === "function") {
             if (typeof request.isCurrent === "function" && !request.isCurrent()) return;
             const requestEpoch = ++interceptorEpoch;
             const memoryGeneration = ++promptFenceGeneration;
+            for (const [generation, controller] of activeCompactionControllers) {
+                if (generation < memoryGeneration) controller.abort("generation-superseded");
+            }
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
             const thisChat = getChatKey(context);
             if (thisChat !== activeChatKey) {
@@ -800,10 +804,19 @@ if (typeof globalThis.jQuery === "function") {
                                     typeof memoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
                                     const providerFence=await createPromptGenerationFence(dependencies,
                                         JSON.stringify(compactionInput.segments),memoryGeneration);
-                                    const response=await memoryProfileAdapter.requestCompaction({
-                                        input:compactionInput,identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,
-                                        fenceHash:providerFence.dependencyHash,generation:memoryGeneration
-                                    });
+                                    const compactionController=new AbortController();
+                                    activeCompactionControllers.set(memoryGeneration,compactionController);
+                                    let response;
+                                    try {
+                                        response=await memoryProfileAdapter.requestCompaction({
+                                            input:compactionInput,identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,
+                                            fenceHash:providerFence.dependencyHash,generation:memoryGeneration,
+                                            signal:compactionController.signal
+                                        });
+                                    } finally {
+                                        if(activeCompactionControllers.get(memoryGeneration)===compactionController)
+                                            activeCompactionControllers.delete(memoryGeneration);
+                                    }
                                     if(response.status==="success"){
                                         const compacted=await validateCompactionProposal(compactionInput,response.record,{
                                             countTokens: value=>counter.call(memoryContext,value),maxTokens:fenceBudget.maxTokens
