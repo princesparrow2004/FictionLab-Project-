@@ -836,6 +836,10 @@ if (typeof globalThis.jQuery === "function") {
                                     const providerFence=await createPromptGenerationFence(dependencies,
                                         JSON.stringify(compactionInput.segments),memoryGeneration);
                                     const compactionController=new AbortController();
+                                    const abortCompactionForInvocation=()=>compactionController.abort(
+                                        request.signal?.reason || new Error("Generation invocation ended."));
+                                    if(request.signal?.aborted) abortCompactionForInvocation();
+                                    else request.signal?.addEventListener("abort",abortCompactionForInvocation,{once:true});
                                     activeCompactionControllers.set(memoryGeneration,compactionController);
                                     let response;
                                     try {
@@ -845,6 +849,7 @@ if (typeof globalThis.jQuery === "function") {
                                             signal:compactionController.signal
                                         });
                                     } finally {
+                                        request.signal?.removeEventListener("abort",abortCompactionForInvocation);
                                         if(activeCompactionControllers.get(memoryGeneration)===compactionController)
                                             activeCompactionControllers.delete(memoryGeneration);
                                     }
