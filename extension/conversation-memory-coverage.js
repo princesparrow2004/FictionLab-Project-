@@ -30,9 +30,14 @@ export async function deriveWholeMessageCoverage({
             !/^[a-f0-9]{64}$/i.test(source.sourceHash) || typeof source.text !== "string" ||
             !Number.isSafeInteger(source.sourceOrdinal) || source.sourceOrdinal < 0 ||
             ordinals.has(source.sourceOrdinal)) return reject("invalid-or-duplicate-source");
+        if (source.sourceOrdinal !== sources.indexOf(source)) return reject("source-order-mismatch");
         bySource.set(source.messageId, source);
         ordinals.add(source.sourceOrdinal);
     }
+    const currentFingerprint = await sha256Hex(sources.map(source =>
+        source.messageId + ":" + source.sourceHash
+    ).join("\n"));
+    if (currentFingerprint !== sourceFingerprint) return reject("stale-source-fingerprint");
     const claimMap = new Map();
     for (const claim of claims) {
         if (!claim || typeof claim.id !== "string" || !claim.id || claimMap.has(claim.id)) return reject("invalid-or-duplicate-claim");
