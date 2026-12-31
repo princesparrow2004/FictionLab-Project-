@@ -5,7 +5,8 @@ export function createFictionLabGenerateInterceptor({
     getStorage,
     resolveBlueprint,
     toastr = globalThis.toastr,
-    onReady
+    onReady,
+    invocationTimeoutMs = 180000
 }) {
     const invocationAdapter = createSillyTavernGenerationInvocationAdapter({ getContext });
 
@@ -21,7 +22,8 @@ export function createFictionLabGenerateInterceptor({
             type: invocation.type,
             ownsChat: invocation.ownsChat,
             isCurrent: invocation.isCurrent,
-            reject: invocation.reject
+            reject: invocation.reject,
+            signal: invocation.signal
         };
 
         try {
@@ -82,7 +84,33 @@ export function createFictionLabGenerateInterceptor({
                 return;
             }
 
-            return await onReady(resolution.source, context, chat, contextSize, abort, type, request);
+            const timeoutMs = Number.isFinite(invocationTimeoutMs) && invocationTimeoutMs > 0
+                ? Math.floor(invocationTimeoutMs) : 180000;
+            let timeoutHandle;
+            const onReadyPromise = Promise.resolve().then(() =>
+                onReady(resolution.source, context, chat, contextSize, abort, type, request));
+            const timeoutPromise = new Promise(resolve => {
+                timeoutHandle = setTimeout(() => resolve({ timedOut: true }), timeoutMs);
+            });
+            try {
+                const outcome = await Promise.race([
+                    onReadyPromise.then(value => ({ value })),
+                    timeoutPromise
+                ]);
+                if (outcome?.timedOut) {
+                    request.reject(new Error("FictionLab generation interceptor timed out."));
+                    return;
+                }
+                return outcome?.value;
+            } catch (error) {
+                // The host catches interceptor exceptions and otherwise keeps
+                // dispatching. Reject explicitly before rethrowing so this
+                // invocation cannot continue with a partially prepared prompt.
+                request.reject(error);
+                throw error;
+            } finally {
+                clearTimeout(timeoutHandle);
+            }
         } finally {
             invocation.close();
         }
