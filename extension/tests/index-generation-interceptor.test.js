@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createProductionGenerationOnReady, getProductionGenerationStateSnapshot } from "../index.js";
 import { createFictionLabGenerateInterceptor } from "../generation-guard.js";
 import { createPlaythroughState } from "../playthrough-state.js";
+import { sha256Hex } from "../runtime-contract.js";
 
 function deferred() {
     let resolve, reject;
@@ -291,4 +292,153 @@ test("one timed-out production invocation does not abort an independent invocati
     assert.equal(requests.length, 2);
     assert.deepEqual(firstPrompt, firstPromptSnapshot);
     assert.deepEqual(secondPrompt, secondPromptSnapshot);
+});
+
+async function productionRequest(overrides = {}) {
+    return {
+        isCurrent: () => true,
+        ownsChat: () => true,
+        signal: { aborted: false },
+        reject: () => {},
+        runPromptRegistration: async (callback) => callback(),
+        ...overrides
+    };
+}
+
+async function runProductionOnReady(context, dependencies = {}) {
+    const blueprint = { id: "stock-capability-scenario", sourceFingerprint: "sha256:stock", lorePieces: [] };
+    const onReady = createProductionGenerationOnReady(dependencies);
+    const request = {
+        isCurrent: () => true,
+        ownsChat: () => true,
+        signal: { aborted: false },
+        reject: () => {},
+        runPromptRegistration: async (callback) => callback(),
+        ...(dependencies.requestOverrides || {})
+    };
+    await onReady(blueprint, context, context.chat || [], 4096,
+        dependencies.abort || (() => {}), "normal", request);
+    return request;
+}
+
+const stockBlueprint = { id: "stock-capability-scenario", sourceFingerprint: "sha256:stock", lorePieces: [] };
+
+function stockContext(chat = []) {
+    return {
+        chatId: "stock-chat",
+        characterAvatar: "stock.png",
+        chatMetadata: {
+            functionlabScenarioBinding: { blueprintId: "stock-capability-scenario", contentHash: "sha256:stock" }
+        },
+        chat
+    };
+}
+
+test("stock SillyTavern capability leaves the host chat array untouched when no memory store is present", async () => {
+    const context = stockContext([{ mes: "canonical turn", extra: { fictionlabMemorySourceId: "m1" } }]);
+    const before = structuredClone(context.chat);
+    const sinks = { inject: 0, sections: [] };
+    await runProductionOnReady(context, {
+        getContext: () => context,
+        getScenarioAdapterConfig: () => ({ dateExtractor: null, dateTriggerMap: {}, scanDepth: 12 }),
+        loadChatState: async () => ({ state: createPlaythroughState(stockBlueprint, "stock-chat"), status: "ok" }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
+        applyProviderTokenBudget: async () => ({ sections: [] }),
+        injectPromptAndCommit: () => { sinks.inject++; return true; },
+        renderStatus: () => {},
+        hostGenerationDispatchCapability: { available: false, reason: "host-generation-dispatch-contract-missing" }
+    });
+    assert.deepEqual(context.chat, before);
+    assert.equal(sinks.inject, 1);
+    assert.equal(sinks.sections.length, 0);
+});
+
+test("stock SillyTavern capability leaves the host chat array untouched when memory store read is invalid", async () => {
+    const context = stockContext([{ mes: "canonical turn" }]);
+    const before = structuredClone(context.chat);
+    await runProductionOnReady(context, {
+        getContext: () => context,
+        getScenarioAdapterConfig: () => ({ dateExtractor: null, dateTriggerMap: {}, scanDepth: 12 }),
+        loadChatState: async () => ({ state: createPlaythroughState(stockBlueprint, "stock-chat"), status: "ok" }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
+        applyProviderTokenBudget: async () => ({ sections: [] }),
+        injectPromptAndCommit: () => true,
+        renderStatus: () => {},
+        conversationMemoryStore: { read: async () => ({ status: "unavailable" }), readLedger: async () => ({ status: "missing" }) },
+        hostGenerationDispatchCapability: { available: false, reason: "host-generation-dispatch-contract-missing" }
+    });
+    assert.deepEqual(context.chat, before);
+});
+
+test("stock SillyTavern capability leaves the host chat array untouched when memory source fingerprint is stale", async () => {
+    const context = stockContext([{ mes: "canonical turn" }]);
+    const before = structuredClone(context.chat);
+    const mismatchedFingerprint = "z".repeat(64);
+    await runProductionOnReady(context, {
+        getContext: () => context,
+        getScenarioAdapterConfig: () => ({ dateExtractor: null, dateTriggerMap: {}, scanDepth: 12 }),
+        loadChatState: async () => ({ state: createPlaythroughState(stockBlueprint, "stock-chat"), status: "ok" }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
+        applyProviderTokenBudget: async () => ({ sections: [] }),
+        injectPromptAndCommit: () => true,
+        renderStatus: () => {},
+        conversationMemoryStore: {
+            read: async () => ({ status: "valid", record: { memory: { sourceFingerprint: mismatchedFingerprint } } }),
+            readLedger: async () => ({ status: "missing" })
+        },
+        hostGenerationDispatchCapability: { available: false, reason: "host-generation-dispatch-contract-missing" }
+    });
+    assert.deepEqual(context.chat, before);
+});
+
+test("stock SillyTavern capability leaves the host chat array untouched when memory matches but there are no claims to inject", async () => {
+    const context = stockContext([]);
+    const before = structuredClone(context.chat);
+    const matchingFingerprint = await sha256Hex("");
+    await runProductionOnReady(context, {
+        getContext: () => context,
+        getScenarioAdapterConfig: () => ({ dateExtractor: null, dateTriggerMap: {}, scanDepth: 12 }),
+        loadChatState: async () => ({ state: createPlaythroughState(stockBlueprint, "stock-chat"), status: "ok" }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
+        applyProviderTokenBudget: async () => ({ sections: [] }),
+        injectPromptAndCommit: () => true,
+        renderStatus: () => {},
+        conversationMemoryStore: {
+            read: async () => ({ status: "valid", record: { memory: { sourceFingerprint: matchingFingerprint, claims: [], summaries: [] } } }),
+            readLedger: async () => ({ status: "missing" })
+        },
+        memoryProfileAdapter: { getCompactionProfileIdentity: async () => null },
+        hostGenerationDispatchCapability: { available: false, reason: "host-generation-dispatch-contract-missing" }
+    });
+    assert.deepEqual(context.chat, before);
+});
+
+test("R4C raw-turn splice remains disabled when host dispatch capability is unavailable even with a compaction profile adapter", async () => {
+    const context = stockContext([]);
+    const before = structuredClone(context.chat);
+    const matchingFingerprint = await sha256Hex("");
+    let spliced = false;
+    const originalSplice = Array.prototype.splice;
+    try {
+        Array.prototype.splice = function () { spliced = true; return originalSplice.apply(this, arguments); };
+        await runProductionOnReady(context, {
+            getContext: () => context,
+            getScenarioAdapterConfig: () => ({ dateExtractor: null, dateTriggerMap: {}, scanDepth: 12 }),
+            loadChatState: async () => ({ state: createPlaythroughState(stockBlueprint, "stock-chat"), status: "ok" }),
+            evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
+            applyProviderTokenBudget: async () => ({ sections: [] }),
+            injectPromptAndCommit: () => true,
+            renderStatus: () => {},
+            conversationMemoryStore: {
+                read: async () => ({ status: "valid", record: { memory: { sourceFingerprint: matchingFingerprint, claims: [], summaries: [] } } }),
+                readLedger: async () => ({ status: "missing" })
+            },
+            memoryProfileAdapter: { getCompactionProfileIdentity: async () => null },
+            hostGenerationDispatchCapability: { available: false, reason: "host-generation-dispatch-contract-missing" }
+        });
+        assert.equal(spliced, false);
+        assert.deepEqual(context.chat, before);
+    } finally {
+        Array.prototype.splice = originalSplice;
+    }
 });

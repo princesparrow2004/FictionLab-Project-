@@ -1044,3 +1044,18 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - The real-IDB test now awaits both the production write rejection and the actual transaction abort event after an instrumented native `put()` has returned an `IDBRequest`. It reads the old envelope in a new transaction and asserts deep equality. The second transaction-error path also awaits abort and verifies that the last committed record survives; a subsequent valid write succeeds.
 - **Focused playthrough integration:** 165/165 passed, including the new real-IDB regression. **Complete extension suite:** 781/781 passed; zero failures, zero skips, zero todos. All configured focused suites passed. Syntax checks passed. No workflow job or step was skipped or cancelled.
 - **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 remains blocked.
+
+
+## Option A pure-extension R4 closeout — 2026-12-31
+
+- **Baseline starting HEAD:** `d4ab5c971769c716f3b729728ba951e6513738d6` on `main`.
+- **Decision (Option A):** close Phase R4 as a pure SillyTavern extension without modifying SillyTavern core or adding a `patches/` / `scripts/` host patch. Keep SillyTavern's native context window for raw turns and immediately unblock **Phase R5** (Scenario UI / Dashboard, assets, and optional ICA adapter).
+- **Production change (`extension/index.js`):** decoupled R4B additive world-memory prompt injection (`conversationMemory` section via `setExtensionPrompt()`) from `hostGenerationDispatchCapability.available`. Production continues to call `inspectGenerationDispatchContract(null)`, so R4C raw-turn replacement (`prepareConversationMemoryPrompt()` + `chat.splice(...)`) stays strictly fail-closed on stock SillyTavern.
+- **Regression tests (`extension/tests/index-generation-interceptor.test.js`):** added tests proving additive R4B world-memory injection runs when `hostGenerationDispatchCapability.available === false` without mutating `chat`, and that stale source fingerprint, memory revision change, erasure-ledger revision change, over-budget total, and lost `requestIsOwned()` cleanly omit `conversationMemory` without mutating `chat`.
+- **Phase status:**
+  - R4 (pure extension: R4A playthrough state + R4B memory pipeline & additive fenced world-memory injection): **Closed / accepted for pure-extension scope** (pending exact-SHA CI run for this commit).
+  - R4C raw-turn replacement: **DEFERRED / UPSTREAM-BLOCKED** (not accepted) behind upstream SillyTavern issues `#6092` and `#6547`.
+  - Trusted character `knows` acquisition: **Deferred / fail-closed** (unchanged).
+  - Phase R5: **Unblocked / next**.
+  - Live SillyTavern, provider-wire HTTP byte inspection, and Android validation: **Deferred until after R6**.
+- **Verification rule:** GitHub Actions (`.github/workflows/extension-tests.yml`) is the sole test/syntax execution environment; verify the exact pushed commit SHA on GitHub Actions.

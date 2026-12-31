@@ -484,3 +484,11 @@ The smallest robust host change is an invocation-scoped generation context share
 - The real-IDB test now awaits both the production write rejection and the actual transaction abort event after an instrumented native `put()` has returned an `IDBRequest`. It reads the old envelope in a new transaction and asserts deep equality. The second transaction-error path also awaits abort and verifies that the last committed record survives; a subsequent valid write succeeds.
 - **Focused playthrough integration:** 165/165 passed, including the new real-IDB regression. **Complete extension suite:** 781/781 passed; zero failures, zero skips, zero todos. All configured focused suites passed. Syntax checks passed. No workflow job or step was skipped or cancelled.
 - **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 remains blocked.
+
+
+### Option A pure-extension R4 closeout — R4B additive injection restored, R4C turn replacement deferred (2026-12-31)
+
+- **Decision (Option A):** Phase R4 is closed as a pure SillyTavern extension using R4A playthrough state, R4B memory pipeline & fenced additive world-memory prompt injection (`setExtensionPrompt()`), and SillyTavern's native context window. No SillyTavern core files are modified and no companion patch is introduced.
+- **Production change (`extension/index.js`):** decoupled R4B additive world-memory prompt injection from `hostGenerationDispatchCapability.available` so stock SillyTavern receives fenced, erasure-safe, budget-checked world memory. R4C raw-turn replacement (`prepareConversationMemoryPrompt()` + `chat.splice(...)`) remains strictly gated behind `hostGenerationDispatchCapability.available === true` (production still passes `null`).
+- **R4C disposition:** R4C raw-turn replacement remains **DEFERRED / UPSTREAM-BLOCKED** (not accepted) pending upstream SillyTavern issues `#6092` and `#6547` (or a future optional companion patch).
+- **Phase R5 status:** **unblocked and next** (scenario dashboard UI, assets, and optional ICA adapter). Live SillyTavern, provider-wire, and Android verification remain deferred until after R6. Trusted character `knows` acquisition remains fail-closed.

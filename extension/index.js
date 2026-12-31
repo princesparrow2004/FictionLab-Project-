@@ -26,7 +26,7 @@ const legacySillyTavernHooks = inspectLegacySillyTavernHooks(
 );
 const hostGenerationDispatchCapability = inspectGenerationDispatchContract(null);
 if (!hostGenerationDispatchCapability.available) {
-    console.warn("[FictionLab] Strict Conversation Memory prompt replacement is disabled.",
+    console.warn("[FictionLab] R4C raw-turn prompt replacement is disabled on stock SillyTavern; R4B additive world-memory prompt injection remains active.",
         { reason: hostGenerationDispatchCapability.reason, legacyHooks: legacySillyTavernHooks });
 }
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
@@ -799,14 +799,20 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                 request.reject?.();
                 return;
             }
+            const memoryStore = dependencies.conversationMemoryStore !== undefined
+                ? dependencies.conversationMemoryStore : conversationMemoryStore;
+            const memoryProfileAdapter = dependencies.conversationMemoryProfileAdapter !== undefined
+                ? dependencies.conversationMemoryProfileAdapter : conversationMemoryProfileAdapter;
+            const dispatchCapability = dependencies.hostGenerationDispatchCapability !== undefined
+                ? dependencies.hostGenerationDispatchCapability : hostGenerationDispatchCapability;
             let memoryFenceState = null;
-            if (conversationMemoryStore && conversationMemoryProfileAdapter && hostGenerationDispatchCapability.available) {
+            if (memoryStore && memoryProfileAdapter) {
                 try {
                     const liveContext=getLiveContext(), memoryIdentity=resolveConversationMemoryIdentity(liveContext||{});
                     if(memoryIdentity.valid&&Array.isArray(liveContext.chat)){
                         const snapshot=await collectConversationSources(structuredClone(liveContext.chat),memoryIdentity,liveContext);
                         if (!requestIsOwned()) return;
-                        const loaded=await conversationMemoryStore.read(memoryIdentity);
+                        const loaded=await memoryStore.read(memoryIdentity);
                         if (!requestIsOwned()) return;
                         if(loaded.status==="valid"&&loaded.record.memory.sourceFingerprint===snapshot.sourceFingerprint){
                             const recent=snapshot.sources.slice(-8).map(item=>item.text).join("\n").slice(-12000);
@@ -815,7 +821,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                             const explicitIds=Array.isArray(state.conversationMemoryClaimIds)?state.conversationMemoryClaimIds.filter(x=>typeof x==="string").slice(0,40):[];
                             const entityIds=Array.isArray(state.activeEntityIds)?state.activeEntityIds.filter(x=>typeof x==="string").slice(0,40):[];
                             const threadIds=Array.isArray(state.unresolvedThreadIds)?state.unresolvedThreadIds.filter(x=>typeof x==="string").slice(0,40):[];
-                            const ledgerBefore=await conversationMemoryStore.readLedger(memoryIdentity);
+                            const ledgerBefore=await memoryStore.readLedger(memoryIdentity);
                             if (!requestIsOwned()) return;
                             const ledgerBeforeRevision=ledgerBefore.status==="valid"?(ledgerBefore.record?.revision||0):
                                 ledgerBefore.status==="missing"?0:null;
@@ -824,9 +830,9 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                     entityIds,threadIds,recentChapterKeys:Array.isArray(state.recentChapterKeys)?state.recentChapterKeys.filter(x=>typeof x==="string").slice(0,20):[]},
                                 {identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}});
                             if (!requestIsOwned()) return;
-                            const memoryAfterRetrieval=await conversationMemoryStore.read(memoryIdentity);
+                            const memoryAfterRetrieval=await memoryStore.read(memoryIdentity);
                             if (!requestIsOwned()) return;
-                            const ledgerRead=await conversationMemoryStore.readLedger(memoryIdentity);
+                            const ledgerRead=await memoryStore.readLedger(memoryIdentity);
                             if (!requestIsOwned()) return;
                             const ledgerRevision=ledgerRead.status==="valid"?(ledgerRead.record?.revision||0):
                                 ledgerRead.status==="missing"?0:null;
@@ -844,7 +850,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                 const baseText=sections.sections.filter(item=>item.content).map(item=>item.content).join("\n\n");
                                 const fenceBudget={maxItems:24,maxCharacters:6000,providerLimit,reservedTokens,
                                     maxTokens:Math.max(1,Math.min(1200,providerLimit-reservedTokens))};
-                                const compactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
+                                const compactionModel=await memoryProfileAdapter.getCompactionProfileIdentity();
                                 if (!requestIsOwned()) return;
                                 const dependencies=ledgerRevision===null||!retrievalFenceStable||!compactionModel?null:await buildMemoryPromptFenceDependencies({
                                     identity:memoryIdentity,memory:memoryAfterRetrieval.record.memory,retrieved,
@@ -852,8 +858,8 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                     state,context:liveContext,budget:fenceBudget,promptMode:"world:"+String(type||"default"),compactionModel
                                 });
                                 if (!requestIsOwned()) return;
-                                if(compactionInput.status==="ok"&&dependencies&&counter&&conversationMemoryProfileAdapter&&
-                                    typeof conversationMemoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
+                                if(compactionInput.status==="ok"&&dependencies&&counter&&memoryProfileAdapter&&
+                                    typeof memoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
                                     const providerFence=await createPromptGenerationFence(dependencies,
                                         JSON.stringify(compactionInput.segments),memoryGeneration);
                                     if (!requestIsOwned()) return;
@@ -868,7 +874,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                     activeCompactionControllers.set(memoryGeneration,compactionController);
                                     let response;
                                     try {
-                                        response=await conversationMemoryProfileAdapter.requestCompaction({
+                                        response=await memoryProfileAdapter.requestCompaction({
                                             input:compactionInput,identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,
                                             fenceHash:providerFence.dependencyHash,generation:memoryGeneration,
                                             signal:compactionController.signal
@@ -895,9 +901,9 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                             const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
                                                 ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
                                             if (!requestIsOwned()) return;
-                                            const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                                            const latestMemory=latestIdentity.valid?await memoryStore.read(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                                            const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                                            const latestLedger=latestIdentity.valid?await memoryStore.readLedger(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
                                             const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
                                             const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
@@ -907,9 +913,9 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                                         entityIds,threadIds,recentChapterKeys:Array.isArray(state.recentChapterKeys)?state.recentChapterKeys.filter(x=>typeof x==="string").slice(0,20):[]},
                                                     {identity:latestIdentity,sourceFingerprint:fresh.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}})
                                                 :null;
-                                            const latestMemoryAfter=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                                            const latestMemoryAfter=latestIdentity.valid?await memoryStore.read(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                                            const latestLedgerAfter=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                                            const latestLedgerAfter=latestIdentity.valid?await memoryStore.readLedger(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
                                             const latestLedgerRevision=latestLedgerAfter.status==="valid"?(latestLedgerAfter.record?.revision||0):
                                                 latestLedgerAfter.status==="missing"?0:null;
@@ -918,7 +924,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                             const retrievalFenceStable=latestMemory.status==="valid"&&latestMemoryAfter.status==="valid"&&
                                                 latestMemory.record.revision===latestMemoryAfter.record.revision&&
                                                 latestLedgerBeforeRevision!==null&&latestLedgerRevision===latestLedgerBeforeRevision;
-                                            const latestCompactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
+                                            const latestCompactionModel=await memoryProfileAdapter.getCompactionProfileIdentity();
                     if (!requestIsOwned()) return;
                                             const freshDependencies=!retrievalFenceStable||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                                                 await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemoryAfter.record.memory,
@@ -958,9 +964,9 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     const fresh=latestIdentity.valid&&latestIdentity.storageKey===resolveConversationMemoryIdentity(context).storageKey&&Array.isArray(latest.chat)
                         ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
                     if (!requestIsOwned()) return;
-                    const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                    const latestMemory=latestIdentity.valid?await memoryStore.read(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                    const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                    const latestLedger=latestIdentity.valid?await memoryStore.readLedger(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
                     const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
                     const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
@@ -977,9 +983,9 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                             {identity:latestIdentity,sourceFingerprint:fresh.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}})
                         :null;
                     if (!requestIsOwned()) return;
-                    const latestMemoryAfter=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                    const latestMemoryAfter=latestIdentity.valid?await memoryStore.read(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                    const latestLedgerAfter=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                    const latestLedgerAfter=latestIdentity.valid?await memoryStore.readLedger(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
                     const ledgerBeforeRevision=latestLedger.status==="valid"?(latestLedger.record?.revision||0):
                         latestLedger.status==="missing"?0:null;
@@ -988,7 +994,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     const retrievalFenceStable=latestMemory.status==="valid"&&latestMemoryAfter.status==="valid"&&
                         latestMemory.record.revision===latestMemoryAfter.record.revision&&
                         ledgerBeforeRevision!==null&&ledgerRevision===ledgerBeforeRevision;
-                    const latestCompactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
+                    const latestCompactionModel=await memoryProfileAdapter.getCompactionProfileIdentity();
                     if (!requestIsOwned()) return;
                     const dependencies=!retrievalFenceStable||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                         await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemoryAfter.record.memory,
@@ -1006,7 +1012,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     if(!valid||memoryFenceState.generation!==memoryGeneration) {
                         console.info("[FictionLab] R4C fallback: final-dependency-fence-rejected; canonical transcript turns remain unchanged in the host prompt.");
                         sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
-                    } else if (fresh && freshRetrieved?.status === "ok" && latestMemoryAfter.status === "valid" &&
+                    } else if (dispatchCapability?.available === true && fresh && freshRetrieved?.status === "ok" && latestMemoryAfter.status === "valid" &&
                         Array.isArray(chat) && Array.isArray(fresh.sources)) {
                         const selectedSummaryIds = new Set(freshRetrieved.summaries.map(item => item.id));
                         const dialoguePlane = latestMemoryAfter.record.memory.dialoguePlane || null;
@@ -1024,9 +1030,9 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                             promptSections: sections.sections
                         });
                         if (!requestIsOwned()) return;
-                        const finalMemory = await conversationMemoryStore.read(latestIdentity);
+                        const finalMemory = await memoryStore.read(latestIdentity);
                         if (!requestIsOwned()) return;
-                        const finalLedger = await conversationMemoryStore.readLedger(latestIdentity);
+                        const finalLedger = await memoryStore.readLedger(latestIdentity);
                         if (!requestIsOwned()) return;
                         const finalSources = latestIdentity.valid && Array.isArray(latest.chat)
                             ? await collectConversationSources(structuredClone(latest.chat), latestIdentity, latest) : null;
@@ -1052,6 +1058,10 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                 (prepared.reason || "final-dependency-fence-rejected") +
                                 "; original host prompt retained.");
                         }
+                    } else if (dispatchCapability?.available !== true) {
+                        console.info("[FictionLab] R4C raw-turn replacement disabled on stock SillyTavern (" +
+                            (dispatchCapability?.reason || "host-generation-dispatch-contract-missing") +
+                            "); retaining additive R4B world-memory section and original host prompt.");
                     }
                 } catch {
                     if (!requestIsOwned()) return;
@@ -1090,7 +1100,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     request.reject?.();
                     return false;
                 }
-                if (pendingMemoryPromptMessages) {
+                if (dispatchCapability?.available === true && pendingMemoryPromptMessages) {
                     try { chat.splice(0, chat.length, ...pendingMemoryPromptMessages); }
                     catch (error) {
                         console.warn("[FictionLab] Compacted prompt publication failed; the original host prompt was retained.", error);
