@@ -36,16 +36,20 @@ export async function deriveWholeMessageCoverage({
         if (!claim || typeof claim.id !== "string" || !claim.id || claimMap.has(claim.id)) return reject("invalid-or-duplicate-claim");
         claimMap.set(claim.id, claim);
     }
-    const validSummaries = new Map();
+    const validSummaries = new Map(), seenSummaryIds = new Set();
     for (const summary of summaries) {
-        if (!summary || typeof summary.id !== "string" || !summary.id ||
-            summary.sourceFingerprint !== sourceFingerprint || !Array.isArray(summary.claimIds) ||
+        if (!summary || typeof summary.id !== "string" || !summary.id || seenSummaryIds.has(summary.id)) {
+            return reject("invalid-or-duplicate-summary");
+        }
+        seenSummaryIds.add(summary.id);
+        if (summary.sourceFingerprint !== sourceFingerprint || !Array.isArray(summary.claimIds) ||
             !summary.claimIds.length || summary.claimIds.some(id => !claimMap.has(id)) ||
             typeof summary.text !== "string" || !summary.text || !Array.isArray(summary.sourceRanges) ||
             !summary.sourceRanges.length || !Number.isSafeInteger(summary.revision) || summary.revision < 1) continue;
         const memberClaims = summary.claimIds.map(id => claimMap.get(id));
         if (memberClaims.some(item => item.modelVersion !== 2 || item.groundingStatus !== "verified" ||
-            !Array.isArray(item.supportGroups))) continue;
+            !Array.isArray(item.supportGroups) || item.supportGroups.some(group => !Array.isArray(group)))) continue;
+        if (summary.sourceRanges.some(ref => !ref || typeof ref !== "object" || Array.isArray(ref))) continue;
         const expected = [...new Map(memberClaims.flatMap(item => item.supportGroups.flat().map(stableRange))
             .map(ref => [JSON.stringify(ref), ref])).values()].sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end || a.messageId.localeCompare(b.messageId));
