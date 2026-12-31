@@ -394,7 +394,8 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
         summaries: (snapshot.summaries || []).filter(item => includedSummaryIds.has(item.id))
             .map(item => ({
                 id: item.id, kind: item.kind, parentId: item.parentId, claimIds: item.claimIds,
-                sourceRanges: item.sourceRanges, revision: item.revision, boundaryStatus: item.boundaryStatus
+                sourceRanges: item.sourceRanges, revision: item.revision, boundaryStatus: item.boundaryStatus,
+                sourceFingerprint: item.sourceFingerprint, text: item.text, contentHash: item.contentHash
             })),
         excluded,
         budget: {
