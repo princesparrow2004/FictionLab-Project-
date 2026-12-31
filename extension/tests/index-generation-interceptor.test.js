@@ -198,6 +198,50 @@ test("actual production callback propagates timeout cancellation into an in-flig
     assert.equal(context.promptWrites || 0, 0);
 });
 
+test("actual production callback cannot enter the publication mutex after timeout at the final boundary", async () => {
+    const { blueprint, context, state } = fixture();
+    const publicationGate = deferred();
+    const publicationStarted = deferred();
+    const sinks = { inject: 0, overflow: 0, render: 0 };
+    let request;
+    const requestReady = deferred();
+    const interceptor = makeInterceptor(context, {
+        blueprint,
+        getContext: () => context,
+        getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
+        loadChatState: async () => ({ state, status: "ok" }),
+        persistChatState: async () => {},
+        applyProviderTokenBudget: async () => ({ sections: [] }),
+        beforePromptRegistration: () => {
+            publicationStarted.resolve();
+            return publicationGate.promise;
+        },
+        injectPromptAndCommit: () => { sinks.inject++; return true; },
+        notifyPromptOverflow: () => { sinks.overflow++; },
+        renderStatus: () => { sinks.render++; },
+        onRequest: value => { request = value; requestReady.resolve(value); }
+    });
+    const abort = hostAbortRecorder();
+    const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
+    await requestReady.promise;
+    await publicationStarted.promise;
+    await waitForAbort(request);
+    assert.equal(abort.record.calls, 1);
+    const timeoutSnapshot = {
+        sinks: { ...sinks },
+        promptWrites: context.promptWrites || 0,
+        chat: structuredClone(context.chat),
+        runtime: structuredClone(getProductionGenerationStateSnapshot())
+    };
+    publicationGate.resolve();
+    await invocation;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sinks, timeoutSnapshot.sinks);
+    assert.equal(context.promptWrites || 0, timeoutSnapshot.promptWrites);
+    assert.deepEqual(context.chat, timeoutSnapshot.chat);
+    assert.deepEqual(getProductionGenerationStateSnapshot(), timeoutSnapshot.runtime);
+});
+
 test("one timed-out production invocation does not abort an independent invocation on the same chat", async () => {
     const { blueprint, context, state } = fixture();
     const delayed = deferred();
