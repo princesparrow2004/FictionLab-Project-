@@ -712,6 +712,7 @@ function recentDateFromMessages(messages, adapterConfig) {
 
 export function createProductionGenerationOnReady(dependencies = {}) {
         return async (loadedBlueprint, context, chat, contextSize, abort, type, request = {}) => {
+            const getLiveContext = dependencies.getContext || getContext;
             dependencies.onRequest?.(request);
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
             const memoryGeneration = ++promptFenceGeneration;
@@ -735,7 +736,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
             blueprintChatKey = thisChat;
             (dependencies.renderStatus || renderStatus)();
             const stateLoad = await (dependencies.loadChatState || loadChatState)(context, blueprint);
-            if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) {
+            if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getLiveContext())) {
                 request.reject?.();
                 return;
             }
@@ -771,21 +772,21 @@ export function createProductionGenerationOnReady(dependencies = {}) {
             const promptSource = buildDynamicPlaythroughPromptSource(blueprint, state);
             const sections = await (dependencies.applyProviderTokenBudget || applyProviderTokenBudget)({
                 source: promptSource, result, options: assembleOptions, context, assemble: assemblePrompt,
-                isCurrent: () => requestIsCurrent() && requestIsOwned() && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
+                isCurrent: () => requestIsCurrent() && requestIsOwned() && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getLiveContext())
             });
             if (!requestIsOwned()) { request.reject?.(); return; }
             if (!sections) {
                 if (!requestIsOwned()) request.reject?.();
                 return;
             }
-            if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) {
+            if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getLiveContext())) {
                 request.reject?.();
                 return;
             }
             let memoryFenceState = null;
             if (conversationMemoryStore && hostGenerationDispatchCapability.available) {
                 try {
-                    const liveContext=getContext(), memoryIdentity=resolveConversationMemoryIdentity(liveContext||{});
+                    const liveContext=getLiveContext(), memoryIdentity=resolveConversationMemoryIdentity(liveContext||{});
                     if(memoryIdentity.valid&&Array.isArray(liveContext.chat)){
                         const snapshot=await collectConversationSources(structuredClone(liveContext.chat),memoryIdentity,liveContext);
                         if (!requestIsOwned()) return;
@@ -873,7 +874,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                                 counter.call(liveContext,baseText+"\n\n"+content)
                                             ]);
                                             if (!requestIsOwned()) return;
-                                            const latest=getContext(),latestIdentity=resolveConversationMemoryIdentity(latest||{});
+                                            const latest=getLiveContext(),latestIdentity=resolveConversationMemoryIdentity(latest||{});
                                             const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
                                                 ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
                                             if (!requestIsOwned()) return;
@@ -941,7 +942,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
             }
             if (memoryFenceState) {
                 try {
-                    const latest=getContext(), latestIdentity=resolveConversationMemoryIdentity(latest||{});
+                    const latest=getLiveContext(), latestIdentity=resolveConversationMemoryIdentity(latest||{});
                     const fresh=latestIdentity.valid&&latestIdentity.storageKey===resolveConversationMemoryIdentity(context).storageKey&&Array.isArray(latest.chat)
                         ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
                     const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
@@ -1017,7 +1018,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                             finalLedgerRevision === ledgerRevision &&
                             finalSources?.sourceFingerprint === fresh.sourceFingerprint;
                         if (!requestIsOwned() || capturedChatEpoch !== chatEpoch ||
-                            thisChat !== getChatKey(getContext())) {
+                            thisChat !== getChatKey(getLiveContext())) {
                             request.reject?.();
                             return;
                         }
