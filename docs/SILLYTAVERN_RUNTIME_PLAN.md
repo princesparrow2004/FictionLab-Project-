@@ -211,56 +211,58 @@ Conversation memory must use an independent generation configuration rather than
 - [ ] Branch/duplicate isolation and provenance remain correct.
 - [ ] Backup/restore/migration do not resurrect deleted or erased information.
 
-## Phase R5 — Runtime UI, scenario browser and assets
+## Phase R5 — FictionLab UI parity, scenario compatibility and assets
 
-**Scope boundary:** R5 consists only of R5A dashboard/scenario browsing and R5B explicit asset/portrait mapping. ICA is not required or in scope: no ICA audit, adapter, hooks, dependency, tests, or acceptance gate. Any future ICA work requires separate authorization.
+**Scope boundary:** R5 consists only of R5A faithful FictionLab website UI parity plus robust scenario presentation/loading, and R5B explicit asset/portrait mapping. ICA is not required or in scope: no ICA audit, adapter, hooks, dependency, tests, or acceptance gate. Any future ICA work requires separate authorization.
 
-**Status: UNBLOCKED / READY FOR IMPLEMENTATION.** R5 proceeds as a pure extension after the Option A R4 closeout. It is independent of R4C raw-turn replacement, trusted character `knows` acquisition, and R4B conversation-memory prompt injection. Do not add dependencies on any of those deferred or separately audited capabilities.
+**Status: UNBLOCKED / READY FOR IMPLEMENTATION.** R5 is a pure extension workstream. It is independent of R4C raw-turn replacement, trusted character `knows` acquisition, and R4B conversation-memory prompt injection.
 
-**Implementation agent:** Nemotron 3.5 Super through OpenCode, as selected by the project owner. This is the development agent only; it must not become a runtime/provider/package dependency.
+**Implementation agent:** Nemotron 3.5 Super through OpenCode, as selected by the project owner. Build-time only; never a runtime/provider/package dependency.
 
-**Execution authority:** [R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Older entries in this document saying R5 is blocked or must not start describe historical checkpoints and are superseded by this section and the current project checkpoint.
+**Execution authority:** [R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). This section and that assignment supersede older R5 sequencing notes.
 
-### R5A — Dashboard and scenario browser
+### R5A — Faithful FictionLab UI and scenario presentation/loading
 
-- [ ] Inspect the live drawer, mount/unmount lifecycle, CSS, settings, blueprint accessors, playthrough-state APIs, and current UI tests before changing code.
-- [ ] Implement a compact, mobile-first, accessible dashboard within the existing extension drawer. Avoid a second competing navigation shell or duplicate controls.
-- [ ] Browse characters/NPCs, locations, factions, items, lore records, links, and conditions only when those entities are represented by verified source/schema fields. Preserve unknown data without pretending to understand it.
-- [ ] Present immutable blueprint/source data separately from mutable per-chat playthrough state, with clear read-only versus editable affordances.
-- [ ] Route all state changes through existing schema validation, identity checks, revision/CAS and persistence APIs. Never mutate blueprint objects or bypass runtime state ownership.
-- [ ] Add search and filters with bounded work and deterministic ordering; provide record details and existing activation/exclusion explanations where available.
-- [ ] Reuse existing lore mode, character/token budget, date and scan-depth controls. Do not duplicate them or change their semantics.
-- [ ] Handle empty, malformed, missing, stale, large and partially supported data with safe empty/error states; UI failure must not block generation.
-- [ ] Support narrow Android viewports, keyboard navigation, visible focus, semantic labels, screen-reader names, and usable touch targets. Do not claim Android acceptance from desktop emulation alone.
+- [ ] Audit accessible FictionLab scenario UI and supplied screenshots. Create a reference inventory of pages, sections, visual tokens, responsive breakpoints, components, interactions, and loading/empty/error states. Do not infer unseen behaviour.
+- [ ] Recreate the complete user-visible scenario interface as a faithful 1:1 presentation inside the existing SillyTavern extension drawer. A generic dashboard, JSON browser, or approximate themed page is not acceptable.
+- [ ] Match reference hierarchy, layout, typography, colours, spacing, decorative details, maps/illustrations, character cards, portrait galleries, group/rarity sections, labels, navigation and interactions wherever source data/assets exist.
+- [ ] Preserve mobile/narrow Android and desktop responsive behaviour; test representative viewport sizes and compare screenshots against reference captures.
+- [ ] Bind UI components only to verified source/schema fields and explicit asset references. Never invent data, infer field semantics, or fabricate character/portrait/map associations.
+- [ ] Preserve complete raw source and unknown fields. Unsupported records remain preserved and appear in a compatibility report; no silent drops.
+- [ ] Keep immutable blueprint/source data separate from mutable per-chat playthrough state. Route edits through existing validation, identity, revision/CAS and persistence APIs. Never mutate blueprint objects.
+- [ ] Integrate existing lore-mode, budget, date and scan-depth controls without duplicating or changing their semantics.
+- [ ] Handle loading, empty, malformed, partial, large and unsupported data with deterministic diagnostics and graceful degradation; UI failures must not block generation.
+- [ ] Make repeated mount/unmount, drawer reopen and rapid chat switching safe: no duplicate listeners, stale async publication or previous-chat data leakage.
 
-### R5B — Asset and portrait mapping
+### R5B — Explicit asset and portrait mapping
 
-- [ ] Audit canonical package asset references and existing import/storage interfaces. Map assets only from explicit IDs/paths/manifest references.
-- [ ] Reject path traversal (including encoded and mixed-separator forms), absolute paths, unsafe URL schemes, untrusted remote fetches, and ambiguous references.
+- [ ] Resolve assets only through canonical manifest/source references and validated relative paths.
+- [ ] Reject path traversal (including encoded/double-encoded and mixed-separator forms), absolute paths, unsafe schemes, untrusted remote fetches, and ambiguous references.
 - [ ] Validate file type/MIME, declared and actual size where available, image decode errors, duplicate IDs, and missing files before rendering.
-- [ ] Never infer identity from filenames, directory names, display names, or coincidental first-name matches.
+- [ ] Never infer identity from filenames, directory names, display names, or coincidental name matches.
 - [ ] Keep imported package assets immutable. Define cache invalidation and deletion ownership explicitly.
 - [ ] Provide deterministic placeholders and non-blocking diagnostics for missing, invalid, deleted, oversized or ambiguous assets.
 - [ ] Prevent imported names, descriptions, URLs and metadata from becoming executable HTML/script; use safe DOM/text APIs and strict URL validation.
 
 ### R5 regression matrix — required new tests
 
-- Dashboard: no blueprint, malformed blueprint, unknown fields, missing optional/null fields, large collections, duplicate IDs, safe ordering, search/filter boundaries, and no mutation of source data.
-- State: independent chats sharing one blueprint; branch/duplicate clean-start semantics; rapid chat switching during pending reads/writes; stale revision/CAS conflict; reset/restore; invalid manual values; state update cannot affect another chat or blueprint.
+- UI parity: reference inventory coverage; component/section presence; visual tokens; screenshot comparisons at representative desktop and narrow Android viewport sizes; image aspect/cropping; long content; missing images; loading/empty/error states; navigation and interaction behaviour.
+- Scenario compatibility: multiple real authorized fixtures with different complexity; every top-level field and record accounted for as rendered, preserved-but-unsupported, or explicitly rejected with reason; unknown future fields; missing/null optional fields; duplicate IDs; malformed structures; large collections; no silent data/asset drops; source checksums and immutability.
+- State/isolation/concurrency: independent chats sharing one blueprint; branch/duplicate clean-start semantics; rapid chat switching during pending reads/writes; stale revision/CAS conflict; reset/restore; invalid manual values; no cross-chat or blueprint mutation.
 - Lifecycle: repeated mount/unmount, drawer reopen, missing host elements, duplicate event listeners, delayed asynchronous UI work after chat switch, and disposal while work is pending.
-- Security: hostile HTML/script strings in names/descriptions; unsafe schemes; encoded and mixed-separator traversal; absolute paths; MIME mismatch; oversized/corrupt images; duplicate/ambiguous asset IDs; no remote fetch; no credential or private metadata leakage to logs.
+- Asset/security: explicit valid references; missing/ambiguous/duplicate references; encoded/double-encoded/mixed-separator traversal; absolute paths; unsafe schemes; remote URLs; MIME mismatch; oversized/corrupt images; hostile markup/script strings remain inert; no secrets/private metadata in diagnostics.
 - Accessibility/responsiveness: semantic controls, labels, focus order, keyboard operation, contrast/theme tokens, touch target sizing, and narrow viewport overflow.
-- ICA: absent, disabled, incompatible version, partial API, rejected capability, duplicate names, explicit aliases, multiple portraits, group chat, missing/deleted assets, and ownership-safe deletion/restore. Tests must use an audited public contract or an explicit test adapter, not invented upstream internals.
-- Every test must assert observable behaviour and the relevant non-mutation/isolation invariant; avoid tests that only assert a helper was called.
+- Every test asserts observable behaviour and relevant non-mutation/isolation invariants; avoid tests that only assert helper calls.
 
 ### R5 exit criteria
 
-- R5A, R5B and R5C have separate acceptance decisions; R5C may be explicitly deferred if the upstream ICA contract is unsuitable, without blocking the core dashboard/assets work.
-- No imported data is silently dropped, rewritten, or executed; source blueprint remains immutable; state remains isolated by chat/branch identity.
-- No asset lookup relies on guessed filenames or untrusted network access; invalid assets fail safely.
-- ICA absence/disablement cannot break normal runtime operation.
+- R5A achieves reference-inventory coverage and faithful UI parity; a generic dashboard/JSON browser does not pass.
+- Scenario loading accounts for every imported source field, record and declared asset as rendered, preserved-but-unsupported, or explicitly rejected with a reason. No silent data loss. This does not authorize bypassing access controls or claiming support for data absent from the authorized export.
+- R5B passes explicit asset mapping, traversal/XSS/MIME/size and failure-fallback tests.
+- Source blueprint remains immutable; mutable state remains isolated by chat/branch identity; UI lifecycle is race-safe.
+- ICA is explicitly excluded; there is no R5C and no ICA acceptance gate.
 - New focused suites, complete extension suite, and configured syntax checks pass locally and on exact-SHA GitHub Actions. Record local commands/results separately from CI evidence.
-- Update docs/checkpoint with exact implementation SHA, test counts, CI run/head/checkout SHA, and any deferred sub-stage. Never infer acceptance from a green summary alone.
+- Update docs/checkpoint with exact implementation SHA, test counts, CI run/head/checkout SHA, and limitations. Never infer acceptance from a green summary alone.
 
 ## Phase R6 — Runtime regression and release
 
