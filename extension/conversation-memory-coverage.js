@@ -16,11 +16,11 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * containing message remains uncovered.
  */
 export async function deriveWholeMessageCoverage({
-    identity, sources, claims, summaries, sourceFingerprint
+    identity, sources, claims, summaries, sourceFingerprint, excludedMessageIds = []
 } = {}) {
     const reject = reason => ({ status: "rejected", reason, messages: [] });
     if (!identity?.valid || !Array.isArray(sources) || !Array.isArray(claims) ||
-        !Array.isArray(summaries) || typeof sourceFingerprint !== "string" ||
+        !Array.isArray(summaries) || !Array.isArray(excludedMessageIds) || typeof sourceFingerprint !== "string" ||
         !/^[a-f0-9]{64}$/i.test(sourceFingerprint)) return reject("invalid-coverage-input");
     const bySource = new Map(), ordinals = new Set();
     for (const source of sources) {
@@ -88,9 +88,10 @@ export async function deriveWholeMessageCoverage({
             }
         }
     }
+    const excluded = new Set(excludedMessageIds);
     const result = [];
     for (const source of sources) {
-        if (!source.text.length) continue;
+        if (!source.text.length || excluded.has(source.messageId)) continue;
         const intervals = (refsBySource.get(source.messageId) || []).sort((a, b) => a.start - b.start || a.end - b.end);
         if (!intervals.length) continue;
         const unique = [];
@@ -138,7 +139,21 @@ export function reconstructPromptMessages(messages, coverage, options = {}) {
     const recentWindow = Number.isSafeInteger(options.recentWindow) ? Math.max(1, Math.min(100, options.recentWindow)) : 8;
     const boundary = Math.max(0, messages.length - recentWindow);
     if (boundary < 1) return { status: "unchanged", messages };
-    const covered = new Map(coverage.messages.map(item => [item.messageId, item]));
+    const covered = new Map();
+    for (const item of coverage.messages) {
+        if (!item || typeof item.messageId !== "string" || covered.has(item.messageId)) {
+            return { status: "rejected", messages };
+        }
+        covered.set(item.messageId, item);
+    }
+    const promptIds = new Set();
+    for (const message of messages) {
+        const id = message?.extra?.fictionlabMemorySourceId;
+        if (typeof id === "string" && id) {
+            if (promptIds.has(id)) return { status: "rejected", messages };
+            promptIds.add(id);
+        }
+    }
     const runs = [];
     let run = [];
     for (let i = 0; i < boundary; i++) {
