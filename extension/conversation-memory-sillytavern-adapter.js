@@ -67,7 +67,8 @@ export function createSillyTavernGenerationInvocationAdapter({ getContext = () =
     function begin({ chat, type, abort } = {}) {
         // Capability is established by the actual host callback arguments.
         // Older/alternate hosts that do not supply this shape fail closed.
-        if (!Array.isArray(chat) || typeof abort !== "function") return null;
+        if (!Array.isArray(chat) || typeof abort !== "function" ||
+            typeof type !== "string" || !type) return null;
 
         const contextIdentity = getChatIdentity(getContext());
         const id = "fictionlab-generation-" + (++sequence);
