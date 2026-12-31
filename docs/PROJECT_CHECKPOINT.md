@@ -978,3 +978,21 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Syntax:** configured JavaScript syntax-check step passed.
 - **Workflow completion:** the single `extension-tests` job and all configured steps completed successfully; no skipped or cancelled stage.
 - **Execution policy:** no local tests or syntax checks were run. This is historical verification of the checkpoint SHA, not evidence for any later implementation.
+
+
+### R4 production generation-callback timeout hardening — exact-SHA verification
+
+- **Starting main SHA:** `ae7ba1994232ea66d8b76ac3b0b66aa8cbc46508`.
+- **Implementation SHA:** `bd7194e26342acfe5333edf5b21ffa6d957501a6`.
+- **Documentation/checkpoint SHA:** pending identification of the checkpoint commit containing this record; that SHA is recorded in the immediate follow-up checkpoint commit and verified separately.
+- **GitHub Actions:** Run [#1497 / 52924720686](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52924720686), job ID `163852966719`, completed successfully.
+- **Workflow head_sha:** `bd7194e26342acfe5333edf5b21ffa6d957501a6`.
+- **Raw checkout evidence:** `Verified checkout SHA: bd7194e26342acfe5333edf5b21ffa6d957501a6`; exact match with the implementation SHA.
+- **Focused suite results:** R3 prompt assembler 16/16; scheduled prompt 1/1; runtime preview 32/32; generation guard 23/23; legacy SillyTavern adapter 5/5; R4C host capability 6/6; compaction/prompt-fence/coverage 29/29; actual production generation-callback timeout integration 6/6; existing Conversation Memory interceptor 14/14; R4B chunk worker 7/7; structured extraction/summaries 59/59; hierarchical generation 7/7; atomic publication 17/17; Conversation Memory regression suites 217/217; R4 playthrough-state integration 163/163. **Focused total: 602 passed, zero failed, zero skipped, zero todos.**
+- **Complete extension suite:** 781/781 passed; zero failures, zero skipped tests, zero todos.
+- **Syntax:** the configured JavaScript syntax-check stage passed, including `index.js`, `playthrough-runtime.js`, and `playthrough-store.js`.
+- **Workflow completion:** every configured stage and cleanup step completed successfully; no skipped or cancelled stage.
+- **Implementation details:** the production callback is extracted as `createProductionGenerationOnReady`; the production interceptor and the integration suite use this same implementation. The 180,000 ms production timeout is unchanged; tests use the existing interceptor `invocationTimeoutMs` option. Production persistence now receives the invocation AbortSignal and can abort an in-flight IndexedDB transaction; late Memory reads and other non-cancellable continuations are fenced before further work or publication.
+- **Adversarial coverage:** delayed state-load resolution; delayed state-load rejection with unhandled-rejection observation; timeout while final prompt preparation is pending; timeout immediately before the publication mutex; timeout cancellation during playthrough persistence; and an independent overlapping same-chat invocation with a distinct ephemeral prompt array.
+- **Execution policy:** no local tests or local syntax checks were run.
+- **Scope/limitations:** this does not provide SillyTavern host dispatch acknowledgement or end-to-end isolation for its shared global extension-prompt registry. The FIFO mutex still serializes FictionLab registration only. Non-cancellable asynchronous reads may finish after timeout, but ownership checks prevent their continuations from publishing. R4C remains **NOT ACCEPTED** pending its separate host-contract, provider-dispatch, accounting, and live-host requirements.
