@@ -1160,10 +1160,10 @@ export async function verifyDialogueArchiveForRendering({ identity, plane, canon
             .find(record => record.start === item.source.startOffset && record.end === item.source.endOffset);
         const prefix = source.text.slice(0, item.source.startOffset);
         const sentenceStart = Math.max(prefix.lastIndexOf("."), prefix.lastIndexOf("!"), prefix.lastIndexOf("?"),
-            prefix.lastIndexOf("\\n"), prefix.lastIndexOf("\\r"));
+            prefix.lastIndexOf("\n"), prefix.lastIndexOf("\r"));
         const precedingClause = prefix.slice(sentenceStart + 1);
         const reportedFrame = reported.test(precedingClause) ||
-            /\\b(?!(?:i|we)\\b)(?:you|she|he|they|[\\p{L}][\\p{L}'’-]{1,50})\\s+(?:said|told|asked|replied|whispered|claimed|reported|insisted|wrote)\\b/iu.test(precedingClause);
+            /\b(?!(?:i|we)\b)(?:you|she|he|they|[\p{L}][\p{L}'’-]{1,50})\s+(?:said|told|asked|replied|whispered|claimed|reported|insisted|wrote)\b/iu.test(precedingClause);
         const reportedSpeechStatus = reportedFrame || attribution?.mode === "reported" || attribution?.nested
             ? "reported" : attribution?.mode === "direct" ? "direct" : "unresolved";
         entries.push({ entryId: item.entryId, messageId: source.messageId, chatId: source.chatId, branchId: source.branchId,
