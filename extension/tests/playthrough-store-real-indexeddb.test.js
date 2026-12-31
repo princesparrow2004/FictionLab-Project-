@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { IDBFactory, IDBObjectStore, IDBRequest } from "fake-indexeddb";
 import { createPlaythroughState } from "../playthrough-state.js";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
+import { FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION, ensureFictionLabDatabaseSchema } from "../storage-schema.js";
 
 const blueprint = () => ({
     id: "rollback-blueprint", sourceFingerprint: "sha256:rollback-fixture",
@@ -50,6 +51,44 @@ async function openStore() {
     await store.openDatabase();
     return { indexedDB, store };
 }
+
+
+test("opening an existing version-5 FictionLab database upgrades to the shared version without losing records", async () => {
+    const indexedDB = new IDBFactory();
+    const legacyRequest = indexedDB.open(FICTIONLAB_DATABASE_NAME, 5);
+    const legacyDb = await new Promise((resolve, reject) => {
+        legacyRequest.onupgradeneeded = () => ensureFictionLabDatabaseSchema(legacyRequest.result, legacyRequest.transaction);
+        legacyRequest.onerror = () => reject(legacyRequest.error);
+        legacyRequest.onsuccess = () => resolve(legacyRequest.result);
+    });
+    assert.equal(legacyDb.version, 5);
+    assert.ok(legacyDb.objectStoreNames.contains("blueprints"));
+    const seedTx = legacyDb.transaction("blueprints", "readwrite");
+    seedTx.objectStore("blueprints").put({ id: "existing-v5-blueprint", retained: true }, "existing-v5-key");
+    await new Promise((resolve, reject) => {
+        seedTx.oncomplete = resolve;
+        seedTx.onerror = seedTx.onabort = () => reject(seedTx.error || new Error("Could not seed v5 database."));
+    });
+    legacyDb.close();
+
+    const store = createPlaythroughStateStore({ indexedDB });
+    const upgraded = await store.openDatabase();
+    assert.equal(FICTIONLAB_DATABASE_VERSION, 6);
+    assert.equal(upgraded.version, 6);
+    for (const name of ["blueprints", "playthroughStates", "conversationMemories", "memoryErasureLedger",
+        "conversationMemoryBackups", "conversationMemoryJobs", "conversationMemoryGenerations", "conversationMemoryChunks"]) {
+        assert.equal(upgraded.objectStoreNames.contains(name), true, "existing shared store remains available: " + name);
+    }
+    const readTx = upgraded.transaction("blueprints", "readonly");
+    const retained = await new Promise((resolve, reject) => {
+        const request = readTx.objectStore("blueprints").get("existing-v5-key");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    assert.deepEqual(retained, { id: "existing-v5-blueprint", retained: true });
+    assert.equal(upgraded.transaction("playthroughStates", "readonly").objectStore("playthroughStates").indexNames.contains("byScope"), true);
+    upgraded.close();
+});
 
 test("real IndexedDB commits, rolls back an already-scheduled put, preserves the full old envelope, and recovers", async () => {
     const { store } = await openStore();
