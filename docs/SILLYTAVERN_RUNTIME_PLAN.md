@@ -211,37 +211,63 @@ Conversation memory must use an independent generation configuration rather than
 - [ ] Branch/duplicate isolation and provenance remain correct.
 - [ ] Backup/restore/migration do not resurrect deleted or erased information.
 
-## Phase R5 — Runtime UI, portraits, assets, and standalone ICA integration
+## Phase R5 — Runtime UI, scenario browser, assets, and optional standalone ICA integration
 
-### Scenario UI and assets
-- [ ] Add a compact mobile-friendly scenario dashboard.
-- [ ] Display characters, NPCs, locations, factions, items, lore, links, and conditions based on verified schema.
-- [ ] Show source blueprint and mutable playthrough state separately.
-- [ ] Add search, filters, activation trace, and manual state controls.
-- [ ] Map portraits/assets using explicit references, not filename guesses.
-- [ ] Add missing/ambiguous asset diagnostics and safe path validation.
-- [x] Add drawer controls for lore mode and character/approximate-token budget. Add optional date-extractor pattern and recent-message scan-depth controls.
-- [ ] Verify AMOLED/dark theme and narrow Android layout.
+**Status: UNBLOCKED / READY FOR IMPLEMENTATION.** R5 proceeds as a pure extension after the Option A R4 closeout. It is independent of R4C raw-turn replacement, trusted character `knows` acquisition, and R4B conversation-memory prompt injection. Do not add dependencies on any of those deferred or separately audited capabilities.
 
-### ICA adapter and feature set
-- [ ] Audit the standalone ICA project and define a versioned, narrow adapter contract; do not couple the lore engine to ICA internals.
-- [ ] Reuse compatible standalone ICA storage/resolution/rendering/management features instead of maintaining a duplicate portrait database.
-- [ ] Resolve every `type: "character"` lore piece into the NexusMemory-ICA bridge using source `id`, full `title`, deterministic first-name dialogue tag `[Name]`, original `triggers`, nullable `avatarURL`, and explicitly declared aliases. Match messages only by full title or explicit alias; detect colliding first names and require disambiguation instead of guessing.
-- [ ] Render character portraits inline in the SillyTavern message stream when enabled and a message identity resolves unambiguously.
-- [ ] Support multiple portraits per character and deterministic selection rules, including safe fallback when a selected portrait is unavailable.
-- [ ] Support group chats and distinct character identities; never infer identity from a coincidental filename or display-name match alone.
-- [ ] Import portrait collections supplied in the canonical package while preserving character-to-portrait mappings and original asset paths.
-- [ ] Handle missing, invalid, deleted, or ambiguous portrait references without blocking generation or breaking the chat.
-- [ ] Keep ICA enable/disable independent of scenario import, lore retrieval, and prompt assembly.
-- [ ] Define ownership and lifecycle rules for package assets versus ICA-managed copies/references.
-- [ ] Provide explicit backup, restore, and deletion behaviour; deleting ICA mappings must not silently delete original package assets.
-- [ ] Decide scenario-level versus globally reusable portrait storage after the standalone ICA audit; per-chat isolation is not assumed until explicitly implemented and tested.
+**Implementation agent:** Nemotron 3.5 Super through OpenCode, as selected by the project owner. This is the development agent only; it must not become a runtime/provider/package dependency.
 
-**Exit criteria**
-- Runtime works normally with ICA disabled or unavailable.
-- With ICA enabled, inline portraits resolve through stable character identity and explicit portrait references.
-- Multiple portraits, group chats, aliases, and missing-asset fallbacks have regression coverage.
-- No duplicate storage owner, accidental cross-scenario mapping, or destructive asset deletion.
+**Execution authority:** [R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Older entries in this document saying R5 is blocked or must not start describe historical checkpoints and are superseded by this section and the current project checkpoint.
+
+### R5A — Dashboard and scenario browser
+
+- [ ] Inspect the live drawer, mount/unmount lifecycle, CSS, settings, blueprint accessors, playthrough-state APIs, and current UI tests before changing code.
+- [ ] Implement a compact, mobile-first, accessible dashboard within the existing extension drawer. Avoid a second competing navigation shell or duplicate controls.
+- [ ] Browse characters/NPCs, locations, factions, items, lore records, links, and conditions only when those entities are represented by verified source/schema fields. Preserve unknown data without pretending to understand it.
+- [ ] Present immutable blueprint/source data separately from mutable per-chat playthrough state, with clear read-only versus editable affordances.
+- [ ] Route all state changes through existing schema validation, identity checks, revision/CAS and persistence APIs. Never mutate blueprint objects or bypass runtime state ownership.
+- [ ] Add search and filters with bounded work and deterministic ordering; provide record details and existing activation/exclusion explanations where available.
+- [ ] Reuse existing lore mode, character/token budget, date and scan-depth controls. Do not duplicate them or change their semantics.
+- [ ] Handle empty, malformed, missing, stale, large and partially supported data with safe empty/error states; UI failure must not block generation.
+- [ ] Support narrow Android viewports, keyboard navigation, visible focus, semantic labels, screen-reader names, and usable touch targets. Do not claim Android acceptance from desktop emulation alone.
+
+### R5B — Asset and portrait mapping
+
+- [ ] Audit canonical package asset references and existing import/storage interfaces. Map assets only from explicit IDs/paths/manifest references.
+- [ ] Reject path traversal (including encoded and mixed-separator forms), absolute paths, unsafe URL schemes, untrusted remote fetches, and ambiguous references.
+- [ ] Validate file type/MIME, declared and actual size where available, image decode errors, duplicate IDs, and missing files before rendering.
+- [ ] Never infer identity from filenames, directory names, display names, or coincidental first-name matches.
+- [ ] Keep imported package assets immutable and distinguish source-owned assets from ICA-managed references/copies. Define cache invalidation and deletion ownership explicitly.
+- [ ] Provide deterministic placeholders and non-blocking diagnostics for missing, invalid, deleted, oversized or ambiguous assets.
+- [ ] Prevent imported names, descriptions, URLs and metadata from becoming executable HTML/script; use safe DOM/text APIs and strict URL validation.
+
+### R5C — Optional standalone ICA adapter (only after upstream audit)
+
+- [ ] Inspect the current standalone ICA repository and record exact audited commit, licence, public API, storage ownership, lifecycle, supported host versions, rendering hooks, and known limitations.
+- [ ] Define a narrow versioned adapter contract and feature-detect every capability. Do not import private ICA modules or duplicate its portrait storage.
+- [ ] Keep ICA disabled/unavailable/outdated as a normal supported runtime state; scenario import, lore retrieval, prompt assembly and dashboard browsing must work without it.
+- [ ] Map stable source character IDs, full titles and explicit aliases. Resolve first-name tags only when unique; collisions require explicit disambiguation.
+- [ ] Support multiple portraits and group-chat identities only if the audited public interface supports them. Otherwise document the exact limitation and defer the unsupported sub-feature.
+- [ ] Preserve package assets on ICA mapping deletion; backups/restores must respect ownership and must not resurrect erased data.
+
+### R5 regression matrix — required new tests
+
+- Dashboard: no blueprint, malformed blueprint, unknown fields, missing optional/null fields, large collections, duplicate IDs, safe ordering, search/filter boundaries, and no mutation of source data.
+- State: independent chats sharing one blueprint; branch/duplicate clean-start semantics; rapid chat switching during pending reads/writes; stale revision/CAS conflict; reset/restore; invalid manual values; state update cannot affect another chat or blueprint.
+- Lifecycle: repeated mount/unmount, drawer reopen, missing host elements, duplicate event listeners, delayed asynchronous UI work after chat switch, and disposal while work is pending.
+- Security: hostile HTML/script strings in names/descriptions; unsafe schemes; encoded and mixed-separator traversal; absolute paths; MIME mismatch; oversized/corrupt images; duplicate/ambiguous asset IDs; no remote fetch; no credential or private metadata leakage to logs.
+- Accessibility/responsiveness: semantic controls, labels, focus order, keyboard operation, contrast/theme tokens, touch target sizing, and narrow viewport overflow.
+- ICA: absent, disabled, incompatible version, partial API, rejected capability, duplicate names, explicit aliases, multiple portraits, group chat, missing/deleted assets, and ownership-safe deletion/restore. Tests must use an audited public contract or an explicit test adapter, not invented upstream internals.
+- Every test must assert observable behaviour and the relevant non-mutation/isolation invariant; avoid tests that only assert a helper was called.
+
+### R5 exit criteria
+
+- R5A, R5B and R5C have separate acceptance decisions; R5C may be explicitly deferred if the upstream ICA contract is unsuitable, without blocking the core dashboard/assets work.
+- No imported data is silently dropped, rewritten, or executed; source blueprint remains immutable; state remains isolated by chat/branch identity.
+- No asset lookup relies on guessed filenames or untrusted network access; invalid assets fail safely.
+- ICA absence/disablement cannot break normal runtime operation.
+- New focused suites, complete extension suite, and configured syntax checks pass locally and on exact-SHA GitHub Actions. Record local commands/results separately from CI evidence.
+- Update docs/checkpoint with exact implementation SHA, test counts, CI run/head/checkout SHA, and any deferred sub-stage. Never infer acceptance from a green summary alone.
 
 ## Phase R6 — Runtime regression and release
 
@@ -364,7 +390,7 @@ This feature changes only the prompt sent to the model. It must not visually hid
 
 The authoritative design, lifecycle contracts, 34 acceptance criteria and deterministic regression matrix are maintained in [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md). This stage replaces the single-request worker with deterministic bounded chunks, exact owned-range coverage, parent and chunk lease fencing, restart-safe partial progress, retry-only-incomplete behaviour, chunk-scoped evidence validation and atomic final publication across generation/chunk/job/memory/erasure stores.
 
-**Current state:** planned only. Schema v4 and the one-request worker remain the implementation baseline. Do not mark chunking, resumability, chunk recovery or hierarchical summaries implemented until source, tests and exact-SHA CI establish them. R5 and live host/device testing remain deferred.
+**Current state:** planned only. Schema v4 and the one-request worker remain the implementation baseline. Do not mark chunking, resumability, chunk recovery or hierarchical summaries implemented until source, tests and exact-SHA CI establish them. R5 is unblocked under the Option A closeout; live host/device testing remains deferred.
 
 
 ### R4C strict host capability gate — partial hardening checkpoint (2026-12-31)
@@ -375,7 +401,7 @@ The authoritative design, lifecycle contracts, 34 acceptance criteria and determ
 - Tokenizer accuracy is not provider-wire accuracy: even a host tokenizer count cannot account for backend framing, tool schemas, multimodal serialization or provider-side transformations unless the provider supplies authoritative request counting.
 - Automated tests added for missing, complete, partial and incompatible capability descriptors and estimate-only/malformed counts. These tests establish the adapter's fail-closed behaviour only; they do not establish a SillyTavern integration.
 - Audit boundary: this commit does not claim completion of the full R4A/R4B/R4C adversarial matrix. The broader generation-overlap matrix, structured/non-text prompt preservation matrix, backup/restore erasure matrix, and full FictionLab export immutability audit remain unverified by this checkpoint. Existing R4A/R4B acceptance is not reopened absent a demonstrated regression; R4C remains unaccepted.
-- Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Do not begin trusted character knowledge acquisition, R5 or R6.
+- Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Trusted character knowledge acquisition remains deferred; R5 is independently unblocked under the later Option A decision, and R6 follows R5.
 
 
 ### R4 correction — legacy SillyTavern integration routes investigated (2026-12-31)
@@ -442,7 +468,7 @@ Reviewed SillyTavern 1.20.2 at commit `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`
 
 The smallest robust host change is an invocation-scoped generation context shared by ordinary and raw paths: opaque ID, generation type, dry-run state, immutable provider/API snapshot, final mutable structured payload, request-local awaited abort/replacement gate, and an authoritative shape-aware tokenizer result with an explicit estimate/failure indicator. Prompt-section injection must be request-local rather than backed only by the shared extension-prompt registry. The dispatch function must consume the same captured provider snapshot and signal.
 
-**Decision:** R4C remains **NOT ACCEPTED**. The ordinary pre-dispatch ownership and abort route is now implemented and tested against the reviewed source contract. Raw request-specific rejection, provider snapshot isolation, request-local extension-prompt sections, authoritative structured counting and live-host integration remain unproven. Do not reopen R4A/R4B or start R5, R6 or trusted character-knowledge acquisition.
+**Decision:** R4C remains **NOT ACCEPTED**. The ordinary pre-dispatch ownership and abort route is now implemented and tested against the reviewed source contract. Raw request-specific rejection, provider snapshot isolation, request-local extension-prompt sections, authoritative structured counting and live-host integration remain unproven. Do not reopen R4A/R4B through this R4C checkpoint. The later Option A decision independently unblocks R5; R4C and trusted character-knowledge acquisition remain deferred.
 
 ### R4 extension-side final hardening — 2026-12-31
 
@@ -461,7 +487,7 @@ The smallest robust host change is an invocation-scoped generation context share
 - Tightened the existing capability validator to a version-2 descriptor requiring ordinary and raw paths, opaque generation identity, final mutable payload, request-local abort, atomic replacement, provider snapshot, request-local prompt injection, shape-aware counting, explicit exact-count reliability and deterministic cleanup. Missing production descriptor remains fail-closed. The capability tests cover complete, partial, incompatible and estimate-only descriptors/counts.
 - Re-reviewed SillyTavern 1.20.2 source at `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`. The ordinary interceptor is an invocation-local early abort only. The raw path remains separate; its global stop listener is not request-specific. The final ordinary payload hook is not enough to snapshot routing or isolate the global prompt registry.
 - **Concrete blocker:** a safe companion patch has not been produced. Ordinary and raw dispatch currently depend on mutable module-global provider/abort state, and FictionLab prompt sections are assembled through a global registry. An invocation ID and pre-dispatch event alone cannot bind all downstream provider helpers to a captured routing snapshot or isolate prompt sections across overlapping dispatch lifetimes. A narrow event-only patch would falsely advertise guarantees it cannot enforce. No patch or apply/reverse test is claimed.
-- **Verification status:** implementation SHA `27c7a3a5e2cb590ffdfc68e637dc22decb878fa5` passed exact-SHA Actions Run #1517 (details in the follow-up record below). This verifies the persistence regression and capability-gate work only. Task 1 remains **NOT ACCEPTED**; R4C remains **NOT ACCEPTED**; R5 remains blocked. Do not infer provider-wire count reliability from frontend tokenizer counts. Live SillyTavern/provider/Android validation remains deferred until after R6.
+- **Verification status:** implementation SHA `27c7a3a5e2cb590ffdfc68e637dc22decb878fa5` passed exact-SHA Actions Run #1517 (details in the follow-up record below). This verifies the persistence regression and capability-gate work only. Task 1 remains **NOT ACCEPTED**; R4C remains **NOT ACCEPTED**; R5 is unblocked by the later Option A closeout; this historical R4C checkpoint does not gate R5. Do not infer provider-wire count reliability from frontend tokenizer counts. Live SillyTavern/provider/Android validation remains deferred until after R6.
 
 
 ### R4 Task 1 — exact-SHA persistence/capability verification follow-up
