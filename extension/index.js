@@ -117,6 +117,7 @@ async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved,
     const tokenizerConfig = context.tokenizerConfig ?? context.tokenizer?.config ?? null;
     const safeTokenizerConfig = tokenizerConfig == null ? null : JSON.parse(JSON.stringify(tokenizerConfig));
     return {
+        scopeKind: identity.scopeKind ?? null, scopeId: identity.scopeId ?? null,
         chatId: identity.chatId, branchId: identity.branchId,
         promptMode: typeof promptMode === "string" && promptMode ? promptMode : "world", viewpoint: "narrator",
         storyTime: typeof state.currentStoryDate === "string" ? state.currentStoryDate : null,
