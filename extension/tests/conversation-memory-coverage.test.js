@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deriveWholeMessageCoverage, reconstructPromptMessages } from "../conversation-memory-coverage.js";
 import { sha256Hex } from "../runtime-contract.js";
+import { createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate } from "../conversation-memory-dialogue.js";
 
 const identity = { valid: true, chatId: "chat-a", branchId: "branch-a" };
 const source = { messageId: "m1", chatId: "chat-a", branchId: "branch-a", sourceHash: "a".repeat(64),
@@ -130,4 +131,40 @@ test("Unicode evidence is accepted only at complete UTF-16 code-point boundaries
         claims: [{ ...claim, supportGroups: [[fullRef]] }], summaries: [fullSummary],
         sourceFingerprint: unicodeFingerprint });
     assert.equal(accepted.messages.length, 1);
+});
+
+
+test("verified archive dialogue completes coverage and renders the exact source excerpt", async () => {
+    const text = "Alice arrived. I promise I will return.";
+    const sourceHash = "a".repeat(64), current = { ...source, sourceHash, text, sourceOrdinal: 0, messageIndex: 0 };
+    const end = "Alice arrived.".length;
+    const claimRef = { ...ref, sourceHash, end, evidenceQuote: text.slice(0,end) };
+    const claimRange = { ...sourceRange, sourceHash, end };
+    const currentClaim = { ...claim, supportGroups: [[claimRef]] };
+    const currentSummary = { ...summary, sourceFingerprint: await sha256Hex("m1:"+sourceHash), sourceRanges: [claimRange], contentHash: JSON.stringify({text:"Alice arrived.",sourceRanges:[claimRange]}) };
+    const start = text.indexOf("I promise");
+    const classified = await classifyDialogueUnit({ identity, source: current, startOffset:start, endOffset:text.length });
+    const plane = (await addDialogueCandidate(createEmptyDialoguePlane(identity), classified)).plane;
+    const fingerprint = await sha256Hex("m1:"+sourceHash);
+    const coverage = await deriveWholeMessageCoverage({ identity, sources:[current], claims:[currentClaim], summaries:[currentSummary], sourceFingerprint:fingerprint, dialoguePlane:plane });
+    assert.equal(coverage.status,"ok",coverage.reason); assert.equal(coverage.messages.length,1); assert.equal(coverage.messages[0].dialoguePreserved,true);
+    const prompt = [{extra:{fictionlabMemorySourceId:"m1"},original_mes:text,mes:text,index:0},{mes:"recent",index:1}];
+    const rendered = reconstructPromptMessages(prompt,coverage,{content:"Alice arrived.",recentWindow:1});
+    assert.equal(rendered.status,"ok"); assert.ok(rendered.messages[0].mes.includes(classified.candidate.verbatimText));
+    assert.equal(rendered.messages[0].mes.slice(rendered.messages[0].mes.indexOf(classified.candidate.verbatimText)),classified.candidate.verbatimText);
+    assert.deepEqual(rendered.dialogueEntryIds,[classified.candidate.entryId]);
+});
+
+test("stale archive hashes, malformed offsets and candidate-only entries fail closed", async () => {
+    const text="I promise I will return.", sourceHash="b".repeat(64), current={...source,sourceHash,text,sourceOrdinal:0};
+    const classified=await classifyDialogueUnit({identity,source:current,startOffset:0,endOffset:text.length});
+    const plane=(await addDialogueCandidate(createEmptyDialoguePlane(identity),classified)).plane;
+    const fingerprint=await sha256Hex("m1:"+sourceHash);
+    const stale=structuredClone(plane); stale.archive[0].source.sourceHash="c".repeat(64);
+    assert.equal((await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:stale})).status,"rejected");
+    const malformed=structuredClone(plane); malformed.archive[0].source.endOffset=text.length+1;
+    assert.equal((await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:malformed})).status,"rejected");
+    const candidate=structuredClone(plane); candidate.candidates=candidate.archive; candidate.archive=[];
+    const result=await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:candidate});
+    assert.equal(result.status,"ok"); assert.equal(result.messages.length,0);
 });

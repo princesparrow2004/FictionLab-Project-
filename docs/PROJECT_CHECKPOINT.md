@@ -898,3 +898,13 @@ The finalized specification is in `docs/BUILD_PLAN.md`. It requires AI-only sema
 - **Syntax check:** all configured `node --check` commands passed.
 - **All workflow steps:** success.
 - **Acceptance:** still **NOT ACCEPTED** because exact archive dialogue rendering and complete final provider-prompt budget enforcement are outstanding. This checkpoint update is documentation-only; its resulting SHA requires its own Actions verification.
+
+
+## R4C consolidated implementation follow-up — dialogue archive integrated; provider budget blocked (2026-12-31)
+
+- Starting main SHA: 0957156362a18fbb3be9f46c8d5251ba6db106c8.
+- Dialogue archive production integration: current archive entries are independently re-derived through the existing classifier/publication verifier against the canonical chat/branch snapshot. Exact UTF-16 slices, current source hashes/revisions, archive tier, group provenance, duplicate ranges and overlaps fail closed. Verified intervals join claim evidence and whitespace formatting in one whole-message coverage partition. Prompt reconstruction deterministically appends exact excerpts with source/speaker and direct/reported/unresolved attribution metadata. Candidate and review entries remain raw.
+- Focused coverage tests added for verified archive inclusion, exact excerpt rendering, stale hashes, malformed offsets and candidate-only rejection. Existing coverage overlap and incomplete-text tests remain.
+- Provider budget blocker: the binding host hooks do not expose a complete safe contract. GENERATE_AFTER_DATA provides generate_data and dryRun but no generation type, exact structured-payload tokenizer callback, or abort-capable dispatch. The separate generateRawData() path emits CHAT_COMPLETION_PROMPT_READY with only { chat, dryRun } before provider-specific payload construction and exposes no generation correlation, tokenizer or dispatch cancellation. getTokenCountAsync is text-shaped; no supported structured chat tokenizer API was verified. Thus strict equivalent-shape contraction, complete total budget counting and safe raw-fallback abort cannot be guaranteed without approximation or private host internals. No core modification is made.
+- A narrowly scoped supported host API must expose per-generation final mutable payload, generation identity/type, dry-run state, exact shape-aware tokenizer callback and awaited abort-capable dispatch gate. Automated verification is pending exact-SHA Actions. Backend HTTP serialization remains a post-R6 live SillyTavern/Android smoke-test boundary.
+- Decision: R4C NOT ACCEPTED. Do not begin trusted knowledge acquisition, R5 or R6.

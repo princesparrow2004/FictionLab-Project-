@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { verifyDialogueArchiveForRendering } from "./conversation-memory-dialogue.js";
 
 const stableRange = ref => ({
     messageId: ref.messageId, sourceHash: ref.sourceHash, chatId: ref.chatId,
@@ -14,14 +15,11 @@ function isUtf16Boundary(value, offset) {
 /**
  * Re-derives whole-message coverage from current canonical source and validated
  * claim/summary records. Coverage is never provider-authored or persisted.
- * Every UTF-16 code unit must belong to a verified claim evidence interval;
- * whitespace-only gaps are explicitly classified as ephemeral formatting.
- * Dialogue archive ranges are deliberately not admitted here: until the exact
- * archive excerpt is included verbatim in the final rendered replacement, its
- * containing message remains uncovered.
+ * Every UTF-16 code unit must belong to verified claim evidence, exact archived
+ * dialogue, or whitespace formatting. Candidates and review items remain raw.
  */
 export async function deriveWholeMessageCoverage({
-    identity, sources, claims, summaries, sourceFingerprint, excludedMessageIds = []
+    identity, sources, claims, summaries, sourceFingerprint, excludedMessageIds = [], dialoguePlane = null
 } = {}) {
     const reject = reason => ({ status: "rejected", reason, messages: [] });
     if (!identity?.valid || !Array.isArray(sources) || !Array.isArray(claims) ||
@@ -99,7 +97,22 @@ export async function deriveWholeMessageCoverage({
             }
         }
     }
+    const archive = dialoguePlane ? await verifyDialogueArchiveForRendering({ identity, plane: dialoguePlane, canonicalSources: sources }) : { status: "verified", entries: [] };
+    if (archive.status !== "verified") return reject("dialogue-" + archive.reason);
     const excluded = new Set(excludedMessageIds);
+    for (const item of [...(dialoguePlane?.candidates || []), ...(dialoguePlane?.reviewItems || [])]) {
+        const id = item?.source?.messageId || item?.messageId;
+        if (typeof id === "string") excluded.add(id);
+    }
+    const dialogueBySource = new Map();
+    for (const entry of archive.entries) {
+        const source = bySource.get(entry.messageId);
+        if (!source || entry.chatId !== identity.chatId || entry.branchId !== identity.branchId || entry.sourceHash !== source.sourceHash || entry.sourceRevision !== source.sourceHash || entry.sourceOrdinal !== source.sourceOrdinal || source.text.slice(entry.startOffset, entry.endOffset) !== entry.exactText) return reject("dialogue-source-correspondence-failed");
+        const list = dialogueBySource.get(entry.messageId) || []; list.push(entry); dialogueBySource.set(entry.messageId, list);
+        const intervals = refsBySource.get(entry.messageId) || [];
+        intervals.push({ start: entry.startOffset, end: entry.endOffset, kind: "dialogue", dialogueEntryId: entry.entryId, exactText: entry.exactText });
+        refsBySource.set(entry.messageId, intervals);
+    }
     const result = [];
     for (const source of sources) {
         if (!source.text.length || excluded.has(source.messageId)) continue;
@@ -130,15 +143,16 @@ export async function deriveWholeMessageCoverage({
             else cursor = -1;
         }
         if (cursor < 0 || classified[0]?.start !== 0 || classified.at(-1)?.end !== source.text.length) continue;
-        const usedClaimIds = [...new Set(unique.map(item => item.claimId))].sort();
-        const usedSummaryIds = [...new Set(unique.flatMap(item => item.summaryIds))].sort();
+        const dialogueEntries = (dialogueBySource.get(source.messageId) || []).slice().sort((a,b)=>a.startOffset-b.startOffset||a.entryId.localeCompare(b.entryId));
+        const usedClaimIds = [...new Set(unique.filter(item => item.kind === "memory").map(item => item.claimId))].sort();
+        const usedSummaryIds = [...new Set(unique.filter(item => item.kind === "memory").flatMap(item => item.summaryIds))].sort();
         result.push({
             messageId: source.messageId, chatId: source.chatId, branchId: source.branchId,
             sourceHash: source.sourceHash, sourceRevision: source.sourceHash,
             dependencyFingerprint: sourceFingerprint, sourceOrdinal: source.sourceOrdinal, messageIndex: source.messageIndex,
             role: source.role, speaker: source.speaker, sourceLength: source.text.length,
             sourceText: source.text, intervals: classified,
-            claimIds: usedClaimIds, summaryIds: usedSummaryIds, dialoguePreserved: false
+            claimIds: usedClaimIds, summaryIds: usedSummaryIds, dialogueEntries, dialoguePreserved: dialogueEntries.length > 0
         });
     }
     return { status: "ok", messages: result };
@@ -192,12 +206,21 @@ export function reconstructPromptMessages(messages, coverage, options = {}) {
     const content = typeof options.content === "string" ? options.content : "";
     if (!content.trim()) return { status: "rejected", messages };
     const first = selected[0], last = selected[selected.length - 1];
+    const dialogueEntries = selected.flatMap(item => item.proof.dialogueEntries || []).sort((a,b)=>a.sourceOrdinal-b.sourceOrdinal||a.startOffset-b.startOffset||a.entryId.localeCompare(b.entryId));
+    const seenDialogueIds = new Set(), renderedDialogue = [];
+    for (const entry of dialogueEntries) {
+        if (!entry || typeof entry.entryId !== "string" || seenDialogueIds.has(entry.entryId) || typeof entry.exactText !== "string" || !entry.exactText || !Number.isSafeInteger(entry.startOffset) || !Number.isSafeInteger(entry.endOffset) || entry.endOffset <= entry.startOffset || entry.exactText.length !== entry.endOffset-entry.startOffset || !selected.some(item => item.proof.messageId === entry.messageId && item.proof.sourceText.slice(entry.startOffset,entry.endOffset) === entry.exactText)) return { status: "rejected", messages, reason: "dialogue-rendering-proof-invalid" };
+        seenDialogueIds.add(entry.entryId);
+        renderedDialogue.push("[Verbatim archived dialogue | source "+entry.messageId+" | speaker "+JSON.stringify(entry.speakerLabel||"unknown")+" | speech "+(entry.reportedSpeechStatus||"unresolved")+"]\n"+entry.exactText);
+    }
+    const replacementContent = content + (renderedDialogue.length ? "\n\n"+renderedDialogue.join("\n\n") : "");
+    if (dialogueEntries.some(entry => !replacementContent.includes(entry.exactText))) return { status: "rejected", messages, reason: "dialogue-rendering-incomplete" };
     const replacement = {
         ...first.message, is_user: false, is_system: true, is_tool: false,
-        name: "Conversation Memory", mes: content, original_mes: content,
+        name: "Conversation Memory", mes: replacementContent, original_mes: replacementContent,
         extra: { ...(first.message.extra || {}) }
     };
     const reconstructed = messages.slice();
     reconstructed.splice(first.index, last.index - first.index + 1, replacement);
-    return { status: "ok", messages: reconstructed, replacedMessageIds: selected.map(item => item.proof.messageId) };
+    return { status: "ok", messages: reconstructed, replacedMessageIds: selected.map(item => item.proof.messageId), dialogueEntryIds: dialogueEntries.map(item => item.entryId) };
 }

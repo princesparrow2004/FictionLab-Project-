@@ -1135,3 +1135,40 @@ export async function eraseDialogueEntries(store, identity, entryIds) {
     if (!selected.length) return { status: "invalid-request", erased: 0 };
     return store.eraseClaims(identity, selected.map(id => "dialogue:" + id));
 }
+
+
+/** Verify current archive entries for deterministic prompt rendering. Candidates are never renderable. */
+export async function verifyDialogueArchiveForRendering({ identity, plane, canonicalSources } = {}) {
+    const reject = reason => ({ status: "rejected", reason, entries: [] });
+    if (!identity?.valid || !plane || !Array.isArray(plane.archive) || !Array.isArray(plane.candidates) || !Array.isArray(canonicalSources)) return reject("archive-rendering-input-invalid");
+    const schema = validateDialoguePlane(plane, identity);
+    if (!schema.valid) return reject("archive-plane-invalid");
+    const archiveOnly = { ...plane, candidates: [], archive: plane.archive };
+    const verified = await verifyDialoguePublication({ identity, plane: archiveOnly, canonicalSources });
+    if (verified.status !== "verified" || verified.rejectedEntryIds.length) return reject("archive-provenance-unverified");
+    const byId = new Map(canonicalSources.map(source => [source.messageId, source]));
+    const entries = [], rangesBySource = new Map();
+    for (const item of plane.archive) {
+        const source = byId.get(item.source.messageId);
+        if (!source || !sourceValid(source, item.source, identity)) return reject("archive-source-stale");
+        const exactText = source.text.slice(item.source.startOffset, item.source.endOffset);
+        if (!["critical", "high"].includes(item.tier) || item.isVerbatim !== true || typeof item.verbatimText !== "string" || item.verbatimText !== exactText || hasUnpairedSurrogate(exactText)) return reject("archive-excerpt-mismatch");
+        const list = rangesBySource.get(source.messageId) || [];
+        list.push({ start: item.source.startOffset, end: item.source.endOffset, entryId: item.entryId });
+        rangesBySource.set(source.messageId, list);
+        const attribution = parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) })
+            .find(record => !record.nested && record.start === item.source.startOffset && record.end === item.source.endOffset);
+        entries.push({ entryId: item.entryId, messageId: source.messageId, chatId: source.chatId, branchId: source.branchId,
+            sourceHash: source.sourceHash, sourceRevision: source.sourceHash, sourceOrdinal: source.sourceOrdinal,
+            startOffset: item.source.startOffset, endOffset: item.source.endOffset, exactText, tier: item.tier,
+            speakerLabel: item.source.speakerLabel || attribution?.speaker || null,
+            speakerIdentityStatus: item.source.speakerIdentityStatus || "unknown",
+            reportedSpeechStatus: attribution?.mode === "reported" ? "reported" : attribution?.mode === "direct" ? "direct" : "unresolved" });
+    }
+    for (const ranges of rangesBySource.values()) {
+        ranges.sort((a,b)=>a.start-b.start||a.end-b.end||a.entryId.localeCompare(b.entryId));
+        for(let n=1;n<ranges.length;n++) if(ranges[n].start<ranges[n-1].end || (ranges[n].start===ranges[n-1].start&&ranges[n].end===ranges[n-1].end)) return reject("archive-ranges-overlap-or-duplicate");
+    }
+    entries.sort((a,b)=>a.sourceOrdinal-b.sourceOrdinal||a.startOffset-b.startOffset||a.entryId.localeCompare(b.entryId));
+    return { status: "verified", entries };
+}

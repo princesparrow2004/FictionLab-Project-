@@ -7,7 +7,7 @@ import { deriveWholeMessageCoverage, reconstructPromptMessages } from "./convers
  */
 export async function prepareConversationMemoryPrompt({
     promptMessages, identity, sources, claims, summaries, sourceFingerprint,
-    excludedMessageIds = [], content, segments, recentWindow = 8,
+    excludedMessageIds = [], dialoguePlane = null, content, segments, recentWindow = 8,
     countTokens, providerLimit, reservedTokens = 0, promptSections = []
 } = {}) {
     const reject = reason => ({ status: "rejected", reason, messages: promptMessages });
@@ -18,7 +18,7 @@ export async function prepareConversationMemoryPrompt({
         !Number.isFinite(reservedTokens) || reservedTokens < 0 ||
         !Array.isArray(promptSections)) return reject("invalid-reconstruction-input");
     const coverage = await deriveWholeMessageCoverage({
-        identity, sources, claims, summaries, sourceFingerprint, excludedMessageIds
+        identity, sources, claims, summaries, sourceFingerprint, excludedMessageIds, dialoguePlane
     });
     if (coverage.status !== "ok") return reject("coverage-rejected:" + coverage.reason);
     const reconstructed = reconstructPromptMessages(promptMessages, coverage, { content, recentWindow });
@@ -66,6 +66,6 @@ export async function prepareConversationMemoryPrompt({
     }
     if (Math.ceil(tokens) > providerLimit - reservedTokens) return reject("final-provider-prompt-over-budget");
     if (Math.ceil(tokens) > Math.ceil(originalTokens)) return reject("reconstruction-increased-prompt-budget");
-    return { status: "ok", messages: reconstructed.messages, replacedMessageIds: [...replacedIds],
+    return { status: "ok", messages: reconstructed.messages, replacedMessageIds: [...replacedIds], dialogueEntryIds: reconstructed.dialogueEntryIds || [],
         finalPromptTokens: Math.ceil(tokens), originalPromptTokens: Math.ceil(originalTokens), coverage };
 }

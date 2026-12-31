@@ -929,14 +929,14 @@ if (typeof globalThis.jQuery === "function") {
                         Array.isArray(chat) && Array.isArray(fresh.sources)) {
                         const selectedSummaryIds = new Set(freshRetrieved.summaries.map(item => item.id));
                         const dialoguePlane = latestMemoryAfter.record.memory.dialoguePlane || {};
-                        const dialogueMessageIds = [...(dialoguePlane.candidates || []), ...(dialoguePlane.archive || [])]
-                            .map(item => item?.source?.messageId).filter(value => typeof value === "string");
+                        const dialogueMessageIds = [...(dialoguePlane.candidates || []), ...(dialoguePlane.reviewItems || [])]
+                            .map(item => item?.source?.messageId || item?.messageId).filter(value => typeof value === "string");
                         const prepared = await prepareConversationMemoryPrompt({
                             promptMessages: chat, identity: latestIdentity, sources: fresh.sources,
                             claims: latestMemoryAfter.record.memory.claims,
                             summaries: latestMemoryAfter.record.memory.summaries.filter(item => selectedSummaryIds.has(item.id)),
                             sourceFingerprint: fresh.sourceFingerprint, excludedMessageIds: dialogueMessageIds,
-                            content: memoryFenceState.content, segments: memoryFenceState.segments,
+                            dialoguePlane, content: memoryFenceState.content, segments: memoryFenceState.segments,
                             recentWindow: 8, countTokens: value => latestContextTokenCounter(latest)?.call(latest, value),
                             providerLimit: latestBudget.providerLimit, reservedTokens: latestBudget.reservedTokens,
                             promptSections: sections.sections
