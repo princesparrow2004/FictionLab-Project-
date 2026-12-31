@@ -139,6 +139,7 @@ export function createPlaythroughStateStore(options = {}) {
             const db = await openDatabase();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction(STATE_STORE, "readwrite");
+                let committed = null, conflict = null;
                 const signal = proposal.signal;
                 const abortTransaction = () => {
                     conflict = signal.reason instanceof Error ? signal.reason
@@ -149,7 +150,6 @@ export function createPlaythroughStateStore(options = {}) {
                 else signal?.addEventListener("abort", abortTransaction, { once: true });
                 const cleanup = () => signal?.removeEventListener("abort", abortTransaction);
                 const store = tx.objectStore(STATE_STORE);
-                let committed = null, conflict = null;
                 const getRequest = store.get(identity.storageKey);
                 getRequest.onsuccess = () => {
                     const current = getRequest.result || null;
