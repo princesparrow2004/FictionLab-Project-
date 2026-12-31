@@ -792,7 +792,7 @@ if (typeof globalThis.jQuery === "function") {
                                     :{status:"rejected",reason:"memory-or-erasure-revision-changed",segments:[]};
                                 if(compactionInput.status!=="ok") console.info("[FictionLab] R4C fallback: "+compactionInput.reason+
                                     "; canonical transcript turns remain unchanged in the host prompt.");
-                                const counter=latestContextTokenCounter(memoryContext);
+                                const counter=latestContextTokenCounter(liveContext);
                                 const baseText=sections.sections.filter(item=>item.content).map(item=>item.content).join("\n\n");
                                 const fenceBudget={maxItems:24,maxCharacters:6000,providerLimit,reservedTokens,
                                     maxTokens:Math.max(1,Math.min(1200,providerLimit-reservedTokens))};
@@ -800,7 +800,7 @@ if (typeof globalThis.jQuery === "function") {
                                 const dependencies=ledgerRevision===null||!retrievalFenceStable||!compactionModel?null:await buildMemoryPromptFenceDependencies({
                                     identity:memoryIdentity,memory:memoryAfterRetrieval.record.memory,retrieved,
                                     sourceFingerprint:snapshot.sourceFingerprint,erasureLedgerRevision:ledgerRevision,
-                                    state,context:memoryContext,budget:fenceBudget,promptMode:"world:"+String(type||"default"),compactionModel
+                                    state,context:liveContext,budget:fenceBudget,promptMode:"world:"+String(type||"default"),compactionModel
                                 });
                                 if(compactionInput.status==="ok"&&dependencies&&counter&&typeof memoryProfileAdapter!=="undefined"&&
                                     typeof memoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
@@ -821,13 +821,13 @@ if (typeof globalThis.jQuery === "function") {
                                     }
                                     if(response.status==="success"){
                                         const compacted=await validateCompactionProposal(compactionInput,response.record,{
-                                            countTokens: value=>counter.call(memoryContext,value),maxTokens:fenceBudget.maxTokens
+                                            countTokens: value=>counter.call(liveContext,value),maxTokens:fenceBudget.maxTokens
                                         });
                                         if(compacted.status==="ok"){
                                             const content=compacted.content;
                                             const [baseTokens,memoryTokens,totalTokens]=await Promise.all([
-                                                counter.call(memoryContext,baseText),counter.call(memoryContext,content),
-                                                counter.call(memoryContext,baseText+"\n\n"+content)
+                                                counter.call(liveContext,baseText),counter.call(liveContext,content),
+                                                counter.call(liveContext,baseText+"\n\n"+content)
                                             ]);
                                             const latest=getContext(),latestIdentity=resolveConversationMemoryIdentity(latest||{});
                                             const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
