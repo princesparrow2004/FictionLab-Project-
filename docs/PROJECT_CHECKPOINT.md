@@ -1079,3 +1079,10 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Verification:** `npm ci` passed; every configured focused suite passed; complete extension suite `786/786`; failures 0, cancelled 0, skipped 0, todos 0; configured JavaScript syntax step passed; all job steps, including cleanup, completed successfully.
 - **Local verification limitation:** local execution was not possible in this environment because cloning the repository failed with DNS resolution failure for `github.com`. No local test pass is claimed. The updated build plan and assignment now require local focused/full/syntax verification during the implementation task, in addition to exact-SHA Actions acceptance.
 - **Scope:** documentation, R5 assignment and CI path-filter changes only; no R5 production code or new R5 tests are claimed. R5A/R5B/R5C remain assigned, not implemented.
+
+
+## R5 scope correction — 2026-12-31
+
+- **Owner clarification:** ICA is not required for R5 and is explicitly out of scope. The prior assignment's optional R5C adapter, upstream ICA audit, ICA-specific tests and ICA acceptance gate were erroneous scope additions.
+- **Authoritative R5 scope:** R5A dashboard/scenario browser and R5B explicit asset/portrait mapping only. No ICA research, integration, adapter, hooks, dependencies, tests or runtime assumptions are authorized in R5. Any future ICA work requires separate project-owner authorization and a separately defined phase.
+- **Corrected assignment:** `docs/R5_IMPLEMENTATION_ASSIGNMENT.md`; the runtime plan, build plan and README have been aligned. R5 remains unimplemented; this is a documentation/scope correction only.
