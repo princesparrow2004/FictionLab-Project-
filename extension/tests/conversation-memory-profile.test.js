@@ -310,6 +310,9 @@ test("AI compaction adapter sends only the validated segment payload and keeps t
         })) }) };
     } });
     await h.adapter.selectProfile("memory-profile");
+    const profileIdentity = await h.adapter.getCompactionProfileIdentity();
+    assert.equal(profileIdentity.profileId, "memory-profile");
+    assert.equal(profileIdentity.model, "gpt-4.1-mini");
     const input = { status: "ok", identity: { chatId: h.identity.chatId, branchId: h.identity.branchId },
         sourceFingerprint: "a".repeat(64), segments: [{
             claimId: "c1", text: "Alice is currently residing in Oslo.",

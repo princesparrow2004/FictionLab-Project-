@@ -832,7 +832,8 @@ if (typeof globalThis.jQuery === "function") {
                                                     tokenAccounting:{tokens:Math.ceil(memoryTokens),isEstimate:false}});
                                             } else console.info("[FictionLab] R4C fallback: "+compacted.reason+
                                                 "; canonical transcript turns remain unchanged in the host prompt.");
-                                        }
+                                        } else console.info("[FictionLab] R4C fallback: "+compacted.reason+
+                                            "; canonical transcript turns remain unchanged in the host prompt.");
                                     } else console.info("[FictionLab] R4C fallback: provider-"+response.status+
                                         "; canonical transcript turns remain unchanged in the host prompt.");
                                 } else console.info("[FictionLab] R4C fallback: validated-input-or-provider-tokenizer-unavailable"+
