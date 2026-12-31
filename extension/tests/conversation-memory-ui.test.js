@@ -1,0 +1,182 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+    createEmptyConversationMemory, resolveConversationMemoryIdentity
+} from "../conversation-memory.js";
+import { createConversationMemoryController } from "../conversation-memory-ui.js";
+
+function makeContext(chatId, chat) {
+    return {
+        chatId, characterId: 0, characters: [{ avatar: "char.png" }],
+        chatMetadata: { integrity: "branch-" + chatId },
+        chat: Array.isArray(chat) ? [...chat] : [],
+        eventSource: { on() {}, off() {} },
+        event_types: {}, eventTypes: {}
+    };
+}
+
+function makeStore(memory, revision = 1) {
+    return {
+        async read(identity) {
+            return {
+                status: "valid",
+                record: { storageKey: identity.storageKey, revision, memory: structuredClone(memory), updatedAt: "now" }
+            };
+        },
+        async write() { return { revision: revision + 1 }; }
+    };
+}
+
+function makeRuntime({ forceResult = { status: "queued", job: { jobId: "job-1" } }, statuses = [] } = {}) {
+    const calls = [];
+    let index = 0;
+    return {
+        async forceGenerate() {
+            calls.push({ forceGenerate: true });
+            return structuredClone(forceResult);
+        },
+        async getStatus(identity) {
+            calls.push({ getStatus: true, storageKey: identity && identity.storageKey });
+            const status = statuses[index] || { state: "idle", progress: null, error: null };
+            index = Math.min(index + 1, Math.max(0, statuses.length - 1));
+            return structuredClone(status);
+        },
+        calls
+    };
+}
+
+function makeController({ runtime, store, getContext, pollIntervalMs = 20, onStatus } = {}) {
+    const published = [];
+    const controller = createConversationMemoryController({
+        getContext, store, runtime, pollIntervalMs,
+        onStatus: (state) => { published.push(structuredClone(state)); if (onStatus) onStatus(state); }
+    });
+    return { controller, published };
+}
+
+test("UI publishes Queued immediately after manual generation enqueues a job", async () => {
+    const context = makeContext("ui-immediate", [{ mes: "Hello.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    const runtime = makeRuntime({ forceResult: { status: "queued", job: { jobId: "job-1" } } });
+    const { controller, published } = makeController({ runtime, store, getContext: () => context });
+    await controller.forceGenerateMemories();
+    assert.ok(published.some(p => p.execution && p.execution.state === "queued"),
+        "Queued must be published immediately after enqueue: " + JSON.stringify(published.map(p => p.execution && p.execution.state)));
+    assert.ok(published.some(p => p.notice && p.notice.includes("queued")),
+        "Queued notice must be published immediately after enqueue");
+});
+
+test("UI reflects live worker transitions Queued -> extracting -> publishing -> completed", async () => {
+    const context = makeContext("ui-trans", [{ mes: "Trans.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    const statuses = [
+        { state: "queued", progress: null, error: null },
+        { state: "extracting-chunks", progress: { completed: 1, total: 3, running: 1, waiting: 0, failed: 0, planned: 0 }, error: null },
+        { state: "publishing", progress: { completed: 3, total: 3, running: 0, waiting: 0, failed: 0, planned: 0 }, error: null },
+        { state: "completed", progress: null, error: null }
+    ];
+    const runtime = makeRuntime({ forceResult: { status: "queued", job: {} }, statuses });
+    const { controller, published } = makeController({ runtime, store, getContext: () => context, pollIntervalMs: 30 });
+    await controller.forceGenerateMemories();
+    // Wait for the scheduled poll ticks to drive the sequence to completion.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const states = published.map(p => (p.execution && p.execution.state) || null);
+    assert.ok(states.includes("queued"), "shows Queued: " + JSON.stringify(states));
+    assert.ok(states.includes("extracting-chunks"), "shows extracting: " + JSON.stringify(states));
+    assert.ok(states.includes("publishing"), "shows publishing: " + JSON.stringify(states));
+    assert.ok(states.includes("completed"), "shows completed: " + JSON.stringify(states));
+    const final = controller.getState();
+    assert.equal(final.execution.state, "completed", "final state is completed");
+});
+
+test("UI shows Failed and stops polling on a terminal failure", async () => {
+    const context = makeContext("ui-fail", [{ mes: "Fail.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    const statuses = [
+        { state: "queued", progress: null, error: null },
+        { state: "failed", progress: null, error: "provider timeout" }
+    ];
+    const runtime = makeRuntime({ forceResult: { status: "queued", job: {} }, statuses });
+    const { controller, published } = makeController({ runtime, store, getContext: () => context, pollIntervalMs: 30 });
+    await controller.forceGenerateMemories();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const states = published.map(p => (p.execution && p.execution.state) || null);
+    assert.ok(states.includes("failed"), "shows Failed: " + JSON.stringify(states));
+    const failedPublish = published.find(p => p.execution && p.execution.state === "failed");
+    assert.ok(failedPublish);
+    assert.equal(failedPublish.execution.error, "provider timeout");
+    const final = controller.getState();
+    assert.equal(final.execution.state, "failed");
+});
+
+test("Chat switching stops status polling and stale responses do not update another chat", async () => {
+    const contextA = makeContext("ui-switch-a", [{ mes: "Chat A.", is_user: true }]);
+    const contextB = makeContext("ui-switch-b", [{ mes: "Chat B.", is_user: true }]);
+    const identityA = resolveConversationMemoryIdentity(contextA);
+    const storeA = makeStore(createEmptyConversationMemory(identityA));
+    const storeB = makeStore(createEmptyConversationMemory(resolveConversationMemoryIdentity(contextB)));
+    // Never-terminal status keeps polling active unless stopped.
+    const runtime = makeRuntime({ forceResult: { status: "queued", job: {} }, statuses: [{ state: "queued", progress: null, error: null }] });
+    let active = contextA;
+    const getContext = () => active;
+    const store = {
+        async read(identity) {
+            const ctx = active === contextA ? contextA : contextB;
+            const ident = resolveConversationMemoryIdentity(ctx);
+            if (identity.storageKey !== ident.storageKey) return { status: "missing" };
+            return storeA.read(identity);
+        },
+        async write() { return { revision: 2 }; }
+    };
+    const { controller, published } = makeController({ runtime, store, getContext, pollIntervalMs: 30 });
+    await controller.forceGenerateMemories();
+    // Let chat A's polling run for one cycle.
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const callsAfterEnqueue = runtime.calls.length;
+    assert.ok(callsAfterEnqueue >= 2, "polling is active for chat A: " + callsAfterEnqueue);
+    const chatAKey = identityA.storageKey;
+    const chatBKey = resolveConversationMemoryIdentity(contextB).storageKey;
+    // Switch to chat B: load() must stop chat A's polling.
+    active = contextB;
+    controller.onChatChange();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const finalCalls = runtime.calls.length;
+    const callsAfterSwitch = runtime.calls.slice(callsAfterEnqueue);
+    // After the switch there may be exactly one load() refresh for chat B, then
+    // polling must stop: no further calls after a settling wait.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const settledCalls = runtime.calls.length;
+    assert.equal(settledCalls, finalCalls, "polling must stop when the chat identity changes: " + settledCalls + " vs " + finalCalls);
+    // No stale chat-A status may be published after the switch; every post-switch
+    // status read targets chat B.
+    assert.ok(callsAfterSwitch.every(c => !c.getStatus || c.storageKey !== chatAKey),
+        "stale chat-A status reads after switch: " + JSON.stringify(callsAfterSwitch));
+    // The latest published state belongs to the new chat.
+    const latest = controller.getState();
+    assert.equal(latest.identity.storageKey, chatBKey);
+});
+
+test("UI reloads saved claims and summaries when generation completes", async () => {
+    const context = makeContext("ui-reload", [{ mes: "Reload.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-1", kind: "fact", text: "A durable fact.", groundingStatus: "verified",
+        supportGroups: [] });
+    memory.summaries.push({ id: "scene-1", kind: "scene", claimIds: ["claim-1"] });
+    const store = makeStore(memory);
+    const runtime = makeRuntime({ forceResult: { status: "queued", job: {} }, statuses: [
+        { state: "queued", progress: null, error: null },
+        { state: "completed", progress: null, error: null }
+    ] });
+    const { controller, published } = makeController({ runtime, store, getContext: () => context, pollIntervalMs: 30 });
+    await controller.forceGenerateMemories();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const final = controller.getState();
+    assert.equal(final.execution.state, "completed");
+    assert.equal(final.status, "ready", "memory is reloaded to ready after completion");
+    assert.ok(final.memory.claims.some(claim => claim.id === "claim-1"), "saved claims re-rendered after completion");
+    assert.ok(final.memory.summaries.some(summary => summary.id === "scene-1"), "saved summaries re-rendered after completion");
+});

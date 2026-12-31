@@ -128,7 +128,9 @@ The Memory panel displays live execution status scoped to the active chat identi
 
 Idle, Waiting for profile, Queued, Planning extraction, Extracting chunks, Generating summaries, Publishing, Completed, Retry scheduled, Failed, Cancelled.
 
-Progress is shown only where the underlying worker can establish it (completed/total chunks). No percentages are fabricated.
+Manual generation publishes `Queued` immediately when the job is enqueued, and the panel refreshes execution status periodically while a job is queued or active so worker transitions (queued → extracting → publishing → completed/failed) appear without a page reload. Progress is shown only where the worker can establish it (completed/total chunks); no percentages are fabricated. Polling stops when the operation reaches a terminal state or the active chat identity changes, and stale status reads never overwrite another chat's UI. On completion, the saved claims and summaries are re-rendered from the newly published memory.
+
+Form controls in the Memory panel (such as the Automatic memory generation checkbox) use compact native checkbox dimensions and dark-themed inputs, selects, textareas and buttons with visible borders and high-contrast text.
 
 ### Provider compatibility
 

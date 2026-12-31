@@ -165,6 +165,21 @@
 
 **Remaining limitations:** live SillyTavern/provider/Android verification remains outstanding after R6. No live-host evidence establishes all advertised provider configurations work correctly against a real SillyTavern release. AI Credits, CallMissed and NanoGPT provider-family determination requires live-host verification. Exact-SHA GitHub Actions verification pending push to `main`.
 
+## R6 corrective implementation — Memory execution reliability & form-control contrast (this checkpoint)
+
+**Status:** IMPLEMENTED on `main` at baseline `45dc3f48fed42cb63d8b0425e14ff5505e8e2fd0`, worked directly on `main` (no branches); `backup/pre-r3-prompt-assembler` untouched. All existing safeguards preserved (evidence validation, source fingerprints, chat/branch isolation, revision/lease fencing, erasure ledger, atomic publication, independent Memory profile isolation).
+
+**Files modified (9):**
+- `extension/conversation-memory-runtime.js` — `getStatus()` is now `async` and awaits `worker.getStatus()`; supports both synchronous and asynchronous worker implementations; never interprets a pending `Promise` as idle; preserves chat/branch isolation across the await; returns actual queued/planning/extracting/publishing/retry/completed/failed/cancelled states. `forceGenerate()` catches and reports worker wakeup failures instead of silently discarding the promise; the job remains durably queued. `setAutomaticGenerationSetting()` reports wakeup failures via `onError`.
+- `extension/conversation-memory-chunk-worker.js` — `getStatus()` now reports terminal states (`completed`/`failed`/`cancelled`/`retry-scheduled`) after a session closes via a `lastTerminal` record; the running-chunk lease-expiry watchdog no longer reports `retry-scheduled` after a session reaches a terminal state; `wake()` catches and reports failures and returns `{ status: "unavailable" }` instead of throwing; `enqueue()` clears stale terminal outcomes for new work.
+- `extension/conversation-memory-ui.js` — `refreshExecutionStatus()` awaits the async `runtime.getStatus()`; publishes `Queued` immediately after manual enqueue; polls execution status periodically while a job is queued/active (`pollIntervalMs`, default 1000ms); refreshes progress and terminal states and reloads saved claims/summaries on completion; stops polling on a terminal state or chat-identity change; suppresses stale asynchronous responses from another chat; no fabricated progress percentages.
+- `extension/style.css` — scoped dark-theme form controls inside FictionLab root containers (`#fl-runtime-panel`, `.fl-memory-panel`, `#fl-memory-content`): checkboxes at compact native dimensions (`width: auto; height: auto;`); text/number inputs, selects and textareas with dark backgrounds (`#141519` / `#1b1d23`), `#2a2d36` borders and light text; buttons (including disabled) with dark backgrounds, clear borders and readable light text.
+- `extension/tests/conversation-memory-runtime.test.js` — +4 tests: async `worker.getStatus()`, sync `worker.getStatus()`, failed terminal state, wakeup rejection reported without failing enqueue.
+- `extension/tests/conversation-memory-ui.test.js` — +5 tests (new file): immediate `Queued` after enqueue, `Queued → extracting → publishing → completed` transitions, `Failed` stops polling, chat switching stops polling and suppresses stale cross-chat updates, saved claims/summaries re-render on completion.
+- `extension/tests/conversation-memory-chunk-worker.test.js` — +5 tests: provider timeout then retry completes, one-message conversation terminal, three-message conversation terminal, greeting/swipe message terminal, empty source range reaches an explicit terminal outcome (never stuck queued).
+
+**Verification:** complete local extension suite 1031/1031 passing, 0 failed/skipped/cancelled/todo; `node --check` on all modified production and test modules passed. Exact-SHA GitHub Actions verification pending push to `main`.
+
 ## R4B dialogue-capacity reconciliation — audited cumulative implementation baseline
 
 - **Requested cumulative range:** `f0182ef47a760328123fce6e32b8790f3a3e5145` → `6520f174093e6042f55c37d47072179f1398b730`. The live GitHub compare reports 9 commits, 0 behind, and the final SHA is the verified `main` baseline for this audit.

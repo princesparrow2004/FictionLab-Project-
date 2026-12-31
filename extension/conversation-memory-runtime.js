@@ -178,7 +178,12 @@ export function createConversationMemoryRuntime(options = {}) {
             kind: "extract", sourceFingerprint: collected.sourceFingerprint,
             pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION, force: true
         });
-        void worker?.wake?.(identity);
+        // The job is durably queued even if the worker cannot wake immediately.
+        // Wake failures are reported but never fail a successful enqueue or are
+        // silently discarded as unhandled promise rejections.
+        try { await worker?.wake?.(identity); } catch (error) {
+            try { onError(error, { reason, storageKey: identity.storageKey }); } catch { /* diagnostics cannot affect chat */ }
+        }
         return {
             status: enqueued.status, job: enqueued.job,
             sourceFingerprint: collected.sourceFingerprint, sourceCount: collected.sources.length,
@@ -192,7 +197,11 @@ export function createConversationMemoryRuntime(options = {}) {
         automaticGeneration = next;
         const context = getContext();
         const identity = currentIdentity(context);
-        if (identity.valid && worker) void worker.wake(identity);
+        if (identity.valid && worker) {
+            void worker.wake(identity).catch(error => {
+                try { onError(error, { storageKey: identity.storageKey }); } catch { /* diagnostics cannot affect chat */ }
+            });
+        }
         return { automaticGeneration: next };
     }
 
@@ -200,14 +209,25 @@ export function createConversationMemoryRuntime(options = {}) {
         return resolveAutomaticGeneration();
     }
 
-    function getStatus(identity = null) {
+    async function getStatus(identity = null) {
         const context = getContext();
         const resolved = identity || currentIdentity(context);
         if (!resolved.valid) return { state: "identity-unavailable", error: resolved.error };
-        const profileSelected = worker && typeof worker.getStatus === "function";
+        // Capture the identity synchronously before any await so chat/branch
+        // isolation is preserved even while the worker status resolves asynchronously.
         let workerStatus = { state: "idle", progress: null, error: null };
-        if (typeof worker.getStatus === "function") {
-            try { workerStatus = worker.getStatus(resolved); } catch { workerStatus = { state: "idle", progress: null, error: null }; }
+        if (worker && typeof worker.getStatus === "function") {
+            try {
+                const result = worker.getStatus(resolved);
+                // Support both synchronous and asynchronous worker implementations.
+                // Never interpret a pending Promise as an idle status object.
+                const resolvedStatus = result && typeof result.then === "function"
+                    ? await result.catch(() => ({ state: "idle", progress: null, error: null }))
+                    : result;
+                if (resolvedStatus && typeof resolvedStatus === "object" && !Array.isArray(resolvedStatus)) {
+                    workerStatus = resolvedStatus;
+                }
+            } catch { workerStatus = { state: "idle", progress: null, error: null }; }
         }
         return {
             state: workerStatus.state || "idle",

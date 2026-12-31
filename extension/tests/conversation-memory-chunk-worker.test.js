@@ -425,3 +425,209 @@ test("a replacement worker resumes persisted chunks without repeating completed 
     assert.equal(resumed.chunks.find(chunk => chunk.chunkId === firstChunkId).attempts, 1);
     assert.equal(resumed.chunks.find(chunk => chunk.chunkId === secondChunkId).attempts, 2);
 });
+
+async function waitForTerminal(worker, identity, expected, maxMs = 5000) {
+    const deadline = Date.now() + maxMs;
+    while (Date.now() < deadline) {
+        const status = await worker.getStatus(identity);
+        if (status.state === expected) return status;
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return await worker.getStatus(identity);
+}
+
+test("provider timeout retries once then completes all chunks", async t => {
+    let failedOnce = false;
+    const h = makeHarness({
+        messageCount: 2, messageLength: 40,
+        provider: async () => {
+            if (!failedOnce) {
+                failedOnce = true;
+                return { status: "timeout" };
+            }
+            return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } };
+        }
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    // The chunk-retry timer runs on real time; wait for it to fire and re-pump.
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await h.worker.flush();
+    // Two short messages fit into a single planned chunk.
+    assert.equal(h.chunks().length, 1);
+    assert.ok(h.chunks().every(chunk => chunk.status === "completed"), "the chunk completes after retry");
+    assert.equal(h.providerCalls.length, 2, "one initial request plus one retry");
+    const status = await waitForTerminal(h.worker, h.identity, "completed");
+    assert.equal(status.state, "completed");
+    h.worker.stop();
+});
+
+test("one-message conversation reaches a terminal completed state, never stuck queued", async t => {
+    const h = makeHarness({ messageCount: 1, messageLength: 40 });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.chunks().length, 1);
+    assert.ok(h.chunks().every(chunk => chunk.status === "completed"));
+    const status = await waitForTerminal(h.worker, h.identity, "completed");
+    assert.equal(status.state, "completed", "short conversation must reach a terminal completed state");
+    h.worker.stop();
+});
+
+test("three-message conversation reaches a terminal completed state", async t => {
+    const h = makeHarness({ messageCount: 3, messageLength: 40 });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.ok(h.chunks().length >= 1);
+    assert.ok(h.chunks().every(chunk => chunk.status === "completed"));
+    const status = await waitForTerminal(h.worker, h.identity, "completed");
+    assert.equal(status.state, "completed");
+    h.worker.stop();
+});
+
+test("a greeting or swipe message is a valid source and reaches a terminal state", async t => {
+    const context = {
+        chatId: "swipe-chat", characterId: 0, characters: [{ avatar: "swipe.png" }],
+        chatMetadata: { integrity: "swipe-branch" },
+        chat: [{
+            mes: "Hello there.", is_user: false, name: "Hero", swipe_id: 1,
+            swipes: ["Hello there.", "Changed greeting."],
+            swipe_info: [{ extra: {} }, { extra: {} }],
+            extra: { fictionlabMemorySourceId: "swipe-greeting-source" }
+        }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const jobsByIdentity = new Map();
+    const chunkSets = new Map();
+    const providerCalls = [];
+    const jobs = {
+        async recoverExpired() { return { status: "recovered", recovered: 0 }; },
+        async invalidateObsoletePipelines() { return { invalidated: 0 }; },
+        async list(id) { return { status: "valid", jobs: jobsByIdentity.get(id.storageKey) ? [{ ...jobsByIdentity.get(id.storageKey) }] : [] }; },
+        async claimNext(id) {
+            if (jobsByIdentity.has(id.storageKey)) return { status: "empty", job: null };
+            const captured = await collectConversationSources(context.chat, id, context);
+            const job = { jobId: "swipe-job", leaseToken: "swipe-token", sourceFingerprint: captured.sourceFingerprint, status: "running", kind: "extract", pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION };
+            jobsByIdentity.set(id.storageKey, job);
+            return { status: "claimed", job: { ...job } };
+        },
+        async ownsLease(id, jobId, token) { const job = jobsByIdentity.get(id.storageKey); return Boolean(job && job.jobId === jobId && job.leaseToken === token && job.status === "running"); },
+        async renew() { return { status: "updated" }; },
+        async fail() { return { status: "updated" }; },
+        async cancel() { return { status: "cancelled" }; },
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async requeue() { return { status: "requeued" }; }
+    };
+    const chunkStore = {
+        async recoverExpiredChunks() { return { recovered: 0, fenced: 0 }; },
+        async createGeneration(id, job, manifest) {
+            const generationId = "gen-swipe";
+            const chunks = manifest.chunks.map(item => ({ chunkId: item.chunkId, ordinal: item.ordinal, planHash: item.chunkId, status: "pending", attempts: 0, leaseToken: null, ownedRanges: item.ownedRanges }));
+            chunkSets.set(id.storageKey, { generationId, jobId: job.jobId, chunks });
+            return { status: "created", generation: { generationId, status: "active" } };
+        },
+        async claimChunk(id, job, generationId) {
+            const set = chunkSets.get(id.storageKey);
+            const chunk = set.chunks.find(item => item.status === "pending" || item.status === "retry_wait");
+            if (!chunk) return { status: "empty", chunk: null };
+            chunk.status = "running"; chunk.attempts++; chunk.leaseToken = "ct"; chunk.leaseUntil = new Date(Date.now() + 90000).toISOString();
+            return { status: "claimed", chunk: { ...chunk } };
+        },
+        async writeChunkResult(id, job, generationId, chunkId, token) {
+            const chunk = chunkSets.get(id.storageKey).chunks.find(item => item.chunkId === chunkId);
+            chunk.status = "completed"; return { status: "updated" };
+        },
+        async failChunk() { return { status: "updated" }; },
+        async renewChunkLease() { return { status: "updated" }; },
+        async listChunks(id, generationId) {
+            const set = chunkSets.get(id.storageKey);
+            return { status: "valid", chunks: set.chunks.map(item => ({ ...item })) };
+        },
+        async invalidateGenerations() { return { invalidated: 0 }; },
+        async fenceGeneration() { return { status: "fenced" }; },
+        async fenceParentGenerations() { return { status: "fenced" }; },
+        async cleanupGeneration() { return { status: "cleaned" }; },
+        async markReadyToPublish() { return { status: "ready_to_publish" }; }
+    };
+    const profileAdapter = {
+        getSelection: () => "memory-profile",
+        async requestMemory(args) { providerCalls.push(args); return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } }; }
+    };
+    const worker = createConversationMemoryChunkWorker({
+        getContext: () => context, store: { async read() { return { status: "missing" }; }, async readLedger() { return { status: "missing", record: null }; } },
+        jobs, chunkStore, profileAdapter, concurrency: 2, leaseMs: 90000, timeoutMs: 60000
+    });
+    t.after(() => worker.stop());
+    await worker.wake(identity);
+    await worker.flush();
+    const status = await waitForTerminal(worker, identity, "completed");
+    assert.equal(status.state, "completed");
+    const chunks = chunkSets.get(identity.storageKey).chunks;
+    assert.ok(chunks && chunks.length >= 1, "swipe/greeting message produces at least one chunk");
+    assert.ok(chunks.every(chunk => chunk.status === "completed"), "swipe/greeting extraction reaches completed");
+    assert.ok(providerCalls.every(call => call.sources.every(source => source.messageId === "swipe-greeting-source")));
+    worker.stop();
+});
+
+test("an empty source range (all messages empty) reaches an explicit terminal outcome instead of staying queued", async t => {
+    const context = {
+        chatId: "empty-chat", characterId: 0, characters: [{ avatar: "empty.png" }],
+        chatMetadata: { integrity: "empty-branch" },
+        chat: [{ mes: "", is_user: true, extra: { fictionlabMemorySourceId: "empty-1" } }, { mes: "", is_user: false, extra: { fictionlabMemorySourceId: "empty-2" } }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const chunkSets = new Map();
+    const jobs = {
+        async recoverExpired() { return { status: "recovered", recovered: 0 }; },
+        async invalidateObsoletePipelines() { return { invalidated: 0 }; },
+        async list() { return { status: "valid", jobs: [] }; },
+        async claimNext(id) {
+            const job = { jobId: "empty-job", leaseToken: "et", sourceFingerprint: "empty-fp", status: "running", kind: "extract", pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION };
+            return { status: "claimed", job: { ...job } };
+        },
+        async ownsLease() { return true; },
+        async renew() { return { status: "updated" }; },
+        async fail() { return { status: "updated" }; },
+        async cancel() { return { status: "cancelled" }; },
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async requeue() { return { status: "requeued" }; }
+    };
+    const chunkStore = {
+        async recoverExpiredChunks() { return { recovered: 0, fenced: 0 }; },
+        async createGeneration(id, job, manifest) {
+            const generationId = "gen-empty";
+            const chunks = manifest.chunks.map(item => ({ chunkId: item.chunkId, ordinal: item.ordinal, planHash: item.chunkId, status: "pending", attempts: 0, leaseToken: null, ownedRanges: item.ownedRanges }));
+            chunkSets.set(id.storageKey, { generationId, jobId: job.jobId, chunks });
+            return { status: "created", generation: { generationId, status: "active" } };
+        },
+        async claimChunk() { return { status: "empty", chunk: null }; },
+        async writeChunkResult() { return { status: "updated" }; },
+        async failChunk() { return { status: "updated" }; },
+        async renewChunkLease() { return { status: "updated" }; },
+        async listChunks(id, generationId) {
+            const set = chunkSets.get(id.storageKey);
+            return { status: "valid", chunks: set ? set.chunks.map(item => ({ ...item })) : [] };
+        },
+        async invalidateGenerations() { return { invalidated: 0 }; },
+        async fenceGeneration() { return { status: "fenced" }; },
+        async fenceParentGenerations() { return { status: "fenced" }; },
+        async cleanupGeneration() { return { status: "cleaned" }; },
+        async markReadyToPublish() { return { status: "ready_to_publish" }; }
+    };
+    const profileAdapter = {
+        getSelection: () => "memory-profile",
+        async requestMemory() { return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } }; }
+    };
+    const worker = createConversationMemoryChunkWorker({
+        getContext: () => context, store: { async read() { return { status: "missing" }; }, async readLedger() { return { status: "missing", record: null }; } },
+        jobs, chunkStore, profileAdapter, concurrency: 2, leaseMs: 90000, timeoutMs: 60000
+    });
+    t.after(() => worker.stop());
+    await worker.wake(identity);
+    await worker.flush();
+    const status = await worker.getStatus(identity);
+    assert.ok(["completed", "idle"].includes(status.state), "empty source range must be terminal, not stuck queued: " + status.state);
+    worker.stop();
+});

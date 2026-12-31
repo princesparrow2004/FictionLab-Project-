@@ -160,10 +160,13 @@ export function renderConversationMemoryMarkup(state) {
     return html;
 }
 
-export function createConversationMemoryController({ getContext, store, onStatus = () => {}, runtime, profileAdapter, onAutomaticGenerationChange = () => {} } = {}) {
+export function createConversationMemoryController({ getContext, store, onStatus = () => {}, runtime, profileAdapter, onAutomaticGenerationChange = () => {}, pollIntervalMs = 1000 } = {}) {
     if (typeof getContext !== "function" || !store) throw new Error("Conversation Memory UI requires the existing context and persistent store.");
     let state = { status: "loading", identity: null, memory: null, sources: [], error: "", notice: "", execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: false, busy: false };
     let busy = false, render = () => {}, refreshEpoch = 0, operationEpoch = 0;
+    let pollTimer = null, pollEpoch = 0;
+    const resolvedPollIntervalMs = Number.isFinite(Number(pollIntervalMs)) && Number(pollIntervalMs) > 0
+        ? Number(pollIntervalMs) : 1000;
     const identityNow = () => resolveConversationMemoryIdentity(getContext() || {});
     const isCurrent = identity => {
         const current = identityNow();
@@ -188,7 +191,9 @@ export function createConversationMemoryController({ getContext, store, onStatus
     async function refreshExecutionStatus(identity) {
         if (!runtime || typeof runtime.getStatus !== "function") return;
         try {
-            const status = runtime.getStatus(identity);
+            // runtime.getStatus is async: await the real worker state instead of
+            // interpreting a pending Promise as idle.
+            const status = await runtime.getStatus(identity);
             if (!isCurrent(identity)) return;
             publish({ ...state, execution: {
                 state: status.state || "idle",
@@ -197,7 +202,42 @@ export function createConversationMemoryController({ getContext, store, onStatus
             }, automaticGeneration: status.automaticGeneration !== false });
         } catch { /* status reads are advisory only */ }
     }
+
+    const TERMINAL_EXECUTION_STATES = new Set(["completed", "failed", "cancelled"]);
+    const ACTIVE_EXECUTION_STATES = new Set(["queued", "planning-extraction", "extracting-chunks", "generating-summaries", "publishing", "retry-scheduled", "waiting-for-profile"]);
+
+    function stopPolling() {
+        if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+        pollEpoch++;
+    }
+
+    function startStatusPolling(identity) {
+        // Refresh the live worker status while a job is queued or active, then
+        // stop when the operation reaches a terminal state or the chat identity
+        // changes. Stale async responses never overwrite another chat's UI.
+        stopPolling();
+        const epoch = ++pollEpoch;
+        const tick = async () => {
+            if (pollEpoch !== epoch) return;
+            const current = identityNow();
+            if (!current.valid || current.storageKey !== identity.storageKey) { stopPolling(); return; }
+            await refreshExecutionStatus(current);
+            if (pollEpoch !== epoch) return;
+            const execution = state.execution;
+            if (TERMINAL_EXECUTION_STATES.has(execution.state)) {
+                stopPolling();
+                // Reload saved claims and summaries once a generation completes
+                // so the published memory is reflected in the UI.
+                if (execution.state === "completed") { void load(); }
+                return;
+            }
+            if (!ACTIVE_EXECUTION_STATES.has(execution.state)) { stopPolling(); return; }
+            pollTimer = setTimeout(tick, resolvedPollIntervalMs);
+        };
+        tick();
+    }
     async function load() {
+        stopPolling();
         const epoch = ++refreshEpoch, identity = identityNow();
         if (!identity.valid) return publish({ status: "identity-unavailable", identity, error: identity.error });
         publish({ status: "loading", identity, memory: null, sources: [], error: "", notice: "",
@@ -386,6 +426,15 @@ export function createConversationMemoryController({ getContext, store, onStatus
             if (!isCurrent(identityNow())) return { status: "stale-chat" };
             const identity = identityNow();
             if (!identity.valid) throw new Error(identity.error || "Chat identity unavailable.");
+            // Publish the enqueued state immediately so the UI shows Queued
+            // without waiting for the first asynchronous status poll.
+            if (result.status === "queued") {
+                publish({ ...state, busy: false, notice: "Memory generation queued. Check the generation status above for progress.",
+                    execution: { state: "queued", progress: null, error: null } });
+            } else if (result.status === "deduplicated") {
+                publish({ ...state, busy: false, notice: "A memory generation is already in progress for this conversation.",
+                    execution: state.execution });
+            }
             await refreshExecutionStatus(identity);
             publish({ ...state, busy: false, notice: result.status === "queued"
                 ? "Memory generation queued. Check the generation status above for progress."
@@ -393,6 +442,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
                 ? "A memory generation is already in progress for this conversation."
                 : "Memory generation request completed: " + result.status,
                 execution: state.execution });
+            startStatusPolling(identity);
             return result;
         } catch (error) {
             if (state.status === "ready" && state.identity?.valid && isCurrent(state.identity)) {

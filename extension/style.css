@@ -782,3 +782,59 @@ textarea.fl-field { min-height: 5rem; resize: vertical; }
 .fl-scenario-view {
   max-width: 100%;
 }
+
+/* ---- FictionLab dark-theme form controls (scoped to extension containers) ---- */
+/* Checkboxes keep compact native dimensions; never stretch into a full-width bar. */
+#fl-runtime-panel input[type="checkbox"],
+.fl-memory-panel input[type="checkbox"],
+#fl-memory-content input[type="checkbox"] {
+    width: auto;
+    height: auto;
+    min-width: auto;
+    min-height: auto;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    background: transparent;
+    border: 1px solid #2a2d36;
+    color: #eee;
+    vertical-align: middle;
+}
+
+/* Text/number inputs, selects and textareas: dark background, visible border,
+   high-contrast light text instead of light-gray text on white. */
+#fl-runtime-panel input[type="text"],
+#fl-runtime-panel input[type="number"],
+#fl-runtime-panel select,
+.fl-memory-panel input[type="text"],
+.fl-memory-panel input[type="number"],
+.fl-memory-panel select,
+.fl-memory-panel textarea,
+#fl-memory-content input[type="text"],
+#fl-memory-content input[type="number"],
+#fl-memory-content select,
+#fl-memory-content textarea {
+    background: #141519;
+    border: 1px solid #2a2d36;
+    color: #eee;
+    box-sizing: border-box;
+}
+
+/* Buttons: dark background, clear border, readable light text. Disabled buttons
+   (such as "Rebuild summary projections from eligible claims") remain readable. */
+#fl-runtime-panel button,
+.fl-memory-panel button,
+#fl-memory-content button {
+    background: #1b1d23;
+    border: 1px solid #2a2d36;
+    color: #eee;
+    box-sizing: border-box;
+}
+#fl-runtime-panel button:disabled,
+.fl-memory-panel button:disabled,
+#fl-memory-content button:disabled {
+    background: #141519;
+    border-color: #2a2d36;
+    color: #8a8f98;
+    opacity: 0.85;
+    cursor: not-allowed;
+}

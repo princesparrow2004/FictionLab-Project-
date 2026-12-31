@@ -61,6 +61,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
     const retryTimers = new Map();
     const recovery = new Map();
     const recoveredAt = new Map();
+    // Terminal outcome observed by this worker instance for an identity, so
+    // getStatus can report completed/failed/cancelled after the session closes.
+    const lastTerminal = new Map();
     let pumpTask = null;
     let stopped = false;
 
@@ -106,6 +109,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     function enqueue(identity) {
         if (!identity?.valid || stopped) return;
+        // New work supersedes any previously observed terminal outcome.
+        lastTerminal.delete(identity.storageKey);
         if (!queued.has(identity.storageKey)) {
             queued.add(identity.storageKey);
             queue.push(identity);
@@ -258,6 +263,15 @@ export function createConversationMemoryChunkWorker(options = {}) {
         try {
             await jobs.fail(session.identity, session.job.jobId, session.job.leaseToken, code, { retryable });
         } catch (error) { report(error?.code || "storage-error", session.identity); }
+        // Record the terminal outcome so getStatus can report it after the
+        // session closes and no active session remains.
+        lastTerminal.set(session.identity.storageKey, {
+            state: code === "cancelled" ? "cancelled" : (retryable ? "retry-scheduled" : "failed"),
+            progress: null, error: code
+        });
+        // The session is terminal: clear any running-chunk lease-expiry watchdog
+        // timer so getStatus reports the terminal outcome instead of retry-scheduled.
+        retryTimers.delete(session.identity.storageKey);
         closeSession(session);
     }
 
@@ -443,6 +457,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
             }
             if (publication?.status === "published" || publication?.status === "already-published" ||
                 (typeof chunkStore.publishGeneration !== "function" && publication?.status === "ready_to_publish")) {
+                lastTerminal.set(session.identity.storageKey, { state: "completed", progress: null, error: null });
+                retryTimers.delete(session.identity.storageKey);
                 closeSession(session);
                 return;
             }
@@ -585,6 +601,11 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (queued.has(identity.storageKey) || queue.some(item => item.storageKey === identity.storageKey)) {
                 return { state: "queued", progress: null, error: null };
             }
+            if (retryTimers.has(identity.storageKey)) {
+                return { state: "retry-scheduled", progress: null, error: null };
+            }
+            const terminal = lastTerminal.get(identity.storageKey);
+            if (terminal) return terminal;
             return { state: "idle", progress: null, error: null };
         }
         if (session.lost) return { state: "failed", progress: null, error: "session interrupted" };
@@ -611,25 +632,33 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     async function wake(identity, { profileChanged = false, forceRecovery = false } = {}) {
         if (!identity?.valid || stopped) return { status: "unavailable" };
-        await revalidateActiveSession(identity);
-        if (stopped) return { status: "unavailable" };
-        if (forceRecovery) recoveredAt.delete(identity.storageKey);
-        if (profileChanged && typeof profileAdapter.getSelection === "function" && profileAdapter.getSelection()) {
-            const listed = await jobs.list(identity);
+        try {
+            await revalidateActiveSession(identity);
             if (stopped) return { status: "unavailable" };
-            if (listed.status === "valid") {
-                for (const job of listed.jobs) {
-                    if (job.status === "failed" && PROFILE_BLOCKERS.has(job.lastErrorCode)) {
-                        await jobs.requeue(identity, job.jobId);
-                        if (stopped) return { status: "unavailable" };
+            if (forceRecovery) recoveredAt.delete(identity.storageKey);
+            if (profileChanged && typeof profileAdapter.getSelection === "function" && profileAdapter.getSelection()) {
+                const listed = await jobs.list(identity);
+                if (stopped) return { status: "unavailable" };
+                if (listed.status === "valid") {
+                    for (const job of listed.jobs) {
+                        if (job.status === "failed" && PROFILE_BLOCKERS.has(job.lastErrorCode)) {
+                            await jobs.requeue(identity, job.jobId);
+                            if (stopped) return { status: "unavailable" };
+                        }
                     }
                 }
             }
+            if (stopped) return { status: "unavailable" };
+            enqueue(identity);
+            await pump();
+            return { status: "scheduled" };
+        } catch (error) {
+            // Wakeup failures are reported to the host and returned as unavailable;
+            // they are never silently discarded as unhandled rejections. The job
+            // remains durably queued and recovery/retry paths own its outcome.
+            report(error?.code || "storage-error", identity);
+            return { status: "unavailable" };
         }
-        if (stopped) return { status: "unavailable" };
-        enqueue(identity);
-        await pump();
-        return { status: "scheduled" };
     }
 
     function activate(identity) {

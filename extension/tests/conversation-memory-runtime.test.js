@@ -1183,7 +1183,7 @@ test("runtime getStatus returns identity-unavailable when no valid identity", as
     context.chatId = "";
     const store = createMemoryStore();
     const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
-    const status = runtime.getStatus();
+    const status = await runtime.getStatus();
     assert.equal(status.state, "identity-unavailable");
 });
 
@@ -1203,10 +1203,79 @@ test("runtime getStatus reports automatic generation setting", async () => {
         setAutomaticGeneration: (enabled) => { autoEnabled = enabled === true; } });
     runtime.start();
     await runtime.flush();
-    let status = runtime.getStatus();
+    let status = await runtime.getStatus();
     assert.equal(status.automaticGeneration, true);
     runtime.setAutomaticGenerationSetting(false);
-    status = runtime.getStatus();
+    status = await runtime.getStatus();
     assert.equal(status.automaticGeneration, false);
     runtime.stop();
+});
+
+test("runtime getStatus awaits an asynchronous worker.getStatus and reports the actual state", async () => {
+    const hub = new EventHub();
+    const context = makeContext("runtime-status-async", [{ mes: "Async status.", is_user: true }], { eventSource: hub });
+    const store = createMemoryStore();
+    const worker = {
+        wake: async () => {},
+        getStatus: async () => ({ state: "extracting-chunks", progress: { completed: 2, total: 4, running: 2, waiting: 0, failed: 0, planned: 0 }, error: null })
+    };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, worker });
+    const status = await runtime.getStatus();
+    assert.equal(status.state, "extracting-chunks");
+    assert.equal(status.progress.completed, 2);
+    assert.equal(status.progress.total, 4);
+    assert.equal(status.storageKey, resolveConversationMemoryIdentity(context).storageKey);
+    runtime.stop();
+});
+
+test("runtime getStatus handles a synchronous worker.getStatus without treating its return as idle", async () => {
+    const hub = new EventHub();
+    const context = makeContext("runtime-status-sync", [{ mes: "Sync status.", is_user: true }], { eventSource: hub });
+    const store = createMemoryStore();
+    // Synchronous (non-Promise) worker implementation.
+    const worker = {
+        wake: async () => {},
+        getStatus: () => ({ state: "queued", progress: null, error: null })
+    };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, worker });
+    const status = await runtime.getStatus();
+    assert.equal(status.state, "queued");
+    assert.equal(status.progress, null);
+    runtime.stop();
+});
+
+test("runtime getStatus reports a failed terminal state from an asynchronous worker", async () => {
+    const hub = new EventHub();
+    const context = makeContext("runtime-status-fail", [{ mes: "Failed status.", is_user: true }], { eventSource: hub });
+    const store = createMemoryStore();
+    const errors = [];
+    const worker = {
+        wake: async () => {},
+        getStatus: async () => ({ state: "failed", progress: null, error: "one or more chunks failed" })
+    };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, worker, onError: error => errors.push(error) });
+    const status = await runtime.getStatus();
+    assert.equal(status.state, "failed");
+    assert.equal(status.error, "one or more chunks failed");
+    runtime.stop();
+});
+
+test("runtime forceGenerate reports wake failure without failing the enqueued job", async () => {
+    const hub = new EventHub();
+    const context = makeContext("runtime-wake-fail", [{ mes: "Wake failure.", is_user: true }], { eventSource: hub });
+    const store = createMemoryStore();
+    const errors = [];
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue() { return { status: "queued", job: { jobId: "job-1", status: "pending" } }; }
+    };
+    const worker = {
+        wake: async () => { throw new Error("worker wakeup rejected"); }
+    };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker, onError: error => errors.push(error) });
+    const result = await runtime.forceGenerate("manual");
+    assert.equal(result.status, "queued", "enqueue succeeds even when wake fails");
+    assert.ok(result.job);
+    // The wake rejection is reported but does not fail forceGenerate.
+    assert.ok(errors.some(error => error && /wakeup rejected/.test(error?.message || String(error))), "wake failure is reported");
 });
