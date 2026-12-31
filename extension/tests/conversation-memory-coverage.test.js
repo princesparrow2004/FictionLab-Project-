@@ -107,3 +107,27 @@ test("duplicate prompt source IDs reject reconstruction instead of reusing one p
     assert.equal(result.status, "rejected");
     assert.equal(result.messages, duplicate);
 });
+
+
+test("Unicode evidence is accepted only at complete UTF-16 code-point boundaries", async () => {
+    const unicodeText = "A😀B";
+    const unicodeSource = { ...source, text: unicodeText, sourceHash: "f".repeat(64) };
+    const unicodeFingerprint = await sha256Hex("m1:" + unicodeSource.sourceHash);
+    const splitRef = { ...ref, sourceHash: unicodeSource.sourceHash, end: 2,
+        evidenceQuote: unicodeText.slice(0, 2) };
+    const splitClaim = { ...claim, supportGroups: [[splitRef]] };
+    const splitRange = { ...sourceRange, sourceHash: unicodeSource.sourceHash, end: 2 };
+    const splitSummary = { ...summary, sourceFingerprint: unicodeFingerprint,
+        sourceRanges: [splitRange], contentHash: JSON.stringify({ text: summary.text, sourceRanges: [splitRange] }) };
+    const rejected = await deriveWholeMessageCoverage({ identity, sources: [unicodeSource], claims: [splitClaim],
+        summaries: [splitSummary], sourceFingerprint: unicodeFingerprint });
+    assert.equal(rejected.messages.length, 0);
+    const fullRef = { ...ref, sourceHash: unicodeSource.sourceHash, end: unicodeText.length, evidenceQuote: unicodeText };
+    const fullRange = { ...sourceRange, sourceHash: unicodeSource.sourceHash, end: unicodeText.length };
+    const fullSummary = { ...summary, sourceFingerprint: unicodeFingerprint, sourceRanges: [fullRange],
+        contentHash: JSON.stringify({ text: summary.text, sourceRanges: [fullRange] }) };
+    const accepted = await deriveWholeMessageCoverage({ identity, sources: [unicodeSource],
+        claims: [{ ...claim, supportGroups: [[fullRef]] }], summaries: [fullSummary],
+        sourceFingerprint: unicodeFingerprint });
+    assert.equal(accepted.messages.length, 1);
+});
