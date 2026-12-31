@@ -51,6 +51,19 @@ let promptFenceGeneration = 0;
 const activeCompactionControllers = new Map();
 const tokenizerFenceIds = new WeakMap();
 let nextTokenizerFenceId = 1;
+
+export function getProductionGenerationStateSnapshot() {
+    return {
+        blueprint,
+        blueprintLoadError,
+        blueprintChatKey,
+        lastEvaluation,
+        lastInjectedPromptState,
+        lastOverflowNotice,
+        activeChatKey,
+        chatEpoch
+    };
+}
 let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: false, futureLoreMode: "concealed" };
 function getExtensionSettings(context=getContext()){context.extensionSettings||={};context.extensionSettings.fictionlab||={};return context.extensionSettings.fictionlab;}
 function persistSettings(){const context=getContext();const root=context.extensionSettings||(context.extensionSettings={});writeFictionLabSettings(root,{...settings,adapters:root.fictionlab?.adapters||{}});const save=context.saveSettingsDebounced||globalThis.saveSettingsDebounced;if(typeof save==="function")save.call(context);}
@@ -1041,7 +1054,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     return false;
                 }
                 const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-                const injected = injectPromptAndCommit(setPrompt, sections.sections, lastInjectedPromptState, () => {
+                const injected = (dependencies.injectPromptAndCommit || injectPromptAndCommit)(setPrompt, sections.sections, lastInjectedPromptState, () => {
                     if (!requestIsOwned()) return;
                     const resolvedIndex = getResolvedEvaluationIndex(result);
                     lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
@@ -1066,8 +1079,8 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     }
                 }
                 if (!requestIsOwned()) return false;
-                notifyPromptOverflow(sections);
-                renderStatus();
+                (dependencies.notifyPromptOverflow || notifyPromptOverflow)(sections);
+                (dependencies.renderStatus || renderStatus)();
                 return true;
             });
             if (!registrationCompleted) return;
