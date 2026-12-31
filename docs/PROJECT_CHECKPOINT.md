@@ -290,7 +290,7 @@ Every future audit or implementation prompt must require the following:
 - **Historical pre-worker limitations — superseded by the later worker increment:** the current code has a bounded one-request provider worker, lifecycle wake/recovery integration, AbortController cancellation, claim merge and job-fenced publication. It does not yet process multiple durable chunks or resume partial chunk results.
 - **Still open:** scene/chapter summary generation, hierarchical consolidation, semantic entailment beyond exact evidence-span validation, relevance retrieval/prompt injection, preservation-policy settings UI and off-device backup revocation.
 - The current worker revalidates the live source snapshot and uses the job-fenced atomic publication path. Stage 2 must extend this with per-chunk leases and a multi-store completion barrier.
-- R4B remains in progress. R5 has not started.
+- R4B remains in progress. R5 had not started at this historical checkpoint; it is now unblocked under Option A.
 - Live SillyTavern and Android verification remains deferred until the full R1–R6 implementation is complete.
 
 **Historical next-task note — superseded:** lifecycle scheduling and the bounded one-request worker are present in the current live code. The next planned increment is R4B Stage 2 chunked extraction under `docs/R4B_STAGE2_PLAN.md`; the 60,000-character single-request ceiling remains. Do not begin R5.
@@ -304,7 +304,7 @@ Every future audit or implementation prompt must require the following:
 - **Implementation status:** design/documentation only. No production source or workflow files changed. No tests were executed by this documentation update. Existing schema-v4 one-request behaviour remains the code baseline.
 - **Cross-system limitation:** SillyTavern transcript storage and FictionLab IndexedDB cannot share one atomic transaction. Final publication must re-snapshot source immediately before its IndexedDB transaction; do not claim a host-side lock.
 - **Sequence:** schema/planner → chunk store and leases → worker orchestration/recovery → completion barrier/atomic publication → integrated audit. No stage advances without focused and full exact-SHA automated checks.
-- **Next task:** Builder implements only Stage 2 Gate 1 (schema-v5 migration and pure deterministic planner) after the user authorizes production implementation. Do not start R5. Live SillyTavern/provider/Android testing remains deferred until all R1–R6 implementation is complete.
+- **Next task:** Builder implements only Stage 2 Gate 1 (schema-v5 migration and pure deterministic planner) after the user authorizes production implementation. The R5 hold in this historical checkpoint is superseded by the later Option A closeout. Live SillyTavern/provider/Android testing remains deferred until all R1–R6 implementation is complete.
 
 
 ## R4B Stage 2 — Gate 2 chunk store and lease fencing (2026-12-30)
@@ -410,7 +410,7 @@ Every future audit or implementation prompt must require the following:
 - **Worker-level regression suite:** six deterministic tests cover bounded overlapping provider requests, retry-only-incomplete with successful chunk retention, cancellation with an abort-ignoring provider, shutdown during asynchronous preparation, multi-chat fairness and identity isolation, and replacement-worker restart/resume using shared fake IndexedDB stores.
 - **Exact-SHA CI:** run [#664](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52698961550) checked out `0eb41400f29fe974ff25c452b43d8afade505ae0`; its exact-checkout assertion passed. The six dedicated chunk-worker tests passed; focused Conversation Memory passed 107/107; focused R4 integration passed 144/144; complete extension suite passed 461/461 with zero failures, cancellations or skips; configured JavaScript syntax checks passed. Job logs were independently inspected.
 - **Checkpoint-triggered CI:** run [#665](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52699070220) checked out exact checkpoint commit `3a1c2866d744dd4d428b41bd98a365bf7842bb2f` and all workflow steps succeeded. No workflow run was returned for the later checkpoint-only re-verification commit; the production and test tree remains identical to the exact-SHA-tested tree at `0eb41400f29fe974ff25c452b43d8afade505ae0`.
-- **Decision:** Gate 3 remains independently approved. Gate 4 is the next permitted R4B Stage 2 gate. R5 remains blocked until R4B/R4C sequencing requirements are met. Live SillyTavern/provider/Android checks remain deferred until all R1–R6 implementation is complete.
+- **Decision:** Gate 3 remains independently approved. Gate 4 is the next permitted R4B Stage 2 gate. R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout until R4B/R4C sequencing requirements are met. Live SillyTavern/provider/Android checks remain deferred until all R1–R6 implementation is complete.
 
 ## R4B Stage 2 — Gate 4 independent audit approval (2026-12-30)
 
@@ -894,7 +894,7 @@ The finalized specification is in `docs/BUILD_PLAN.md`. It requires AI-only sema
 - Tokenizer accuracy is not provider-wire accuracy: even a host tokenizer count cannot account for backend framing, tool schemas, multimodal serialization or provider-side transformations unless the provider supplies authoritative request counting.
 - Automated tests added for missing, complete, partial and incompatible capability descriptors and estimate-only/malformed counts. These tests establish the adapter's fail-closed behaviour only; they do not establish a SillyTavern integration.
 - Audit boundary: this commit does not claim completion of the full R4A/R4B/R4C adversarial matrix. The broader generation-overlap matrix, structured/non-text prompt preservation matrix, backup/restore erasure matrix, and full FictionLab export immutability audit remain unverified by this checkpoint. Existing R4A/R4B acceptance is not reopened absent a demonstrated regression; R4C remains unaccepted.
-- Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Do not begin trusted character knowledge acquisition, R5 or R6.
+- Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Do not begin trusted character knowledge acquisition or R6 at that historical checkpoint; the R5 restriction is superseded by Option A.
 
 
 ### R4 correction — legacy SillyTavern integration routes investigated (2026-12-31)
@@ -1044,7 +1044,7 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Complete extension suite:** 781/781 passed; zero failures, zero skipped, zero todos.
 - **Syntax:** configured JavaScript syntax check completed successfully. All workflow steps, including cleanup, completed successfully; no skipped/cancelled steps.
 - **Dependency reproducibility:** `npm ci` passed against the committed `fake-indexeddb@6.2.5` manifest and lockfile.
-- **Acceptance boundary:** this verifies the real IndexedDB rollback regression and stricter fail-closed capability validator. It does not supply the required companion host patch, raw/ordinary dispatch isolation, provider snapshot binding or prompt-registry isolation. Task 1 remains **NOT ACCEPTED**. R4C remains **NOT ACCEPTED** and R5 remains blocked. This evidence does not establish live SillyTavern/provider/Android acceptance.
+- **Acceptance boundary:** this verifies the real IndexedDB rollback regression and stricter fail-closed capability validator. It does not supply the required companion host patch, raw/ordinary dispatch isolation, provider snapshot binding or prompt-registry isolation. Task 1 remains **NOT ACCEPTED**. R4C remains **NOT ACCEPTED** and R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout. This evidence does not establish live SillyTavern/provider/Android acceptance.
 
 
 ### R4 Task 1 — final scheduled-write abort-event verification
@@ -1054,7 +1054,7 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Raw checkout:** `Verified checkout SHA: 61ac2a4fb63f6994f2d46b63e33414f9110f837e`, exact match.
 - The real-IDB test now awaits both the production write rejection and the actual transaction abort event after an instrumented native `put()` has returned an `IDBRequest`. It reads the old envelope in a new transaction and asserts deep equality. The second transaction-error path also awaits abort and verifies that the last committed record survives; a subsequent valid write succeeds.
 - **Focused playthrough integration:** 165/165 passed, including the new real-IDB regression. **Complete extension suite:** 781/781 passed; zero failures, zero skips, zero todos. All configured focused suites passed. Syntax checks passed. No workflow job or step was skipped or cancelled.
-- **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 remains blocked.
+- **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout.
 
 
 ## Option A pure-extension R4 closeout — 2026-12-31
