@@ -475,8 +475,61 @@ export function createMemoryProfileAdapter({
         })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}
     }
 
+    async function requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation, signal } = {}) {
+        if (!identity?.valid || typeof sourceFingerprint !== "string" || !/^[a-f0-9]{64}$/i.test(sourceFingerprint) ||
+            typeof fenceHash !== "string" || !/^[a-f0-9]{64}$/i.test(fenceHash) ||
+            !Number.isSafeInteger(generation) || generation < 1 || input?.status !== "ok" ||
+            !Array.isArray(input.segments) || !input.segments.length || input.sourceFingerprint !== sourceFingerprint ||
+            input.identity?.chatId !== identity.chatId || input.identity?.branchId !== identity.branchId) {
+            return { status: "invalid-request" };
+        }
+        if (signal?.aborted) return { status: "cancelled" };
+        const profileId = getSelection();
+        if (!profileId) return { status: "missing-profile" };
+        const key = identity.storageKey + ":" + sourceFingerprint + ":r4c:" + generation + ":" + fenceHash;
+        if (inFlight.has(key)) return inFlight.get(key);
+        const task = (async () => {
+            const controller = new AbortController();
+            const abort = () => controller.abort(signal?.reason || "cancelled");
+            signal?.addEventListener?.("abort", abort, { once: true });
+            try {
+                const service = await getService();
+                const profiles = service.getSupportedProfiles();
+                if (!Array.isArray(profiles) || !profiles.some(item => item?.id === profileId)) return { status: "missing-profile" };
+                const family = inspectProfile(service.getProfile(profileId), service);
+                const settings = getGenerationSettings();
+                const prompt = [
+                    "Compact only the supplied validated claim segments. Return JSON only with a segments array.",
+                    "Return exactly one segment for each input claim, in the same order. Do not add, omit, merge, split or reorder claims.",
+                    "Each output segment must echo claimId, summaryIds, sourceRefs, chronology, certainty, polarity, sourceContentStatus, relation, attribution, visibility, circulationOrigin and visibilityLocation exactly.",
+                    "Only shorten the text field. Do not add facts, causality, chronology, participants, locations, origins, certainty or awareness.",
+                    "Do not rewrite verbatim dialogue. No source transcript or evidence quote is supplied.",
+                    "Fence: " + fenceHash + " | generation: " + generation,
+                    JSON.stringify(input)
+                ].join("\n");
+                const response = await service.sendRequest(profileId, prompt, settings.maxTokens,
+                    { stream: false, signal: controller.signal, extractData: true,
+                        includePreset: false, includeInstruct: false, instructSettings: {} },
+                    buildSamplerPayload(family, settings));
+                const raw = typeof response === "string" ? response : response?.content;
+                if (typeof raw !== "string" || !raw.trim() || raw.length > 250000) return { status: "invalid-response" };
+                let record;
+                try { record = JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i, "").replace(/\s*\u0060{3}$/i, "")); }
+                catch { return { status: "invalid-response" }; }
+                return { status: "success", record };
+            } catch (error) {
+                return { status: errorStatus(error, false, signal) };
+            } finally {
+                signal?.removeEventListener?.("abort", abort);
+            }
+        })();
+        inFlight.set(key, task);
+        try { return await task; }
+        finally { if (inFlight.get(key) === task) inFlight.delete(key); }
+    }
+
     return Object.freeze({
         listProfiles, selectProfile, getSelection, getGenerationSettings,
-        updateGenerationSettings, requestMemory, requestHierarchy
+        updateGenerationSettings, requestMemory, requestHierarchy, requestCompaction
     });
 }
