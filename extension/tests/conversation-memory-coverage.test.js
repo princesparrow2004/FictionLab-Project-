@@ -86,3 +86,24 @@ test("prompt reconstruction replaces one older contiguous run and preserves rece
     assert.deepEqual(result.messages.slice(1), messages.slice(1));
     assert.equal(messages[0].mes, undefined);
 });
+
+
+test("dialogue-bearing source IDs are excluded from reconstruction coverage", async () => {
+    const result = await deriveWholeMessageCoverage({ identity, sources: [source], claims: [claim],
+        summaries: [summary], sourceFingerprint, excludedMessageIds: ["m1"] });
+    assert.equal(result.status, "ok");
+    assert.equal(result.messages.length, 0);
+});
+
+test("duplicate prompt source IDs reject reconstruction instead of reusing one proof", () => {
+    const duplicate = [
+        { extra: { fictionlabMemorySourceId: "m1" }, original_mes: source.text, index: 0 },
+        { extra: { fictionlabMemorySourceId: "m1" }, original_mes: source.text, index: 1 },
+        { mes: "recent", index: 2 }
+    ];
+    const result = reconstructPromptMessages(duplicate, { status: "ok", messages: [
+        { messageId: "m1", sourceText: source.text, messageIndex: 0 }
+    ] }, { content: "Compacted context", recentWindow: 1 });
+    assert.equal(result.status, "rejected");
+    assert.equal(result.messages, duplicate);
+});
