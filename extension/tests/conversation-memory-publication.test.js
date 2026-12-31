@@ -597,7 +597,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
     await worker.flush();
 
     assert.deepEqual(workerErrors, []);
-    assert.ok(providerCalls >= 7, "the real adapter must dispatch extraction and all scene/chapter/arc/volume hierarchy requests");
+    assert.ok(providerCalls >= 7, "the real adapter must dispatch extraction and all scene/chapter/arc/volume hierarchy requests: " + JSON.stringify({ providerCalls, hierarchyKinds, workerErrors }));
     assert.deepEqual([...new Set(hierarchyKinds)].sort(), ["arc", "chapter", "scene", "volume"]);
     assert.equal(hierarchyKinds.filter(kind => kind === "scene").length, 4,
         "the real worker must request each independently grouped scene");
