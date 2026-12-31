@@ -93,7 +93,7 @@ test("multi-claim compaction rejects reordered, duplicate, missing and fabricate
         { claimId: "c1", summaryIds: ["s1"] }, { claimId: "c2", summaryIds: ["s1"] }
     ] };
     const input = buildValidatedCompactionInput(snapshot, selection, identity, snapshot.sourceFingerprint);
-    assert.equal(input.status, "ok");
+    assert.equal(input.status, "ok", input.reason);
     const compacted = input.segments.map((segment, index) => ({
         ...segment, text: index === 0 ? "Mira keeps the key." : "Celeste sees the map."
     }));
