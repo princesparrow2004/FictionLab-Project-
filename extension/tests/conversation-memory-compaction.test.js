@@ -24,6 +24,10 @@ test("compaction input contains only verified claim summaries and stable source 
     assert.equal(input.segments[0].text, "Mira holds the silver key.");
     assert.equal(input.segments[0].claimText, claim.text);
     assert.equal(input.segments[0].summaryMaterial[0].summaryId, "s1");
+    assert.deepEqual(input.segments[0].summaryMaterial[0].sourceRefs, [ref]);
+    assert.deepEqual(input.segments[0].attribution, claim.attribution);
+    assert.equal(input.segments[0].visibility, "private");
+    assert.equal(input.segments[0].visibilityLocation, "Study");
     assert.equal(input.segments[0].sourceRefs[0].sourceHash, ref.sourceHash);
     assert.equal("evidenceQuote" in input.segments[0].sourceRefs[0], false);
     assert.equal(JSON.stringify(input).includes("Mira key"), false);
@@ -137,4 +141,21 @@ test("rendered compaction budget counts prefix, visibility labels and separators
     const renderedRejected = await validateCompactionProposal(input, { segments: [candidate] },
         { countTokens, maxTokens: accepted.budget.renderedTokens - 1 });
     assert.equal(renderedRejected.reason, "rendered-compacted-context-over-budget");
+});
+
+
+test("compaction input rejects duplicate summary and claim identities and preserves correction links", () => {
+    const duplicateClaim = structuredClone(memory);
+    duplicateClaim.claims.push(structuredClone(duplicateClaim.claims[0]));
+    assert.equal(buildValidatedCompactionInput(duplicateClaim, retrieved, identity,
+        duplicateClaim.sourceFingerprint).status, "rejected");
+    const duplicateSummary = structuredClone(memory);
+    duplicateSummary.summaries.push(structuredClone(duplicateSummary.summaries[0]));
+    assert.equal(buildValidatedCompactionInput(duplicateSummary, retrieved, identity,
+        duplicateSummary.sourceFingerprint).status, "rejected");
+    const correction = structuredClone(memory);
+    correction.claims[0].relation = { type: "correction", targetClaimId: "c0" };
+    const input = buildValidatedCompactionInput(correction, retrieved, identity, correction.sourceFingerprint);
+    assert.equal(input.status, "ok");
+    assert.deepEqual(input.segments[0].relation, { type: "correction", targetClaimId: "c0" });
 });
