@@ -1,22 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deriveWholeMessageCoverage, reconstructPromptMessages } from "../extension/conversation-memory-coverage.js";
+import { sha256Hex } from "../extension/runtime-contract.js";
 
 const identity = { valid: true, chatId: "chat-a", branchId: "branch-a" };
 const source = { messageId: "m1", chatId: "chat-a", branchId: "branch-a", sourceHash: "a".repeat(64),
     sourceOrdinal: 0, messageIndex: 0, text: "Alice arrived." };
+const sourceFingerprint = await sha256Hex("m1:" + source.sourceHash);
 const ref = { messageId: "m1", sourceHash: source.sourceHash, chatId: "chat-a", branchId: "branch-a",
     sourceOrdinal: 0, start: 0, end: source.text.length, evidenceQuote: source.text };
 const claim = { id: "c1", modelVersion: 2, groundingStatus: "verified", supportGroups: [[ref]] };
 const sourceRange = { messageId: ref.messageId, sourceHash: ref.sourceHash, chatId: ref.chatId,
     branchId: ref.branchId, start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal };
-const summary = { id: "s1", sourceFingerprint: "f".repeat(64), claimIds: ["c1"],
+const summary = { id: "s1", sourceFingerprint, claimIds: ["c1"],
     sourceRanges: [sourceRange], text: "Alice arrived.", revision: 1,
     contentHash: JSON.stringify({ text: "Alice arrived.", sourceRanges: [sourceRange] }) };
 
 test("whole-message coverage requires complete exact evidence and validated summary ownership", async () => {
     const result = await deriveWholeMessageCoverage({ identity, sources: [source], claims: [claim],
-        summaries: [summary], sourceFingerprint: "f".repeat(64) });
+        summaries: [summary], sourceFingerprint });
     assert.equal(result.status, "ok");
     assert.equal(result.messages.length, 1);
     assert.deepEqual(result.messages[0].intervals.map(item => item.kind), ["memory"]);
@@ -25,7 +27,7 @@ test("whole-message coverage requires complete exact evidence and validated summ
 test("one uncovered non-whitespace interval prevents replacement eligibility", async () => {
     const changed = { ...source, text: "Alice arrived. Then she left." };
     const result = await deriveWholeMessageCoverage({ identity, sources: [changed], claims: [claim],
-        summaries: [summary], sourceFingerprint: "f".repeat(64) });
+        summaries: [summary], sourceFingerprint });
     assert.equal(result.messages.length, 0);
 });
 
@@ -37,14 +39,14 @@ test("claim quotation coverage cannot certify the rest of a message", async () =
     const partialSummary = { ...summary, sourceRanges: [partialRange] };
     partialSummary.contentHash = JSON.stringify({ text: partialSummary.text, sourceRanges: [partialRange] });
     const result = await deriveWholeMessageCoverage({ identity, sources: [partialSource], claims: [partialClaim],
-        summaries: [partialSummary], sourceFingerprint: "f".repeat(64) });
+        summaries: [partialSummary], sourceFingerprint });
     assert.equal(result.messages.length, 0);
 });
 
 test("foreign source identity and hash cannot establish coverage", async () => {
     const foreign = { ...claim, supportGroups: [[{ ...ref, messageId: "other" }]] };
     const result = await deriveWholeMessageCoverage({ identity, sources: [source], claims: [foreign],
-        summaries: [summary], sourceFingerprint: "f".repeat(64) });
+        summaries: [summary], sourceFingerprint });
     assert.equal(result.messages.length, 0);
 });
 
@@ -55,14 +57,14 @@ test("overlapping evidence intervals reject coverage atomically", async () => {
     const combined = { ...summary, claimIds: ["c1", "c2"], sourceRanges: ranges };
     combined.contentHash = JSON.stringify({ text: combined.text, sourceRanges: ranges });
     const result = await deriveWholeMessageCoverage({ identity, sources: [source], claims: [claim, overlap],
-        summaries: [combined], sourceFingerprint: "f".repeat(64) });
+        summaries: [combined], sourceFingerprint });
     assert.equal(result.status, "rejected");
     assert.equal(result.reason, "overlapping-source-coverage");
 });
 
 test("missing or stale summary coverage fails closed", async () => {
     const missing = await deriveWholeMessageCoverage({ identity, sources: [source], claims: [claim],
-        summaries: [], sourceFingerprint: "f".repeat(64) });
+        summaries: [], sourceFingerprint });
     const stale = await deriveWholeMessageCoverage({ identity, sources: [source], claims: [claim],
         summaries: [summary], sourceFingerprint: "e".repeat(64) });
     assert.equal(missing.messages.length, 0);
