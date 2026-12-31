@@ -709,17 +709,8 @@ function recentDateFromMessages(messages, adapterConfig) {
     return extractLatestStoryDate(messages, adapterConfig?.dateExtractor);
 }
 
-if (typeof globalThis.jQuery === "function") {
-    globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
-    // Preserve the former developer-console global for existing integrations.
-    globalThis.FunctionLabRuntime = globalThis.FictionLabRuntime;
-    
-    globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor({
-        getContext,
-        getStorage: getBlueprintStorage,
-        resolveBlueprint: resolveScenarioBlueprint,
-        toastr: globalThis.toastr,
-        onReady: async (loadedBlueprint, context, chat, contextSize, abort, type, request = {}) => {
+export function createProductionGenerationOnReady(dependencies = {}) {
+        return async (loadedBlueprint, context, chat, contextSize, abort, type, request = {}) => {
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
             const memoryGeneration = ++promptFenceGeneration;
             const requestOwnsChat = () => typeof request.ownsChat !== "function" || request.ownsChat(chat);
@@ -740,15 +731,15 @@ if (typeof globalThis.jQuery === "function") {
             blueprint = deepFreeze(loadedBlueprint);
             blueprintLoadError = "";
             blueprintChatKey = thisChat;
-            renderStatus();
-            const stateLoad = await loadChatState(context, blueprint);
+            (dependencies.renderStatus || renderStatus)();
+            const stateLoad = await (dependencies.loadChatState || loadChatState)(context, blueprint);
             if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) {
                 request.reject?.();
                 return;
             }
             if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") {
                 blueprintLoadError = "Playthrough state unavailable for generation: " + (stateLoad.error || stateLoad.status);
-                clearFictionLabPrompts(context);
+                (dependencies.clearFictionLabPrompts || clearFictionLabPrompts)(context);
                 console.error("[FictionLab] " + blueprintLoadError);
                 renderStatus();
                 request.reject?.();
@@ -766,7 +757,7 @@ if (typeof globalThis.jQuery === "function") {
                 state.currentStoryDate = result.currentStoryDate;
                 state.currentStoryDateSource = result.currentStoryDateSource;
                 if (!requestIsOwned()) return;
-                try { await persistChatState(context); }
+                try { await (dependencies.persistChatState || persistChatState)(context); }
                 catch (error) { console.warn("[FictionLab] Automatic story-date state update was not persisted:", error); }
                 if (!requestIsOwned()) return;
             }
@@ -776,7 +767,7 @@ if (typeof globalThis.jQuery === "function") {
                 .map(Number).find(value => Number.isFinite(value) && value > 0) || 0;
             const assembleOptions = { cap: settings.cap, capUnit: settings.capUnit, contextLimitTokens: providerLimit, reservedTokens };
             const promptSource = buildDynamicPlaythroughPromptSource(blueprint, state);
-            const sections = await applyProviderTokenBudget({
+            const sections = await (dependencies.applyProviderTokenBudget || applyProviderTokenBudget)({
                 source: promptSource, result, options: assembleOptions, context, assemble: assemblePrompt,
                 isCurrent: () => requestIsCurrent() && requestIsOwned() && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
@@ -1059,6 +1050,20 @@ if (typeof globalThis.jQuery === "function") {
             });
             if (!registrationCompleted) return;
         }
+    };
+}
+
+if (typeof globalThis.jQuery === "function") {
+    globalThis.FictionLabRuntime = Object.freeze({ setScenarioAdapterConfig, getScenarioAdapterConfig });
+    // Preserve the former developer-console global for existing integrations.
+    globalThis.FunctionLabRuntime = globalThis.FictionLabRuntime;
+    
+    globalThis.functionLabGenerateInterceptor = createFictionLabGenerateInterceptor({
+        getContext,
+        getStorage: getBlueprintStorage,
+        resolveBlueprint: resolveScenarioBlueprint,
+        toastr: globalThis.toastr,
+        onReady: createProductionGenerationOnReady(),
     });
     
     function bindChatGuards(context) {
