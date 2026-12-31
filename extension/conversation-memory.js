@@ -301,9 +301,9 @@ export function validateConversationMemory(memory, identity) {
         }
         if (claim.modelVersion === MEMORY_MODEL_VERSION && claim.visibility != null) {
             const visibilityCues = {
-                public: /\\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\\b/i,
-                private: /\\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\\b/i,
-                rumor: /\\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\\b/i
+                public: /\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\b/i,
+                private: /\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\b/i,
+                rumor: /\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\b/i
             };
             const refs = claim.supportGroups.flat();
             if (!visibilityCues[claim.visibility] || !refs.some(ref => visibilityCues[claim.visibility].test(ref.evidenceQuote || ""))) {

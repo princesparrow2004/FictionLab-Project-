@@ -396,9 +396,9 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
         }
         if (structuredPipeline) {
             if (claim.visibility != null) {
-                const cue = { public: /\\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\\b/i,
-                    private: /\\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\\b/i,
-                    rumor: /\\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\\b/i }[claim.visibility];
+                const cue = { public: /\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\b/i,
+                    private: /\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\b/i,
+                    rumor: /\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\b/i }[claim.visibility];
                 if (!cue || !claim.supportGroups.flat().some(ref => cue.test(ref.evidenceQuote))) {
                     fail("invalid-chunk-result", "Claim visibility classification is not explicit in its owned evidence.");
                 }

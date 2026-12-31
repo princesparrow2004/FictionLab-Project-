@@ -15,9 +15,9 @@ const VISIBILITY_VALUES = new Set(["public", "private", "rumor"]);
 function visibilityCueMatches(value, quote) {
     if (typeof value !== "string" || typeof quote !== "string") return false;
     const patterns = {
-        public: /\\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\\b/i,
-        private: /\\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\\b/i,
-        rumor: /\\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\\b/i
+        public: /\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\b/i,
+        private: /\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\b/i,
+        rumor: /\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\b/i
     };
     return patterns[value]?.test(quote) === true;
 }

@@ -55,6 +55,9 @@ function proposal(source, overrides = {}) {
         chapterKey: overrides.chapterKey || "chapter-one",
         relation: overrides.relation || { type: "none", targetClaimId: null },
         reportedSpeaker: overrides.reportedSpeaker,
+        visibility: overrides.visibility,
+        circulationOrigin: overrides.circulationOrigin,
+        visibilityLocation: overrides.visibilityLocation,
         supportGroups: overrides.supportGroups || [[{
             messageId: source.messageId, sourceHash: source.sourceHash,
             chatId: source.chatId, branchId: source.branchId,
