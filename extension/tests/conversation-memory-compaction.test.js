@@ -46,11 +46,11 @@ test("compaction rejects missing, duplicate, reordered or epistemically altered 
         threadId: input.segments[0].threadId, sourceContentStatus: input.segments[0].sourceContentStatus, relation: input.segments[0].relation,
         attribution: input.segments[0].attribution, visibility: "private", circulationOrigin: null,
         visibilityLocation: "Study" };
-    const accepted = await validateCompactionProposal(input, { segments: [base] }, { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 20 });
+    const accepted = await validateCompactionProposal(input, { segments: [base] }, { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 100 });
     assert.equal(accepted.status, "ok");
     assert.ok(accepted.content.startsWith(AI_COMPACTED_SUMMARY_PREFIX));
     const changed = await validateCompactionProposal(input, { segments: [{ ...base, polarity: "negative" }] },
-        { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 20 });
+        { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 100 });
     assert.equal(changed.status, "rejected");
     const expanded = await validateCompactionProposal(input, { segments: [{ ...base, text: "Mira holds the silver key, and the vault is open." }] },
         { countTokens: async () => 4, maxTokens: 20 });
@@ -115,4 +115,26 @@ test("compaction input rejects foreign branch references and never includes raw 
     assert.equal(buildValidatedCompactionInput(foreign, retrieved, identity, foreign.sourceFingerprint).status, "rejected");
     const input = buildValidatedCompactionInput(memory, retrieved, identity, memory.sourceFingerprint);
     assert.equal(JSON.stringify(input).includes("Mira key"), false);
+});
+
+
+test("rendered compaction budget counts prefix, visibility labels and separators", async () => {
+    const input = buildValidatedCompactionInput(memory, retrieved, identity, memory.sourceFingerprint);
+    const candidate = { claimId: "c1", text: "Mira keeps the key.", summaryIds: ["s1"],
+        summaryMaterial: input.segments[0].summaryMaterial,
+        sourceRefs: input.segments[0].sourceRefs, chronology: input.segments[0].chronology,
+        certainty: "explicit", polarity: "affirmative", sourceContentStatus: input.segments[0].sourceContentStatus,
+        eventTime: input.segments[0].eventTime, temporalQualifier: input.segments[0].temporalQualifier,
+        threadId: input.segments[0].threadId, relation: input.segments[0].relation, attribution: input.segments[0].attribution,
+        visibility: "private", circulationOrigin: null, visibilityLocation: "Study" };
+    const countTokens = async value => Math.ceil(value.length / 5);
+    const accepted = await validateCompactionProposal(input, { segments: [candidate] },
+        { countTokens, maxTokens: 100 });
+    assert.equal(accepted.status, "ok");
+    assert.equal(accepted.budget.renderedTokens, await countTokens(accepted.content));
+    const contentOnlyWouldFit = await countTokens(candidate.text) <= 8;
+    assert.equal(contentOnlyWouldFit, true);
+    const renderedRejected = await validateCompactionProposal(input, { segments: [candidate] },
+        { countTokens, maxTokens: accepted.budget.renderedTokens - 1 });
+    assert.equal(renderedRejected.reason, "rendered-compacted-context-over-budget");
 });
