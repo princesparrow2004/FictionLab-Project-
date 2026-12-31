@@ -10,7 +10,7 @@ const claim = { id: "c1", modelVersion: 2, groundingStatus: "verified", text: "M
     certainty: "explicit", polarity: "affirmative", eventTime: null, temporalQualifier: null, threadId: "thread-1", sourceContentStatus: "source-attested-truth-not-established",
     relation: { type: "none", targetClaimId: null }, attribution: { sourceSpeakers: ["Mira"], subject: null, subjectCharacterId: null, subjectAttributionStatus: null, reportedSpeakerCandidate: null, reportedSpeakerCharacterId: null, reportedSpeakerStatus: null, addresseeCharacterId: null },
     visibility: "private", visibilityLocation: "Study" };
-const memory = { sourceFingerprint: "b".repeat(64), claims: [claim], summaries: [
+const memory = { identity: { chatId: "chat-a", branchId: "branch-a" }, sourceFingerprint: "b".repeat(64), claims: [claim], summaries: [
     { id: "s1", sourceFingerprint: "b".repeat(64), claimIds: ["c1"], sourceRanges: [ref], revision: 1,
         kind: "scene", key: "scene-1", partIndex: 0, parentId: null, text: "Mira holds the silver key.",
         contentHash: JSON.stringify({ text: "Mira holds the silver key.", sourceRanges: [ref], parentId: null,
@@ -21,7 +21,9 @@ const retrieved = { status: "ok", claims: [{ claimId: "c1", summaryIds: ["s1"] }
 test("compaction input contains only verified claim summaries and stable source identities", () => {
     const input = buildValidatedCompactionInput(memory, retrieved, identity, memory.sourceFingerprint);
     assert.equal(input.status, "ok");
-    assert.equal(input.segments[0].text, claim.text);
+    assert.equal(input.segments[0].text, "Mira holds the silver key.");
+    assert.equal(input.segments[0].claimText, claim.text);
+    assert.equal(input.segments[0].summaryMaterial[0].summaryId, "s1");
     assert.equal(input.segments[0].sourceRefs[0].sourceHash, ref.sourceHash);
     assert.equal("evidenceQuote" in input.segments[0].sourceRefs[0], false);
     assert.equal(JSON.stringify(input).includes("Mira key"), false);
@@ -38,7 +40,7 @@ test("unvalidated claims and stale summary ranges are rejected before provider w
 
 test("compaction rejects missing, duplicate, reordered or epistemically altered claims atomically", async () => {
     const input = buildValidatedCompactionInput(memory, retrieved, identity, memory.sourceFingerprint);
-    const base = { claimId: "c1", text: "Mira keeps the key.", summaryIds: ["s1"], sourceRefs: input.segments[0].sourceRefs,
+    const base = { claimId: "c1", text: "Mira keeps the key.", summaryIds: ["s1"], summaryMaterial: input.segments[0].summaryMaterial, sourceRefs: input.segments[0].sourceRefs,
         chronology: input.segments[0].chronology, certainty: "explicit", polarity: "affirmative",
         eventTime: input.segments[0].eventTime, temporalQualifier: input.segments[0].temporalQualifier,
         threadId: input.segments[0].threadId, sourceContentStatus: input.segments[0].sourceContentStatus, relation: input.segments[0].relation,
@@ -57,7 +59,7 @@ test("compaction rejects missing, duplicate, reordered or epistemically altered 
 
 test("compaction contraction and token budgets fail closed", async () => {
     const input = buildValidatedCompactionInput(memory, retrieved, identity, memory.sourceFingerprint);
-    const candidate = { claimId: "c1", text: "Mira holds the key.", summaryIds: ["s1"],
+    const candidate = { claimId: "c1", text: "Mira holds the key.", summaryIds: ["s1"], summaryMaterial: input.segments[0].summaryMaterial,
         sourceRefs: input.segments[0].sourceRefs, chronology: input.segments[0].chronology,
         certainty: "explicit", polarity: "affirmative", sourceContentStatus: input.segments[0].sourceContentStatus,
         eventTime: input.segments[0].eventTime, temporalQualifier: input.segments[0].temporalQualifier,
