@@ -28,16 +28,21 @@ Before coding, inspect current `main` and live source, not this assignment's bas
 
 ## Implementation sequence
 
-### R5A — Dashboard and scenario browser
+### R5A — FictionLab website UI parity and scenario experience
 
-- Build a compact, accessible, mobile-first dashboard inside the existing extension drawer; do not introduce a competing navigation shell.
-- Browse characters/NPCs, locations, factions, items, lore, links and conditions only where verified source data supports them. Label unknown/unsupported data rather than inferring.
-- Visibly separate immutable blueprint/source data from mutable per-chat playthrough state.
-- Route all state edits through existing validation, identity, revision/CAS and persistence APIs. Never mutate blueprint objects.
-- Add bounded search/filtering, deterministic ordering, record details and existing activation/exclusion trace where available.
-- Reuse existing lore-mode, budget, date and scan-depth controls; do not duplicate or change their semantics.
-- Handle empty, malformed, partial, large and unavailable data without blocking generation.
-- Make repeated mount/unmount, drawer reopen and rapid chat switching safe: no duplicate listeners, stale async publication or retained previous-chat data.
+**Visual/interaction target:** Recreate the complete user-visible FictionLab scenario interface as a faithful 1:1 experience inside the SillyTavern extension, using the user's supplied screenshots and a verified inventory of the accessible FictionLab website UI as the reference. A generic dashboard, JSON/details browser, or approximate themed substitute does not satisfy R5A.
+
+- Before implementation, inspect accessible FictionLab scenario pages and record a reference inventory: page/section hierarchy, typography, colours, spacing, decorative elements, responsive breakpoints, image treatment, character/portrait galleries, rarity/group sections, maps, navigation, controls, empty/loading/error states and observable interactions. Capture reference screenshots at representative desktop and narrow Android viewport sizes where access is available. Do not infer unseen pages or states from the supplied screenshots.
+- Reproduce the complete user-visible scenario presentation, including layout, styling, visual hierarchy, section ordering, maps/illustrations, character cards and galleries, labels, badges, navigation and interaction behaviour wherever the authorized scenario export supplies the required data/assets. Preserve responsive behaviour and visual identity rather than replacing it with SillyTavern's generic form styling.
+- Build it within the existing extension drawer/mount lifecycle. Reuse host infrastructure without letting host styling or navigation materially alter the FictionLab presentation. Avoid a second competing navigation shell.
+- Bind every rendered section to verified canonical source fields and explicit asset references. Keep immutable blueprint/source data separate from mutable per-chat playthrough state; visibly distinguish read-only source content from editable state.
+- Preserve unknown fields and unsupported records in the package. Never fabricate content, field semantics, character associations, map markers or visual assets. Show an explicit compatibility warning for data the runtime cannot interpret instead of silently omitting it.
+- Route state edits through existing validation, identity, revision/CAS and persistence APIs. Never mutate blueprint objects.
+- Reuse existing lore-mode, budget, date and scan-depth controls without duplicating or changing their semantics; integrate them into the matching presentation rather than creating conflicting controls.
+- Handle loading, empty, malformed, partial, large and unavailable data without blocking generation. Make repeated mount/unmount, drawer reopen and rapid chat switching safe: no duplicate listeners, stale async publication or retained previous-chat data.
+- Provide deterministic visual-regression coverage for representative reference pages and responsive viewports. Document differences that cannot be reproduced because authorized exports lack source data/assets or the website reference is inaccessible.
+
+**Parity acceptance:** every reference page/section/state in the captured inventory has a corresponding implementation and test or documented host-only validation. Screenshot comparisons at agreed viewport sizes must demonstrate faithful layout, typography, colour, spacing, imagery and responsive behaviour. A record-list/JSON viewer alone is an automatic failure.
 
 ### R5B — Explicit asset and portrait mapping
 
