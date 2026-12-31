@@ -1161,3 +1161,64 @@ test("provider evidence quotes reject repeated occurrences and quotes outside th
     assert.match(result.rejected[0].errors.join(" "), /ambiguous/i);
     assert.match(result.rejected[1].errors.join(" "), /owned/i);
 });
+
+test("visibility metadata is additive, quote-grounded, and independent of audience size", async () => {
+    const publicSource = source("visibility-public", "The eastern gate is publicly accessible to everyone.", 20);
+    const privateSource = source("visibility-private", "This is a private secret in the Locked Study, shared by many people.", 21);
+    const rumorSource = source("visibility-rumor", "A rumor from Dorm B says the professor took a bribe.", 22);
+    const proposals = [
+        proposal(publicSource, { visibility: "public" }),
+        proposal(privateSource, { visibility: "private", visibilityLocation: "Locked Study" }),
+        proposal(rumorSource, { visibility: "rumor", circulationOrigin: "Dorm B" })
+    ];
+    const result = await validateStructuredMemoryClaims(proposals,
+        [publicSource, privateSource, rumorSource], identity,
+        [owned(publicSource), owned(privateSource), owned(rumorSource)]);
+    assert.equal(result.rejected.length, 0);
+    assert.deepEqual(result.accepted.map(claim => claim.visibility), ["public", "private", "rumor"]);
+    assert.equal(result.accepted[1].visibilityLocation, "Locked Study");
+    assert.equal(result.accepted[2].circulationOrigin, "Dorm B");
+    assert.equal(result.accepted[0].circulationOrigin, undefined);
+    const summaries = buildIncrementalMemorySummaries([], result.accepted, { sourceFingerprint: "a".repeat(64) }).summaries;
+    assert.ok(summaries.some(summary => summary.text.includes("[public]")));
+    assert.ok(summaries.some(summary => summary.text.includes("[private | location: Locked Study]")));
+    assert.ok(summaries.some(summary => summary.text.includes("[rumor | origin: Dorm B]")));
+});
+
+test("ungrounded visibility is omitted; fabricated, ambiguous and malformed location/origin are rejected", async () => {
+    const plain = source("visibility-plain", "Mira has the silver key.", 23);
+    const ungrounded = await validateStructuredMemoryClaims([
+        proposal(plain, { visibility: "public" })
+    ], [plain], identity, [owned(plain)]);
+    assert.equal(ungrounded.rejected.length, 0);
+    assert.equal(ungrounded.accepted[0].visibility, undefined);
+
+    const sourceWithLocation = source("visibility-location", "This private record is stored in the Locked Study.", 24);
+    const fabricated = await validateStructuredMemoryClaims([
+        proposal(sourceWithLocation, { visibility: "private", visibilityLocation: "West Tower" }),
+        proposal(sourceWithLocation, { visibility: "private", visibilityLocation: "Locked Study" , id: "bad-type" })
+    ], [sourceWithLocation], identity, [owned(sourceWithLocation)]);
+    assert.equal(fabricated.rejected.length, 1);
+    assert.equal(fabricated.accepted.length, 1);
+    assert.equal(fabricated.accepted[0].visibilityLocation, "Locked Study");
+
+    const invalid = await validateStructuredMemoryClaims([
+        proposal(plain, { visibility: "secret" })
+    ], [plain], identity, [owned(plain)]);
+    assert.equal(invalid.accepted.length, 0);
+    assert.equal(invalid.rejected.length, 1);
+});
+
+test("visibility metadata participates in stable identity and cross-chunk conflict detection", async () => {
+    const src = source("visibility-identity", "The file is publicly accessible.", 25);
+    const base = proposal(src, { visibility: "public" });
+    const changed = proposal(src, { visibility: null, id: "different-provider-id" });
+    const [left, right] = await Promise.all([
+        validateStructuredMemoryClaims([base], [src], identity, [owned(src)]),
+        validateStructuredMemoryClaims([changed], [src], identity, [owned(src)])
+    ]);
+    assert.notEqual(left.accepted[0].id, right.accepted[0].id);
+    const merged = mergeStructuredChunkClaims([left.accepted, right.accepted]);
+    assert.equal(merged.conflicts.length, 0);
+    assert.equal(merged.claims.length, 2);
+});

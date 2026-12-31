@@ -266,7 +266,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
         "subject", "subjectCandidate", "subjectCharacterId", "subjectAttributionStatus", "subjectAttributionEvidence", "reportedSpeakerCandidate",
         "reportedSpeakerCharacterId", "reportedSpeakerStatus", "reportedSpeakerAttributionEvidence", "addresseeCharacterId", "mentionedCharacterIds",
         "participantCharacterIds", "participantAttributionStatus", "witnessCharacterIds", "sourceContentStatus", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
-        "chapterKey", "arcKey", "volumeKey", "groupingStatus", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
+        "chapterKey", "arcKey", "volumeKey", "groupingStatus", "visibility", "circulationOrigin", "visibilityLocation", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
     const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
         "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus", "recipientId", "ownerChunkId"]);
     const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
@@ -323,6 +323,16 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                 (claim.relation.targetClaimId != null && (typeof claim.relation.targetClaimId !== "string" || claim.relation.targetClaimId.length > 160)) ||
                 !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)))) {
             fail("invalid-chunk-result", "Chunk result contains an invalid claim shape.");
+        }
+        if (claim.visibility != null && !["public", "private", "rumor"].includes(claim.visibility)) {
+            fail("invalid-chunk-result", "Claim visibility classification is invalid.");
+        }
+        for (const key of ["circulationOrigin", "visibilityLocation"]) {
+            const value = claim[key];
+            if (value != null && (typeof value !== "string" || !value.trim() || value.length > 240 ||
+                claim.supportGroups.flat().filter(ref => typeof ref.evidenceQuote === "string" && ref.evidenceQuote.includes(value)).length !== 1)) {
+                fail("invalid-chunk-result", "Claim visibility metadata is not uniquely quote-grounded.");
+            }
         }
         for (const group of claim.supportGroups) {
             if (!Array.isArray(group) || !group.length || group.length > 40) fail("invalid-chunk-result", "Chunk evidence groups are invalid.");
@@ -385,6 +395,18 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
             }
         }
         if (structuredPipeline) {
+            if (claim.visibility != null) {
+                const cue = { public: /\\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\\b/i,
+                    private: /\\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\\b/i,
+                    rumor: /\\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\\b/i }[claim.visibility];
+                if (!cue || !claim.supportGroups.flat().some(ref => cue.test(ref.evidenceQuote))) {
+                    fail("invalid-chunk-result", "Claim visibility classification is not explicit in its owned evidence.");
+                }
+                if ((claim.visibility !== "rumor" && claim.circulationOrigin != null) ||
+                    (claim.visibility !== "private" && claim.visibilityLocation != null)) {
+                    fail("invalid-chunk-result", "Visibility metadata field does not match its classification.");
+                }
+            }
             const groups = claim.supportGroups.map(group => group.slice().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start));
             const refs = groups.flat().slice().sort((a, b) =>

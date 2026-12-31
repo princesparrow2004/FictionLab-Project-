@@ -356,6 +356,8 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
                 provenance: {
                     groundingStatus: item.groundingStatus,
                     sourceContentStatus: item.sourceContentStatus || "source-attested-truth-not-established",
+                    visibility: item.visibility ?? null, circulationOrigin: item.circulationOrigin ?? null,
+                    visibilityLocation: item.visibilityLocation ?? null,
                     supportGroups: (item.supportGroups || []).map(group => group.map(ref => ({
                         messageId: ref.messageId, sourceHash: ref.sourceHash, chatId: ref.chatId,
                         branchId: ref.branchId, start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal,

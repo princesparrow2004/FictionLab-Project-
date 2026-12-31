@@ -287,6 +287,9 @@ export function validateConversationMemory(memory, identity) {
                     !Array.isArray(claim.attribution.witnessCharacterIds) || claim.attribution.witnessCharacterIds.length !== 0 ||
                     !Array.isArray(claim.witnessCharacterIds) || claim.witnessCharacterIds.length !== 0 ||
                     claim.sourceContentStatus !== "source-attested-truth-not-established")) ||
+                (claim.visibility != null && !["public", "private", "rumor"].includes(claim.visibility)) ||
+                (claim.circulationOrigin != null && (typeof claim.circulationOrigin !== "string" || !claim.circulationOrigin.trim() || claim.circulationOrigin.length > 240)) ||
+                (claim.visibilityLocation != null && (typeof claim.visibilityLocation !== "string" || !claim.visibilityLocation.trim() || claim.visibilityLocation.length > 240)) ||
                 !claim.relation || !["none", "correction", "contradiction", "update"].includes(claim.relation.type) ||
                 !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)) {
                 errors.push("A structured memory claim has invalid type, attribution, chronology or relationship metadata.");
@@ -295,6 +298,13 @@ export function validateConversationMemory(memory, identity) {
         if (claim.groundingStatus !== undefined &&
             !["verified", "manual", "legacy-unverified"].includes(claim.groundingStatus)) {
             errors.push("A memory claim has an invalid grounding status.");
+        }
+        if (claim.modelVersion === MEMORY_MODEL_VERSION) {
+            const refs = claim.supportGroups.flat();
+            for (const key of ["circulationOrigin", "visibilityLocation"]) if (claim[key] != null &&
+                refs.filter(ref => typeof ref.evidenceQuote === "string" && ref.evidenceQuote.includes(claim[key])).length !== 1) {
+                errors.push("A visibility metadata value is not uniquely grounded in a support quote.");
+            }
         }
         ids.add(claim.id);
         claimsById.set(claim.id, claim);

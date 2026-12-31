@@ -10,6 +10,38 @@ const RELATIONS = new Set(["none", "correction", "contradiction", "update"]);
 const MAX_CLAIM_TEXT = 2000;
 const MAX_SCENE_SUMMARY_CHARACTERS = 4000;
 const MAX_CHAPTER_SUMMARY_CHARACTERS = 10000;
+const MAX_VISIBILITY_FIELD = 240;
+const VISIBILITY_VALUES = new Set(["public", "private", "rumor"]);
+function visibilityCueMatches(value, quote) {
+    if (typeof value !== "string" || typeof quote !== "string") return false;
+    const patterns = {
+        public: /\\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\\b/i,
+        private: /\\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\\b/i,
+        rumor: /\\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\\b/i
+    };
+    return patterns[value]?.test(quote) === true;
+}
+function uniquelyQuoteGrounded(value, groups) {
+    if (value == null) return true;
+    if (typeof value !== "string" || !value.trim() || value.length > MAX_VISIBILITY_FIELD) return false;
+    return (groups || []).flat().filter(ref =>
+        typeof ref?.evidenceQuote === "string" && ref.evidenceQuote.includes(value)).length === 1;
+}
+function normalizeVisibility(proposal, groups) {
+    const visibility = proposal.visibility == null ? null : proposal.visibility;
+    if (visibility !== null && !VISIBILITY_VALUES.has(visibility)) return { valid: false };
+    for (const key of ["circulationOrigin", "visibilityLocation"]) {
+        if (proposal[key] != null && !uniquelyQuoteGrounded(proposal[key], groups)) return { valid: false };
+    }
+    const grounded = visibility !== null && groups.flat().some(ref =>
+        visibilityCueMatches(visibility, ref.evidenceQuote));
+    return {
+        valid: true,
+        visibility: grounded ? visibility : null,
+        circulationOrigin: grounded && visibility === "rumor" ? (proposal.circulationOrigin ?? null) : null,
+        visibilityLocation: grounded && visibility === "private" ? (proposal.visibilityLocation ?? null) : null
+    };
+}
 
 function reject(index, id, message) {
     return { index, id, errors: [message] };
@@ -265,6 +297,11 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             if (!rejected.some(item => item.index === index)) rejected.push(reject(index, proposal.id, "No complete evidence group passed structured grounding."));
             continue;
         }
+        const visibility = normalizeVisibility(proposal, validGroups);
+        if (!visibility.valid) {
+            rejected.push(reject(index, proposal.id, "Visibility metadata is malformed or not uniquely quote-grounded."));
+            continue;
+        }
         const orderedRefs = validGroups.flat().sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
         const first = orderedRefs[0];
@@ -290,7 +327,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
             arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
             volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
-            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
+            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
+            visibility: visibility.visibility, circulationOrigin: visibility.circulationOrigin,
+            visibilityLocation: visibility.visibilityLocation
         }));
         if (seen.has(stableClaimId)) {
             rejected.push(reject(index, proposal.id, "Duplicate semantic claim in one chunk."));
@@ -334,6 +373,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             participantCharacterIds: [], participantAttributionStatus: "unresolved",
             witnessCharacterIds: [],
             sourceContentStatus: "source-attested-truth-not-established",
+            ...(visibility.visibility ? { visibility: visibility.visibility } : {}),
+            ...(visibility.circulationOrigin ? { circulationOrigin: visibility.circulationOrigin } : {}),
+            ...(visibility.visibilityLocation ? { visibilityLocation: visibility.visibilityLocation } : {}),
             certainty: proposal.certainty,
             polarity: proposal.polarity,
             eventTime: proposal.eventTime == null ? null : proposal.eventTime.trim(),
@@ -418,12 +460,15 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
                 ? "[" + claim.certainty + "] " : claim.certainty === "reported" ? "[reported] " : "";
             const relation = claim.relation?.type && claim.relation.type !== "none"
                 ? "[" + claim.relation.type + "] " : "";
+            const visibility = claim.visibility === "public" ? "[public] " : claim.visibility === "private"
+                ? "[private" + (claim.visibilityLocation ? " | location: " + claim.visibilityLocation : "") + "] "
+                : claim.visibility === "rumor" ? "[rumor" + (claim.circulationOrigin ? " | origin: " + claim.circulationOrigin : "") + "] " : "";
             const epistemic = claim.sourceContentStatus === "source-attested-truth-not-established"
                 ? "[source-attested; truth unverified] " : "";
             const polarity = claim.polarity && claim.polarity !== "affirmative" ? "[" + claim.polarity + "] " : "";
             const temporal = claim.eventTime || claim.temporalQualifier
                 ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "";
-            return attribution + epistemic + qualifier + temporal + polarity + relation + claim.text;
+            return visibility + attribution + epistemic + qualifier + temporal + polarity + relation + claim.text;
         };
         const flush = () => {
             if (!part.length) return;
@@ -550,7 +595,7 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 continue;
             }
             const sameMeaning = ["kind", "text", "subjectCandidate", "reportedSpeakerCandidate", "certainty",
-                "polarity", "eventTime", "temporalQualifier", "sceneKey", "chapterKey", "arcKey", "volumeKey"].every(key =>
+                "polarity", "eventTime", "temporalQualifier", "sceneKey", "chapterKey", "arcKey", "volumeKey", "visibility", "circulationOrigin", "visibilityLocation"].every(key =>
                 (current[key] ?? null) === (claim[key] ?? null)) &&
                 JSON.stringify(current.relation) === JSON.stringify(claim.relation);
             if (!sameMeaning ||
