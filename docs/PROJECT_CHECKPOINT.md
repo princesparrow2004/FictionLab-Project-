@@ -1070,3 +1070,12 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
   - Phase R5: **Unblocked / next**.
   - Live SillyTavern, provider-wire HTTP byte inspection, and Android validation: **Deferred until after R6**.
 - **Verification rule:** GitHub Actions (`.github/workflows/extension-tests.yml`) is the sole test/syntax execution environment; verify the exact pushed commit SHA on GitHub Actions.
+
+## R5 plan and assignment documentation verification — 2026-12-31
+
+- **Exact documentation/workflow SHA:** `df2d67c13b94487ae8bb7cb623802762dad8ce75`.
+- **GitHub Actions:** push run [#1539](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52944687616), run ID `52944687616`, job ID `163919233721`, completed successfully.
+- **Exact checkout:** workflow `head_sha` and logged `Verified checkout SHA` both equal `df2d67c13b94487ae8bb7cb623802762dad8ce75`.
+- **Verification:** `npm ci` passed; every configured focused suite passed; complete extension suite `786/786`; failures 0, cancelled 0, skipped 0, todos 0; configured JavaScript syntax step passed; all job steps, including cleanup, completed successfully.
+- **Local verification limitation:** local execution was not possible in this environment because cloning the repository failed with DNS resolution failure for `github.com`. No local test pass is claimed. The updated build plan and assignment now require local focused/full/syntax verification during the implementation task, in addition to exact-SHA Actions acceptance.
+- **Scope:** documentation, R5 assignment and CI path-filter changes only; no R5 production code or new R5 tests are claimed. R5A/R5B/R5C remain assigned, not implemented.
