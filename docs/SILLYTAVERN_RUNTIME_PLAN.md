@@ -394,3 +394,51 @@ Added `extension/conversation-memory-sillytavern-adapter.js` to detect these par
 This is an evaluation of undocumented extension-side routes, not a refusal to use them. They can support prompt mutation, but cannot safely meet the full R4 requirement. A fetch monkey-patch would still lack reliable generation type/ID and request-scoped abort; it is not an acceptable substitute. No core modification or live-host test was performed.
 
 Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4. This is source inspection, not a runtime-tested version. R4C remains NOT ACCEPTED.
+
+
+### R4C generation ownership follow-up — ordinary interceptor path implemented; raw path and final accounting remain blocked (2026-12-31)
+
+Reviewed SillyTavern 1.20.2 at commit `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`. This source review supersedes the earlier statement that ordinary generation has no request-scoped pre-dispatch gate.
+
+**Ordinary, Quiet, swipe, continuation, regeneration and group generation**
+
+- `manifest.json` already registers `functionLabGenerateInterceptor` through `generate_interceptor`.
+- `public/scripts/extensions.js` `runGenerationInterceptors(chat, contextSize, type)` awaits each interceptor with the current request's `chat` array, an invocation-local `abort(immediately)` closure, and the generation `type`. The closure sets a local aborted flag; `abort(true)` also stops the remaining interceptor chain. A true result is returned to the same `Generate()` call.
+- `public/script.js` calls this chain after constructing the request-local `coreChat` array and before prompt dispatch. When the chain reports aborted, that `Generate()` invocation returns before calling `sendGenerationRequest()` or `sendStreamingRequest()`. This is a real request-scoped pre-dispatch rejection mechanism; it is not global `stopGeneration()`.
+- The callback is skipped for dry runs. `generateQuietPrompt()` delegates to `Generate('quiet')`; swipe, regenerate and continuation use `Generate('swipe')`, `Generate('regenerate')` and `Generate('continue')` respectively. These are covered by the same invocation-local interceptor path.
+- The host catches and logs interceptor exceptions and continues the chain. Exceptions are not cancellation. FictionLab must call the supplied abort closure explicitly.
+
+**Implemented in FictionLab**
+
+- Added `createSillyTavernGenerationInvocationAdapter()` to `extension/conversation-memory-sillytavern-adapter.js`. It accepts only the actual callback shape, assigns an opaque invocation ID, binds ownership to the exact prompt-array object, exposes request-local `reject()`, and releases the record in `finally`.
+- Reworked `generation-guard.js` to use that adapter. Removed the previous global latest-invocation-wins invalidation, which caused an older overlapping request to be silently treated as stale even though the host would still dispatch it.
+- Reworked the R4C fence generation number as a unique per-invocation value. New ordinary/Quiet callbacks no longer abort or invalidate another callback's compaction controller merely because they started later. Chat/branch transitions still invalidate stale work and abort active compaction requests.
+- The per-invocation prompt-array mutation path is protected by `ownsChat(chat)`; a stale callback cannot claim another invocation's array. Rejection calls only the host closure captured by that invocation.
+- Added adversarial extension tests for overlapping ordinary generations, overlapping Quiet generations, reverse completion order, request-local cancellation while another dispatches, mutation followed by pre-dispatch rejection, stale-array ownership, callback failure, dispatch failure, raw overlap, mixed ordinary/raw overlap, provider changes, and raw stop-event fan-out. These are adapter/harness tests based on the reviewed host control flow, not live SillyTavern runtime tests.
+
+**Raw generation is a different contract**
+
+- `generateRawData()` creates per-call AbortControllers, but keeps them inside the function. It emits `CHAT_COMPLETION_PROMPT_READY({ chat, dryRun:false })` or `GENERATE_AFTER_COMBINE_PROMPTS({ prompt, dryRun:false })` and then dispatches.
+- The raw prompt event object is unique to that call, so a listener can mutate that call's prompt without relying on event ordering. However, the event carries no generation type, opaque ID, or request-local abort callback.
+- Each raw call registers its own listener for the global `GENERATION_STOPPED` event. Emitting that event invokes every registered raw abort hook, cancelling all overlapping raw calls. It cannot safely reject one raw call while allowing another to continue.
+- FictionLab does not use raw prompt-ready events as an R4C compaction route. Raw calls remain outside managed prompt replacement. A throwing event listener is not used as an abort technique.
+
+**Dispatch, provider and cancellation limits**
+
+- The ordinary interceptor's `abort(true)` is guaranteed only before dispatch. After dispatch, the ordinary non-streaming `sendGenerationRequest()` reads the module-global `abortController.signal`; streaming uses the global `streamingProcessor` state. The exported `stopGeneration()` is global. FictionLab does not claim request-scoped cancellation after dispatch.
+- The host dispatch functions consult global `main_api` and provider settings at dispatch time. The interceptor callback does not receive an immutable provider snapshot. A provider change during overlapping preparation can therefore alter the dispatch route independently of the callback's invocation identity. The adapter deliberately does not claim provider-routing isolation.
+- The extension's legacy `setExtensionPrompt()` registry is also global, not invocation-scoped. The R4C memory replacement candidate itself is applied to the request-local `chat` array, but scenario prompt sections still use this shared registry. The present host contract does not prove that two overlapping generations with different section content cannot observe the other's global extension-prompt values. This remains a concurrency boundary and prevents full R4C acceptance.
+
+**Tokenizer and provider-wire accounting**
+
+- Frontend `countTokensOpenAIAsync()` sends each message separately to `/api/tokenizers/openai/count?model=...`, caches the result by tokenizer model plus serialized message, sums the per-message results, and subtracts two tokens once at the end.
+- The backend route adds message framing and padding per request for Tiktoken models. Because the frontend submits one message per request, the padding is repeated per message; the final subtraction does not reconstruct one authoritative batch count. The route also catches tokenization failures and returns a `guesstimate()` count without an estimate flag. Some per-message tokenization errors are caught and skipped.
+- For WebTokenizer models, the backend flattens object values and joins them as text; it is not provider-specific message serialization. SentencePiece paths likewise count the provided message objects through tokenizer-specific conversion rather than the final backend wire payload.
+- The chat-completions backend subsequently performs provider-specific transformations, including message conversion/post-processing, tool and JSON-schema construction, media embedding, and provider request-body serialization. Tool schemas, hidden framing, provider transformations and supported multimodal structures are not established by the frontend count.
+- Therefore structured-message tokenizer counts are not provider-wire counts. A count without an explicit reliable/estimated indicator cannot authorize strict-budget replacement. The existing R4C strict capability gate remains closed; no exact provider accounting is claimed.
+
+**Remaining upstream contract needed**
+
+The smallest robust host change is an invocation-scoped generation context shared by ordinary and raw paths: opaque ID, generation type, dry-run state, immutable provider/API snapshot, final mutable structured payload, request-local awaited abort/replacement gate, and an authoritative shape-aware tokenizer result with an explicit estimate/failure indicator. Prompt-section injection must be request-local rather than backed only by the shared extension-prompt registry. The dispatch function must consume the same captured provider snapshot and signal.
+
+**Decision:** R4C remains **NOT ACCEPTED**. The ordinary pre-dispatch ownership and abort route is now implemented and tested against the reviewed source contract. Raw request-specific rejection, provider snapshot isolation, request-local extension-prompt sections, authoritative structured counting and live-host integration remain unproven. Do not reopen R4A/R4B or start R5, R6 or trusted character-knowledge acquisition.
