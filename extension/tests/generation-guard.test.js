@@ -288,7 +288,7 @@ test("a stale callback cannot claim or mutate another invocation's prompt array"
     assert.equal(first.ownsChat({}), false);
 });
 
-test("interceptor exceptions are not an abort signal and invocation cleanup still occurs", async () => {
+test("FictionLab callback failure explicitly rejects its invocation before the host catches the exception", async () => {
     const context = makeContext("listener-failure-chat");
     let captured;
     const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
@@ -296,10 +296,46 @@ test("interceptor exceptions are not an abort signal and invocation cleanup stil
         onReady: async (...args) => { captured = args[6]; throw new Error("listener failed"); } });
     let dispatchCount = 0;
     const result = await hostRun(interceptor, [], "normal", () => { dispatchCount++; });
+    assert.equal(result.dispatched, false);
+    assert.equal(result.aborted, true);
+    assert.equal(dispatchCount, 0);
+    assert.equal(captured.isCurrent(), false, "failed callback must release its invocation");
+    assert.equal(captured.signal.aborted, true);
+});
+
+test("an unrelated host interceptor exception is caught by SillyTavern and is not itself cancellation", async () => {
+    let dispatchCount = 0;
+    const result = await hostRun(async () => { throw new Error("foreign listener failed"); },
+        [], "normal", () => { dispatchCount++; });
     assert.equal(result.dispatched, true);
     assert.equal(result.aborted, false);
     assert.equal(dispatchCount, 1);
-    assert.equal(captured.isCurrent(), false, "failed callback must release its invocation");
+});
+
+test("a timed-out invocation aborts its own host dispatch, signal and late callback publication", async () => {
+    const context = makeContext("timeout-chat");
+    let captured;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const chat = [];
+    const interceptor = createFictionLabGenerateInterceptor({
+        getContext: () => context, getStorage: () => ({}), invocationTimeoutMs: 5,
+        resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
+        onReady: async (...args) => {
+            captured = args[6];
+            await gate;
+            if (captured.isCurrent() && captured.ownsChat(chat)) chat.push({ mes: "late publication" });
+        }
+    });
+    let dispatchCount = 0;
+    const result = await hostRun(interceptor, chat, "normal", () => { dispatchCount++; });
+    assert.deepEqual(result, { dispatched: false, aborted: true });
+    assert.equal(captured.signal.aborted, true);
+    assert.equal(captured.isCurrent(), false);
+    release();
+    await Promise.resolve();
+    assert.equal(dispatchCount, 0);
+    assert.deepEqual(chat, []);
 });
 
 test("dispatch failure after an owned callback also leaves no active invocation", async () => {
@@ -412,6 +448,7 @@ test("invocation adapter rejects unsupported callback shapes and cleans every te
     request.close();
     assert.equal(adapter.activeCount, 0);
     assert.equal(request.isCurrent(), false);
+    assert.equal(request.signal.aborted, true);
     const failed = adapter.begin({ chat: [], type: "quiet", abort: () => {} });
     assert.equal(adapter.activeCount, 1);
     failed.close();
