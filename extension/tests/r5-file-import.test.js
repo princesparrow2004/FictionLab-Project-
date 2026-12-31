@@ -32,3 +32,31 @@ test("file selection recognizes a standalone JSON export and package source", ()
  assert.equal(selected.manifestFile, manifest);
  assert.equal(selected.isPackageFolder, true);
 });
+
+test("import falls back to FileReader when File.text exists but rejects", async () => {
+ class FakeFileReader {
+  readAsText() { this.result = '{"fallback":true}'; this.onload(); }
+ }
+ const file = { async text() { throw new Error("WebView text reader failed"); } };
+ assert.equal(await readScenarioFileText(file, { FileReaderImpl: FakeFileReader }), '{"fallback":true}');
+});
+
+test("ZIP import byte reader falls back to FileReader when arrayBuffer is unavailable", async () => {
+ const { readScenarioFileBytes } = await import("../scenario-helpers.js");
+ class FakeFileReader {
+  readAsArrayBuffer() {
+   this.result = new Uint8Array([0x50, 0x4b, 0x03, 0x04]).buffer;
+   this.onload();
+  }
+ }
+ assert.deepEqual([...await readScenarioFileBytes({}, { FileReaderImpl: FakeFileReader })], [0x50, 0x4b, 0x03, 0x04]);
+});
+
+test("ZIP import byte reader falls back when arrayBuffer rejects", async () => {
+ const { readScenarioFileBytes } = await import("../scenario-helpers.js");
+ class FakeFileReader {
+  readAsArrayBuffer() { this.result = new Uint8Array([1, 2, 3]).buffer; this.onload(); }
+ }
+ const file = { async arrayBuffer() { throw new Error("WebView binary reader failed"); } };
+ assert.deepEqual([...await readScenarioFileBytes(file, { FileReaderImpl: FakeFileReader })], [1, 2, 3]);
+});
