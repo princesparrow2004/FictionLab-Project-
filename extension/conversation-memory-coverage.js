@@ -195,7 +195,7 @@ export function reconstructPromptMessages(messages, coverage, options = {}) {
     const replacement = {
         ...first.message, is_user: false, is_system: true, is_tool: false,
         name: "Conversation Memory", mes: content, original_mes: content,
-        extra: { ...(first.message.extra || {}), fictionlabCompactedReplacement: true }
+        extra: { ...(first.message.extra || {}) }
     };
     const reconstructed = messages.slice();
     reconstructed.splice(first.index, last.index - first.index + 1, replacement);
