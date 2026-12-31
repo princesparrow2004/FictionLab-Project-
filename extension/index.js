@@ -1,4 +1,5 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation, getResolvedEvaluationIndex } from "./lore-engine.js";
+import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 import { assemblePrompt } from "./prompt-assembler.js";
 import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
 import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, importScenarioAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
@@ -87,6 +88,12 @@ function clearFictionLabPrompts(context = getContext()) {
 
 function getContext() {
     return window.SillyTavern?.getContext?.() || {};
+}
+
+// Keep import identity resolution as a directly testable production seam: the
+// loadFiles path and integration tests exercise the same imported binding.
+export function resolveScenarioImportIdentity(context = getContext()) {
+    return resolveScenarioImportIdentity(context);
 }
 
 function latestContextTokenCounter(context) {
@@ -191,7 +198,7 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     }
     const context = getContext();
     // Fail closed: validate host identity before any blueprint or state write.
-    const identity = resolvePlaythroughIdentity(context);
+    const identity = resolveScenarioImportIdentity(context);
     if (!identity.valid) {
         throw new Error("Cannot import scenario: " + identity.error);
     }
@@ -605,12 +612,12 @@ function mountDrawer() {
             // Keep all host calls inside this try so preflight failures are visible.
             const importContext0 = getContext();
             const importChatKey = getChatKey(importContext0);
-            const importIdentity = resolvePlaythroughIdentity(importContext0);
+            const importIdentity = resolveScenarioImportIdentity(importContext0);
             const fenceStillCurrent = () => {
                 if (epoch !== chatEpoch) return false;
                 const current = getContext();
                 if (getChatKey(current) !== importChatKey) return false;
-                if (importIdentity.valid && !resolvePlaythroughIdentity(current).valid) return false;
+                if (importIdentity.valid && !resolveScenarioImportIdentity(current).valid) return false;
                 return true;
             };
             let rawSourceText, parsed, suppliedIndex = null;
@@ -664,7 +671,7 @@ function mountDrawer() {
             if (epoch !== chatEpoch) return;
             const importContext = getContext();
             // Re-validate identity before any metadata write.
-            const currentIdentity = resolvePlaythroughIdentity(importContext);
+            const currentIdentity = resolveScenarioImportIdentity(importContext);
             if (!currentIdentity.valid) {
                 throw new Error("Cannot import scenario: chat identity is no longer available (" + currentIdentity.error + ").");
             }
