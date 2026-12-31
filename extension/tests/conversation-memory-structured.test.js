@@ -1267,3 +1267,12 @@ test("negated visibility cues are omitted and repeated origin substrings are amb
     assert.equal(ambiguous.accepted.length, 0);
     assert.equal(ambiguous.rejected.length, 1);
 });
+
+test("negated rumor wording does not create a rumor visibility tag", async () => {
+    const sourceRecord = source("visibility-negated-rumor", "This is not a rumor from Dorm B.", 31);
+    const result = await validateStructuredMemoryClaims([
+        proposal(sourceRecord, { visibility: "rumor", circulationOrigin: "Dorm B" })
+    ], [sourceRecord], identity, [owned(sourceRecord)]);
+    assert.equal(result.rejected.length, 0);
+    assert.equal(result.accepted[0].visibility, undefined);
+});
