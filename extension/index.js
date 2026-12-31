@@ -837,7 +837,8 @@ if (typeof globalThis.jQuery === "function") {
                                                 sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
                                                     type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
                                                     tokenAccounting:{tokens:Math.ceil(memoryTokens),isEstimate:false}});
-                                            } else console.info("[FictionLab] R4C fallback: "+compacted.reason+
+                                            } else console.info("[FictionLab] R4C fallback: "+
+                                                (!fenceValid?"dependency-fence-changed":(!requestIsCurrent()?"generation-superseded":"budget-or-lifecycle-changed"))+
                                                 "; canonical transcript turns remain unchanged in the host prompt.");
                                         } else console.info("[FictionLab] R4C fallback: "+compacted.reason+
                                             "; canonical transcript turns remain unchanged in the host prompt.");
@@ -883,9 +884,11 @@ if (typeof globalThis.jQuery === "function") {
                         memoryFenceState.content,promptFenceGeneration);
                     if(!valid||memoryFenceState.generation!==promptFenceGeneration||!requestIsCurrent()||
                         requestEpoch!==interceptorEpoch||capturedChatEpoch!==chatEpoch||thisChat!==getChatKey(latest)) {
+                        console.info("[FictionLab] R4C fallback: final-dependency-fence-rejected; canonical transcript turns remain unchanged in the host prompt.");
                         sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
                     }
                 } catch {
+                    console.info("[FictionLab] R4C fallback: final-dependency-read-failed; canonical transcript turns remain unchanged in the host prompt.");
                     sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
                 }
             }
