@@ -62,7 +62,7 @@ function latestContextTokenCounter(context) {
     return typeof counter==="function"?counter:null;
 }
 
-async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved, sourceFingerprint, erasureLedgerRevision, state, context, budget }) {
+async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved, sourceFingerprint, erasureLedgerRevision, state, context, budget, promptMode }) {
     if (!identity?.valid || !memory || !retrieved || !Array.isArray(retrieved.claims) ||
         !Array.isArray(retrieved.summaries) || !Number.isSafeInteger(erasureLedgerRevision) ||
         !context || !state) return null;
@@ -99,7 +99,7 @@ async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved,
     const safeTokenizerConfig = tokenizerConfig == null ? null : JSON.parse(JSON.stringify(tokenizerConfig));
     return {
         chatId: identity.chatId, branchId: identity.branchId,
-        promptMode: "world", viewpoint: "narrator",
+        promptMode: typeof promptMode === "string" && promptMode ? promptMode : "world", viewpoint: "narrator",
         storyTime: typeof state.currentStoryDate === "string" ? state.currentStoryDate : null,
         summaries, claims, sourceFingerprint,
         erasureLedgerRevision,
@@ -763,7 +763,7 @@ if (typeof globalThis.jQuery === "function") {
                                 const dependencies=ledgerRevision===null?null:await buildMemoryPromptFenceDependencies({
                                     identity:memoryIdentity,memory:loaded.record.memory,retrieved,
                                     sourceFingerprint:snapshot.sourceFingerprint,erasureLedgerRevision:ledgerRevision,
-                                    state,context:memoryContext,budget:fenceBudget
+                                    state,context:memoryContext,budget:fenceBudget,promptMode:"world:"+String(type||"default")
                                 });
                                 if(compactionInput.status==="ok"&&dependencies&&counter&&typeof memoryProfileAdapter!=="undefined"&&
                                     typeof memoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
@@ -800,7 +800,8 @@ if (typeof globalThis.jQuery === "function") {
                                             const freshDependencies=latestLedgerRevision===null||freshRetrieved?.status!=="ok"?null:
                                                 await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemory.record.memory,
                                                     retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
-                                                    erasureLedgerRevision:latestLedgerRevision,state:latestState,context:latest,budget:fenceBudget});
+                                                    erasureLedgerRevision:latestLedgerRevision,state:latestState,context:latest,budget:fenceBudget,
+                                                    promptMode:"world:"+String(type||"default")});
                                             const fenceValid=freshDependencies&&await verifyPromptGenerationFence(providerFence,
                                                 freshDependencies,JSON.stringify(compactionInput.segments),promptFenceGeneration);
                                             if([baseTokens,memoryTokens,totalTokens].every(value=>Number.isFinite(value)&&value>=0)&&
@@ -846,7 +847,8 @@ if (typeof globalThis.jQuery === "function") {
                     const dependencies=ledgerRevision===null||freshRetrieved?.status!=="ok"?null:
                         await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemory.record.memory,
                             retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
-                            erasureLedgerRevision:ledgerRevision,state:latestState,context:latest,budget:memoryFenceState.budget});
+                            erasureLedgerRevision:ledgerRevision,state:latestState,context:latest,budget:memoryFenceState.budget,
+                            promptMode:"world:"+String(type||"default")});
                     const valid=dependencies&&await verifyPromptGenerationFence(memoryFenceState.fence,dependencies,
                         memoryFenceState.content,promptFenceGeneration);
                     if(!valid||memoryFenceState.generation!==promptFenceGeneration||!requestIsCurrent()||
