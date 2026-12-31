@@ -365,3 +365,13 @@ This feature changes only the prompt sent to the model. It must not visually hid
 The authoritative design, lifecycle contracts, 34 acceptance criteria and deterministic regression matrix are maintained in [R4B_STAGE2_PLAN.md](R4B_STAGE2_PLAN.md). This stage replaces the single-request worker with deterministic bounded chunks, exact owned-range coverage, parent and chunk lease fencing, restart-safe partial progress, retry-only-incomplete behaviour, chunk-scoped evidence validation and atomic final publication across generation/chunk/job/memory/erasure stores.
 
 **Current state:** planned only. Schema v4 and the one-request worker remain the implementation baseline. Do not mark chunking, resumability, chunk recovery or hierarchical summaries implemented until source, tests and exact-SHA CI establish them. R5 and live host/device testing remain deferred.
+
+
+### R4 closeout audit — strict host capability gate (2026-12-31)
+
+- Current SillyTavern API review: issues #6092 and #6547 remain feature requests/backlog items, not released contracts. Public extension documentation describes event listeners and raw generation, but does not document the required cross-path generation ID, final mutable payload, awaited replacement/abort gate, or structured-payload counting API.
+- Added extension/conversation-memory-host-capability.js as a strict, explicit contract validator. It accepts only a complete versioned capability descriptor covering ordinary and raw generation, correlation, generation type, dry-run, awaited replacement, atomic abort, shape-aware count callback and tokenizer identity. Counts are usable only when integer, nonnegative and explicitly non-estimated.
+- Production currently supplies no descriptor and therefore disables the entire R4C compaction/prompt-replacement path. Existing chat prompts remain raw; no JSON-serialized chat-object approximation is permitted to authorize replacement. The old helper remains a non-production candidate utility and is not acceptance evidence.
+- Tokenizer accuracy is not provider-wire accuracy: even a host tokenizer count cannot account for backend framing, tool schemas, multimodal serialization or provider-side transformations unless the provider supplies authoritative request counting.
+- Automated tests added for missing, complete, partial and incompatible capability descriptors and estimate-only/malformed counts. These tests establish the adapter's fail-closed behaviour only; they do not establish a SillyTavern integration.
+- Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Do not begin trusted character knowledge acquisition, R5 or R6.

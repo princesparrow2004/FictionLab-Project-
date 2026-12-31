@@ -15,6 +15,11 @@ import { retrieveConversationMemory } from "./conversation-memory-retrieval.js";
 import { buildValidatedCompactionInput, validateCompactionProposal } from "./conversation-memory-compaction.js";
 import { prepareConversationMemoryPrompt } from "./conversation-memory-interceptor.js";
 import { canonicalPromptFenceSerialization, createPromptGenerationFence, verifyPromptGenerationFence } from "./conversation-memory-prompt-fence.js";
+import { inspectGenerationDispatchContract } from "./conversation-memory-host-capability.js";
+
+// No released supported SillyTavern contract currently satisfies both generation paths.
+// Do not infer it from private context properties or text-only token counters.
+const hostGenerationDispatchCapability = inspectGenerationDispatchContract(null);
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
@@ -759,7 +764,7 @@ if (typeof globalThis.jQuery === "function") {
             });
             if (!sections || !requestIsCurrent() || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
             let memoryFenceState = null;
-            if (conversationMemoryStore) {
+            if (conversationMemoryStore && hostGenerationDispatchCapability.available) {
                 try {
                     const liveContext=getContext(), memoryIdentity=resolveConversationMemoryIdentity(liveContext||{});
                     if(memoryIdentity.valid&&Array.isArray(liveContext.chat)){
