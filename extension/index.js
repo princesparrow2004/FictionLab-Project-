@@ -742,11 +742,16 @@ if (typeof globalThis.jQuery === "function") {
             blueprintChatKey = thisChat;
             renderStatus();
             const stateLoad = await loadChatState(context, blueprint);
+            if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) {
+                request.reject?.();
+                return;
+            }
             if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") {
                 blueprintLoadError = "Playthrough state unavailable for generation: " + (stateLoad.error || stateLoad.status);
                 clearFictionLabPrompts(context);
                 console.error("[FictionLab] " + blueprintLoadError);
                 renderStatus();
+                request.reject?.();
                 return;
             }
             const state = stateLoad.state;
@@ -1009,6 +1014,7 @@ if (typeof globalThis.jQuery === "function") {
             });
             if (!injected) {
                 console.warn("[FictionLab] Prompt injection failed; previous successfully injected prompt was restored where host API permitted.");
+                request.reject?.();
                 return;
             }
             if (pendingMemoryPromptMessages) {
