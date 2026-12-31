@@ -42,7 +42,6 @@ test("import falls back to FileReader when File.text exists but rejects", async 
 });
 
 test("ZIP import byte reader falls back to FileReader when arrayBuffer is unavailable", async () => {
- const { readScenarioFileBytes } = await import("../scenario-helpers.js");
  class FakeFileReader {
   readAsArrayBuffer() {
    this.result = new Uint8Array([0x50, 0x4b, 0x03, 0x04]).buffer;
