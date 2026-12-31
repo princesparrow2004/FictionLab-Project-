@@ -134,6 +134,7 @@ test("actual production callback cannot reach prompt registration when its final
         blueprint,
         getContext: () => context,
         getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
         loadChatState: async () => ({ state, status: "ok" }),
         persistChatState: async () => { sinks.persist++; },
         clearFictionLabPrompts: () => { sinks.clear++; },
@@ -170,6 +171,7 @@ test("actual production callback propagates timeout cancellation into an in-flig
         blueprint,
         getContext: () => context,
         getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
         loadChatState: async () => ({ state, status: "ok" }),
         evaluateScenario: () => ({ currentStoryDate: "2041-06-07", currentStoryDateSource: "manual" }),
         persistChatState: (_context, options) => {
@@ -252,6 +254,7 @@ test("one timed-out production invocation does not abort an independent invocati
         blueprint,
         getContext: () => context,
         getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
         loadChatState: () => ++loads === 1 ? delayed.promise : Promise.resolve({ state, status: "ok" }),
         persistChatState: async () => {},
         applyProviderTokenBudget: async () => null,
