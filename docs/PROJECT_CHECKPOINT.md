@@ -984,7 +984,7 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 - **Starting main SHA:** `ae7ba1994232ea66d8b76ac3b0b66aa8cbc46508`.
 - **Implementation SHA:** `bd7194e26342acfe5333edf5b21ffa6d957501a6`.
-- **Documentation/checkpoint SHA:** pending identification of the checkpoint commit containing this record; that SHA is recorded in the immediate follow-up checkpoint commit and verified separately.
+- **Documentation/checkpoint SHA:** `07d8dbfe952fc9dc09eddf33d44ef85d8921d402` (the checkpoint commit that first added this record; the follow-up commit below records this identifier).
 - **GitHub Actions:** Run [#1497 / 52924720686](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52924720686), job ID `163852966719`, completed successfully.
 - **Workflow head_sha:** `bd7194e26342acfe5333edf5b21ffa6d957501a6`.
 - **Raw checkout evidence:** `Verified checkout SHA: bd7194e26342acfe5333edf5b21ffa6d957501a6`; exact match with the implementation SHA.
