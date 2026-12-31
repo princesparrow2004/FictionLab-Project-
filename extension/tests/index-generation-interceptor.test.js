@@ -211,6 +211,7 @@ test("actual production callback cannot enter the publication mutex after timeou
         blueprint,
         getContext: () => context,
         getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
+        evaluateScenario: () => ({ currentStoryDate: null, currentStoryDateSource: null }),
         loadChatState: async () => ({ state, status: "ok" }),
         persistChatState: async () => {},
         applyProviderTokenBudget: async () => ({ sections: [] }),
