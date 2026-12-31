@@ -71,14 +71,17 @@ export function createSillyTavernGenerationInvocationAdapter({ getContext = () =
 
         const contextIdentity = getChatIdentity(getContext());
         const id = "fictionlab-generation-" + (++sequence);
-        const state = { id, chat, type: typeof type === "string" ? type : null, closed: false, rejected: false };
+        const controller = new AbortController();
+        const state = { id, chat, type: typeof type === "string" ? type : null,
+            closed: false, rejected: false, controller };
         active.set(id, state);
 
         const ownsChat = candidate => !state.closed && active.get(id) === state && candidate === chat;
         const isCurrent = () => ownsChat(chat) && contextIdentity === getChatIdentity(getContext());
-        const reject = () => {
+        const reject = reason => {
             if (!ownsChat(chat) || state.rejected) return false;
             state.rejected = true;
+            controller.abort(reason || new Error("FictionLab rejected this generation invocation."));
             // This is the host's invocation-local abort closure, not the
             // global stopGeneration() event or a shared AbortController.
             abort(true);
@@ -87,9 +90,11 @@ export function createSillyTavernGenerationInvocationAdapter({ getContext = () =
         const close = () => {
             if (active.get(id) === state) active.delete(id);
             state.closed = true;
+            if (!controller.signal.aborted) controller.abort(new Error("Generation invocation closed."));
         };
 
-        return Object.freeze({ id, type: state.type, chat, ownsChat, isCurrent, reject, close });
+        return Object.freeze({ id, type: state.type, chat, signal: controller.signal,
+            ownsChat, isCurrent, reject, close });
     }
 
     return Object.freeze({
