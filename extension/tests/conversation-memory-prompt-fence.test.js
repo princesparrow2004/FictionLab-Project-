@@ -12,6 +12,8 @@ const dependencies = () => ({
     erasureLedgerRevision: 4, visibility: [{ claimId: "c1", value: "public" }],
     budget: { maxTokens: 1200, recentTurns: 8 },
     tokenizer: { identity: "host-counter-1", version: "unreported", configuration: null },
+    compactionPromptVersion: "r4c-compaction-prompt-1",
+    compactionModel: { profileId: "memory-a", model: "model-a", provider: "openai", generationSettings: { maxTokens: 1200 } },
     pipelineVersion: "r4c-prompt-fence-1"
 });
 
@@ -31,6 +33,7 @@ test("every required dependency independently changes the generation fence", asy
         x => x.claims[0].hash = "e".repeat(64), x => x.sourceFingerprint = "f".repeat(64),
         x => x.erasureLedgerRevision++, x => x.visibility[0].value = "private",
         x => x.budget.maxTokens++, x => x.tokenizer.version = "changed",
+        x => x.compactionPromptVersion = "r4c-compaction-prompt-2", x => x.compactionModel.model = "model-b",
         x => x.pipelineVersion = "r4c-prompt-fence-2"
     ];
     for (const mutate of mutations) {
