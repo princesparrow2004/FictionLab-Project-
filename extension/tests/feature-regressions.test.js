@@ -1001,7 +1001,12 @@ test("runtime UI keeps date controls and file inputs synchronized on lifecycle p
     assert.ok(restoreSnippet.includes("activeChatKey=getChatKey(getContext())"));
     assert.ok(restoreSnippet.includes("renderAdapterControls()"));
     assert.ok(restoreSnippet.includes("#fl-story-date"));
-    assert.match(source, /await loadFiles\(\[\.\.\.\(event\.target\.files \|\| \[\]\)\]\); } finally { event\.target\.value = ""/);
+    assert.match(source, /await loadFiles\(\[\.\.\.\(event\.target\.files \|\| \[\]\)\]\); } catch \(error\) { showImportError\(error\); } finally { event\.target\.value = ""/);
+    assert.match(source, /const backup=JSON\.parse\(await readScenarioFileText\(file\)\)/);
+    const importStart = source.indexOf("const loadFiles = async files =>");
+    const preflightStart = source.indexOf("const importContext0 = getContext()", importStart);
+    const importTryStart = source.indexOf("try {", importStart);
+    assert.ok(importTryStart >= 0 && importTryStart < preflightStart, "import preflight errors must be caught and displayed");
     assert.match(chat, /resolveStoryDateForEvaluation\(current\.chat \|\| \[\], state/);
     assert.match(source, /binding\.rawSourceHash\)throw new Error\("This scenario binding has no preserved raw-source hash/);
     assert.match(source, /showInspectPopup\(getContext\(\), report\)[\s\S]*catch \(error\)/);
