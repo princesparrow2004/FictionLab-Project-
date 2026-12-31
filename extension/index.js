@@ -43,7 +43,6 @@ let blueprintChatKey = "";
 let lastEvaluation = null;
 let lastOverflowNotice = "";
 let lastInjectedPromptState = { sections: [] };
-let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
 let conversationMemoryStore = null;
@@ -721,13 +720,16 @@ if (typeof globalThis.jQuery === "function") {
         resolveBlueprint: resolveScenarioBlueprint,
         toastr: globalThis.toastr,
         onReady: async (loadedBlueprint, context, chat, contextSize, abort, type, request = {}) => {
-            if (typeof request.isCurrent === "function" && !request.isCurrent()) return;
-            const requestEpoch = ++interceptorEpoch;
-            const memoryGeneration = ++promptFenceGeneration;
-            for (const [generation, controller] of activeCompactionControllers) {
-                if (generation < memoryGeneration) controller.abort("generation-superseded");
-            }
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
+            const memoryGeneration = ++promptFenceGeneration;
+            const requestOwnsChat = () => typeof request.ownsChat !== "function" || request.ownsChat(chat);
+            const requestIsOwned = () => requestIsCurrent() && requestOwnsChat();
+            const rejectIfStale = () => {
+                if (requestIsOwned()) return false;
+                request.reject?.();
+                return true;
+            };
+            if (rejectIfStale()) return;
             let pendingMemoryPromptMessages = null;
             const thisChat = getChatKey(context);
             if (thisChat !== activeChatKey) {
@@ -769,9 +771,13 @@ if (typeof globalThis.jQuery === "function") {
             const promptSource = buildDynamicPlaythroughPromptSource(blueprint, state);
             const sections = await applyProviderTokenBudget({
                 source: promptSource, result, options: assembleOptions, context, assemble: assemblePrompt,
-                isCurrent: () => requestIsCurrent() && requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
+                isCurrent: () => requestIsCurrent() && requestIsOwned() && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
-            if (!sections || !requestIsCurrent() || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
+            if (!sections) return;
+            if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) {
+                request.reject?.();
+                return;
+            }
             let memoryFenceState = null;
             if (conversationMemoryStore && hostGenerationDispatchCapability.available) {
                 try {
@@ -877,7 +883,7 @@ if (typeof globalThis.jQuery === "function") {
                                             if([baseTokens,memoryTokens,totalTokens].every(value=>Number.isFinite(value)&&value>=0)&&
                                                 Math.ceil(totalTokens)<=latestBudget.providerLimit-latestBudget.reservedTokens&&
                                                 fresh?.sourceFingerprint===snapshot.sourceFingerprint&&fenceValid&&requestIsCurrent()&&
-                                                requestEpoch===interceptorEpoch&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
+                                                requestIsOwned()&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
                                                 const finalFence=await createPromptGenerationFence(freshDependencies,content,memoryGeneration);
                                                 memoryFenceState={fence:finalFence,content,segments:compacted.segments,generation:memoryGeneration,budget:fenceBudget};
                                                 sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
@@ -934,9 +940,12 @@ if (typeof globalThis.jQuery === "function") {
                             erasureLedgerRevision:ledgerRevision,state:latestState,context:latest,budget:latestBudget,
                             promptMode:"world:"+String(type||"default"),compactionModel:latestCompactionModel});
                     const valid=dependencies&&await verifyPromptGenerationFence(memoryFenceState.fence,dependencies,
-                        memoryFenceState.content,promptFenceGeneration);
-                    if(!valid||memoryFenceState.generation!==promptFenceGeneration||!requestIsCurrent()||
-                        requestEpoch!==interceptorEpoch||capturedChatEpoch!==chatEpoch||thisChat!==getChatKey(latest)) {
+                        memoryFenceState.content,memoryGeneration);
+                    if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(latest)) {
+                        request.reject?.();
+                        return;
+                    }
+                    if(!valid||memoryFenceState.generation!==memoryGeneration) {
                         console.info("[FictionLab] R4C fallback: final-dependency-fence-rejected; canonical transcript turns remain unchanged in the host prompt.");
                         sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
                     } else if (fresh && freshRetrieved?.status === "ok" && latestMemoryAfter.status === "valid" &&
@@ -966,7 +975,7 @@ if (typeof globalThis.jQuery === "function") {
                             finalLedgerRevision === ledgerRevision &&
                             finalSources?.sourceFingerprint === fresh.sourceFingerprint;
                         if (prepared.status === "ok" && finalFenceStable && requestIsCurrent() &&
-                            requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch &&
+                            requestIsOwned() && capturedChatEpoch === chatEpoch &&
                             thisChat === getChatKey(getContext())) {
                             // chat is SillyTavern's ephemeral prompt array, not context.chat.
                             // Commit only after all source, erasure, identity and budget fences pass.
@@ -1012,7 +1021,6 @@ if (typeof globalThis.jQuery === "function") {
         const types = context.event_types || {};
         const onChange = async () => {
             chatEpoch++;
-            interceptorEpoch++;
             for (const controller of activeCompactionControllers.values()) controller.abort("chat-changed");
             const nextContext = getContext();
             activeChatKey = getChatKey(nextContext);
