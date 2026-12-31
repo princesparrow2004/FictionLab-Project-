@@ -34,6 +34,11 @@ function makeInterceptor(context, dependencies, timeout = 15) {
     });
 }
 
+function waitForAbort(request) {
+    if (request.signal.aborted) return Promise.resolve();
+    return new Promise(resolve => request.signal.addEventListener("abort", resolve, { once: true }));
+}
+
 function hostAbortRecorder() {
     const record = { calls: 0, values: [] };
     return { record, abort(value) { record.calls++; record.values.push(value); } };
@@ -53,7 +58,7 @@ test("actual production callback fences delayed state-load resolution after invo
     });
     const abort = hostAbortRecorder();
     const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await waitForAbort(request);
     assert.equal(abort.record.calls, 1);
     assert.equal(request.signal.aborted, true);
     const timeoutSnapshot = {
@@ -86,7 +91,7 @@ test("actual production callback observes delayed state-load rejection after tim
         });
         const abort = hostAbortRecorder();
         const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
-        await new Promise(resolve => setTimeout(resolve, 30));
+        await waitForAbort(request);
         assert.equal(abort.record.calls, 1);
         assert.equal(request.signal.aborted, true);
         stateLoad.reject(new Error("late state-load failure"));
@@ -116,7 +121,7 @@ test("actual production callback cannot reach prompt registration when its final
     });
     const abort = hostAbortRecorder();
     const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await waitForAbort(request);
     assert.equal(abort.record.calls, 1);
     assert.equal(request.signal.aborted, true);
     const timeoutSnapshot = { statusRenders, promptWrites: context.promptWrites || 0,
@@ -148,7 +153,7 @@ test("one timed-out production invocation does not abort an independent invocati
     await second;
     assert.equal(secondAbort.record.calls, 0);
     assert.equal(firstAbort.record.calls, 0);
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await waitForAbort(requests[0]);
     assert.equal(firstAbort.record.calls, 1);
     assert.equal(secondAbort.record.calls, 0);
     delayed.resolve({ state, status: "ok" });
