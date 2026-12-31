@@ -944,3 +944,21 @@ Exact-SHA automated verification of the dialogue-rendering integration and legac
 - Automated tests added for missing, complete, partial and incompatible capability descriptors and estimate-only/malformed counts. These tests establish the adapter's fail-closed behaviour only; they do not establish a SillyTavern integration.
 - Audit boundary: this commit does not claim completion of the full R4A/R4B/R4C adversarial matrix. The broader generation-overlap matrix, structured/non-text prompt preservation matrix, backup/restore erasure matrix, and full FictionLab export immutability audit remain unverified by this checkpoint. Existing R4A/R4B acceptance is not reopened absent a demonstrated regression; R4C remains unaccepted.
 - Decision: R4C NOT ACCEPTED — EXTERNAL SILLYTAVERN API BLOCKER. The required host API is not released/documented. Do not begin trusted character knowledge acquisition, R5 or R6.
+
+
+### R4 correction — legacy SillyTavern integration routes investigated (2026-12-31)
+
+Direct source review of SillyTavern 1.20.2 found real, awaited mutable prompt hooks. This corrects the earlier overly broad statement that no mutable hooks exist:
+
+- Ordinary `Generate()` awaits `GENERATE_AFTER_DATA(generate_data, dryRun)` after constructing the request data and before dispatch. The object is mutable by reference.
+- Raw `generateRawData()` awaits `CHAT_COMPLETION_PROMPT_READY({ chat, dryRun:false })` for chat arrays or `GENERATE_AFTER_COMBINE_PROMPTS({ prompt, dryRun:false })` for text prompts. These mutate the prompt before raw dispatch.
+- These hooks are not a complete equivalent of the requested pre-dispatch contract. The raw path has no `GENERATION_STARTED` or corresponding terminal event. Prompt-ready events expose neither generation type nor a shared opaque ID. Ordinary `GENERATE_AFTER_DATA` also omits type and ID.
+- The stock EventEmitter awaits listeners but catches/logs listener exceptions. Throwing from a listener does not abort dispatch. `GENERATION_STOPPED`/`stopGeneration()` are global, not per-request atomic cancellation.
+- The public context exposes `getTokenCountAsync(text)`, whose tokenizer implementation may silently return `guesstimate()` after failure and exposes no reliability flag. Internal `countTokensOpenAIAsync(messages)` and `/api/tokenizers/openai/count` can count structured chat message objects with the selected tokenizer, but they do not provide cross-path ownership, a raw final-payload hook for every API, or per-generation abort. Tokenizer counts also do not establish provider-wire equivalence.
+- Issue #6547 records overlapping normal/Quiet prompt-ready event misattribution in SillyTavern 1.20.1.
+
+Added `extension/conversation-memory-sillytavern-adapter.js` to detect these partial hooks, gate against a reviewed host-version range, and explicitly report the missing correlation, abort and text-counter reliability capabilities. The current SillyTavern context source does not expose a version field, so runtime version verification is itself unavailable through the context API.
+
+This is an evaluation of undocumented extension-side routes, not a refusal to use them. They can support prompt mutation, but cannot safely meet the full R4 requirement. A fetch monkey-patch would still lack reliable generation type/ID and request-scoped abort; it is not an acceptable substitute. No core modification or live-host test was performed.
+
+Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4. This is source inspection, not a runtime-tested version. R4C remains NOT ACCEPTED.
