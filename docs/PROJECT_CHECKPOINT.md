@@ -6,6 +6,17 @@
 
 ## Current verified baseline
 
+## Current execution directive — R5 / Nemotron 3.5 Super (2026-12-31)
+
+- **Verified main baseline before this documentation update:** `58ea0f179ff932658c843ac2db52ff1c1f70fd82`.
+- **Selected implementation agent:** Nemotron 3.5 Super through OpenCode, per project-owner direction. This is a build-time choice only, never a runtime dependency. Do not switch to a different model/agent without authorization.
+- **R5 status:** UNBLOCKED / READY. R5 is a pure-extension workstream over the immutable scenario blueprint, existing playthrough-state APIs, and explicit canonical asset references. It does not require R4C raw-turn replacement, trusted character `knows`, or R4B memory prompt injection.
+- **R4C:** deferred/fail-closed. Do not enable raw-turn replacement, mutate canonical chat, or claim provider-wire isolation.
+- **R4B acceptance caveat:** the last exact-SHA CI run verifies 786/786 tests, but the prior audit identified that the R5 handoff must not overstate R4B additive-injection acceptance: a successful stock-host positive-path injection and the documented adversarial cases must be independently demonstrated. This is a separate correction and must not be silently folded into R5.
+- **R5 authoritative assignment:** [docs/R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Runtime-specific acceptance is in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md), Phase R5. Historical checkpoint entries below that say “do not start R5” are superseded by this directive and the Option A closeout.
+- **Working policy:** work directly on `main`; no feature branches or PRs. Inspect live files and diffs, do not trust summaries. Implement through tests and docs; do not stop after planning. Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Inspect raw job logs and confirm checkout SHA.
+
+
 ## R4B dialogue-capacity reconciliation — audited cumulative implementation baseline
 
 - **Requested cumulative range:** `f0182ef47a760328123fce6e32b8790f3a3e5145` → `6520f174093e6042f55c37d47072179f1398b730`. The live GitHub compare reports 9 commits, 0 behind, and the final SHA is the verified `main` baseline for this audit.
@@ -55,15 +66,15 @@
 - **Post-#701 source changes pending verification:** `738859bda05b03649662e5a0f978998b8822c7a2` tightens owned-range validation; `04456b6c567601c50da0c822f86f27c11da97120` adds structured extraction/incremental-summary tests; `12eadc9f05768420c1e621707f5a371b4c2454b2` adjusts owned-range/chronology handling; and `c5026e32cfdb91bd8682a90341097f633cce7764` preserves source fingerprints through erasure summary rebuilds. Runs #703 and #704 were queued for these source changes when checked. They do not supersede the failing #701 evidence until their exact checked-out SHAs, complete logs and full-suite outcomes are inspected.
 - **Current sequencing:** Phase R4B implementation is complete for the authorized non-deferred scope at `9aa70ee4c923be141e2346951098ab989cb81550` (run #1301, exact SHA, 697/697). Proceed to R4C. Trusted character-knowledge acquisition remains fail-closed and is a separate post-R4C stage; it must not be pulled into R4C. R5 and R6 follow their own dependency gates. Live SillyTavern/provider/Android testing remains deferred until after R1–R6 automated development and acceptance.
 
-## Mandatory test execution rule
+## Test execution and exact-SHA acceptance rule
 
-**GitHub Actions is the only permitted test-execution environment for this repository workflow.**
+**Local verification is required during development; GitHub Actions is the authoritative acceptance gate.**
 
-1. Run every required focused regression suite, affected integration suite, complete extension suite, and configured syntax/lint/type check through GitHub Actions against the exact resulting commit SHA. Do not execute tests or syntax checks locally.
-2. The workflow must verify its checkout SHA against the requested target SHA. Record the run URL/ID, event, `head_sha`, checked-out SHA, runtime, and complete pass/fail/skip/cancel counts.
+1. During implementation, run relevant focused suites, the complete extension suite, and configured syntax/lint/type checks locally from the exact working tree. Record the commands and results; local success is preliminary, not acceptance.
+2. After pushing the final implementation/test/docs commit to `main`, run the same required suites through GitHub Actions against that exact commit SHA. The workflow must verify its checkout SHA. Record run URL/ID, event, `head_sha`, checked-out SHA, runtime, and complete pass/fail/skip/cancel counts.
 3. Inspect every job, every step, and the actual logs for the exact-SHA run. A green summary alone is insufficient; verify the focused tests, integrations, full suite, and syntax checks actually ran and passed.
 4. If any test or check fails, fix within the assigned scope, create a new commit, and trigger a fresh complete Actions run for that new exact SHA. Previous-run evidence does not transfer.
-5. If Actions cannot be triggered or the exact checkout/log evidence cannot be inspected, report the precise blocker and leave verification open. Do not substitute local execution, test inspection, or a run against another SHA.
+5. If Actions cannot be triggered or exact checkout/log evidence cannot be inspected, report the precise blocker and leave verification open. Local execution, test inspection, or a run against another SHA cannot substitute for CI.
 6. Never describe CI tests as independently run by the assistant. Report them as GitHub Actions results.
 7. A checkpoint or other documentation commit also requires exact-SHA Actions verification when the workflow is configured to run for that path.
 
@@ -77,8 +88,8 @@
 | R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation added at `e097d078c1b11639345fc2dc52555b19f43c8418`. |
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
-| R4B | **Implementation complete for authorized non-deferred scope** | Exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`; GitHub Actions run #1301 verified exact checkout SHA, 697/697 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. Includes dialogue preservation/reconciliation, narrative fidelity, structured extraction, summaries/hierarchy, atomic publication, world-only retrieval/prompt integration and lifecycle/erasure/concurrency safeguards. Trusted `knows` acquisition is explicitly excluded, remains fail-closed, and is a separate post-R4C stage requiring its own design and acceptance. |
-| R5 | Not started | Scenario UI, portraits/assets, and standalone ICA integration remain planned. |
+| R4B | Implementation present; additive injection acceptance caveat open | Exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`; GitHub Actions run #1301 verified exact checkout SHA, 697/697 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. Includes dialogue preservation/reconciliation, narrative fidelity, structured extraction, summaries/hierarchy, atomic publication, world-only retrieval/prompt integration and lifecycle/erasure/concurrency safeguards. Trusted `knows` acquisition is explicitly excluded, remains fail-closed, and is a separate post-R4C stage requiring its own design and acceptance. |
+| R5 | **Unblocked / ready for implementation** | Nemotron 3.5 Super via OpenCode; staged R5A dashboard, R5B explicit assets, R5C optional audited ICA adapter. See the authoritative assignment. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
 
