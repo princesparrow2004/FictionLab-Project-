@@ -28,6 +28,46 @@ async function hostRun(interceptor, chat, type, dispatch) {
     return { dispatched: true, aborted };
 }
 
+function makeRawHostHarness() {
+    const listeners = new Map();
+    const eventSource = {
+        on(name, listener) {
+            const rows = listeners.get(name) || [];
+            rows.push(listener);
+            listeners.set(name, rows);
+        },
+        removeListener(name, listener) {
+            const rows = listeners.get(name) || [];
+            const index = rows.indexOf(listener);
+            if (index >= 0) rows.splice(index, 1);
+        },
+        async emit(name, ...args) {
+            for (const listener of [...(listeners.get(name) || [])]) {
+                try { await listener(...args); } catch { /* actual EventEmitter logs and continues */ }
+            }
+        },
+        listenerCount(name) { return (listeners.get(name) || []).length; }
+    };
+    async function generateRaw(label, promptReady, dispatch) {
+        const abortController = new AbortController();
+        const eventAbortController = new AbortController();
+        const abortHook = () => {
+            abortController.abort(new Error("Cancelled by stop event"));
+            eventAbortController.abort(new Error("Cancelled by extension"));
+        };
+        eventSource.on("generation_stopped", abortHook);
+        try {
+            const eventData = { chat: [{ role: "user", content: label }], dryRun: false };
+            await eventSource.emit("chat_completion_prompt_ready", eventData);
+            eventAbortController.signal.throwIfAborted();
+            return await dispatch(eventData.chat, abortController.signal);
+        } finally {
+            eventSource.removeListener("generation_stopped", abortHook);
+        }
+    }
+    return { eventSource, generateRaw };
+}
+
 test("generation interceptor aborts with visible error when a bound scenario cannot load", async () => {
     const calls = [];
     const context = makeContext();
@@ -254,26 +294,66 @@ test("interceptor exceptions are not an abort signal and invocation cleanup stil
     assert.equal(dispatchCount, 1);
 });
 
-test("raw generation events do not acquire ordinary generation ownership or affect it", async () => {
+test("two overlapping raw generations mutate only their own prompt-ready payloads", async () => {
+    const raw = makeRawHostHarness();
+    let releaseA;
+    const delayA = new Promise(resolve => { releaseA = resolve; });
+    const seen = [];
+    const promptReady = async eventData => {
+        if (eventData.chat[0].content === "raw-A") await delayA;
+        eventData.chat[0].content += "-mutated";
+        seen.push(eventData.chat[0].content);
+    };
+    raw.eventSource.on("chat_completion_prompt_ready", promptReady);
+    const dispatched = [];
+    const a = raw.generateRaw("raw-A", promptReady, async chat => { dispatched.push(chat[0].content); return "A"; });
+    const b = raw.generateRaw("raw-B", promptReady, async chat => { dispatched.push(chat[0].content); return "B"; });
+    await Promise.resolve();
+    releaseA();
+    assert.deepEqual(await Promise.all([a, b]), ["A", "B"]);
+    assert.deepEqual(new Set(dispatched), new Set(["raw-A-mutated", "raw-B-mutated"]));
+    assert.equal(raw.eventSource.listenerCount("generation_stopped"), 0);
+});
+
+test("ordinary and raw generation overlap without sharing invocation ownership", async () => {
     const context = makeContext("mixed-chat");
     const seen = [];
     const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
         resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
-        onReady: async (...args) => { seen.push(args[6]); } });
-    // Raw generateRawData creates a fresh eventData object per invocation and
-    // emits CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_COMBINE_PROMPTS. It
-    // does not call the manifest generate_interceptor callback.
-    const rawA = { chat: [{ role: "user", content: "A" }], dryRun: false };
-    const rawB = { chat: [{ role: "user", content: "B" }], dryRun: false };
-    assert.notEqual(rawA, rawB);
-    await Promise.all([
-        interceptor([], 1000, () => assert.fail("ordinary invocation should not abort"), "normal"),
-        Promise.resolve().then(() => { rawA.chat[0].content = "raw A untouched"; }),
-        Promise.resolve().then(() => { rawB.chat[0].content = "raw B untouched"; })
-    ]);
+        onReady: async (...args) => { seen.push(args[6]); args[2].push({ mes: "ordinary-only" }); } });
+    const raw = makeRawHostHarness();
+    const ordinaryChat = [];
+    const ordinary = hostRun(interceptor, ordinaryChat, "normal", async () => "ordinary-dispatched");
+    const rawDispatch = raw.generateRaw("raw-chat", async eventData => {
+        eventData.chat[0].content += "-raw-only";
+    }, async chat => chat[0].content);
+    const [ordinaryResult, rawResult] = await Promise.all([ordinary, rawDispatch]);
+    assert.equal(ordinaryResult.dispatched, true);
+    assert.equal(rawResult, "raw-chat-raw-only");
     assert.equal(seen.length, 1);
-    assert.equal(rawA.chat[0].content, "raw A untouched");
-    assert.equal(rawB.chat[0].content, "raw B untouched");
+    assert.deepEqual(ordinaryChat, [{ mes: "ordinary-only" }]);
+});
+
+test("the raw GENERATION_STOPPED bridge cancels every overlapping raw request, not one request", async () => {
+    const raw = makeRawHostHarness();
+    let releaseA, releaseB;
+    const gateA = new Promise(resolve => { releaseA = resolve; });
+    const gateB = new Promise(resolve => { releaseB = resolve; });
+    const dispatches = [];
+    const a = raw.generateRaw("A", async () => gateA, async (_chat, signal) => {
+        signal.throwIfAborted(); dispatches.push("A");
+    }).catch(error => error);
+    const b = raw.generateRaw("B", async () => gateB, async (_chat, signal) => {
+        signal.throwIfAborted(); dispatches.push("B");
+    }).catch(error => error);
+    await Promise.resolve();
+    await raw.eventSource.emit("generation_stopped");
+    releaseA(); releaseB();
+    const [resultA, resultB] = await Promise.all([a, b]);
+    assert.ok(resultA instanceof Error);
+    assert.ok(resultB instanceof Error);
+    assert.deepEqual(dispatches, []);
+    assert.equal(raw.eventSource.listenerCount("generation_stopped"), 0);
 });
 
 test("provider changes do not merge invocation identities, but the adapter makes no provider-routing guarantee", async () => {
