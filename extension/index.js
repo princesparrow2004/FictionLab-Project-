@@ -714,6 +714,7 @@ if (typeof globalThis.jQuery === "function") {
                 if (generation < memoryGeneration) controller.abort("generation-superseded");
             }
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
+            let pendingMemoryPromptMessages = null;
             const thisChat = getChatKey(context);
             if (thisChat !== activeChatKey) {
                 activeChatKey = thisChat;
@@ -955,7 +956,7 @@ if (typeof globalThis.jQuery === "function") {
                             thisChat === getChatKey(getContext())) {
                             // chat is SillyTavern's ephemeral prompt array, not context.chat.
                             // Commit only after all source, erasure, identity and budget fences pass.
-                            chat.splice(0, chat.length, ...prepared.messages);
+                            pendingMemoryPromptMessages = prepared.messages;
                             sections.sections = sections.sections.filter(item => item.id !== "conversationMemory");
                         } else if (prepared.status !== "rejected" || prepared.reason !== "reconstruction-not-available") {
                             console.info("[FictionLab] R4C fallback: " +
@@ -980,6 +981,12 @@ if (typeof globalThis.jQuery === "function") {
             if (!injected) {
                 console.warn("[FictionLab] Prompt injection failed; previous successfully injected prompt was restored where host API permitted.");
                 return;
+            }
+            if (pendingMemoryPromptMessages) {
+                try { chat.splice(0, chat.length, ...pendingMemoryPromptMessages); }
+                catch (error) {
+                    console.warn("[FictionLab] Compacted prompt publication failed; the original host prompt was retained.", error);
+                }
             }
             notifyPromptOverflow(sections);
             renderStatus();
