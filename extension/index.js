@@ -62,6 +62,16 @@ function latestContextTokenCounter(context) {
     return typeof counter==="function"?counter:null;
 }
 
+function currentMemoryPromptBudget(context, fallbackLimit, fallbackReserved) {
+    const currentLimit = Number.isFinite(Number(context?.contextSize)) && Number(context.contextSize) > 0
+        ? Math.floor(Number(context.contextSize)) : fallbackLimit;
+    const currentReserved = [context?.maxResponseLength, context?.maxResponseTokens, context?.amount_gen]
+        .map(Number).find(value => Number.isFinite(value) && value > 0);
+    const reservedTokens = Number.isFinite(currentReserved) ? currentReserved : fallbackReserved;
+    return { maxItems: 24, maxCharacters: 6000, providerLimit: currentLimit, reservedTokens,
+        maxTokens: Math.max(1, Math.min(1200, currentLimit - reservedTokens)) };
+}
+
 async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved, sourceFingerprint, erasureLedgerRevision, state, context, budget, promptMode, compactionModel }) {
     if (!identity?.valid || !memory || !retrieved || !Array.isArray(retrieved.claims) ||
         !Array.isArray(retrieved.summaries) || !Number.isSafeInteger(erasureLedgerRevision) ||
@@ -792,6 +802,8 @@ if (typeof globalThis.jQuery === "function") {
                                             const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
                                             const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
                                             const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
+                    const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
+                                            const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
                                             const freshRetrieved=latestMemory.status==="valid"&&fresh?.sourceFingerprint===snapshot.sourceFingerprint
                                                 ?await retrieveConversationMemory(latestMemory.record.memory,
                                                     {mode:"world",text:recent,terms:recent,currentChapterKey:chapterKey,claimIds:explicitIds,
@@ -804,7 +816,7 @@ if (typeof globalThis.jQuery === "function") {
                                             const freshDependencies=latestLedgerRevision===null||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                                                 await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemory.record.memory,
                                                     retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
-                                                    erasureLedgerRevision:latestLedgerRevision,state:latestState,context:latest,budget:fenceBudget,
+                                                    erasureLedgerRevision:latestLedgerRevision,state:latestState,context:latest,budget:latestBudget,
                                                     promptMode:"world:"+String(type||"default"),compactionModel:latestCompactionModel});
                                             const fenceValid=freshDependencies&&await verifyPromptGenerationFence(providerFence,
                                                 freshDependencies,JSON.stringify(compactionInput.segments),promptFenceGeneration);
@@ -852,7 +864,7 @@ if (typeof globalThis.jQuery === "function") {
                     const dependencies=ledgerRevision===null||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                         await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemory.record.memory,
                             retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
-                            erasureLedgerRevision:ledgerRevision,state:latestState,context:latest,budget:memoryFenceState.budget,
+                            erasureLedgerRevision:ledgerRevision,state:latestState,context:latest,budget:latestBudget,
                             promptMode:"world:"+String(type||"default"),compactionModel:latestCompactionModel});
                     const valid=dependencies&&await verifyPromptGenerationFence(memoryFenceState.fence,dependencies,
                         memoryFenceState.content,promptFenceGeneration);
