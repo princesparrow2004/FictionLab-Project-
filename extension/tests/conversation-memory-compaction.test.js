@@ -67,3 +67,44 @@ test("compaction contraction and token budgets fail closed", async () => {
         { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 10 });
     assert.equal(noContraction.reason, "deterministic-contraction-not-achieved");
 });
+
+test("multi-claim compaction rejects reordered, duplicate, missing and fabricated provenance atomically", async () => {
+    const secondRef = { ...ref, messageId: "m2", start: 10, end: 22, sourceOrdinal: 2 };
+    const secondClaim = { ...claim, id: "c2", text: "Celeste sees the folded map.",
+        supportGroups: [[{ ...secondRef, evidenceQuote: "Celeste map" }]],
+        firstSourceOrdinal: 2, firstSourceOffset: 10, threadId: "thread-2" };
+    const snapshot = structuredClone(memory);
+    snapshot.claims.push(secondClaim);
+    snapshot.summaries[0].claimIds.push("c2");
+    snapshot.summaries[0].sourceRanges.push(secondRef);
+    const selection = { status: "ok", claims: [
+        { claimId: "c1", summaryIds: ["s1"] }, { claimId: "c2", summaryIds: ["s1"] }
+    ] };
+    const input = buildValidatedCompactionInput(snapshot, selection, identity, snapshot.sourceFingerprint);
+    assert.equal(input.status, "ok");
+    const compacted = input.segments.map((segment, index) => ({
+        ...segment, text: index === 0 ? "Mira keeps the key." : "Celeste sees the map."
+    }));
+    const options = { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 20 };
+    assert.equal((await validateCompactionProposal(input, { segments: compacted }, options)).status, "ok");
+    assert.equal((await validateCompactionProposal(input, { segments: compacted.slice(0, 1) }, options)).status, "rejected");
+    assert.equal((await validateCompactionProposal(input, { segments: [compacted[0], compacted[0]] }, options)).status, "rejected");
+    assert.equal((await validateCompactionProposal(input, { segments: [...compacted].reverse() }, options)).status, "rejected");
+    const fabricated = structuredClone(compacted);
+    fabricated[0].sourceRefs[0].sourceHash = "f".repeat(64);
+    assert.equal((await validateCompactionProposal(input, { segments: fabricated }, options)).status, "rejected");
+    const altered = structuredClone(compacted);
+    altered[1].certainty = "certain";
+    assert.equal((await validateCompactionProposal(input, { segments: altered }, options)).status, "rejected");
+    const wrongRelation = structuredClone(compacted);
+    wrongRelation[0].relation = { type: "contradiction", targetClaimId: "c2" };
+    assert.equal((await validateCompactionProposal(input, { segments: wrongRelation }, options)).status, "rejected");
+});
+
+test("compaction input rejects foreign branch references and never includes raw evidence quotes", () => {
+    const foreign = structuredClone(memory);
+    foreign.claims[0].supportGroups[0][0].branchId = "branch-other";
+    assert.equal(buildValidatedCompactionInput(foreign, retrieved, identity, foreign.sourceFingerprint).status, "rejected");
+    const input = buildValidatedCompactionInput(memory, retrieved, identity, memory.sourceFingerprint);
+    assert.equal(JSON.stringify(input).includes("Mira key"), false);
+});
