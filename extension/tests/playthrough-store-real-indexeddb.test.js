@@ -119,6 +119,7 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     // A distinct storage-error path aborts after a real put() is queued. This
     // models a transaction-level quota/storage failure without pretending the
     // in-memory IndexedDB implementation can enforce an operating-system quota.
+    const errorStore = store;
     const errorScheduled = deferred();
     let errorAbortInvoked = false;
     const errorInstrument = patchPutAfterScheduling({
