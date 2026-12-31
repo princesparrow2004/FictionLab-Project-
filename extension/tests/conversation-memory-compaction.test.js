@@ -40,11 +40,11 @@ test("compaction rejects missing, duplicate, reordered or epistemically altered 
         sourceContentStatus: input.segments[0].sourceContentStatus, relation: input.segments[0].relation,
         attribution: input.segments[0].attribution, visibility: "private", circulationOrigin: null,
         visibilityLocation: "Study" };
-    const accepted = await validateCompactionProposal(input, { segments: [base] }, { countTokens: async () => 4, maxTokens: 20 });
+    const accepted = await validateCompactionProposal(input, { segments: [base] }, { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 20 });
     assert.equal(accepted.status, "ok");
     assert.ok(accepted.content.startsWith(AI_COMPACTED_SUMMARY_PREFIX));
     const changed = await validateCompactionProposal(input, { segments: [{ ...base, polarity: "negative" }] },
-        { countTokens: async () => 4, maxTokens: 20 });
+        { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 20 });
     assert.equal(changed.status, "rejected");
     const expanded = await validateCompactionProposal(input, { segments: [{ ...base, text: "Mira holds the silver key, and the vault is open." }] },
         { countTokens: async () => 4, maxTokens: 20 });
@@ -59,9 +59,9 @@ test("compaction contraction and token budgets fail closed", async () => {
         relation: input.segments[0].relation, attribution: input.segments[0].attribution,
         visibility: "private", circulationOrigin: null, visibilityLocation: "Study" };
     const over = await validateCompactionProposal(input, { segments: [candidate] },
-        { countTokens: async () => 30, maxTokens: 10 });
+        { countTokens: async value => value === "Mira holds the key." ? 30 : Math.ceil(value.length / 5), maxTokens: 10 });
     assert.equal(over.reason, "compacted-context-over-budget");
     const noContraction = await validateCompactionProposal(input, { segments: [{ ...candidate, text: claim.text }] },
-        { countTokens: async () => 2, maxTokens: 10 });
+        { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 10 });
     assert.equal(noContraction.reason, "deterministic-contraction-not-achieved");
 });

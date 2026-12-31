@@ -84,7 +84,7 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
         typeof options.countTokens !== "function" || !Number.isSafeInteger(options.maxTokens) ||
         options.maxTokens < 1) return reject("malformed-or-incomplete-compaction");
     const accepted = [], seen = new Set();
-    let sourceCharacters = 0, compactedCharacters = 0, compactedTokens = 0;
+    let sourceCharacters = 0, compactedCharacters = 0, sourceTokens = 0, compactedTokens = 0;
     for (let index = 0; index < input.segments.length; index++) {
         const source = input.segments[index], candidate = proposal.segments[index];
         if (!candidate || typeof candidate !== "object" || typeof candidate.text !== "string" ||
@@ -105,10 +105,16 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
         seen.add(candidate.claimId);
         sourceCharacters += source.text.length;
         compactedCharacters += candidate.text.length;
-        let tokens;
-        try { tokens = await options.countTokens(candidate.text); }
-        catch { return reject("compacted-token-count-failed"); }
-        if (!Number.isFinite(tokens) || tokens < 0) return reject("compacted-token-count-invalid");
+        let sourceCount, tokens;
+        try {
+            [sourceCount, tokens] = await Promise.all([
+                options.countTokens(source.text), options.countTokens(candidate.text)
+            ]);
+        } catch { return reject("compacted-token-count-failed"); }
+        if (!Number.isFinite(sourceCount) || sourceCount < 0 || !Number.isFinite(tokens) || tokens < 0) {
+            return reject("compacted-token-count-invalid");
+        }
+        sourceTokens += Math.ceil(sourceCount);
         compactedTokens += Math.ceil(tokens);
         accepted.push({
             claimId: source.claimId,
@@ -125,6 +131,7 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
     }
     if (seen.size !== input.segments.length) return reject("claim-coverage-incomplete");
     if (compactedCharacters >= sourceCharacters) return reject("deterministic-contraction-not-achieved");
+    if (compactedTokens >= sourceTokens) return reject("token-contraction-not-achieved");
     if (compactedTokens > options.maxTokens) return reject("compacted-context-over-budget");
     const serialized = accepted.map(segment => {
         const tag = segment.visibility === "public" ? "[public] " : segment.visibility === "private"
@@ -137,5 +144,5 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
         content, segments: accepted, sourceFingerprint: input.sourceFingerprint
     }));
     return { status: "ok", content, contentHash, segments: accepted,
-        budget: { sourceCharacters, compactedCharacters, compactedTokens, maxTokens: options.maxTokens } };
+        budget: { sourceCharacters, compactedCharacters, sourceTokens, compactedTokens, maxTokens: options.maxTokens } };
 }
