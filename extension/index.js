@@ -1051,7 +1051,6 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                 return true;
             });
             if (!registrationCompleted) return;
-        }
     };
 }
 
