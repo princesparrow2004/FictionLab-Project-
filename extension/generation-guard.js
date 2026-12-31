@@ -1,5 +1,23 @@
 import { createSillyTavernGenerationInvocationAdapter } from "./conversation-memory-sillytavern-adapter.js";
 
+export function createGenerationPromptRegistrationMutex() {
+    let tail = Promise.resolve();
+    return Object.freeze({
+        async run(request, callback) {
+            const previous = tail;
+            let release;
+            tail = new Promise(resolve => { release = resolve; });
+            await previous.catch(() => {});
+            try {
+                if (!request?.isActive?.()) return false;
+                return await callback();
+            } finally {
+                release();
+            }
+        }
+    });
+}
+
 export function createFictionLabGenerateInterceptor({
     getContext,
     getStorage,
@@ -9,6 +27,7 @@ export function createFictionLabGenerateInterceptor({
     invocationTimeoutMs = 180000
 }) {
     const invocationAdapter = createSillyTavernGenerationInvocationAdapter({ getContext });
+    const promptRegistrationMutex = createGenerationPromptRegistrationMutex();
 
     return async function functionLabGenerateInterceptor(chat, contextSize, abort, type) {
         const invocation = invocationAdapter.begin({ chat, type, abort });
@@ -23,7 +42,9 @@ export function createFictionLabGenerateInterceptor({
             ownsChat: invocation.ownsChat,
             isCurrent: invocation.isCurrent,
             reject: invocation.reject,
-            signal: invocation.signal
+            signal: invocation.signal,
+            isActive: () => !invocation.signal.aborted && invocation.isCurrent() && invocation.ownsChat(chat),
+            runPromptRegistration: callback => promptRegistrationMutex.run(request, callback)
         };
 
         try {
