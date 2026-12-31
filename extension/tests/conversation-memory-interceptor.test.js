@@ -49,7 +49,7 @@ async function invokeProductionGuard({ prompt = makePrompt(), sources = [source]
             prepared = await prepareConversationMemoryPrompt({
                 promptMessages: ephemeralChat, identity, sources, claims, summaries: liveSummaries,
                 sourceFingerprint: liveFingerprint,
-                excludedMessageIds, content: "Compacted memory", segments: [segment],
+                excludedMessageIds, content: "A", segments: [segment],
                 recentWindow: 2, countTokens, providerLimit, reservedTokens: 100, promptSections
             });
             if (prepared.status === "ok") ephemeralChat.splice(0, ephemeralChat.length, ...prepared.messages);
@@ -62,7 +62,7 @@ async function invokeProductionGuard({ prompt = makePrompt(), sources = [source]
 test("real generation-guard callback replaces a fully covered older prompt turn", async () => {
     const { prompt, canonical, prepared } = await invokeProductionGuard();
     assert.equal(prepared.status, "ok", prepared.reason);
-    assert.equal(prompt[0].mes, "Compacted memory");
+    assert.equal(prompt[0].mes, "A");
     assert.equal(prompt[0].is_system, true);
     assert.equal(prompt[1].mes, "A recent user turn.");
     assert.equal(prompt[2].mes, "Current generation target.");
