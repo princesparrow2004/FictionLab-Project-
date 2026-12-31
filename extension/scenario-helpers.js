@@ -318,7 +318,7 @@ async function readZipWithNativeInflater(bytes,options={}) {
  return files;
 }
 export async function extractCanonicalZip(file,options={}) {
- if(!file||typeof file.arrayBuffer!=="function")throw new Error("Choose a valid .zip archive.");
+ if(!file)throw new Error("Choose a valid .zip archive.");
  const bytes=await readScenarioFileBytes(file,options);
  if(bytes.length<22||bytes[0]!==0x50||bytes[1]!==0x4b)throw new Error("Malformed ZIP archive: ZIP signature is missing.");
  const win=options.window||globalThis.window;
