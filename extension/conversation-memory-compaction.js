@@ -47,9 +47,10 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
                 !["scene", "chapter", "arc", "volume"].includes(summary.kind)) return true;
             const summaryClaims = summary.claimIds.map(claimId => claims.get(claimId));
             if (summaryClaims.some(item => !item || item.modelVersion !== 2 || item.groundingStatus !== "verified")) return true;
+            const rangeOrder = (a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end;
             const expectedRanges = [...new Map(summaryClaims.flatMap(item => item.supportGroups.flat().map(stableRef))
-                .map(range => [canonicalPromptFenceSerialization(range), range])).values()];
-            const actualRanges = summary.sourceRanges.map(stableRef);
+                .map(range => [canonicalPromptFenceSerialization(range), range])).values()].sort(rangeOrder);
+            const actualRanges = summary.sourceRanges.map(stableRef).sort(rangeOrder);
             if (actualRanges.length !== summary.sourceRanges.length ||
                 canonicalPromptFenceSerialization(actualRanges) !== canonicalPromptFenceSerialization(expectedRanges)) return true;
             const parentId = summary.parentId || null;
