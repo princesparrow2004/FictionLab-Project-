@@ -1,18 +1,48 @@
-export async function readScenarioFileText(file, options = {}) {
- if (!file) throw new Error("Selected import file is unavailable.");
- if (typeof file.text === "function") return await file.text();
+function readWithFileReader(file, mode, options = {}) {
  const Reader = options.FileReaderImpl ?? globalThis.FileReader;
- if (typeof Reader !== "function") throw new Error("This browser cannot read the selected file: File.text() and FileReader are unavailable.");
- return await new Promise((resolve, reject) => {
+ if (typeof Reader !== "function") throw new Error("This browser cannot read the selected file: FileReader is unavailable.");
+ return new Promise((resolve, reject) => {
   const reader = new Reader();
   reader.onload = () => {
-   if (typeof reader.result !== "string") { reject(new Error("The selected file could not be decoded as text.")); return; }
-   resolve(reader.result);
+   if (mode === "text") {
+    if (typeof reader.result !== "string") { reject(new Error("The selected file could not be decoded as text.")); return; }
+    resolve(reader.result);
+    return;
+   }
+   if (!(reader.result instanceof ArrayBuffer)) { reject(new Error("The selected file could not be decoded as bytes.")); return; }
+   resolve(new Uint8Array(reader.result));
   };
   reader.onerror = () => reject(reader.error || new Error("The selected file could not be read."));
   reader.onabort = () => reject(new Error("Reading the selected file was cancelled."));
-  reader.readAsText(file);
+  if (mode === "text") reader.readAsText(file);
+  else reader.readAsArrayBuffer(file);
  });
+}
+
+export async function readScenarioFileText(file, options = {}) {
+ if (!file) throw new Error("Selected import file is unavailable.");
+ let modernError = null;
+ if (typeof file.text === "function") {
+  try { return await file.text(); } catch (error) { modernError = error; }
+ }
+ try { return await readWithFileReader(file, "text", options); }
+ catch (fallbackError) {
+  if (modernError) throw new Error("The selected file could not be read with File.text() or FileReader: " + (modernError?.message || String(modernError)));
+  throw fallbackError;
+ }
+}
+
+export async function readScenarioFileBytes(file, options = {}) {
+ if (!file) throw new Error("Selected import file is unavailable.");
+ let modernError = null;
+ if (typeof file.arrayBuffer === "function") {
+  try { return new Uint8Array(await file.arrayBuffer()); } catch (error) { modernError = error; }
+ }
+ try { return await readWithFileReader(file, "bytes", options); }
+ catch (fallbackError) {
+  if (modernError) throw new Error("The selected file could not be read with Blob.arrayBuffer() or FileReader: " + (modernError?.message || String(modernError)));
+  throw fallbackError;
+ }
 }
 export function selectScenarioImportFiles(inputFiles = []) {
  const files=Array.from(inputFiles||[]);
@@ -289,7 +319,7 @@ async function readZipWithNativeInflater(bytes,options={}) {
 }
 export async function extractCanonicalZip(file,options={}) {
  if(!file||typeof file.arrayBuffer!=="function")throw new Error("Choose a valid .zip archive.");
- const bytes=new Uint8Array(await file.arrayBuffer());
+ const bytes=await readScenarioFileBytes(file,options);
  if(bytes.length<22||bytes[0]!==0x50||bytes[1]!==0x4b)throw new Error("Malformed ZIP archive: ZIP signature is missing.");
  const win=options.window||globalThis.window;
  const JSZip=options.JSZip??win?.SillyTavern?.libs?.JSZip??win?.JSZip??globalThis.SillyTavern?.libs?.JSZip??globalThis.JSZip;
