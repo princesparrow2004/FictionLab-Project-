@@ -211,7 +211,9 @@ Conversation memory must use an independent generation configuration rather than
 - [ ] Branch/duplicate isolation and provenance remain correct.
 - [ ] Backup/restore/migration do not resurrect deleted or erased information.
 
-## Phase R5 — Runtime UI, scenario browser, assets, and optional standalone ICA integration
+## Phase R5 — Runtime UI, scenario browser and assets
+
+**Scope boundary:** R5 consists only of R5A dashboard/scenario browsing and R5B explicit asset/portrait mapping. ICA is not required or in scope: no ICA audit, adapter, hooks, dependency, tests, or acceptance gate. Any future ICA work requires separate authorization.
 
 **Status: UNBLOCKED / READY FOR IMPLEMENTATION.** R5 proceeds as a pure extension after the Option A R4 closeout. It is independent of R4C raw-turn replacement, trusted character `knows` acquisition, and R4B conversation-memory prompt injection. Do not add dependencies on any of those deferred or separately audited capabilities.
 
@@ -237,18 +239,9 @@ Conversation memory must use an independent generation configuration rather than
 - [ ] Reject path traversal (including encoded and mixed-separator forms), absolute paths, unsafe URL schemes, untrusted remote fetches, and ambiguous references.
 - [ ] Validate file type/MIME, declared and actual size where available, image decode errors, duplicate IDs, and missing files before rendering.
 - [ ] Never infer identity from filenames, directory names, display names, or coincidental first-name matches.
-- [ ] Keep imported package assets immutable and distinguish source-owned assets from ICA-managed references/copies. Define cache invalidation and deletion ownership explicitly.
+- [ ] Keep imported package assets immutable. Define cache invalidation and deletion ownership explicitly.
 - [ ] Provide deterministic placeholders and non-blocking diagnostics for missing, invalid, deleted, oversized or ambiguous assets.
 - [ ] Prevent imported names, descriptions, URLs and metadata from becoming executable HTML/script; use safe DOM/text APIs and strict URL validation.
-
-### R5C — Optional standalone ICA adapter (only after upstream audit)
-
-- [ ] Inspect the current standalone ICA repository and record exact audited commit, licence, public API, storage ownership, lifecycle, supported host versions, rendering hooks, and known limitations.
-- [ ] Define a narrow versioned adapter contract and feature-detect every capability. Do not import private ICA modules or duplicate its portrait storage.
-- [ ] Keep ICA disabled/unavailable/outdated as a normal supported runtime state; scenario import, lore retrieval, prompt assembly and dashboard browsing must work without it.
-- [ ] Map stable source character IDs, full titles and explicit aliases. Resolve first-name tags only when unique; collisions require explicit disambiguation.
-- [ ] Support multiple portraits and group-chat identities only if the audited public interface supports them. Otherwise document the exact limitation and defer the unsupported sub-feature.
-- [ ] Preserve package assets on ICA mapping deletion; backups/restores must respect ownership and must not resurrect erased data.
 
 ### R5 regression matrix — required new tests
 
