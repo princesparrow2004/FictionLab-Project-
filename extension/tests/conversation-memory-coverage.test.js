@@ -164,7 +164,12 @@ test("stale archive hashes, malformed offsets and candidate-only entries fail cl
     assert.equal((await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:stale})).status,"rejected");
     const malformed=structuredClone(plane); malformed.archive[0].source.endOffset=text.length+1;
     assert.equal((await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:malformed})).status,"rejected");
-    const candidate=structuredClone(plane); candidate.candidates=candidate.archive; candidate.archive=[];
-    const result=await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:candidate});
+    const candidateText="The room felt different after that.";
+    const candidateSource={...current,text:candidateText,sourceHash:"d".repeat(64)};
+    const candidateClassified=await classifyDialogueUnit({identity,source:candidateSource,startOffset:0,endOffset:candidateText.length});
+    const candidatePlane=(await addDialogueCandidate(createEmptyDialoguePlane(identity),candidateClassified)).plane;
+    assert.equal(candidatePlane.candidates.length,1); assert.equal(candidatePlane.archive.length,0);
+    const candidateFingerprint=await sha256Hex("m1:"+candidateSource.sourceHash);
+    const result=await deriveWholeMessageCoverage({identity,sources:[candidateSource],claims:[],summaries:[],sourceFingerprint:candidateFingerprint,dialoguePlane:candidatePlane});
     assert.equal(result.status,"ok"); assert.equal(result.messages.length,0);
 });
