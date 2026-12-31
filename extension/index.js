@@ -953,7 +953,10 @@ if (typeof globalThis.jQuery === "function") {
                             expectedReplaceableIds.every(id => replacedIds.has(id)) &&
                             memoryFenceState.segments.every(segment =>
                                 Array.isArray(segment.sourceRefs) && segment.sourceRefs.length > 0 &&
-                                segment.sourceRefs.every(ref => replacedIds.has(ref.messageId)));
+                                segment.sourceRefs.every(ref => replacedIds.has(ref.messageId)) &&
+                                Array.isArray(segment.summaryMaterial) && segment.summaryMaterial.every(summary =>
+                                    Array.isArray(summary.sourceRefs) && summary.sourceRefs.length > 0 &&
+                                    summary.sourceRefs.every(ref => replacedIds.has(ref.messageId))));
                         if (reconstructed.status === "ok" && claimsStayInsideRun) {
                             const serializedMessages = reconstructed.messages.map(message => ({
                                 role: message?.is_user ? "user" : message?.is_system ? "system" : message?.is_tool ? "tool" : "assistant",
