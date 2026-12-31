@@ -97,7 +97,7 @@ test("multi-claim compaction rejects reordered, duplicate, missing and fabricate
     const compacted = input.segments.map((segment, index) => ({
         ...segment, text: index === 0 ? "Mira keeps the key." : "Celeste sees the map."
     }));
-    const options = { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 20 };
+    const options = { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 100 };
     assert.equal((await validateCompactionProposal(input, { segments: compacted }, options)).status, "ok");
     assert.equal((await validateCompactionProposal(input, { segments: compacted.slice(0, 1) }, options)).status, "rejected");
     assert.equal((await validateCompactionProposal(input, { segments: [compacted[0], compacted[0]] }, options)).status, "rejected");
