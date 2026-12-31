@@ -441,6 +441,7 @@ test("invocation adapter rejects unsupported callback shapes and cleans every te
     const context = makeContext("adapter-chat");
     const adapter = createSillyTavernGenerationInvocationAdapter({ getContext: () => context });
     assert.equal(adapter.begin({ chat: [], type: "normal" }), null);
+    assert.equal(adapter.begin({ chat: [], abort: () => {} }), null, "generation type is mandatory");
     assert.equal(adapter.activeCount, 0);
     const request = adapter.begin({ chat: [], type: "normal", abort: () => {} });
     assert.ok(request);
