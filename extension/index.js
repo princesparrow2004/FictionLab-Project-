@@ -765,6 +765,8 @@ if (typeof globalThis.jQuery === "function") {
                             if(retrieved.status==="ok"&&retrieved.claims.length){
                                 const compactionInput=buildValidatedCompactionInput(loaded.record.memory,retrieved,
                                     memoryIdentity,snapshot.sourceFingerprint);
+                                if(compactionInput.status!=="ok") console.info("[FictionLab] R4C fallback: "+compactionInput.reason+
+                                    "; canonical transcript turns remain unchanged in the host prompt.");
                                 const counter=latestContextTokenCounter(memoryContext);
                                 const baseText=sections.sections.filter(item=>item.content).map(item=>item.content).join("\n\n");
                                 const ledgerRead=await conversationMemoryStore.readLedger(memoryIdentity);
@@ -828,10 +830,13 @@ if (typeof globalThis.jQuery === "function") {
                                                 sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
                                                     type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
                                                     tokenAccounting:{tokens:Math.ceil(memoryTokens),isEstimate:false}});
-                                            }
+                                            } else console.info("[FictionLab] R4C fallback: "+compacted.reason+
+                                                "; canonical transcript turns remain unchanged in the host prompt.");
                                         }
-                                    }
-                                }
+                                    } else console.info("[FictionLab] R4C fallback: provider-"+response.status+
+                                        "; canonical transcript turns remain unchanged in the host prompt.");
+                                } else console.info("[FictionLab] R4C fallback: validated-input-or-provider-tokenizer-unavailable"+
+                                    "; canonical transcript turns remain unchanged in the host prompt.");
                             }
                         }
                     }
