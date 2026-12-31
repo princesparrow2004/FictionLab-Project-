@@ -234,3 +234,15 @@ test("reported dialogue remains explicitly reported after archive verification",
     assert.equal(verified.status,"verified");
     assert.equal(verified.entries[0].reportedSpeechStatus,"reported");
 });
+
+ 
+test("ordinary third-person reporting frames cannot relabel archived quotations as direct speech", async () => {
+    const text='She said, "I promise I will return."';
+    const current={...source,sourceHash:"7".repeat(64),text,sourceOrdinal:0};
+    const start=text.indexOf('"');
+    const classified=await classifyDialogueUnit({identity,source:current,startOffset:start,endOffset:text.length});
+    const plane=(await addDialogueCandidate(createEmptyDialoguePlane(identity),classified)).plane;
+    const verified=await verifyDialogueArchiveForRendering({identity,plane,canonicalSources:[current]});
+    assert.equal(verified.status,"verified");
+    assert.equal(verified.entries[0].reportedSpeechStatus,"reported");
+});

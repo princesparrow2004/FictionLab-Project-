@@ -1158,12 +1158,19 @@ export async function verifyDialogueArchiveForRendering({ identity, plane, canon
         rangesBySource.set(source.messageId, list);
         const attribution = parseDialogueAttributions(source.text, { characterRegistry: trustedCharacterRegistry(source) })
             .find(record => record.start === item.source.startOffset && record.end === item.source.endOffset);
+        const prefix = source.text.slice(0, item.source.startOffset);
+        const sentenceStart = Math.max(prefix.lastIndexOf("."), prefix.lastIndexOf("!"), prefix.lastIndexOf("?"),
+            prefix.lastIndexOf("\\n"), prefix.lastIndexOf("\\r"));
+        const precedingClause = prefix.slice(sentenceStart + 1);
+        const reportedFrame = reported.test(precedingClause) ||
+            /\\b(?!(?:i|we)\\b)(?:you|she|he|they|[\\p{L}][\\p{L}'’-]{1,50})\\s+(?:said|told|asked|replied|whispered|claimed|reported|insisted|wrote)\\b/iu.test(precedingClause);
+        const reportedSpeechStatus = reportedFrame || attribution?.mode === "reported" || attribution?.nested
+            ? "reported" : attribution?.mode === "direct" ? "direct" : "unresolved";
         entries.push({ entryId: item.entryId, messageId: source.messageId, chatId: source.chatId, branchId: source.branchId,
             sourceHash: source.sourceHash, sourceRevision: source.sourceHash, sourceOrdinal: source.sourceOrdinal,
             startOffset: item.source.startOffset, endOffset: item.source.endOffset, exactText, tier: item.tier,
             speakerLabel: item.source.speakerLabel || attribution?.speaker || null,
-            speakerIdentityStatus: item.source.speakerIdentityStatus || "unknown",
-            reportedSpeechStatus: attribution?.mode === "reported" ? "reported" : attribution?.mode === "direct" ? "direct" : "unresolved" });
+            speakerIdentityStatus: item.source.speakerIdentityStatus || "unknown", reportedSpeechStatus });
     }
     for (const ranges of rangesBySource.values()) {
         ranges.sort((a,b)=>a.start-b.start||a.end-b.end||a.entryId.localeCompare(b.entryId));
