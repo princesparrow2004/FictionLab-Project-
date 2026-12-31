@@ -16,10 +16,19 @@ import { buildValidatedCompactionInput, validateCompactionProposal } from "./con
 import { prepareConversationMemoryPrompt } from "./conversation-memory-interceptor.js";
 import { canonicalPromptFenceSerialization, createPromptGenerationFence, verifyPromptGenerationFence } from "./conversation-memory-prompt-fence.js";
 import { inspectGenerationDispatchContract } from "./conversation-memory-host-capability.js";
+import { inspectLegacySillyTavernHooks } from "./conversation-memory-sillytavern-adapter.js";
 
-// No released supported SillyTavern contract currently satisfies both generation paths.
-// Do not infer it from private context properties or text-only token counters.
+// Inspect the real extension-facing context for the legacy awaited hooks. The
+// host context currently exposes no version field, so this remains diagnostic;
+// partial hooks are never promoted to strict replacement authority.
+const legacySillyTavernHooks = inspectLegacySillyTavernHooks(
+    globalThis.SillyTavern?.getContext?.() ?? null
+);
 const hostGenerationDispatchCapability = inspectGenerationDispatchContract(null);
+if (!hostGenerationDispatchCapability.available) {
+    console.warn("[FictionLab] Strict Conversation Memory prompt replacement is disabled.",
+        { reason: hostGenerationDispatchCapability.reason, legacyHooks: legacySillyTavernHooks });
+}
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
