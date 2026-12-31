@@ -180,9 +180,9 @@ test("malformed host entries are preserved while a uniquely identified valid sou
     const prompt = makePrompt();
     prompt.unshift(null);
     const { prepared } = await invokeProductionGuard({ prompt });
-    assert.notEqual(prepared.status, "ok");
+    assert.equal(prepared.status, "ok", prepared.reason);
     assert.equal(prompt[0], null);
-    assert.equal(prompt[1].mes, sourceText);
+    assert.equal(prompt[1].mes, "A");
 });
 
 test("multiple eligible runs separated by uncovered text fail closed", async () => {
