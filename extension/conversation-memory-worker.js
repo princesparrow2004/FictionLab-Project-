@@ -347,6 +347,22 @@ export function createConversationMemoryWorker(options = {}) {
         }
     }
 
+    async function getStatus(identity) {
+        if (!identity?.valid) return { state: "identity-unavailable", progress: null, error: null };
+        if (stopped) return { state: "cancelled", progress: null, error: null };
+        if (typeof profileAdapter.getSelection === "function" && !profileAdapter.getSelection()) {
+            return { state: "waiting-for-profile", progress: null, error: null };
+        }
+        const activeJobs = [...active.values()].filter(entry => entry.identity.storageKey === identity.storageKey);
+        if (activeJobs.length > 0) {
+            const job = activeJobs[0].job;
+            return { state: "extracting-chunks", progress: { jobId: job.jobId, attempts: job.attempts, sourceFingerprint: job.sourceFingerprint }, error: null };
+        }
+        if (retryTimers.has(identity.storageKey)) return { state: "retry-scheduled", progress: null, error: null };
+        if (pumps.has(identity.storageKey)) return { state: "queued", progress: null, error: null };
+        return { state: "idle", progress: null, error: null };
+    }
+
     async function flush() {
         while (pumps.size || active.size) {
             const tasks = [...pumps.values(), ...[...active.values()].map(entry => entry.task).filter(Boolean)];
@@ -362,5 +378,5 @@ export function createConversationMemoryWorker(options = {}) {
         retryTimers.clear();
     }
 
-    return Object.freeze({ wake, activate, profileChanged, cancel, cancelObsolete, flush, stop });
+    return Object.freeze({ wake, activate, profileChanged, cancel, cancelObsolete, flush, stop, getStatus });
 }

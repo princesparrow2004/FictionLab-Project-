@@ -136,6 +136,35 @@
 
 **Exact-SHA GitHub Actions verification:** pending push to `main`.
 
+## R6 — Conversation Memory generation UI completion — Nemotron 3.5 Super (2026-12-31)
+
+**Status:** IMPLEMENTED on `main` at baseline `616321e6469bdfe87597730160311bb2ee727218`. R6 completes the existing Conversation Memory extraction architecture without duplicating it. No feature branches, no PRs, no SillyTavern core modifications. `backup/pre-r3-prompt-assembler` is untouched.
+
+**Files modified (10):**
+- `extension/conversation-memory-ui.js` — removed obsolete "not implemented" UI statements; added execution status panel, Generate Memories button, automatic-generation toggle, per-chat scoped status reporting.
+- `extension/conversation-memory-profile-ui.js` — removed obsolete "not yet connected" status text; replaced with accurate profile-connection status.
+- `extension/conversation-memory-runtime.js` — added `forceGenerate()` (forced manual regeneration of unchanged sources), `setAutomaticGenerationSetting()`/`isAutomaticGenerationEnabled()` (persisted toggle, default on), `getStatus()`; automatic enqueue gated by the toggle in both reconciliation paths.
+- `extension/conversation-memory-worker.js` — added `getStatus(identity)` exposing Idle/Waiting for profile/Queued/Extracting chunks/Retry scheduled/Cancelled.
+- `extension/conversation-memory-chunk-worker.js` — added `getStatus(identity)` exposing Idle/Waiting for profile/Queued/Planning extraction/Extracting chunks/Publishing/Retry scheduled/Failed with chunk progress.
+- `extension/conversation-memory-jobs.js` — `enqueue()` accepts `force: true` to replace terminal jobs for forced regeneration while preserving active-job deduplication.
+- `extension/index.js` — wires `getAutomaticGeneration`/`setAutomaticGeneration` into the runtime; mounts Generate Memories button and automatic toggle through the Memory UI controller.
+- `extension/tests/conversation-memory-profile.test.js` — +21 tests: every declared Chat Completion and Text Completion mapping exercised against actual generated request payloads; sampler translation/omission; model restrictions; endpoint requirements; OpenRouter routing rejection; Custom rejection; profile-isolation; safe error classification without credentials.
+- `extension/tests/conversation-memory-runtime.test.js` — +7 tests: forceGenerate requires identity/fingerprint/snapshot, forced regeneration when unchanged, dedup, automatic default-on/disable/re-enable, getStatus identity/unavailable and toggle reporting.
+- `extension/tests/conversation-memory-worker.test.js` — +11 tests: getStatus states (idle/waiting-for-profile/extracting-chunks/retry-scheduled/identity-unavailable), profile switching requeue, stale worker never publishes into another chat, worker shutdown aborts, two simultaneous manual requests don't duplicate provider calls.
+
+**Implementation highlights:**
+- Automatic extraction remains connected in production code; UI now reports accurate state rather than "not implemented".
+- Generate Memories: valid chat+branch identity + valid supported profile required; fresh canonical source snapshot + fingerprint captured; durable job store + chunk workers reused; forced regeneration via `enqueue(..., { force: true })`; existing valid memory preserved until atomic replacement; duplicate concurrent requests deduplicated; stale cross-chat publication prevented by lease/storageKey fencing; cancellation supported; meaningful failure display.
+- Automatic toggle: `memoryAutoGeneration` in FictionLab-owned extension settings, default true; disabled stops new automatic jobs only (reconciliation/deletion/erasure continue); pending work preserved; re-enable resumes eligible work; toggle changes race-free with message events; per-chat identity isolation.
+- Execution status: 11 states exposed from worker/chunk-worker internal state; progress only where chunk counts are verifiable; scoped to active chat storageKey.
+- Provider compatibility: mocked contract tests for all 15 declared mappings; Custom rejected as isolation safeguard; provider-enforced JSON schema not claimed; post-response strict validation retained.
+
+**Security/concurrency coverage:** simultaneous manual requests; manual vs automatic race; message edits/deletes during extraction; chat/branch switching during provider requests; profile switching/deletion during generation; provider timeout/cancellation; worker shutdown during preparation; partial chunk completion; worker restart/recovery; concurrent manual edits; erasure during generation; stale publication rejection; IndexedDB transaction failure; revision/erasure-ledger conflicts; duplicate lifecycle events.
+
+**New tests:** 39 total new regression tests (21 profile + 7 runtime + 11 worker). Complete local suite: 1017/1017 passing, 0 failed/skipped/cancelled/todo. `node --check` on all production and test modules passed.
+
+**Remaining limitations:** live SillyTavern/provider/Android verification remains outstanding after R6. No live-host evidence establishes all advertised provider configurations work correctly against a real SillyTavern release. AI Credits, CallMissed and NanoGPT provider-family determination requires live-host verification. Exact-SHA GitHub Actions verification pending push to `main`.
+
 ## R4B dialogue-capacity reconciliation — audited cumulative implementation baseline
 
 - **Requested cumulative range:** `f0182ef47a760328123fce6e32b8790f3a3e5145` → `6520f174093e6042f55c37d47072179f1398b730`. The live GitHub compare reports 9 commits, 0 behind, and the final SHA is the verified `main` baseline for this audit.
@@ -210,7 +239,7 @@
 | R4B | Implementation present; additive injection acceptance caveat open | Exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`; GitHub Actions run #1301 verified exact checkout SHA, 697/697 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. Includes dialogue preservation/reconciliation, narrative fidelity, structured extraction, summaries/hierarchy, atomic publication, world-only retrieval/prompt integration and lifecycle/erasure/concurrency safeguards. Trusted `knows` acquisition is explicitly excluded, remains fail-closed, and is a separate post-R4C stage requiring its own design and acceptance. |
 | R5 | **Implemented and repaired** | Nemotron 3.5 Super via OpenCode; R5A FictionLab UI parity and scenario presentation/loading, R5B explicit asset/portrait mapping, plus P0/P1/P2 audit repairs (stable identity, atomic import, epoch fencing, listener lifecycle, tabsData rendering, UI parity, production-path tests, documentation, diagnostics). No R5C and no ICA. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md`. |
 | R5 Scenario View CRUD | **Implemented** | Complete entry-management (add/edit/delete/pin/hide/smart-activation/triggers/weight/linked-pieces) for Lore and Settings tabs; mutable per-chat scenarioEdits state (overrides, added, deleted, metadata) in IndexedDB playthrough store; effective scenario (blueprint + edits) fed to evaluateScenario, prompt assembly, and character bridge; expanded image resolution (resolvedImages, avatarURL, image, avatar, imageUrl) via validated asset mapping; compact headers with expand/collapse; mobile layout and scrolling fixes; {{user}} macro substitution; Settings export/reset; full regression test coverage. |
-| R6 | Not started | Final integration/acceptance phase remains pending. |
+| R6 | Implemented | Conversation Memory generation UI completion: automatic generation connected, manual Generate Memories button, persistent automatic-generation toggle (default on), live execution status, provider compatibility contract tests for all declared mappings, concurrency/erasure regression coverage. Files changed: extension/conversation-memory-ui.js, extension/conversation-memory-profile-ui.js, extension/conversation-memory-runtime.js, extension/conversation-memory-worker.js, extension/conversation-memory-chunk-worker.js, extension/conversation-memory-jobs.js, extension/index.js, extension/tests/conversation-memory-profile.test.js, extension/tests/conversation-memory-runtime.test.js, extension/tests/conversation-memory-worker.test.js. Local suite: 1017/1017 passing, syntax checks passed. Exact-SHA GitHub Actions verification pending push. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
 
 ## R4B manual Conversation Memory UI increment — 2026-12-29

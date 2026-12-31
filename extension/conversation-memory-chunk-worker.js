@@ -574,6 +574,41 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
     }
 
+    async function getStatus(identity) {
+        if (!identity?.valid) return { state: "identity-unavailable", progress: null, error: null };
+        if (stopped) return { state: "cancelled", progress: null, error: null };
+        if (typeof profileAdapter.getSelection === "function" && !profileAdapter.getSelection()) {
+            return { state: "waiting-for-profile", progress: null, error: null };
+        }
+        const session = sessions.get(identity.storageKey);
+        if (!session) {
+            if (queued.has(identity.storageKey) || queue.some(item => item.storageKey === identity.storageKey)) {
+                return { state: "queued", progress: null, error: null };
+            }
+            return { state: "idle", progress: null, error: null };
+        }
+        if (session.lost) return { state: "failed", progress: null, error: "session interrupted" };
+        try {
+            const listed = await chunkStore.listChunks(identity, session.generationId);
+            if (listed.status === "valid" && Array.isArray(listed.chunks)) {
+                const chunks = listed.chunks;
+                const total = chunks.length;
+                const completed = chunks.filter(item => item.status === "completed").length;
+                const failed = chunks.filter(item => item.status === "failed" || item.status === "cancelled" || item.status === "stale").length;
+                const running = chunks.filter(item => item.status === "running").length;
+                const waiting = chunks.filter(item => item.status === "retry_wait").length;
+                const planned = chunks.filter(item => item.status === "planned").length;
+                const progress = total > 0 ? { completed, total, running, waiting, failed, planned } : null;
+                if (failed > 0) return { state: "failed", progress, error: "one or more chunks failed" };
+                if (waiting > 0) return { state: "retry-scheduled", progress, error: null };
+                if (running > 0) return { state: "extracting-chunks", progress, error: null };
+                if (planned > 0 || completed === 0) return { state: "planning-extraction", progress, error: null };
+                if (completed === total && total > 0) return { state: "publishing", progress, error: null };
+            }
+        } catch { /* storage read cannot fail the status report */ }
+        return { state: "idle", progress: null, error: null };
+    }
+
     async function wake(identity, { profileChanged = false, forceRecovery = false } = {}) {
         if (!identity?.valid || stopped) return { status: "unavailable" };
         await revalidateActiveSession(identity);
@@ -668,6 +703,6 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     return Object.freeze({
         wake, activate, profileChanged: identity => wake(identity, { profileChanged: true, forceRecovery: true }),
-        cancel, cancelObsolete, flush, stop
+        cancel, cancelObsolete, flush, stop, getStatus
     });
 }

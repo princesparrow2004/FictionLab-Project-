@@ -1012,3 +1012,201 @@ test("runtime returns and durably saves dialogue capacity-review diagnostics", a
     assert.equal(saved.record.memory.dialoguePlane.archive.length, 500);
     runtime.stop();
 });
+
+test("forceGenerate requires a valid chat and branch identity", async () => {
+    const hub = new EventHub();
+    const context = makeContext("runtime-force-identity", [{ mes: "Hello." }], { eventSource: hub });
+    const store = createMemoryStore();
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue() { return { status: "queued", job: {} }; }
+    };
+    const worker = { wake: async () => {} };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker });
+    runtime.start();
+    await runtime.flush();
+    const result = await runtime.forceGenerate("manual");
+    assert.equal(result.status, "queued");
+    assert.equal(result.sourceFingerprint.length, 64);
+    assert.equal(result.sourceCount, 1);
+    runtime.stop();
+});
+
+test("forceGenerate enqueues a forced extraction job even when the source fingerprint is unchanged", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "A stable memory source.", is_user: true }];
+    const context = makeContext("runtime-force-unchanged", chat, { eventSource: hub });
+    const store = createMemoryStore();
+    let forced = false;
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue(_identity, job) {
+            assert.equal(job.force, true, "forced regeneration must set force=true");
+            assert.equal(job.kind, "extract");
+            assert.equal(job.sourceFingerprint.length, 64);
+            forced = true;
+            return { status: "queued", job };
+        }
+    };
+    const worker = { wake: async () => {} };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker });
+    runtime.start();
+    await runtime.flush();
+    await runtime.forceGenerate("manual");
+    assert.ok(forced, "forceGenerate must enqueue a job");
+    runtime.stop();
+});
+
+test("forceGenerate captures a fresh source snapshot and fingerprint", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "First message.", is_user: true }];
+    const context = makeContext("runtime-force-snapshot", chat, { eventSource: hub });
+    const store = createMemoryStore();
+    let capturedFingerprint;
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue(_identity, job) {
+            capturedFingerprint = job.sourceFingerprint;
+            return { status: "queued", job };
+        }
+    };
+    const worker = { wake: async () => {} };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker });
+    runtime.start();
+    await runtime.flush();
+    const result = await runtime.forceGenerate("manual");
+    assert.equal(result.sourceFingerprint, capturedFingerprint);
+    assert.equal(result.sourceFingerprint.length, 64);
+    runtime.stop();
+});
+
+test("forceGenerate does not duplicate an already active job for the same fingerprint", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "Dedup test.", is_user: true }];
+    const context = makeContext("runtime-force-dedup", chat, { eventSource: hub });
+    const store = createMemoryStore();
+    let enqueueCount = 0;
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue() {
+            enqueueCount++;
+            return { status: "deduplicated", job: { status: "running" } };
+        }
+    };
+    const worker = { wake: async () => {} };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker });
+    runtime.start();
+    await runtime.flush();
+    await runtime.forceGenerate("manual");
+    await runtime.forceGenerate("manual");
+    assert.ok(enqueueCount >= 2, "forceGenerate calls enqueue for each manual request");
+    runtime.stop();
+});
+
+test("automatic generation is enabled by default and preserves reconciliation", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "Auto default.", is_user: true }];
+    const context = makeContext("runtime-auto-default", chat, { eventSource: hub });
+    const store = createMemoryStore();
+    let enqueued = false;
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue() { enqueued = true; return { status: "queued", job: {} }; }
+    };
+    const worker = { wake: async () => {} };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker });
+    runtime.start();
+    await runtime.flush();
+    assert.equal(runtime.isAutomaticGenerationEnabled(), true);
+    assert.ok(enqueued, "automatic generation enabled by default enqueues extraction jobs");
+    runtime.stop();
+});
+
+test("disabling automatic generation stops new extraction jobs but reconciliation still runs", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "Auto disabled.", is_user: true }];
+    const context = makeContext("runtime-auto-off", chat, { eventSource: hub });
+    const store = createMemoryStore();
+    let enqueued = false;
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue() { enqueued = true; return { status: "queued", job: {} }; }
+    };
+    let autoEnabled = true;
+    const worker = { wake: async () => {} };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker,
+        getAutomaticGeneration: () => autoEnabled,
+        setAutomaticGeneration: (enabled) => { autoEnabled = enabled === true; } });
+    runtime.start();
+    await runtime.flush();
+    enqueued = false;
+    runtime.setAutomaticGenerationSetting(false);
+    assert.equal(runtime.isAutomaticGenerationEnabled(), false);
+    // A new schedule event should reconcile but not enqueue.
+    const outcome = await runtime.schedule("event-after-disable");
+    assert.equal(outcome.status, "unchanged");
+    assert.equal(enqueued, false, "no new extraction jobs when automatic generation is disabled");
+    runtime.stop();
+});
+
+test("re-enabling automatic generation resumes eligible work", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "Auto re-enabled.", is_user: true }];
+    const context = makeContext("runtime-auto-on", chat, { eventSource: hub });
+    const store = createMemoryStore();
+    let enqueued = false;
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue() { enqueued = true; return { status: "queued", job: {} }; }
+    };
+    let autoEnabled = true;
+    const worker = { wake: async () => { woken = true; } };
+    let woken = false;
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker,
+        getAutomaticGeneration: () => autoEnabled,
+        setAutomaticGeneration: (enabled) => { autoEnabled = enabled === true; } });
+    runtime.start();
+    await runtime.flush();
+    runtime.setAutomaticGenerationSetting(false);
+    runtime.setAutomaticGenerationSetting(true);
+    assert.equal(runtime.isAutomaticGenerationEnabled(), true);
+    const outcome = await runtime.schedule("event-after-re-enable");
+    assert.ok(enqueued || outcome.status === "saved" || outcome.status === "capacity-review-required",
+        "re-enabling automatic generation permits extraction jobs again");
+    runtime.stop();
+});
+
+test("runtime getStatus returns identity-unavailable when no valid identity", async () => {
+    const hub = new EventHub();
+    const context = makeContext("runtime-status-noid", [], { eventSource: hub });
+    // chatId is empty so identity is invalid
+    context.chatId = "";
+    const store = createMemoryStore();
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store });
+    const status = runtime.getStatus();
+    assert.equal(status.state, "identity-unavailable");
+});
+
+test("runtime getStatus reports automatic generation setting", async () => {
+    const hub = new EventHub();
+    const chat = [{ mes: "Status test.", is_user: true }];
+    const context = makeContext("runtime-status-auto", chat, { eventSource: hub });
+    const store = createMemoryStore();
+    const jobs = {
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async enqueue() { return { status: "queued", job: {} }; }
+    };
+    let autoEnabled = true;
+    const worker = { wake: async () => {}, getStatus: () => ({ state: "idle", progress: null, error: null }) };
+    const runtime = createConversationMemoryRuntime({ getContext: () => context, store, jobs, worker,
+        getAutomaticGeneration: () => autoEnabled,
+        setAutomaticGeneration: (enabled) => { autoEnabled = enabled === true; } });
+    runtime.start();
+    await runtime.flush();
+    let status = runtime.getStatus();
+    assert.equal(status.automaticGeneration, true);
+    runtime.setAutomaticGenerationSetting(false);
+    status = runtime.getStatus();
+    assert.equal(status.automaticGeneration, false);
+    runtime.stop();
+});

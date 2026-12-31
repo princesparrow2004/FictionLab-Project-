@@ -24,16 +24,24 @@ export function createConversationMemoryRuntime(options = {}) {
     const worker = options.worker || null;
     const now = options.now || (() => new Date().toISOString());
     const getPreserveDeleted = options.getPreserveDeleted || (() => false);
+    const getAutomaticGeneration = options.getAutomaticGeneration || (() => true);
+    const setAutomaticGeneration = options.setAutomaticGeneration || (() => { throw new Error("Automatic generation persistence is not configured."); });
     const onError = options.onError || (() => {});
     const queues = new Map();
     const listeners = [];
     let started = false;
     let lifecycleEpoch = 0;
     let activeStorageKey = null;
+    let automaticGeneration = null;
 
     if (typeof getContext !== "function") throw new Error("Conversation memory runtime requires getContext().");
     if (!store || typeof store.read !== "function" || typeof store.write !== "function") {
         throw new Error("Conversation memory runtime requires a durable memory store.");
+    }
+
+    function resolveAutomaticGeneration() {
+        try { automaticGeneration = getAutomaticGeneration() === true; } catch { automaticGeneration = true; }
+        return automaticGeneration;
     }
 
     function currentIdentity(context) {
@@ -90,11 +98,12 @@ export function createConversationMemoryRuntime(options = {}) {
         const dialogueChanged = dialogue.changed;
         const dialogueDiagnostics = dialogue.diagnostics || { capacityReviewRequired: false, omittedCount: 0, reviewItems: [] };
         if (!currentEpoch()) return { status: "cancelled" };
+        const extractionEnabled = resolveAutomaticGeneration();
         if (!result.needsRegeneration && !dialogueChanged && loaded.status === "valid") {
             const pending = loaded.record.memory.pendingGeneration;
             if (jobs) {
                 await jobs.invalidate(identity, collected.sourceFingerprint);
-                if (pending?.status === "pending" && pending.sourceFingerprint === collected.sourceFingerprint) {
+                if (extractionEnabled && pending?.status === "pending" && pending.sourceFingerprint === collected.sourceFingerprint) {
                     await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
                     void worker?.wake?.(identity);
                 }
@@ -131,11 +140,11 @@ export function createConversationMemoryRuntime(options = {}) {
         }
         if (jobs) {
             await jobs.invalidate(identity, collected.sourceFingerprint);
-            if (result.memory.pendingGeneration?.status === "pending" && collected.sources.length > 0) {
+            if (extractionEnabled && result.memory.pendingGeneration?.status === "pending" && collected.sources.length > 0) {
                 await jobs.enqueue(identity, { kind: "extract", sourceFingerprint: collected.sourceFingerprint, pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
             }
             worker?.cancelObsolete?.(identity, collected.sourceFingerprint);
-            if (result.memory.pendingGeneration?.status === "pending") void worker?.wake?.(identity);
+            if (extractionEnabled && result.memory.pendingGeneration?.status === "pending") void worker?.wake?.(identity);
         }
         return {
             status: dialogueDiagnostics.capacityReviewRequired ? "capacity-review-required" : "saved",
@@ -144,6 +153,68 @@ export function createConversationMemoryRuntime(options = {}) {
             summariesToRegenerate: result.summariesToRegenerate,
             pendingGeneration: result.memory.pendingGeneration,
             dialogueStatus: dialogue.status, dialogueDiagnostics
+        };
+    }
+
+    /**
+     * Forced manual generation. Captures a fresh canonical source snapshot and
+     * fingerprint, then enqueues an extraction job for the current source even
+     * when the fingerprint is unchanged (forced regeneration). Existing valid
+     * memory is preserved until the chunk worker publishes a replacement
+     * atomically. Duplicate concurrent requests reuse the in-flight job.
+     */
+    async function forceGenerate(reason = "manual") {
+        const context = getContext();
+        const identity = currentIdentity(context);
+        if (!identity.valid) throw new Error(identity.error || "A valid chat and branch identity is required.");
+        if (!Array.isArray(context.chat)) throw new Error("Chat transcript is unavailable.");
+        const collected = await collectConversationSources(context.chat, identity, context);
+        if (!jobs) throw new Error("Memory job store is unavailable.");
+        // Invalidate any terminal jobs for this fingerprint so a forced
+        // regeneration can enqueue a fresh pending job. Active in-flight work
+        // is left untouched (deduplication prevents duplicate requests).
+        await jobs.invalidate(identity, collected.sourceFingerprint);
+        const enqueued = await jobs.enqueue(identity, {
+            kind: "extract", sourceFingerprint: collected.sourceFingerprint,
+            pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION, force: true
+        });
+        void worker?.wake?.(identity);
+        return {
+            status: enqueued.status, job: enqueued.job,
+            sourceFingerprint: collected.sourceFingerprint, sourceCount: collected.sources.length,
+            identity
+        };
+    }
+
+    function setAutomaticGenerationSetting(enabled) {
+        const next = enabled === true;
+        setAutomaticGeneration(next);
+        automaticGeneration = next;
+        const context = getContext();
+        const identity = currentIdentity(context);
+        if (identity.valid && worker) void worker.wake(identity);
+        return { automaticGeneration: next };
+    }
+
+    function isAutomaticGenerationEnabled() {
+        return resolveAutomaticGeneration();
+    }
+
+    function getStatus(identity = null) {
+        const context = getContext();
+        const resolved = identity || currentIdentity(context);
+        if (!resolved.valid) return { state: "identity-unavailable", error: resolved.error };
+        const profileSelected = worker && typeof worker.getStatus === "function";
+        let workerStatus = { state: "idle", progress: null, error: null };
+        if (typeof worker.getStatus === "function") {
+            try { workerStatus = worker.getStatus(resolved); } catch { workerStatus = { state: "idle", progress: null, error: null }; }
+        }
+        return {
+            state: workerStatus.state || "idle",
+            progress: workerStatus.progress || null,
+            error: workerStatus.error || null,
+            automaticGeneration: resolveAutomaticGeneration(),
+            storageKey: resolved.storageKey
         };
     }
 
@@ -205,5 +276,5 @@ export function createConversationMemoryRuntime(options = {}) {
         while (queues.size) await Promise.all([...queues.values()]);
     }
 
-    return Object.freeze({ start, stop, schedule, flush });
+    return Object.freeze({ start, stop, schedule, flush, forceGenerate, setAutomaticGenerationSetting, isAutomaticGenerationEnabled, getStatus });
 }

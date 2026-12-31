@@ -64,7 +64,7 @@ export function mountMemoryProfileUI(root, adapter) {
             renderSettings();
             const selected = profiles.find(profile => profile.id === adapter.getSelection());
             showStatus(selected?.supported
-                ? "Memory profile selected. Automatic extraction and summarisation are not yet connected."
+                ? "Memory profile selected. Independent generation requests use this profile without changing the active chat connection."
                 : adapter.getSelection() ? "Selected Memory profile is missing or unsupported." : "Select a saved profile for Memory generation.");
             return profiles;
         } catch (error) {

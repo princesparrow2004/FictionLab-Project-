@@ -82,7 +82,73 @@ Prompt regressions cover immutable pinned-safe trimming, the active date-matched
 
 ## Verification limits
 
-The 215/215 result is automated Node/CI coverage only. It does not mark live SillyTavern prompt-hook compatibility, group-chat/swipe/continuation behaviour in the host, or Android layout/performance checks complete. The dedicated FictionLab exporter is a separate unimplemented workstream.
+The automated result is Node/CI coverage only. It does not mark live SillyTavern prompt-hook compatibility, group-chat/swipe/continuation behaviour in the host, or Android layout/performance checks complete. The dedicated FictionLab exporter is a separate unimplemented workstream. Live SillyTavern/provider/Android verification for Conversation Memory remains outstanding after R6.
+
+## Conversation Memory
+
+FictionLab Conversation Memory records what actually happened in a particular chat: scene and chapter summaries, notable events, decisions and promises, relationship changes, and persistent conversational facts. Every accepted claim is validated against exact source evidence spans before publication, and previously valid memory is never replaced by a failed generation.
+
+### Automatic memory generation
+
+Automatic extraction is connected to chat lifecycle events (message sent/received/edited/deleted, chat changed/created/loaded). When the conversation source fingerprint changes, the runtime reconciles evidence, invalidates stale claims, and schedules a durable extraction job through the independent Memory profile worker. Automatic generation is **enabled by default**.
+
+Automatic generation does not regenerate unchanged sources unnecessarily. Ordinary source reconciliation (evidence invalidation, deletion handling, erasure protection) continues regardless of the automatic-generation setting.
+
+### Manual generation
+
+A **Generate Memories** button in the Memory panel triggers forced regeneration of the recent conversation history (not merely the last message). It:
+- Requires a valid chat and branch identity.
+- Requires a valid, supported Memory profile.
+- Captures a fresh canonical source snapshot and source fingerprint.
+- Reuses the existing durable job store and chunk workers.
+- Supports forced regeneration of unchanged sources.
+- Preserves existing valid memory until successful replacement publication.
+- Prevents duplicate concurrent manual requests (in-flight deduplication).
+- Prevents stale jobs from publishing into another chat (storage-key and lease fencing).
+- Preserves revision, lease and erasure-ledger fencing.
+- Supports cancellation where safely supported.
+- Displays meaningful failure information.
+
+For large conversations, the chunk worker splits the source range into bounded chunks, extracts each independently with lease fencing, and publishes atomically only after all chunks complete and evidence validation passes.
+
+### Automatic generation toggle
+
+A persistent automatic-generation toggle is stored in FictionLab-owned extension settings (`memoryAutoGeneration`). It is enabled by default.
+
+- Disabled: no new automatic extraction jobs are scheduled on chat/message events.
+- Enabled (default): automatic extraction jobs are scheduled when sources change.
+- Manual generation remains available regardless of the toggle.
+- Source reconciliation, message edit/deletion invalidation, and erasure protection continue while disabled.
+- Pending work is not silently discarded; re-enabling resumes eligible work.
+- Chat switching does not transfer settings or jobs across chat identities.
+
+### Execution status
+
+The Memory panel displays live execution status scoped to the active chat identity:
+
+Idle, Waiting for profile, Queued, Planning extraction, Extracting chunks, Generating summaries, Publishing, Completed, Retry scheduled, Failed, Cancelled.
+
+Progress is shown only where the underlying worker can establish it (completed/total chunks). No percentages are fabricated.
+
+### Provider compatibility
+
+Memory generation uses SillyTavern's public-but-undocumented `ConnectionManagerRequestService` to send requests to an independently selected saved profile. The active chat connection, credentials and sampler settings are never switched. Minimum verified host release: SillyTavern 1.20.2.
+
+Chat Completion provider mappings (sampler allowlists):
+- OpenAI, OpenRouter (no provider-routing overrides), DeepSeek, Mistral, Groq, xAI: temperature, top_p, frequency_penalty, presence_penalty.
+- Claude: temperature, top_p, top_k (requires a `claude-*` model ID).
+- Gemini via Makersuite / Vertex AI: temperature, top_p only (requires a `gemini-*` model ID; no Gemini safety settings are sent). `gemini-3.5-flash-lite` is a supported configuration, not a mandatory dependency.
+- Azure OpenAI: temperature, top_p, frequency_penalty, presence_penalty (requires a saved endpoint/region URL).
+
+Text Completion backend mappings (sampler allowlists):
+- KoboldCpp: temperature, top_p, top_k, min_p, rep_pen (requires a saved endpoint).
+- Ooba, Tabby, Aphrodite, vLLM: temperature, top_p, top_k, min_p, repetition_penalty (requires a saved endpoint).
+
+Custom profiles are rejected because SillyTavern rebuilds Custom request settings from active chat settings, so independent sampler isolation cannot be guaranteed. This is an intentional isolation safeguard and is not weakened.
+
+Provider-enforced JSON schema (responseSchema) support is not assumed. All provider responses are validated after return against exact source evidence, source hashes, branch identity, evidence spans, and claim ownership. Invalid or partially grounded output is never accepted merely because it is syntactically valid JSON.
+
+AI Credits, CallMissed and NanoGPT are provider display names; their actual API-map family and compatibility cannot be determined from display name alone and require live-host verification.
 
 ## Tests
 

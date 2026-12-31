@@ -9,13 +9,30 @@ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[char]);
 
+const EXECUTION_STATES = [
+    "idle", "waiting-for-profile", "queued", "planning-extraction",
+    "extracting-chunks", "generating-summaries", "publishing", "completed",
+    "retry-scheduled", "failed", "cancelled"
+];
+const STATE_LABELS = {
+    idle: "Idle",
+    "waiting-for-profile": "Waiting for Memory profile",
+    queued: "Queued",
+    "planning-extraction": "Planning extraction",
+    "extracting-chunks": "Extracting chunks",
+    "generating-summaries": "Generating summaries",
+    publishing: "Publishing",
+    completed: "Completed",
+    "retry-scheduled": "Retry scheduled",
+    failed: "Failed",
+    cancelled: "Cancelled"
+};
+
 export function buildConversationMemoryView(memory, identity, sources = []) {
     const validation = validateConversationMemory(memory, identity);
     if (!validation.valid) return { valid: false, errors: validation.errors };
     const sourceMap = new Map(sources.map(source => [source.messageId, source]));
     const claims = memory.claims.map(claim => {
-        // Each support group is conjunctive; separate groups are alternatives.
-        // A verified claim remains grounded when at least one complete group is current.
         const sourceStatesByGroup = claim.supportGroups.map(group => group.map(ref => {
             const source = sourceMap.get(ref.messageId);
             if (!source) return { ref, status: claim.preserved ? "deleted-preserved" : "deleted" };
@@ -53,17 +70,54 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
     };
 }
 
+function renderExecutionStatus(status) {
+    const state = EXECUTION_STATES.includes(status.state) ? status.state : "idle";
+    const progress = status.progress;
+    let progressHtml = "";
+    if (progress && typeof progress === "object" && Number.isFinite(progress.completed) && Number.isFinite(progress.total) && progress.total > 0) {
+        const pct = Math.round((progress.completed / progress.total) * 100);
+        progressHtml = `<span class="fl-memory-progress" aria-label="${escapeHtml(STATE_LABELS[state])} progress">${escapeHtml(pct)}% (${escapeHtml(String(progress.completed))} of ${escapeHtml(String(progress.total))})</span>`;
+    }
+    let errorHtml = "";
+    if (status.error && status.state === "failed") {
+        errorHtml = `<span class="fl-memory-error" role="alert">${escapeHtml(String(status.error))}</span>`;
+    }
+    return `<section class="fl-memory-execution" aria-label="Memory generation execution status">
+        <strong>Generation status:</strong> <span class="fl-memory-state fl-memory-state-${state}" role="status">${escapeHtml(STATE_LABELS[state])}</span>${progressHtml}${errorHtml}
+    </section>`;
+}
+
+function renderAutomaticToggle(enabled, onChange) {
+    const checked = enabled === true ? " checked" : "";
+    return `<section class="fl-memory-automatic" aria-label="Automatic memory generation">
+        <label><input type="checkbox" data-memory-toggle="automatic-generation"${checked} /> Automatic memory generation</label>
+        <span class="fl-memory-toggle-note" role="status">${escapeHtml(enabled ? "Enabled — new extraction jobs are scheduled automatically on chat changes." : "Disabled — no new automatic extraction jobs are scheduled. Manual generation remains available. Source reconciliation and erasure protection continue.")}</span>
+    </section>`;
+}
+
 export function renderConversationMemoryMarkup(state) {
     if (state.status === "loading") return '<p role="status">Loading current chat memory…</p>';
-    if (state.status === "identity-unavailable") return '<p class="fl-memory-error" role="alert">A stable chat and branch identity is unavailable. Memory editing is disabled.</p>';
+    if (state.status === "identity-unavailable") return '<p class="fl-memory-error" role="alert">A stable chat and branch identity is unavailable. Memory management is disabled.</p>';
     if (state.status === "corrupt" || state.status === "error") return '<p class="fl-memory-error" role="alert">' +
         escapeHtml(state.error || "Stored memory is unavailable. No replacement was created.") + "</p>";
     const view = buildConversationMemoryView(state.memory, state.identity, state.sources || []);
     if (!view.valid) return '<p class="fl-memory-error" role="alert">' + escapeHtml(view.errors.join("; ")) + "</p>";
+
+    const execution = state.execution || { state: "idle", progress: null, error: null };
+    const automaticEnabled = state.automaticGeneration !== false;
+    const canGenerate = state.identity?.valid && Boolean(state.profileSupported);
+    const busy = state.status === "loading" || state.busy === true;
+
     let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' claims · ' +
-        state.memory.summaries.length + ' summaries</span><span role="status" aria-live="polite">' + escapeHtml(state.notice || "") + '</span></div>';
-    html += '<p class="fl-memory-explanation">Manual memory management only. Exact quotes confirm source presence, not semantic entailment. Edited claims become unverified until explicitly reviewed.</p>';
-    html += '<section class="fl-memory-api" aria-label="Memory API status"><strong>Automatic memory generation: not implemented</strong><p>SillyTavern exposes independent saved-profile requests through its public but undocumented ConnectionManagerRequestService. FictionLab has not wired Memory generation to it. The active chat connection is not switched.</p></section>';
+        state.memory.summaries.length + ' summaries</span>';
+    html += renderExecutionStatus(execution);
+    html += renderAutomaticToggle(automaticEnabled, state.onAutomaticGenerationChange);
+    html += '<button type="button" data-memory-action="generate-memories"' +
+        (canGenerate && !busy ? "" : " disabled") +
+        ' class="menu_button">Generate Memories</button>';
+    html += '<span role="status" aria-live="polite">' + escapeHtml(state.notice || "") + '</span></div>';
+    html += '<p class="fl-memory-explanation">Independent Memory generation uses the selected saved Memory profile and never changes the active chat connection. Claims are validated against exact source evidence before publication. Manual generation processes the recent conversation history, not merely the last message.</p>';
+    html += '<section class="fl-memory-api" aria-label="Memory API status"><strong>Automatic memory generation is connected.</strong><p>FictionLab uses SillyTavern\u2019s public but undocumented ConnectionManagerRequestService to send generation requests to an independently selected saved profile. The active chat connection, credentials and sampler settings are never switched. Provider-enforced JSON schema support is not assumed; all responses are validated after return against exact source evidence and spans.</p></section>';
     for (const kind of CLAIM_KINDS) {
         const group = view.groups[kind];
         html += '<section class="fl-memory-kind"><h4>' + KIND_LABELS[kind] + ' (' + group.length + ')</h4>';
@@ -106,9 +160,9 @@ export function renderConversationMemoryMarkup(state) {
     return html;
 }
 
-export function createConversationMemoryController({ getContext, store, onStatus = () => {} } = {}) {
+export function createConversationMemoryController({ getContext, store, onStatus = () => {}, runtime, profileAdapter, onAutomaticGenerationChange = () => {} } = {}) {
     if (typeof getContext !== "function" || !store) throw new Error("Conversation Memory UI requires the existing context and persistent store.");
-    let state = { status: "loading", identity: null, memory: null, sources: [], error: "", notice: "" };
+    let state = { status: "loading", identity: null, memory: null, sources: [], error: "", notice: "", execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: false, busy: false };
     let busy = false, render = () => {}, refreshEpoch = 0, operationEpoch = 0;
     const identityNow = () => resolveConversationMemoryIdentity(getContext() || {});
     const isCurrent = identity => {
@@ -120,8 +174,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
         try { onStatus(state); } catch { /* observers cannot affect storage */ }
         return state;
     };
-    // collectConversationSources assigns missing IDs; use a clone so UI reads
-    // cannot race the runtime's durable provenance save.
     async function collectReadOnlySources(identity) {
         return collectConversationSources(structuredClone(getContext().chat || []), identity);
     }
@@ -133,19 +185,37 @@ export function createConversationMemoryController({ getContext, store, onStatus
         if (result.status !== "valid") return { status: "error", error: result.error || "Memory storage unavailable: " + result.status };
         return { status: "valid", memory: result.record.memory, revision: result.record.revision, empty: false };
     }
+    async function refreshExecutionStatus(identity) {
+        if (!runtime || typeof runtime.getStatus !== "function") return;
+        try {
+            const status = runtime.getStatus(identity);
+            if (!isCurrent(identity)) return;
+            publish({ ...state, execution: {
+                state: status.state || "idle",
+                progress: status.progress || null,
+                error: status.error || null
+            }, automaticGeneration: status.automaticGeneration !== false });
+        } catch { /* status reads are advisory only */ }
+    }
     async function load() {
         const epoch = ++refreshEpoch, identity = identityNow();
         if (!identity.valid) return publish({ status: "identity-unavailable", identity, error: identity.error });
-        publish({ status: "loading", identity, memory: null, sources: [], error: "", notice: "" });
+        publish({ status: "loading", identity, memory: null, sources: [], error: "", notice: "",
+            execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
         try {
             const [loaded, collected] = await Promise.all([readCurrent(identity), collectReadOnlySources(identity)]);
             if (epoch !== refreshEpoch || !isCurrent(identity)) return { status: "stale-chat" };
-            if (loaded.status !== "valid") return publish({ ...loaded, identity, sources: [], memory: null });
+            if (loaded.status !== "valid") return publish({ ...loaded, identity, sources: [], memory: null,
+                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
+            const profileSupported = typeof profileAdapter?.getSelection === "function" && Boolean(profileAdapter.getSelection());
+            await refreshExecutionStatus(identity);
             return publish({ status: "ready", identity, memory: loaded.memory, revision: loaded.revision,
-                sources: collected.sources, error: "", notice: "" });
+                sources: collected.sources, error: "", notice: "",
+                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported });
         } catch (error) {
             if (epoch !== refreshEpoch || !isCurrent(identity)) return { status: "stale-chat" };
-            return publish({ status: "error", identity, memory: null, sources: [], error: error?.message || String(error) });
+            return publish({ status: "error", identity, memory: null, sources: [], error: error?.message || String(error),
+                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
         }
     }
     async function mutate(mutator, notice, afterCommit = null) {
@@ -171,19 +241,19 @@ export function createConversationMemoryController({ getContext, store, onStatus
             if (refreshed.status !== "valid") throw new Error(refreshed.error || "Saved memory could not be reloaded.");
             const latestSources = await collectReadOnlySources(identity);
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            await refreshExecutionStatus(identity);
             publish({ status: "ready", identity, memory: refreshed.memory, revision: refreshed.revision,
-                sources: latestSources.sources, error: "", notice });
+                sources: latestSources.sources, error: "", notice,
+                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
             return { status: "saved", revision: finalRevision ?? refreshed.revision };
         } catch (error) {
             if (isCurrent(identity) && epoch === operationEpoch) {
                 try {
-                    // A failed CAS/write may have raced another successful writer.
-                    // Always reload durable state so the panel never keeps showing
-                    // an older in-memory snapshot as if it were the last commit.
                     const [latest, latestSources] = await Promise.all([readCurrent(identity), collectReadOnlySources(identity)]);
                     if (latest.status === "valid" && isCurrent(identity)) {
                         publish({ status: "ready", identity, memory: latest.memory, revision: latest.revision,
-                            sources: latestSources.sources, error: error?.message || String(error), notice: "" });
+                            sources: latestSources.sources, error: error?.message || String(error), notice: "",
+                            execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
                     } else if (state.identity?.storageKey === identity.storageKey) {
                         publish({ ...state, error: error?.message || String(error), notice: "" });
                     }
@@ -215,8 +285,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
             const changed = replacement !== claim.text || kind !== claim.kind;
             claim.text = replacement; claim.kind = kind;
             if (changed) {
-                // Exact quote presence is not semantic entailment; changed claims
-                // lose machine-verified status until the user explicitly reviews.
                 claim.groundingStatus = "legacy-unverified";
                 delete claim.reviewedAt;
             }
@@ -256,8 +324,10 @@ export function createConversationMemoryController({ getContext, store, onStatus
             if (refreshed.status !== "valid") throw new Error(refreshed.error || "Erasure committed but memory reload failed.");
             const collected = await collectReadOnlySources(identity);
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
+            await refreshExecutionStatus(identity);
             publish({ status: "ready", identity, memory: refreshed.memory, revision: refreshed.revision,
-                sources: collected.sources, error: "", notice: "Permanent erasure committed; " + result.backupsScrubbed + " extension-managed backup(s) scrubbed." });
+                sources: collected.sources, error: "", notice: "Permanent erasure committed; " + result.backupsScrubbed + " extension-managed backup(s) scrubbed.",
+                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
             return result;
         } catch (error) {
             if (isCurrent(identity) && state.identity?.storageKey === identity.storageKey) publish({ ...state, error: error?.message || String(error), notice: "" });
@@ -266,8 +336,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
     }
     async function rebuildSummaries() {
         const filterProjection = (memory, identity, sources) => {
-            // Use the exact effective-grounding projection used by the UI. Each
-            // support group is conjunctive; alternative groups are disjunctive.
             const view = buildConversationMemoryView(memory, identity, sources);
             if (!view.valid) throw new Error("Cannot rebuild summaries from invalid memory: " + view.errors.join("; "));
             const eligible = new Set(view.claims
@@ -282,10 +350,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
             memory.sourceFingerprint = collected.sourceFingerprint;
         }, "Summary projections rebuilt from currently eligible claims. No model generation was performed.",
         async (identity, firstCommit) => {
-            // A chat edit/delete can occur while IndexedDB is awaiting the first
-            // write. Re-read both durable memory and live sources after every commit;
-            // CAS conflicts with lifecycle reconciliation are retried from its latest
-            // record, never by replaying an obsolete memory snapshot.
             for (let attempt = 0; attempt < 8; attempt++) {
                 if (!isCurrent(identity)) return firstCommit.revision;
                 const [latest, collected] = await Promise.all([store.read(identity), collectReadOnlySources(identity)]);
@@ -309,18 +373,59 @@ export function createConversationMemoryController({ getContext, store, onStatus
             throw new Error("Conversation sources kept changing during summary rebuilding; the last committed record was retained for lifecycle reconciliation.");
         });
     }
+    async function forceGenerateMemories() {
+        if (!runtime || typeof runtime.forceGenerate !== "function") {
+            throw new Error("Manual generation is not available on this host.");
+        }
+        if (busy) throw new Error("Another Conversation Memory operation is already in progress.");
+        busy = true;
+        const epoch = ++operationEpoch;
+        try {
+            publish({ ...state, busy: true, notice: "Starting manual memory generation…" });
+            const result = await runtime.forceGenerate("manual");
+            if (!isCurrent(identityNow())) return { status: "stale-chat" };
+            const identity = identityNow();
+            if (!identity.valid) throw new Error(identity.error || "Chat identity unavailable.");
+            await refreshExecutionStatus(identity);
+            publish({ ...state, busy: false, notice: result.status === "queued"
+                ? "Memory generation queued. Check the generation status above for progress."
+                : result.status === "deduplicated"
+                ? "A memory generation is already in progress for this conversation."
+                : "Memory generation request completed: " + result.status,
+                execution: state.execution });
+            return result;
+        } catch (error) {
+            if (state.status === "ready" && state.identity?.valid && isCurrent(state.identity)) {
+                publish({ ...state, busy: false, error: error?.message || String(error), notice: "" });
+            }
+            throw error;
+        } finally {
+            busy = false;
+            if (state.status === "ready") render(state);
+        }
+    }
+    function setAutomaticGeneration(enabled) {
+        if (typeof onAutomaticGenerationChange !== "function") return;
+        onAutomaticGenerationChange(enabled === true);
+    }
     function bind(root) {
         render = next => {
             const content = root.querySelector("#fl-memory-content");
-            if (content) content.innerHTML = renderConversationMemoryMarkup(next);
-            root.querySelectorAll("[data-memory-action], [data-memory-text], [data-memory-kind]").forEach(control => { control.disabled = busy || next.status !== "ready"; });
+            if (content) content.innerHTML = renderConversationMemoryMarkup({ ...next, busy });
+            root.querySelectorAll("[data-memory-action], [data-memory-text], [data-memory-kind], [data-memory-toggle]").forEach(control => {
+                control.disabled = busy || next.status !== "ready";
+            });
+            const toggle = root.querySelector("[data-memory-toggle=\"automatic-generation\"]");
+            if (toggle) toggle.disabled = busy || next.status !== "ready";
         };
         root.addEventListener("click", async event => {
             const button = event.target.closest?.("[data-memory-action]");
             if (!button) return;
             const action = button.dataset.memoryAction, id = button.dataset.claimId;
             try {
-                if (action === "save") {
+                if (action === "generate-memories") {
+                    await forceGenerateMemories();
+                } else if (action === "save") {
                     const text = root.querySelector('[data-memory-text="' + CSS.escape(id) + '"]')?.value;
                     const kind = root.querySelector('[data-memory-kind="' + CSS.escape(id) + '"]')?.value;
                     await editClaim(id, text, kind);
@@ -332,13 +437,18 @@ export function createConversationMemoryController({ getContext, store, onStatus
                     if (globalThis.confirm("PERMANENTLY ERASE this claim? The persistent erasure ledger will be updated and extension-managed backups scrubbed. This cannot be undone by restore.")) await eraseClaim(id, true);
                 } else if (action === "rebuild") await rebuildSummaries();
             } catch (error) {
-                if (state.status === "ready" && state.identity?.valid && isCurrent(state.identity)) publish({ ...state, error: error?.message || String(error), notice: "" });
+                if (state.status === "ready" && state.identity?.valid && isCurrent(state.identity)) publish({ ...state, busy: false, error: error?.message || String(error), notice: "" });
             }
+        });
+        root.addEventListener("change", event => {
+            const toggle = event.target.closest?.("[data-memory-toggle]");
+            if (!toggle || toggle.dataset.memoryToggle !== "automatic-generation") return;
+            try { setAutomaticGeneration(toggle.checked === true); } catch { /* toggle change must not break the UI */ }
         });
     }
     return Object.freeze({
-        bind, load, editClaim, reviewClaim, deleteClaim, eraseClaim, rebuildSummaries,
-        getState: () => state,
+        bind, load, editClaim, reviewClaim, deleteClaim, eraseClaim, rebuildSummaries, forceGenerateMemories,
+        setAutomaticGeneration, getState: () => state,
         onChatChange: () => { refreshEpoch++; operationEpoch++; void load(); }
     });
 }

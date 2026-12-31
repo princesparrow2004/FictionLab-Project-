@@ -136,7 +136,7 @@ export function createConversationMemoryJobStore(options = {}) {
         }
     }
 
-    async function enqueue(identity, { kind = "extract", sourceFingerprint, pipelineVersion = "1", maxAttempts = 5 } = {}) {
+    async function enqueue(identity, { kind = "extract", sourceFingerprint, pipelineVersion = "1", maxAttempts = 5, force = false } = {}) {
         if (!validIdentity(identity)) throw Object.assign(new Error("A valid chat identity is required."), { code: "identity-unavailable" });
         if (!["extract", "summarize"].includes(kind) || typeof sourceFingerprint !== "string" ||
             !sourceFingerprint.trim() || typeof pipelineVersion !== "string" || !pipelineVersion.trim() ||
@@ -158,8 +158,20 @@ export function createConversationMemoryJobStore(options = {}) {
                     try { tx.abort(); } catch {}
                     return;
                 }
-                result = { status: "deduplicated", job: structuredClone(existing) };
-                return;
+                // Active (non-terminal) work for this fingerprint is never duplicated:
+    // a concurrent manual or automatic request reuses the in-flight job.
+                if (ACTIVE.has(existing.status)) {
+                    result = { status: "deduplicated", job: structuredClone(existing) };
+                    return;
+                }
+                // A forced manual regeneration may replace a terminal record for the
+                // same source fingerprint so unchanged sources can be re-extracted.
+                if (force === true && TERMINAL.has(existing.status)) {
+                    try { store.delete(jobId); } catch {}
+                } else {
+                    result = { status: "deduplicated", job: structuredClone(existing) };
+                    return;
+                }
             }
             const job = {
                 ...identityFields(identity), jobId, kind, sourceFingerprint, pipelineVersion,

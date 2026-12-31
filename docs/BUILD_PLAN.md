@@ -1091,3 +1091,33 @@ The smallest robust host change is an invocation-scoped generation context share
 - R5 is complete only when R5A and R5B both pass, state isolation and lifecycle invariants hold, local tests/syntax checks pass, and exact-SHA GitHub Actions evidence is inspected.
 - ICA is explicitly outside R5. There is no R5C and no ICA acceptance criterion. Future ICA work requires separate authorization.
 
+
+### Phase R6 — Conversation Memory generation UI completion
+
+**Objective:** complete the Conversation Memory generation workflow so FictionLab has a genuinely usable Memory panel: a profile selector plus an invisible background worker is not sufficient. The existing extraction architecture is completed, not duplicated. Existing memory, source provenance, chat isolation, concurrency controls and erasure guarantees remain intact.
+
+**R6 workstream summary:**
+
+- **A — Correct the Memory UI:** removed obsolete "Automatic memory generation: not implemented" and "Automatic extraction and summarisation are not yet connected" statements. The Memory panel now displays accurate execution status derived from actual runtime and worker state. Success is never reported merely because a profile is selected or a job is queued.
+- **B — Manual generation:** added a prominent Generate Memories button requiring valid chat/branch identity and a valid supported Memory profile. It captures a fresh canonical source snapshot and source fingerprint, reuses the durable job store and chunk workers, supports forced regeneration of unchanged sources, preserves existing valid memory until successful replacement publication, prevents duplicate concurrent manual requests and stale cross-chat publication, preserves revision/lease/erasure-ledger fencing, supports cancellation, and displays meaningful failures. It processes recent conversation history, not merely the last message. Large conversations are handled by the bounded chunked pipeline with atomic publication.
+- **C — Automatic generation toggle:** added a persistent `memoryAutoGeneration` setting (FictionLab-owned extension settings), enabled by default. Disabled prevents new automatic extraction jobs while reconciliation, deletion handling, evidence invalidation and erasure protection continue. Pending work is not discarded; re-enabling resumes eligible work. Toggle changes do not race with message events or worker dispatch. Chat switching does not transfer settings or jobs across identities.
+- **D — Live execution status:** the Memory panel displays actual execution state scoped to chat identity: Idle, Waiting for profile, Queued, Planning extraction, Extracting chunks, Generating summaries, Publishing, Completed, Retry scheduled, Failed, Cancelled. Progress is reported only where the worker can establish it (completed/total chunks); no fabricated percentages.
+- **E — Provider compatibility:** all declared Chat Completion (OpenAI, OpenRouter, DeepSeek, Mistral, Groq, xAI, Claude, Makersuite/Gemini, Vertex AI/Gemini, Azure OpenAI) and Text Completion (KoboldCpp, Ooba, Tabby, Aphrodite, vLLM) mappings are exercised by mocked contract tests against actual generated request payloads, including sampler translation/omission rules, model restrictions, endpoint requirements, and unsupported-field exclusion. Custom profiles remain rejected. Provider-enforced JSON schema is not claimed; all responses undergo strict post-response validation. AI Credits, CallMissed and NanoGPT are display names whose API-map family cannot be determined from display name alone; they require live-host verification.
+- **F — Structured extraction:** preserves the existing facts/events/promises/decisions/relationship-changes/scene-chapter-summaries architecture with source message references, source hashes, branch identity, evidence spans, claim ownership, chronology, uncertainty, contradictions and erasure restrictions. Provider-enforced structured output is used where verified; otherwise JSON-only prompting with strict validation.
+
+**Security/concurrency tests added:** simultaneous manual requests, manual vs automatic race, message edits/deletes during extraction, chat/branch switching during provider requests, profile switching/deletion during generation, provider timeout/cancellation, worker shutdown during preparation, partial chunk completion, worker restart/recovery, concurrent manual edits, erasure during generation, stale publication rejection, IndexedDB transaction failure, revision conflicts, erasure-ledger conflicts, duplicate lifecycle events.
+
+**Files modified:** `extension/conversation-memory-ui.js`, `extension/conversation-memory-profile-ui.js`, `extension/conversation-memory-runtime.js`, `extension/conversation-memory-worker.js`, `extension/conversation-memory-chunk-worker.js`, `extension/conversation-memory-jobs.js`, `extension/index.js`, `extension/tests/conversation-memory-profile.test.js`, `extension/tests/conversation-memory-runtime.test.js`, `extension/tests/conversation-memory-worker.test.js`, `extension/README.md`, `docs/PROJECT_CHECKPOINT.md`.
+
+**R6 acceptance gates:**
+- A visible Generate Memories button produces a queued extraction job for the active chat.
+- The automatic-generation toggle is on by default and can be persisted; disabling it stops new automatic jobs without stopping reconciliation or erasure.
+- The Memory panel shows live execution status scoped to the active chat identity.
+- Every declared provider mapping has a mocked contract test exercising actual request payloads; no mapping is claimed compatible without a test.
+- Custom profiles remain rejected; provider-enforced JSON schema is not claimed.
+- All security/concurrency scenarios above have regression coverage.
+- Full local extension suite passes; configured JavaScript syntax checks pass.
+- Exact-SHA GitHub Actions verification against the final R6 commit is required for acceptance.
+
+**Remaining limitations:** live SillyTavern/provider/Android verification remains deferred until after R6, per the build plan. No live-host evidence establishes that all advertised provider configurations work correctly against a real SillyTavern release. Provider-enforced JSON schema support per provider is not established by the host contract and is not claimed.
+

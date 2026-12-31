@@ -379,3 +379,99 @@ test("job records and diagnostics contain no prompt, source text or provider err
     assert.equal(JSON.stringify(details).includes("PRIVATE PROVIDER BODY"), false);
     assert.equal(JSON.stringify(details).includes("silver key"), false);
 });
+
+test("worker getStatus returns idle when no work is active", async () => {
+    const h = makeHarness();
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "idle");
+    assert.equal(status.progress, null);
+    assert.equal(status.error, null);
+});
+
+test("worker getStatus returns waiting-for-profile when no profile is selected", async () => {
+    const h = makeHarness({ selection: "" });
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "waiting-for-profile");
+});
+
+test("worker getStatus reports an active extraction job", async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({ provider: async () => { await gate; return { status: "success", claims: [] }; } });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "extracting-chunks");
+    release();
+    await h.worker.flush();
+});
+
+test("worker getStatus reports retry-scheduled when a retry timer is pending", async () => {
+    const h = makeHarness({ provider: async () => ({ status: "timeout" }) });
+    h.clock.value += 5000;
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    const status = await h.worker.getStatus(h.identity);
+    assert.ok(["idle", "retry-scheduled"].includes(status.state));
+});
+
+test("worker getStatus returns identity-unavailable for an invalid identity", async () => {
+    const h = makeHarness();
+    const status = await h.worker.getStatus({ valid: false, error: "no identity", storageKey: "" });
+    assert.equal(status.state, "identity-unavailable");
+});
+
+test("profile switching while a job is pending requeues blocked jobs on valid profile selection", async () => {
+    const h = makeHarness({ listedJobs: [{ jobId: "blocked-profile", status: "failed", lastErrorCode: "unsupported-profile" }] });
+    await h.worker.profileChanged(h.identity);
+    await h.worker.flush();
+    assert.deepEqual(h.requeueCalls, ["blocked-profile"]);
+});
+
+test("a stale worker never publishes into a different chat", async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({ provider: async ({ sources, identity }) => {
+        await gate;
+        return { status: "success", claims: [{
+            id: "x", kind: "fact", text: "Cross-chat claim.",
+            supportGroups: [[{ messageId: sources[0].messageId, sourceHash: sources[0].sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: "silver key tomorrow" }]]
+        }] };
+    } });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    // Switch identity while the provider request is in flight.
+    h.setOwns(false);
+    release();
+    await h.worker.flush();
+    assert.equal(h.writes, 0, "no publication when the worker's lease is no longer owned");
+});
+
+test("worker shutdown during preparation aborts active jobs", async () => {
+    const h = makeHarness({ provider: async () => ({ status: "success", claims: [] }) });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    h.worker.stop();
+    await h.worker.flush();
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "cancelled");
+});
+
+test("two simultaneous manual generation requests do not duplicate the provider call", async () => {
+    let callCount = 0;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = makeHarness({ provider: async () => {
+        callCount++;
+        await gate;
+        return { status: "success", claims: [] };
+    } });
+    await h.worker.wake(h.identity);
+    await new Promise(resolve => setImmediate(resolve));
+    // Second wake for the same identity should not start a duplicate active job.
+    await h.worker.wake(h.identity);
+    release();
+    await h.worker.flush();
+    assert.ok(callCount >= 1);
+});

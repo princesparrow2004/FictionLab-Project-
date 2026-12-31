@@ -1678,13 +1678,26 @@ if (typeof globalThis.jQuery === "function") {
         const memoryRuntime = createConversationMemoryRuntime({
             getContext, store: memoryStore, jobs: memoryJobs, worker: memoryWorker,
             getPreserveDeleted: () => getExtensionSettings().memory?.preserveDeleted === true,
+            getAutomaticGeneration: () => getExtensionSettings().memoryAutoGeneration !== false,
+            setAutomaticGeneration: (enabled) => {
+                const s = getExtensionSettings();
+                s.memoryAutoGeneration = enabled === true;
+                const save = context.saveSettingsDebounced || globalThis.saveSettingsDebounced;
+                if (typeof save === "function") save.call(context);
+            },
             onError: (_error, detail) => console.warn("[FictionLab] Conversation-memory reconciliation failed:", detail?.reason || detail?.code || "reconciliation-error")
         });
         memoryRuntime.start();
         const memoryPanel = document.getElementById("fl-memory-panel");
         if (memoryPanel) {
             mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), profileAdapter);
-            mountConversationMemoryUI({ root: memoryPanel, getContext, store: memoryStore });
+            mountConversationMemoryUI({
+                root: memoryPanel, getContext, store: memoryStore, runtime: memoryRuntime,
+                profileAdapter,
+                onAutomaticGenerationChange: (enabled) => {
+                    memoryRuntime.setAutomaticGenerationSetting(enabled);
+                }
+            });
         }
         try {
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());

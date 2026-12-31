@@ -347,3 +347,247 @@ test("AI compaction adapter aborts before dispatch when its generation is cancel
     assert.equal(result.status, "cancelled");
     assert.equal(h.calls.length, 0);
 });
+
+function chatProfile(id, source, model, extra = {}) {
+    return makeProfile(id, {
+        api: source === "makersuite" ? "google" : source,
+        model,
+        apiMap: { selected: "openai", source },
+        ...extra
+    });
+}
+
+function textProfile(id, type, model, extra = {}) {
+    return makeProfile(id, {
+        api: type,
+        model,
+        apiMap: { selected: "textgenerationwebui", type },
+        "api-url": "http://127.0.0.1:5001",
+        ...extra
+    });
+}
+
+async function requestSuccess(harnessObj, profileId) {
+    await harnessObj.adapter.selectProfile(profileId);
+    const collected = await harnessObj.ready;
+    return harnessObj.adapter.requestMemory({ prompt: "return claims", identity: harnessObj.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+}
+
+test("every declared Chat Completion provider mapping is enumerated as supported", async () => {
+    const providers = [
+        "openai", "openrouter", "deepseek", "mistralai", "groq", "xai", "claude",
+        "makersuite", "vertexai", "azure_openai"
+    ];
+    const profiles = providers.map((source, index) => {
+        const model = source === "claude" ? "claude-3-5-sonnet" :
+            (source === "makersuite" || source === "vertexai") ? "gemini-3.5-flash-lite" :
+            (source === "azure_openai" || source === "openai") ? "gpt-4.1-mini" :
+            "model-" + source;
+        const extra = (source === "vertexai" || source === "azure_openai")
+            ? { "api-url": "https://endpoint.example.com/" } : {};
+        return chatProfile("chat-" + source, source, model, extra);
+    });
+    const h = harness({ profiles });
+    const listed = await h.adapter.listProfiles();
+    assert.equal(listed.length, providers.length);
+    for (const item of listed) {
+        assert.equal(item.supported, true, item.id + " should be supported: " + item.reason);
+        assert.equal(item.family, "chat-completion");
+    }
+});
+
+test("every declared Text Completion backend mapping is enumerated as supported", async () => {
+    const backends = ["koboldcpp", "ooba", "tabby", "aphrodite", "vllm"];
+    const profiles = backends.map((type, index) => textProfile("text-" + type, type, "text-model"));
+    const h = harness({ profiles });
+    const listed = await h.adapter.listProfiles();
+    assert.equal(listed.length, backends.length);
+    for (const item of listed) {
+        assert.equal(item.supported, true, item.id + " should be supported: " + item.reason);
+        assert.equal(item.family, "text-completion");
+    }
+});
+
+test("Chat Completion sampler payloads include only allowed fields per provider", async () => {
+    const cases = [
+        { source: "openai", model: "gpt-4.1-mini", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+            excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
+        { source: "openrouter", model: "openrouter-model", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+            excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
+        { source: "deepseek", model: "deepseek-chat", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+            excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
+        { source: "mistralai", model: "mistral-large", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+            excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
+        { source: "groq", model: "groq-model", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+            excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
+        { source: "xai", model: "grok-beta", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+            excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
+        { source: "claude", model: "claude-3-5-sonnet", expected: { temperature: 0.2, top_p: 0.9, top_k: 40 },
+            excluded: ["frequency_penalty", "presence_penalty", "min_p", "repetition_penalty", "rep_pen"] },
+        { source: "makersuite", model: "gemini-3.5-flash-lite", expected: { temperature: 0.2, top_p: 0.9 },
+            excluded: ["top_k", "frequency_penalty", "presence_penalty", "repetition_penalty", "rep_pen", "min_p"] },
+        { source: "vertexai", model: "gemini-3.5-flash-lite", expected: { temperature: 0.2, top_p: 0.9 },
+            excluded: ["top_k", "frequency_penalty", "presence_penalty", "repetition_penalty", "rep_pen", "min_p"] },
+        { source: "azure_openai", model: "gpt-4.1-mini", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+            excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] }
+    ];
+    for (const { source, model, expected, excluded } of cases) {
+        const extra = (source === "vertexai" || source === "azure_openai")
+            ? { "api-url": "https://endpoint.example.com/" } : {};
+        const h = harness({ profiles: [chatProfile("sc-" + source, source, model, extra)] });
+        const result = await requestSuccess(h, "sc-" + source);
+        assert.equal(result.status, "success", source + " request should succeed");
+        const payload = h.calls[h.calls.length - 1][4];
+        for (const [key, value] of Object.entries(expected)) {
+            assert.equal(payload[key], value, source + " should send " + key + "=" + value);
+        }
+        for (const key of excluded) {
+            assert.equal(payload[key], undefined, source + " should not send " + key);
+        }
+        assert.deepEqual(payload.additional_parameters, {});
+        assert.equal(payload.custom_prompt_post_processing, "");
+        assert.equal(h.calls[h.calls.length - 1][3].includePreset, false);
+        assert.equal(h.calls[h.calls.length - 1][3].includeInstruct, false);
+    }
+});
+
+test("Text Completion sampler payloads include only backend-allowed fields per provider", async () => {
+    const cases = [
+        { type: "koboldcpp", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, rep_pen: 1 },
+            excluded: ["frequency_penalty", "presence_penalty", "repetition_penalty"] },
+        { type: "ooba", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+            excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] },
+        { type: "tabby", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+            excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] },
+        { type: "aphrodite", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+            excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] },
+        { type: "vllm", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+            excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] }
+    ];
+    for (const { type, expected, excluded } of cases) {
+        const h = harness({ profiles: [textProfile("tc-" + type, type, "text-model")] });
+        const result = await requestSuccess(h, "tc-" + type);
+        assert.equal(result.status, "success", type + " request should succeed");
+        const payload = h.calls[h.calls.length - 1][4];
+        for (const [key, value] of Object.entries(expected)) {
+            assert.equal(payload[key], value, type + " should send " + key + "=" + value);
+        }
+        for (const key of excluded) {
+            assert.equal(payload[key], undefined, type + " should not send " + key);
+        }
+    }
+});
+
+test("Gemini profiles require a gemini-* model ID on makersuite and vertexai", async () => {
+    const h = harness({ profiles: [
+        chatProfile("gemini-ok", "makersuite", "gemini-3.5-flash-lite"),
+        chatProfile("gemini-bad", "makersuite", "text-bison"),
+        chatProfile("vertex-ok", "vertexai", "gemini-3.5-flash-lite", { "api-url": "https://vertex.example.com/" }),
+        chatProfile("vertex-bad", "vertexai", "text-bison", { "api-url": "https://vertex.example.com/" })
+    ] });
+    await h.adapter.selectProfile("gemini-ok");
+    const collected = await h.ready;
+    const ok = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(ok.status, "success");
+    await assert.rejects(h.adapter.selectProfile("gemini-bad"), error => error.code === "unsupported-profile");
+    await h.adapter.selectProfile("vertex-ok");
+    const vertexOk = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(vertexOk.status, "success");
+    await assert.rejects(h.adapter.selectProfile("vertex-bad"), error => error.code === "unsupported-profile");
+});
+
+test("Claude profiles require a Claude model ID", async () => {
+    const h = harness({ profiles: [
+        chatProfile("claude-ok", "claude", "claude-3-5-sonnet"),
+        chatProfile("claude-bad", "claude", "gpt-4.1-mini")
+    ] });
+    await h.adapter.selectProfile("claude-ok");
+    const collected = await h.ready;
+    const ok = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(ok.status, "success");
+    await assert.rejects(h.adapter.selectProfile("claude-bad"), error => error.code === "unsupported-profile");
+});
+
+test("Vertex AI and Azure require a saved endpoint", async () => {
+    const h = harness({ profiles: [
+        chatProfile("vertex-no-endpoint", "vertexai", "gemini-3.5-flash-lite"),
+        chatProfile("vertex-endpoint", "vertexai", "gemini-3.5-flash-lite", { "api-url": "https://vertex.example.com/" }),
+        chatProfile("azure-no-endpoint", "azure_openai", "gpt-4.1-mini"),
+        chatProfile("azure-endpoint", "azure_openai", "gpt-4.1-mini", { "api-url": "https://azure.example.com/" })
+    ] });
+    await assert.rejects(h.adapter.selectProfile("vertex-no-endpoint"), error => error.code === "unsupported-profile");
+    await assert.rejects(h.adapter.selectProfile("azure-no-endpoint"), error => error.code === "unsupported-profile");
+    await h.adapter.selectProfile("vertex-endpoint");
+    const collected = await h.ready;
+    const v = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(v.status, "success");
+    await h.adapter.selectProfile("azure-endpoint");
+    const a = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(a.status, "success");
+});
+
+test("OpenRouter profiles with provider-routing overrides are rejected", async () => {
+    const h = harness({ profiles: [
+        chatProfile("openrouter-ok", "openrouter", "openrouter-model"),
+        chatProfile("openrouter-route", "openrouter", "openrouter-model", { "openrouter-providers": "openai" })
+    ] });
+    await h.adapter.selectProfile("openrouter-ok");
+    const collected = await h.ready;
+    const ok = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(ok.status, "success");
+    await assert.rejects(h.adapter.selectProfile("openrouter-route"), error => error.code === "unsupported-profile");
+});
+
+test("Custom profiles are rejected as an intentional isolation safeguard", async () => {
+    const legacy = chatProfile("legacy-custom", "custom", "custom-model", { apiMap: { selected: "openai", source: "custom" } });
+    const h = harness({ profiles: [legacy] });
+    await assert.rejects(h.adapter.selectProfile("legacy-custom"), error => error.code === "unsupported-profile");
+    assert.deepEqual(h.context.extensionSettings.fictionlab, {});
+});
+
+test("selecting a Memory profile never changes the active chat profile", async () => {
+    const h = harness();
+    await h.adapter.selectProfile("memory-profile");
+    assert.equal(h.context.extensionSettings.connectionManager.selectedProfile, "active-chat-profile");
+    const listed = await h.adapter.listProfiles();
+    const ids = listed.map(item => item.id);
+    assert.ok(ids.includes("memory-profile"));
+});
+
+test("unsupported provider families are listed but cannot be selected", async () => {
+    const h = harness({ profiles: [
+        chatProfile("weird-family", "openai", "model", { apiMap: { selected: "unsupported-family", source: "unsupported-family" } })
+    ] });
+    const listed = await h.adapter.listProfiles();
+    assert.equal(listed[0].supported, false);
+    await assert.rejects(h.adapter.selectProfile("weird-family"), error => error.code === "unsupported-profile");
+});
+
+test("provider errors carry safe classifications without raw provider payloads or credentials", async () => {
+    const h = harness({ sendRequest: () => Promise.reject(Object.assign(new Error("API key sk-1234567890 rejected"), { status: 401 })) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "authentication-failed");
+    assert.equal(JSON.stringify(result).includes("sk-1234567890"), false);
+    assert.equal(JSON.stringify(result).includes("API key"), false);
+});
+
+test("duplicate in-flight requests for the same chat and source fingerprint share one provider call", async () => {
+    const gate = {};
+    gate.promise = new Promise(resolve => { gate.resolve = resolve; });
+    const h = harness({ sendRequest: async () => gate.promise });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const args = { prompt: "same", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint };
+    const first = h.adapter.requestMemory(args);
+    const second = h.adapter.requestMemory(args);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.calls.length, 1, "duplicate requests must share one provider call");
+    gate.resolve({ content: JSON.stringify({ claims: [{ id: "claim-1", kind: "fact", text: "Alice lives in Oslo.",
+        supportGroups: [[{ messageId: "m1", sourceHash: collected.sources[0].sourceHash,
+            chatId: h.identity.chatId, branchId: h.identity.branchId, evidenceQuote: "Alice lives in Oslo." }]] }] }) });
+    assert.equal((await first).status, "success");
+    assert.equal((await second).status, "success");
+});
