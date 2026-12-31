@@ -78,7 +78,7 @@ async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved,
     if (!identity?.valid || !memory || !retrieved || !Array.isArray(retrieved.claims) ||
         !Array.isArray(retrieved.summaries) || !Number.isSafeInteger(erasureLedgerRevision) ||
         !context || !state) return null;
-    const summariesById = new Map((memory.summaries || []).map(item => [item.id, item]));
+    const summariesById = new Map((retrieved.summaries || []).map(item => [item.id, item]));
     const claimsById = new Map((memory.claims || []).map(item => [item.id, item]));
     const summaries = [];
     for (const item of retrieved.summaries) {
