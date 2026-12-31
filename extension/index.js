@@ -1051,6 +1051,13 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
                 }
             }
+            if (dependencies.beforePromptRegistration) {
+                await dependencies.beforePromptRegistration({ request, context, chat, sections });
+            }
+            if (!requestIsOwned()) {
+                request.reject?.();
+                return;
+            }
             const registrationCompleted = await request.runPromptRegistration(async () => {
                 if (!requestIsOwned() || !request.ownsChat(chat)) {
                     request.reject?.();
