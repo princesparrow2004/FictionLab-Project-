@@ -70,16 +70,208 @@ export function renderMacros(text, personaName = null) {
     return source.replace(/\{\{\s*user\s*\}\}/gi, resolved);
 }
 
-/** Convert FictionLab's exported Quill HTML into readable, inert text. */
-export function renderRichIntroduction(value) {
+// ---------------------------------------------------------------------------
+// Rich-text HTML sanitization (R5C).
+//
+// Converts FictionLab's exported Quill HTML into safe, renderable markup.
+// Only the allowlisted tags/attributes survive; everything else is stripped.
+// Spoiler blocks (ql-spoiler-true) become collapsible details accordions.
+// Image src attributes are validated against the FictionLab CDN / resolved
+// asset catalogue; invalid or unsafe images are removed (replacing the old
+// literal [Illustration] placeholder behaviour).
+// ---------------------------------------------------------------------------
+
+const RICH_TEXT_ALLOWED_TAGS = new Set([
+    "h1","h2","h3","h4","h5","h6","p","br","strong","b","em","i","u","s",
+    "ul","ol","li","blockquote","div","span","hr","img"
+]);
+
+const RICH_TEXT_ALLOWED_ATTRS = new Set(["href","src","alt","class","style","align"]);
+
+const QL_ALIGN_CLASS = /^ql-align-(center|right|justify)$/;
+const QL_SIZE_CLASS = /^ql-size-(small|normal|large|huge)$/;
+const IMAGE_CDN_PREFIX = "https://fictionlab.ai/image-cdn/";
+
+function parseRichAttributes(attrString) {
+    const attrs = {};
+    const re = /([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s>]+))/g;
+    let match;
+    while ((match = re.exec(attrString)) !== null) {
+        const name = match[1];
+        const value = match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]);
+        attrs[name] = value;
+    }
+    return attrs;
+}
+
+/** Keep only `color: ...` declarations; drop every other style (XSS surface). */
+export function sanitizeStyle(value) {
+    const out = [];
+    for (const decl of String(value).split(";")) {
+        const colon = decl.indexOf(":");
+        if (colon === -1) continue;
+        const prop = decl.slice(0, colon).trim().toLowerCase();
+        const val = decl.slice(colon + 1).trim();
+        if (prop !== "color") continue;
+        if (!/^([a-z]+|#(?:[0-9a-f]{3}){1,2}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*[\d.]+\)|hsl\(\s*\d{1,3}\s*,\s*\d+%\s*,\s*\d+%\s*\))$/i.test(val)) continue;
+        out.push(`color:${val}`);
+    }
+    return out.join(";");
+}
+
+/** An image src is valid when it references the FictionLab CDN or a resolved
+ *  asset from the export catalogue. javascript:/data:/blob: schemes never pass. */
+export function isValidImageUrl(url, images = []) {
+    if (typeof url !== "string" || !url.trim()) return false;
+    let cdnOk = false;
+    try {
+        const u = new URL(url);
+        cdnOk = u.protocol === "https:" && u.hostname === "fictionlab.ai" && u.pathname.startsWith("/image-cdn/");
+    } catch { cdnOk = false; }
+    if (cdnOk) return true;
+    const catalogue = new Set((Array.isArray(images) ? images : []).map(img => img && img.url).filter(Boolean));
+    return catalogue.has(url);
+}
+
+/** Split HTML into alternating text and tag tokens, respecting quoted
+ *  attribute values so a `>` inside an attribute (for example a data URI)
+ *  does not prematurely close a tag. */
+function splitRichTokens(html) {
+    const tokens = [];
+    let i = 0;
+    while (i < html.length) {
+        const lt = html.indexOf("<", i);
+        if (lt === -1) { tokens.push({ t: "text", v: html.slice(i) }); break; }
+        if (lt > i) tokens.push({ t: "text", v: html.slice(i, lt) });
+        let j = lt + 1;
+        let quote = null;
+        while (j < html.length) {
+            const ch = html[j];
+            if (quote) {
+                if (ch === quote) quote = null;
+                else if (ch === "\\") j++;
+            } else if (ch === "\"" || ch === "'") {
+                quote = ch;
+            } else if (ch === ">") {
+                break;
+            }
+            j++;
+        }
+        const gt = j < html.length ? j : -1;
+        if (gt === -1) { tokens.push({ t: "text", v: html.slice(lt) }); break; }
+        tokens.push({ t: "tag", v: html.slice(lt, gt + 1) });
+        i = gt + 1;
+    }
+    return tokens;
+}
+
+function richTagName(raw) {
+    const m = raw.match(/^<\/?([a-zA-Z][a-zA-Z0-9]*)\b/);
+    return m ? m[1].toLowerCase() : null;
+}
+
+function richIsSelfClosing(raw) { return /\/\s*>$/.test(raw); }
+
+function richHasSpoilerClass(raw) { return /ql-spoiler-true/.test(raw); }
+
+/** Sanitize a single opening or closing tag. Returns "" for disallowed tags,
+ *  and strips an  entirely when its src is invalid/unsafe. */
+function sanitizeRichTag(raw, images = []) {
+    const name = richTagName(raw);
+    if (!name) return "";
+    const closing = raw.startsWith("</");
+    if (closing) return RICH_TEXT_ALLOWED_TAGS.has(name) ? `</${name}>` : "";
+    if (!RICH_TEXT_ALLOWED_TAGS.has(name)) return "";
+    const body = raw.slice(1, raw.length - 1);
+    const selfClose = richIsSelfClosing(raw);
+    const afterName = body.slice(name.length).trim();
+    const attrs = parseRichAttributes(afterName);
+    let classAttr = "";
+    let styleAttr = "";
+    const parts = [];
+    for (const [key, value] of Object.entries(attrs)) {
+        const lk = key.toLowerCase();
+        if (!RICH_TEXT_ALLOWED_ATTRS.has(lk)) continue;
+        if (lk === "class") {
+            const keep = String(value).split(/\s+/).filter(c => c && (QL_ALIGN_CLASS.test(c) || QL_SIZE_CLASS.test(c))).join(" ");
+            if (keep) classAttr = ` class="${escapeHtml(keep)}"`;
+            continue;
+        }
+        if (lk === "style") {
+            const s = sanitizeStyle(value);
+            if (s) styleAttr = ` style="${escapeHtml(s)}"`;
+            continue;
+        }
+        if (lk === "align") {
+            const a = String(value).trim().toLowerCase();
+            if (a === "left" || a === "center" || a === "right" || a === "justify") parts.push(` align="${escapeHtml(a)}"`);
+            continue;
+        }
+        if (lk === "src") {
+            if (!isValidImageUrl(value, images)) return "";
+            parts.push(` src="${escapeHtml(value)}"`);
+            continue;
+        }
+        if (lk === "href") {
+            const h = String(value);
+            if (/^(https?):\/\//i.test(h) || h.startsWith("#")) parts.push(` href="${escapeHtml(h)}"`);
+            continue;
+        }
+        // alt and any other allowed attribute pass through escaped.
+        parts.push(` ${lk}="${escapeHtml(value)}"`);
+    }
+    const slash = selfClose ? " /" : "";
+    return `<${name}${classAttr}${styleAttr}${parts.join("")}${slash}>`.replace(/\s+>/, ">");
+}
+
+/** Convert FictionLab's exported Quill HTML into safe, sanitized markup.
+ *  Spoiler blocks render as collapsible details accordions; valid images are
+ *  preserved and invalid ones are removed. */
+export function renderRichIntroduction(value, images = []) {
     const source = String(value ?? '');
     if (!source.trim()) return '';
-    const readable = decodeHtmlEntities(source
-        .replace(/<img\b[^>]*>/gi, ' [Illustration] ')
-        .replace(/<br\s*\/?\s*>/gi, '\n')
-        .replace(/<\/(p|h1|h2|h3|li|blockquote)>/gi, '\n\n')
-        .replace(/<[^>]*>/g, ''));
-    return renderParagraphs(readable.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n'));
+    const tokens = splitRichTokens(decodeHtmlEntities(source));
+    const out = [];
+    let i = 0;
+    while (i < tokens.length) {
+        const tok = tokens[i];
+        if (tok.t === "text") {
+            out.push(escapeHtml(tok.v));
+            i++;
+            continue;
+        }
+        const raw = tok.v;
+        const name = richTagName(raw);
+        if (name && RICH_TEXT_ALLOWED_TAGS.has(name) && !raw.startsWith("</") && richHasSpoilerClass(raw)) {
+            out.push('<details class="fictionlab-spoiler"><summary><span class="spoiler-icon">&#x1F441;</span> Spoiler <span class="spoiler-hint">Click to reveal</span></summary>');
+            i++;
+            const inner = [];
+            let depth = 1;
+            while (i < tokens.length && depth > 0) {
+                const t = tokens[i];
+                if (t.t === "text") { inner.push(escapeHtml(t.v)); i++; continue; }
+                const tn = richTagName(t.v);
+                if (tn && RICH_TEXT_ALLOWED_TAGS.has(tn)) {
+                    if (!t.v.startsWith("</")) {
+                        if (richHasSpoilerClass(t.v)) depth++;
+                        inner.push(sanitizeRichTag(t.v, images));
+                    } else if (tn === name) {
+                        depth--;
+                        if (depth === 0) { i++; break; }
+                    } else {
+                        inner.push(`</${tn}>`);
+                    }
+                }
+                i++;
+            }
+            out.push(inner.join(""));
+            out.push("</details>");
+            continue;
+        }
+        out.push(sanitizeRichTag(raw, images));
+        i++;
+    }
+    return out.join("").replace(/\n/g, "<br>");
 }
 // ---------------------------------------------------------------------------
 // Asset / image helpers
@@ -306,7 +498,8 @@ export function renderCharacterCard(record, asset, recordsById = new Map()) {
     const type = escapeHtml(record.type || "character");
     const desc = record.source.description ? renderLine(record.source.description) : "";
     const image = renderPortraitContainer(asset, record.type, title, title);
-    const initials = !image ? renderInitialsFallback(title) : "";
+    // No initials/placeholder box: when there is no valid image the card is a
+    // clean full-width text card (spec: eliminate giant initial placeholder boxes).
     const triggers = Array.isArray(record.source.triggers) && record.source.triggers.length
         ? `<span class="fl-triggers">triggers: ${record.source.triggers.map(t => escapeHtml(t)).join(", ")}</span>`
         : "";
@@ -314,7 +507,7 @@ export function renderCharacterCard(record, asset, recordsById = new Map()) {
     const controls = renderEntryControls(record);
     return `
       <article class="fl-character-card${image ? "" : " fl-card-no-image"}" data-fl-record-id="${escapeHtml(String(record.id))}" data-fl-type="${escapeHtml(type)}">
-        <div class="fl-character-portrait">${image}${initials}</div>
+        ${image ? `<div class="fl-character-portrait">${image}</div>` : ""}
         <div class="fl-character-body">
           <h3 class="fl-character-name">${title}</h3>
           <span class="fl-character-type">${type}</span>
@@ -354,21 +547,92 @@ export function renderCharacterGallery(records, personaName = null) {
     return html;
 }
 
+// Color-coded type pills for lore cards (Character blue, Rule slate, Location
+// green, Faction purple, Monster red, Event amber, Intimacy pink, Item gold).
+const TYPE_PILL_COLORS = {
+    character: "#3b82f6",
+    rule: "#64748b",
+    location: "#22c55e",
+    faction: "#a855f7",
+    monster: "#ef4444",
+    event: "#f59e0b",
+    intimacy: "#ec4899",
+    item: "#d97706",
+    starts: "#0ea5e9",
+    secret: "#6b7280",
+    lore: "#64748b",
+    unknown: "#64748b"
+};
+
+/** Render a compact square portrait thumbnail (64px) only when a valid image
+ *  exists. Omitted entirely when there is no valid image (no initials box). */
+export function renderLoreThumbnail(asset) {
+    const url = (asset && asset.status === "valid" && asset.url) ? asset.url : null;
+    if (!url) return "";
+    return `<img class="fl-lore-thumb" src="${escapeHtml(url)}" alt="Portrait" loading="lazy" decoding="async" onerror="this.remove()" />`;
+}
+
+/** Render a single dark bordered lore card with type pill, optional thumbnail,
+ *  priority badges, title, preview, linked pieces and CRUD controls. */
+export function renderLoreCard(record, recordsById = new Map(), personaName = null) {
+    const source = record.source || {};
+    const title = escapeHtml(record.title || source.title || "Untitled");
+    const type = String(source.type || record.type || "unknown");
+    const typeColor = TYPE_PILL_COLORS[type] || TYPE_PILL_COLORS.unknown;
+    const typeLabel = String(type).charAt(0).toUpperCase() + String(type).slice(1);
+    const description = source.description ? renderLine(source.description) : "";
+    const content = source.content ? renderParagraphs(renderMacros(source.content, personaName)) : "";
+    const linked = renderLinkedPieceReferences(record, recordsById);
+    const pinned = source.pinned === true;
+    const hidden = source.hidden === true;
+    const weight = typeof source.weight === "number" ? source.weight : 0;
+    const thumb = renderLoreThumbnail(record.asset);
+    const badges = [];
+    if (pinned) badges.push(`<span class="fl-badge fl-badge-pinned">Pinned</span>`);
+    if (hidden) badges.push(`<span class="fl-badge fl-badge-hidden">Hidden</span>`);
+    if (source.smartActivation === false) badges.push(`<span class="fl-badge">Smart off</span>`);
+    if (typeof weight === "number") badges.push(`<span class="fl-badge">w${weight}</span>`);
+    const controls = renderEntryControls(record);
+    return `
+      <article class="fl-lore-card" data-fl-record-id="${escapeHtml(String(record.id))}" data-fl-type="${escapeHtml(type)}">
+        <div class="fl-lore-card-inner">
+          ${thumb ? `<div class="fl-lore-thumb-wrap">${thumb}</div>` : ""}
+          <div class="fl-lore-card-body">
+            <div class="fl-lore-card-header">
+              <h3 class="fl-lore-card-title">${title}</h3>
+              <span class="fl-lore-type-pill" style="background:${escapeHtml(typeColor)}">${escapeHtml(typeLabel)}</span>
+            </div>
+            ${description ? `<p class="fl-lore-card-preview">${description}</p>` : ""}
+            ${content ? `<div class="fl-lore-card-content">${content}</div>` : ""}
+            ${linked}
+            <div class="fl-lore-card-badges">${badges.join("")}</div>
+            <div class="fl-lore-card-controls">${controls}</div>
+          </div>
+        </div>
+      </article>
+    `;
+}
+
+/** Group lore entries into collapsible type-based category accordions with
+ *  uppercase headers and live item counts. Renders single-column dark cards. */
 export function renderLoreCards(records, personaName = null) {
     const recordsById = new Map(records.map(record => [String(record.id), record]));
-    const bodies = records.map(r => {
-        const title = escapeHtml(r.title || r.source.title || "Untitled");
-        const type = escapeHtml(r.source.type || "unknown");
-        const content = r.source.content ? renderParagraphs(renderMacros(r.source.content, personaName)) : "";
-        const linked = renderLinkedPieceReferences(r, recordsById);
-        const hidden = r.source.hidden === true ? ` <span class="fl-badge fl-badge-hidden">hidden</span>` : "";
-        const pinned = r.source.pinned === true ? ` <span class="fl-badge fl-badge-pinned">pinned</span>` : "";
-        const smart = r.source.smartActivation === false ? ` <span class="fl-badge" style="background:#666;">smart-off</span>` : "";
-        const weight = typeof r.source.weight === "number" ? ` <span class="fl-badge" style="background:#888;">w${r.source.weight}</span>` : "";
-        const controls = renderEntryControls(r);
-        return `<details class="fl-lore-card" data-fl-record-id="${escapeHtml(String(r.id))}"><summary class="fl-lore-summary" role="button">${title} <span class="fl-lore-type">${type}</span>${hidden}${pinned}${smart}${weight}</summary><div class="fl-lore-body">${content}${linked}${controls}</div></details>`;
+    const byType = {};
+    for (const r of records) (byType[r.type] = byType[r.type] || []).push(r);
+    const typeOrder = ["character","rule","location","faction","monster","event","intimacy","item","starts","secret","lore","unknown"];
+    const orderedTypes = typeOrder.filter(t => byType[t]).concat(Object.keys(byType).filter(t => !typeOrder.includes(t)));
+    const sections = orderedTypes.map(type => {
+        const items = byType[type];
+        const cards = items.map(r => renderLoreCard(r, recordsById, personaName)).join("");
+        const label = String(type).toUpperCase();
+        return `
+          <details class="fl-lore-category">
+            <summary class="fl-lore-category-header" role="button">${escapeHtml(label)} <span class="fl-lore-category-count">(${items.length})</span></summary>
+            <div class="fl-lore-category-body">${cards}</div>
+          </details>
+        `;
     }).join("");
-    return `<section class="fl-lore" aria-label="Lore cards"><h2 class="fl-section-title">Lore and scenario records (${records.length})</h2><div class="fl-lore-grid">${bodies}</div></section>`;
+    return `<section class="fl-lore" aria-label="Lore cards"><h2 class="fl-section-title">Lore and scenario records (${records.length})</h2><div class="fl-lore-accordion">${sections}</div></section>`;
 }
 
 export function renderEmptyState(message) {
@@ -475,7 +739,7 @@ export function renderFictionLabScenarioView({ scenario = {}, records = [], imag
     if (activeTab === "Details") {
         const detailsTab = tabFor("Details");
         tabBody = `
-          ${hasScenario ? renderSection("Introduction", (scenario.customIntroduction ? renderRichIntroduction(scenario.customIntroduction) : renderParagraphs(scenario.description || "")), { collapsible: false }) : ""}
+          ${hasScenario ? renderSection("Introduction", (scenario.customIntroduction ? renderRichIntroduction(scenario.customIntroduction, images) : renderParagraphs(scenario.description || "")), { collapsible: false }) : ""}
           ${detailsTab ? renderTabRawText(detailsTab) : renderEmptyState("No Details tab content captured in the export.")}
           ${detailsTab ? renderTabImages(detailsTab.images) : ""}
           ${detailsTab ? renderUnsupportedTabNotice(detailsTab, "Details") : ""}

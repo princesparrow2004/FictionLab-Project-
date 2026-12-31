@@ -53,7 +53,9 @@ test("r5.ui renders character cards with portraits and fallback for missing asse
     assert.ok(html.includes("Kaito Ogasawara"));
     assert.ok(html.includes("https://fictionlab.ai/image-cdn/characters/c1.webp"), "valid portrait URL rendered");
     assert.ok(html.includes("fl-character-card"), "character card element rendered");
-    assert.ok(html.includes("fl-image-missing") || html.includes("Image unavailable"), "missing asset rendered deterministically");
+    // No image => clean full-width text card, no giant initials placeholder box.
+    assert.ok(!html.includes("fl-initials"), "no giant initials placeholder when image is missing");
+    assert.ok(html.includes("Gale mage and dueling champion"), "character without image still renders as a text card");
     // Seraphine's description and triggers appear.
     assert.ok(html.includes("Lunar Hall fourth-year"));
     assert.ok(html.includes("triggers:"));
@@ -118,14 +120,19 @@ test("r5.ui uses responsive classes for narrow viewports", () => {
 });
 
 
-test("r5.ui renders rich introduction as readable decoded text, not serialized HTML", () => {
+test("r5.ui renders rich introduction as sanitized HTML (allowlist enforced, scripts stripped)", () => {
     const rich = '<h3 class="ql-align-center">&#x263d; &quot;Lunmere&quot;</h3><p><strong>Welcome</strong> to <em>the academy</em>.</p><script>alert(1)</script>';
     const html = renderFictionLabScenarioView({ scenario: { ...scenario, customIntroduction: rich }, records, images, activeTab: "Details" });
-    assert.ok(html.includes("☽"));
-    assert.ok(html.includes("&quot;Lunmere&quot;"), "quotes are safely escaped in the generated HTML and display as text");
-    assert.ok(html.includes("Welcome to the academy."));
-    assert.ok(!html.includes("ql-align-center") && !html.includes("<script>") && !html.includes("&#x263d;"));
-    assert.ok(html.includes("alert(1)"));
+    assert.ok(html.includes("☽"), "decoded entities render as text");
+    assert.ok(html.includes("&quot;Lunmere&quot;"), "quotes are safely escaped in the generated HTML");
+    assert.ok(html.includes("Welcome"), "strong content rendered");
+    assert.ok(html.includes("the academy"), "emphasis content rendered");
+    // Quill alignment classes are now on the allowlist and preserved.
+    assert.ok(html.includes("ql-align-center"), "quill alignment class preserved");
+    // Hostile script is stripped; its text content is escaped, not executed.
+    assert.ok(!html.includes("<script>"), "no executable script tag");
+    assert.ok(!html.includes("&#x263d;"), "entities decoded");
+    assert.ok(html.includes("alert(1)"), "script text content escaped as text");
 });
 
 test("r5.ui renders linked lore IDs as named navigable record references", () => {

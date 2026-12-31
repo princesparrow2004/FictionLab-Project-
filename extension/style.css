@@ -610,6 +610,125 @@ textarea.fl-field { min-height: 5rem; resize: vertical; }
   .fl-modal-panel { width: min(98vw, 40rem); margin: 0.35rem; }
 }
 
+/* ---- Rich-text spoilers (collapsible details accordions) ---- */
+.fictionlab-spoiler {
+  border: 1px solid var(--SmartThemeBorderColor, #3a3f4a);
+  border-radius: 8px;
+  margin: 0.65rem 0;
+  overflow: hidden;
+  background: #141519;
+  page-break-inside: avoid;
+}
+.fictionlab-spoiler summary {
+  padding: 0.6rem 0.8rem;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.85rem;
+  list-style: none;
+  outline: none;
+  background: #1b1d23;
+}
+.fictionlab-spoiler summary::-webkit-details-marker { display: none; }
+.fictionlab-spoiler summary .spoiler-icon { display: inline-block; width: 1.15rem; text-align: center; }
+.fictionlab-spoiler summary .spoiler-hint { opacity: 0.7; font-size: 0.8rem; font-weight: 400; }
+.fictionlab-spoiler > summary + * { padding: 0.6rem 0.8rem; overflow-wrap: anywhere; }
+.fictionlab-spoiler img { max-width: 100%; height: auto; border-radius: 6px; background: #0f1014; }
+
+/* ---- Lore category accordions & single-column dark cards ---- */
+.fl-lore-accordion { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; min-width: 0; }
+.fl-lore-category { border: 1px solid var(--SmartThemeBorderColor, #2a2d36); border-radius: 8px; overflow: hidden; min-width: 0; background: #141519; }
+.fl-lore-category-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.85rem;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  background: #1b1d23;
+  border-bottom: 1px solid var(--SmartThemeBorderColor, #2a2d36);
+  color: var(--SmartThemeBodyColor, #eee);
+  outline: none;
+  list-style: none;
+}
+.fl-lore-category-header::-webkit-details-marker { display: none; }
+.fl-lore-category-header .fl-lore-category-count {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-weight: 600;
+  opacity: 0.7;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.fl-lore-category-body { padding: 0.6rem 0.85rem; display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; }
+
+/* Single-column dark lore card. */
+.fl-lore-card {
+  border: 1px solid var(--SmartThemeBorderColor, #2a2d36);
+  border-radius: 8px;
+  padding: 12px 16px;
+  background: #1b1d23;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.fl-lore-card-inner { display: flex; gap: 1rem; align-items: flex-start; min-width: 0; }
+.fl-lore-thumb-wrap { flex: 0 0 auto; }
+.fl-lore-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #0f1014;
+  border: 1px solid var(--SmartThemeBorderColor, #2a2d36);
+  display: block;
+}
+.fl-lore-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.fl-lore-card-header { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.fl-lore-card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+}
+.fl-lore-type-pill {
+  display: inline-block;
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 0.18rem 0.55rem;
+  border-radius: 1rem;
+  color: #fff;
+  flex: 0 0 auto;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.fl-lore-card-preview {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.85;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.fl-lore-card-content { font-size: 0.82rem; opacity: 0.9; line-height: 1.5; }
+.fl-lore-card-badges { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.1rem; min-width: 0; }
+.fl-lore-card-controls { margin-top: 0.35rem; display: flex; flex-wrap: wrap; gap: 0.25rem; min-width: 0; }
+
+/* Type pill overrides (kept inline via style, but ensure text is readable). */
+.fl-lore-type-pill { color: #fff; }
+
+/* Character cards: no giant portrait box when there is no image. */
+.fl-character-card { min-height: 0; }
+.fl-card-no-image .fl-character-body { padding-top: 0.55rem; }
+
 /* Ensure no horizontal overflow anywhere in the scenario view */
 .fl-scenario-view,
 .fl-scenario-view * {

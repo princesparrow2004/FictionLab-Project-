@@ -42,6 +42,107 @@ const VALID_RECORD_TYPES = new Set([
 // A scheme-prefixed or absolute reference is not a safe relative package path.
 const SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
+// ---------------------------------------------------------------------------
+// Website chrome / sidebar text sanitation (R5C).
+//
+// FictionLab tab snapshots (tabsData.*.rawText) and domSnapshot captures are
+// recordings of the website UI, so they carry sidebar navigation and account
+// chrome ("Home Page", "Log Out", "21 / 35", ...). These patterns are stripped
+// from captured text during import/normalization so they can never leak into
+// the Scenario View UI. Valid scenario content, resolvedImages and record data
+// are left untouched.
+// ---------------------------------------------------------------------------
+
+// Standalone lines (case-insensitive, trimmed) that are website chrome, not
+// scenario content. Generic words are only matched as whole lines so legitimate
+// scenario text that merely contains the word mid-paragraph is preserved.
+const CHROME_LINE_PATTERNS = [
+    /^exported content\s*$/i,
+    /^home page\s*$/i,
+    /^my scenarios\s*$/i,
+    /^create content\s*$/i,
+    /^chat history\s*$/i,
+    /^view all\s*$/i,
+    /^today\s*$/i,
+    /^try fictionlab\s*$/i,
+    /^user profile\s*$/i,
+    /^settings\s*$/i,
+    /^log out\s*$/i,
+    /^info #\d+\s*$/i,
+    /^basic tier\s*$/i,
+    /^terms of service\s*$/i,
+    /^privacy policy\s*$/i,
+    /^search\s*$/i,
+    /^create\s*$/i,
+    /^chats\s*$/i,
+    /^profile\s*$/i,
+    /^details\s*$/i,
+    /^intro\s*$/i,
+    /^story\s*$/i,
+    /^lore\s*$/i,
+    /^saves\s*$/i,
+    /^main details\s*$/i,
+    /^upload image file\s*$/i,
+    /^generate image\s*$/i,
+    /^scenario details\s*$/i,
+    /^scenario name\s*$/i,
+    /^scenario description\s*$/i,
+    /^\d+\s*\/\s*\d+\s*$/i,                    // "21 / 35", "186 / 250"
+    /^\(\d+\s*\/\s*\d+\)\s*slots?\s*used\s*$/i // "(5/5) Slots Used"
+];
+
+// Each alternative is independently anchored so a line matches only when it is
+// chrome from edge to edge.
+const CHROME_LINE_RE = new RegExp(CHROME_LINE_PATTERNS.map(p => `(${p.source})`).join("|"), "i");
+
+/**
+ * Strip FictionLab website chrome lines from captured UI text.
+ * Chrome-only lines are removed; every other line (including blank lines
+ * between content blocks) is preserved verbatim.
+ */
+export function sanitizeFictionLabChrome(text) {
+    if (typeof text !== "string") return text;
+    return String(text)
+        .split(/\r?\n/)
+        .filter(line => !CHROME_LINE_RE.test(line.trim()))
+        .join("\n");
+}
+
+/**
+ * Sanitize captured tab snapshots: remove chrome lines from each tab's
+ * rawText while preserving the tab structure (images, inputs, textareas,
+ * richEditors) and every other field untouched.
+ */
+export function sanitizeTabsData(tabsData) {
+    if (!tabsData || typeof tabsData !== "object" || Array.isArray(tabsData)) return tabsData;
+    const sanitized = {};
+    for (const [tab, value] of Object.entries(tabsData)) {
+        if (!value || typeof value !== "object") {
+            sanitized[tab] = value;
+            continue;
+        }
+        const copy = { ...value };
+        if (typeof copy.rawText === "string") copy.rawText = sanitizeFictionLabChrome(copy.rawText);
+        sanitized[tab] = copy;
+    }
+    return sanitized;
+}
+
+/**
+ * Deep-sanitize a captured DOM snapshot: every leaf string is scrubbed of
+ * chrome lines while the object/array structure is preserved.
+ */
+export function sanitizeSnapshot(value) {
+    if (typeof value === "string") return sanitizeFictionLabChrome(value);
+    if (Array.isArray(value)) return value.map(sanitizeSnapshot);
+    if (value && typeof value === "object") {
+        const out = {};
+        for (const key of Object.keys(value)) out[key] = sanitizeSnapshot(value[key]);
+        return out;
+    }
+    return value;
+}
+
 export const FICTIONLAB_SOURCE_FORMAT = "fictionlab-export-v1";
 
 // ---------------------------------------------------------------------------
@@ -268,6 +369,11 @@ export function parseAndPreserveFictionLabExport(payload) {
         : (rawRecordSource && Array.isArray(rawRecordSource.lorePieces) ? rawRecordSource.lorePieces : []);
     const resolvedImages = Array.isArray(payload.resolvedImages) ? payload.resolvedImages : [];
 
+    // Strip website chrome/sidebar text from captured tab snapshots and the DOM
+    // snapshot so it never leaks into the Scenario View UI.
+    const tabsData = sanitizeTabsData(payload.tabsData);
+    const domSnapshot = sanitizeSnapshot(payload.domSnapshot);
+
     // --- Scenario metadata -----------------------------------------------
     const { fields: scenarioFields, packet } = pickScenarioFields(payload);
     const scenarioSource = packet || {};
@@ -404,9 +510,9 @@ export function parseAndPreserveFictionLabExport(payload) {
     source.exportMeta = envelope.exportMeta ?? null;
     source.scenarioRoot = envelope.scenarioRoot ?? null;
     source.resolvedImages = resolvedImages;
-    source.tabsData = envelope.tabsData ?? null;
+    source.tabsData = tabsData ?? null;
     source.clickLog = envelope.clickLog ?? null;
-    source.domSnapshot = envelope.domSnapshot ?? null;
+    source.domSnapshot = domSnapshot ?? null;
     source.warnings = envelope.warnings ?? null;
     source.apiPackets = envelope.apiPackets ?? null;
     source.openedModalLore = envelope.openedModalLore ?? null;
