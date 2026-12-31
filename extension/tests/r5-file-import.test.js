@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readScenarioFileText, selectScenarioImportFiles } from "../scenario-helpers.js";
+import { readScenarioFileText, readScenarioFileBytes, selectScenarioImportFiles } from "../scenario-helpers.js";
 
 test("import reads files with the modern File.text API", async () => {
  const file = { async text() { return '{"lorePieces":[]}'; } };
