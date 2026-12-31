@@ -908,6 +908,7 @@ if (typeof globalThis.jQuery === "function") {
                                                 fresh?.sourceFingerprint===snapshot.sourceFingerprint&&fenceValid&&requestIsCurrent()&&
                                                 requestIsOwned()&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
                                                 const finalFence=await createPromptGenerationFence(freshDependencies,content,memoryGeneration);
+                                                if (!requestIsOwned()) return;
                                                 memoryFenceState={fence:finalFence,content,segments:compacted.segments,generation:memoryGeneration,budget:fenceBudget};
                                                 sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
                                                     type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
