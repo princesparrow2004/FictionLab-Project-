@@ -13,7 +13,7 @@
 - **R5 status:** UNBLOCKED / READY. R5 is a pure-extension workstream over the immutable scenario blueprint, existing playthrough-state APIs, and explicit canonical asset references. It does not require R4C raw-turn replacement, trusted character `knows`, or R4B memory prompt injection.
 - **R4C:** deferred/fail-closed. Do not enable raw-turn replacement, mutate canonical chat, or claim provider-wire isolation.
 - **R4B acceptance caveat:** the last exact-SHA CI run verifies 786/786 tests, but the prior audit identified that the R5 handoff must not overstate R4B additive-injection acceptance: a successful stock-host positive-path injection and the documented adversarial cases must be independently demonstrated. This is a separate correction and must not be silently folded into R5.
-**Historical checkpoint (superseded by the current R5 directive above):** - **R5 authoritative assignment:** [docs/R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Runtime-specific acceptance is in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md), Phase R5. Historical checkpoint entries below that say “do not start R5” are superseded by this directive and the Option A closeout.
+- **R5 authoritative assignment:** [docs/R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Runtime-specific acceptance is in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md), Phase R5. Historical checkpoint entries below that say “do not start R5” are superseded by this directive and the Option A closeout.
 - **Working policy:** work directly on `main`; no feature branches or PRs. Inspect live files and diffs, do not trust summaries. Implement through tests and docs; do not stop after planning. Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Inspect raw job logs and confirm checkout SHA.
 
 
@@ -293,7 +293,7 @@ Every future audit or implementation prompt must require the following:
 **Historical checkpoint (superseded by the current R5 directive above):** - R4B remains in progress. R5 had not started at this historical checkpoint; it is now unblocked under Option A.
 - Live SillyTavern and Android verification remains deferred until the full R1–R6 implementation is complete.
 
-**Historical checkpoint (superseded by the current R5 directive above):** **Historical next-task note — superseded:** lifecycle scheduling and the bounded one-request worker are present in the current live code. The next planned increment is R4B Stage 2 chunked extraction under `docs/R4B_STAGE2_PLAN.md`; the 60,000-character single-request ceiling remains. Do not begin R5.
+**Historical next-task note — superseded:** lifecycle scheduling and the bounded one-request worker are present in the current live code. The next planned increment is R4B Stage 2 chunked extraction under `docs/R4B_STAGE2_PLAN.md`; the 60,000-character single-request ceiling remains. Do not begin R5.
 
 
 ## R4B Stage 2 — auditor-owned chunked extraction plan (2026-12-30)
