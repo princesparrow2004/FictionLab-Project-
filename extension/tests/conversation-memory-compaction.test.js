@@ -16,7 +16,7 @@ const memory = { identity: { chatId: "chat-a", branchId: "branch-a" }, sourceFin
         contentHash: JSON.stringify({ text: "Mira holds the silver key.", sourceRanges: [ref], parentId: null,
             kind: "scene", key: "scene-1", partIndex: 0 }) }
 ] };
-const retrieved = { status: "ok", claims: [{ claimId: "c1", summaryIds: ["s1"] }] };
+const retrieved = { status: "ok", claims: [{ claimId: "c1", summaryIds: ["s1"] }], summaries: memory.summaries };
 
 test("compaction input contains only verified claim summaries and stable source identities", () => {
     const input = buildValidatedCompactionInput(memory, retrieved, identity, memory.sourceFingerprint);
