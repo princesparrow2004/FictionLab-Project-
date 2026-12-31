@@ -942,8 +942,15 @@ if (typeof globalThis.jQuery === "function") {
                             content: memoryFenceState.content, recentWindow: 8
                         });
                         const replacedIds = new Set(reconstructed.replacedMessageIds || []);
+                        const recentBoundary = Math.max(0, chat.length - 8);
+                        const expectedReplaceableIds = coverage.messages.filter(proof => {
+                            const index = chat.findIndex(message =>
+                                message?.extra?.fictionlabMemorySourceId === proof.messageId);
+                            return index >= 0 && index < recentBoundary;
+                        }).map(proof => proof.messageId);
                         const claimsStayInsideRun = reconstructed.status === "ok" &&
-                            replacedIds.size === coverage.messages.length &&
+                            replacedIds.size === expectedReplaceableIds.length &&
+                            expectedReplaceableIds.every(id => replacedIds.has(id)) &&
                             memoryFenceState.segments.every(segment =>
                                 Array.isArray(segment.sourceRefs) && segment.sourceRefs.length > 0 &&
                                 segment.sourceRefs.every(ref => replacedIds.has(ref.messageId)));
