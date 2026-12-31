@@ -26,6 +26,7 @@ class FakeStore {
     get(key) {
         const request = new FakeRequest();
         queueMicrotask(() => {
+            if (this.db.activeTransaction?.aborted) return;
             request.result = this.values.get(key);
             request.onsuccess?.();
             queueMicrotask(() => this.db.activeTransaction?.complete());
@@ -195,6 +196,28 @@ test("per-chat write queue serializes revisions and rejects stale writes", async
         store.write(identity, { blueprintId: "shared-blueprint", state: firstState, expectedRevision: 1, expectedGeneration: 0 }),
         error => error.code === "revision-conflict"
     );
+});
+
+test("state-store abort signal cancels a write transaction before its durable put", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createPlaythroughStateStore({ indexedDB });
+    await store.openDatabase();
+    const identity = resolvePlaythroughIdentity(characterContext("chat-aborted-write"));
+    const controller = new AbortController();
+    const transaction = indexedDB.db.transaction.bind(indexedDB.db);
+    indexedDB.db.transaction = (...args) => {
+        const tx = transaction(...args);
+        queueMicrotask(() => controller.abort(new Error("generation timed out during IndexedDB write")));
+        return tx;
+    };
+    await assert.rejects(store.write(identity, {
+        blueprintId: "shared-blueprint",
+        state: makeState(identity.chatId, "must-not-commit"),
+        expectedRevision: 0,
+        expectedGeneration: 0,
+        signal: controller.signal
+    }), /generation timed out during IndexedDB write/);
+    assert.equal(indexedDB.db.stores.get("playthroughStates").values.has(identity.storageKey), false);
 });
 
 test("failed quota write leaves the last committed state intact", async () => {
