@@ -159,3 +159,15 @@ test("compaction input rejects duplicate summary and claim identities and preser
     assert.equal(input.status, "ok");
     assert.deepEqual(input.segments[0].relation, { type: "correction", targetClaimId: "c0" });
 });
+
+
+test("compaction consumes erasure-projected summary prose rather than stale persisted prose", () => {
+    const projected = { ...memory.summaries[0], text: "Mira retains the key." };
+    projected.contentHash = JSON.stringify({ text: projected.text, sourceRanges: projected.sourceRanges,
+        parentId: null, kind: "scene", key: "scene-1", partIndex: 0 });
+    const projection = { ...retrieved, summaries: [projected] };
+    const input = buildValidatedCompactionInput(memory, projection, identity, memory.sourceFingerprint);
+    assert.equal(input.status, "ok", input.reason);
+    assert.equal(input.segments[0].text, "Mira retains the key.");
+    assert.notEqual(input.segments[0].text, memory.summaries[0].text);
+});
