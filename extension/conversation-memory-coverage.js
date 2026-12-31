@@ -1,0 +1,164 @@
+const stableRange = ref => ({
+    messageId: ref.messageId, sourceHash: ref.sourceHash, chatId: ref.chatId,
+    branchId: ref.branchId, start: ref.start, end: ref.end, sourceOrdinal: ref.sourceOrdinal
+});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Re-derives whole-message coverage from current canonical source and validated
+ * claim/summary records. Coverage is never provider-authored or persisted.
+ * Every UTF-16 code unit must belong to a verified claim evidence interval;
+ * whitespace-only gaps are explicitly classified as ephemeral formatting.
+ * Dialogue archive ranges are deliberately not admitted here: until the exact
+ * archive excerpt is included verbatim in the final rendered replacement, its
+ * containing message remains uncovered.
+ */
+export async function deriveWholeMessageCoverage({
+    identity, sources, claims, summaries, sourceFingerprint
+} = {}) {
+    const reject = reason => ({ status: "rejected", reason, messages: [] });
+    if (!identity?.valid || !Array.isArray(sources) || !Array.isArray(claims) ||
+        !Array.isArray(summaries) || typeof sourceFingerprint !== "string" ||
+        !/^[a-f0-9]{64}$/i.test(sourceFingerprint)) return reject("invalid-coverage-input");
+    const bySource = new Map(), ordinals = new Set();
+    for (const source of sources) {
+        if (!source || typeof source.messageId !== "string" || !source.messageId ||
+            bySource.has(source.messageId) || source.chatId !== identity.chatId ||
+            source.branchId !== identity.branchId || typeof source.sourceHash !== "string" ||
+            !/^[a-f0-9]{64}$/i.test(source.sourceHash) || typeof source.text !== "string" ||
+            !Number.isSafeInteger(source.sourceOrdinal) || source.sourceOrdinal < 0 ||
+            ordinals.has(source.sourceOrdinal)) return reject("invalid-or-duplicate-source");
+        bySource.set(source.messageId, source);
+        ordinals.add(source.sourceOrdinal);
+    }
+    const claimMap = new Map();
+    for (const claim of claims) {
+        if (!claim || typeof claim.id !== "string" || !claim.id || claimMap.has(claim.id)) return reject("invalid-or-duplicate-claim");
+        claimMap.set(claim.id, claim);
+    }
+    const validSummaries = new Map();
+    for (const summary of summaries) {
+        if (!summary || typeof summary.id !== "string" || !summary.id ||
+            summary.sourceFingerprint !== sourceFingerprint || !Array.isArray(summary.claimIds) ||
+            !summary.claimIds.length || summary.claimIds.some(id => !claimMap.has(id)) ||
+            typeof summary.text !== "string" || !summary.text || !Array.isArray(summary.sourceRanges) ||
+            !summary.sourceRanges.length || !Number.isSafeInteger(summary.revision) || summary.revision < 1) continue;
+        const memberClaims = summary.claimIds.map(id => claimMap.get(id));
+        if (memberClaims.some(item => item.modelVersion !== 2 || item.groundingStatus !== "verified" ||
+            !Array.isArray(item.supportGroups))) continue;
+        const expected = [...new Map(memberClaims.flatMap(item => item.supportGroups.flat().map(stableRange))
+            .map(ref => [JSON.stringify(ref), ref])).values()].sort((a, b) =>
+            a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end || a.messageId.localeCompare(b.messageId));
+        const actual = summary.sourceRanges.map(stableRange).sort((a, b) =>
+            a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end || a.messageId.localeCompare(b.messageId));
+        if (actual.length !== summary.sourceRanges.length || !same(actual, expected)) continue;
+        const parentId = summary.parentId || null;
+        const validHashes = [
+            JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges }),
+            JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId }),
+            JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId,
+                kind: summary.kind, key: summary.key, partIndex: summary.partIndex })
+        ];
+        if (validHashes.includes(summary.contentHash)) validSummaries.set(summary.id, summary);
+    }
+    const refsBySource = new Map();
+    for (const claim of claims) {
+        if (claim.modelVersion !== 2 || claim.groundingStatus !== "verified" || !Array.isArray(claim.supportGroups)) continue;
+        const summaryIds = [...validSummaries.values()].filter(summary => summary.claimIds.includes(claim.id)).map(summary => summary.id);
+        if (!summaryIds.length) continue;
+        for (const group of claim.supportGroups) {
+            if (!Array.isArray(group)) return reject("malformed-claim-support");
+            for (const ref of group) {
+                const source = bySource.get(ref?.messageId);
+                if (!source || ref.sourceHash !== source.sourceHash || ref.chatId !== identity.chatId ||
+                    ref.branchId !== identity.branchId || ref.sourceOrdinal !== source.sourceOrdinal ||
+                    !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
+                    ref.start < 0 || ref.end <= ref.start || ref.end > source.text.length ||
+                    typeof ref.evidenceQuote !== "string" || source.text.slice(ref.start, ref.end) !== ref.evidenceQuote) continue;
+                const list = refsBySource.get(source.messageId) || [];
+                list.push({ start: ref.start, end: ref.end, kind: "memory", claimId: claim.id, summaryIds });
+                refsBySource.set(source.messageId, list);
+            }
+        }
+    }
+    const result = [];
+    for (const source of sources) {
+        if (!source.text.length) continue;
+        const intervals = (refsBySource.get(source.messageId) || []).sort((a, b) => a.start - b.start || a.end - b.end);
+        if (!intervals.length) continue;
+        const unique = [];
+        for (const interval of intervals) {
+            const prior = unique[unique.length - 1];
+            if (prior && interval.start === prior.start && interval.end === prior.end &&
+                interval.claimId === prior.claimId) continue;
+            if (prior && interval.start < prior.end) return reject("overlapping-source-coverage");
+            unique.push(interval);
+        }
+        let cursor = 0;
+        const classified = [];
+        for (const interval of unique) {
+            if (interval.start > cursor) {
+                const gap = source.text.slice(cursor, interval.start);
+                if (!/^\s+$/u.test(gap)) { cursor = -1; break; }
+                classified.push({ start: cursor, end: interval.start, kind: "ephemeral-formatting" });
+            }
+            classified.push(interval);
+            cursor = interval.end;
+        }
+        if (cursor >= 0 && cursor < source.text.length) {
+            const gap = source.text.slice(cursor);
+            if (/^\s+$/u.test(gap)) classified.push({ start: cursor, end: source.text.length, kind: "ephemeral-formatting" });
+            else cursor = -1;
+        }
+        if (cursor < 0 || classified[0]?.start !== 0 || classified.at(-1)?.end !== source.text.length) continue;
+        const usedClaimIds = [...new Set(unique.map(item => item.claimId))].sort();
+        const usedSummaryIds = [...new Set(unique.flatMap(item => item.summaryIds))].sort();
+        result.push({
+            messageId: source.messageId, chatId: source.chatId, branchId: source.branchId,
+            sourceHash: source.sourceHash, sourceOrdinal: source.sourceOrdinal, messageIndex: source.messageIndex,
+            sourceLength: source.text.length, sourceText: source.text, intervals: classified,
+            claimIds: usedClaimIds, summaryIds: usedSummaryIds, dialoguePreserved: false
+        });
+    }
+    return { status: "ok", messages: result };
+}
+
+/** Pure reconstruction. The caller commits the returned array only after its final dependency fence. */
+export function reconstructPromptMessages(messages, coverage, options = {}) {
+    if (!Array.isArray(messages) || coverage?.status !== "ok" || !Array.isArray(coverage.messages)) {
+        return { status: "rejected", messages };
+    }
+    const recentWindow = Number.isSafeInteger(options.recentWindow) ? Math.max(1, Math.min(100, options.recentWindow)) : 8;
+    const boundary = Math.max(0, messages.length - recentWindow);
+    if (boundary < 1) return { status: "unchanged", messages };
+    const covered = new Map(coverage.messages.map(item => [item.messageId, item]));
+    const runs = [];
+    let run = [];
+    for (let i = 0; i < boundary; i++) {
+        const message = messages[i];
+        const id = message?.extra?.fictionlabMemorySourceId;
+        const proof = typeof id === "string" ? covered.get(id) : null;
+        const original = typeof message?.original_mes === "string" ? message.original_mes : message?.mes;
+        if (proof && original === proof.sourceText &&
+            (proof.messageIndex === undefined || message?.index === proof.messageIndex) &&
+            !message.is_system && !message.is_tool) run.push({ index: i, message, proof });
+        else {
+            if (run.length) runs.push(run);
+            run = [];
+        }
+    }
+    if (run.length) runs.push(run);
+    const selected = runs.sort((a, b) => b.length - a.length || a[0].index - b[0].index)[0];
+    if (!selected?.length) return { status: "unchanged", messages };
+    const content = typeof options.content === "string" ? options.content : "";
+    if (!content.trim()) return { status: "rejected", messages };
+    const first = selected[0], last = selected[selected.length - 1];
+    const replacement = {
+        ...first.message, is_user: false, is_system: true, is_tool: false,
+        name: "Conversation Memory", mes: content, original_mes: content,
+        extra: { ...(first.message.extra || {}), fictionlabCompactedReplacement: true }
+    };
+    const reconstructed = messages.slice();
+    reconstructed.splice(first.index, last.index - first.index + 1, replacement);
+    return { status: "ok", messages: reconstructed, replacedMessageIds: selected.map(item => item.proof.messageId) };
+}
