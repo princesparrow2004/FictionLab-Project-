@@ -39,3 +39,62 @@ export function inspectLegacySillyTavernHooks(context, { hostVersion = context?.
         blockers: Object.freeze(blockers)
     });
 }
+
+/**
+ * Adapts SillyTavern's manifest generate_interceptor callback contract.
+ *
+ * SillyTavern 1.20.2 invokes each interceptor with a request-local chat array,
+ * an abort(immediately) closure, and the generation type. The closure is
+ * captured by runGenerationInterceptors for that Generate() invocation; true
+ * causes that invocation to return before its dispatch function is called.
+ *
+ * This adapter deliberately does not infer ownership from event ordering and
+ * does not subscribe to GENERATION_STARTED / GENERATION_STOPPED. Raw
+ * generateRawData() calls do not pass through this contract.
+ */
+export function createSillyTavernGenerationInvocationAdapter({ getContext = () => null } = {}) {
+    let sequence = 0;
+    const active = new Map();
+
+    const getChatIdentity = context => {
+        const chat = String(context?.chatId ?? context?.chatMetadata?.chatId ??
+            context?.groupId ?? context?.characterId ?? "active-chat");
+        const branch = typeof context?.chatMetadata?.integrity === "string"
+            ? context.chatMetadata.integrity : "";
+        return chat + "::" + branch;
+    };
+
+    function begin({ chat, type, abort } = {}) {
+        // Capability is established by the actual host callback arguments.
+        // Older/alternate hosts that do not supply this shape fail closed.
+        if (!Array.isArray(chat) || typeof abort !== "function") return null;
+
+        const contextIdentity = getChatIdentity(getContext());
+        const id = "fictionlab-generation-" + (++sequence);
+        const state = { id, chat, type: typeof type === "string" ? type : null, closed: false, rejected: false };
+        active.set(id, state);
+
+        const ownsChat = candidate => !state.closed && active.get(id) === state && candidate === chat;
+        const isCurrent = () => ownsChat(chat) && contextIdentity === getChatIdentity(getContext());
+        const reject = () => {
+            if (!ownsChat(chat) || state.rejected) return false;
+            state.rejected = true;
+            // This is the host's invocation-local abort closure, not the
+            // global stopGeneration() event or a shared AbortController.
+            abort(true);
+            return true;
+        };
+        const close = () => {
+            if (active.get(id) === state) active.delete(id);
+            state.closed = true;
+        };
+
+        return Object.freeze({ id, type: state.type, chat, ownsChat, isCurrent, reject, close });
+    }
+
+    return Object.freeze({
+        begin,
+        get activeCount() { return active.size; }
+    });
+}
+
