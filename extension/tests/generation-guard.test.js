@@ -149,16 +149,18 @@ test("generation interceptor treats legacy Host Character Cards without a conten
     }
 });
 
-test("ordinary, regenerate, swipe, continuation, quiet and group callbacks retain their host generation type", async () => {
+test("ordinary, regenerate, swipe, continuation, quiet and group-member callbacks retain request-local ownership", async () => {
     const calls = [];
     const context = makeContext("lifecycle-chat");
     const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
         resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
         onReady: (...args) => calls.push({ type: args[5], request: args[6] }) });
-    for (const type of ["normal", "regenerate", "swipe", "continue", "quiet", "group-chat"]) {
+    // SillyTavern's group wrapper calls Generate() per member, usually with
+    // "normal" (and "continue" for auto-continuation), not a "group-chat" type.
+    for (const type of ["normal", "regenerate", "swipe", "continue", "quiet", "normal", "continue"]) {
         await interceptor([], 1000, () => assert.fail("must not abort"), type);
     }
-    assert.deepEqual(calls.map(x => x.type), ["normal", "regenerate", "swipe", "continue", "quiet", "group-chat"]);
+    assert.deepEqual(calls.map(x => x.type), ["normal", "regenerate", "swipe", "continue", "quiet", "normal", "continue"]);
     assert.equal(new Set(calls.map(x => x.request.invocationId)).size, calls.length);
 });
 
