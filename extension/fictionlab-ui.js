@@ -119,18 +119,16 @@ export function sanitizeStyle(value) {
     return out.join(";");
 }
 
-/** An image src is valid when it references the FictionLab CDN or a resolved
- *  asset from the export catalogue. javascript:/data:/blob: schemes never pass. */
+/** An image src is valid only when it satisfies the trusted asset policy:
+ *  an https:// URL on the FictionLab CDN (/image-cdn/...). Membership of the
+ *  resolvedImages catalogue does NOT confer trust on an arbitrary URL - the
+ *  URL itself must pass this policy before it is allowed to render. */
 export function isValidImageUrl(url, images = []) {
     if (typeof url !== "string" || !url.trim()) return false;
-    let cdnOk = false;
     try {
         const u = new URL(url);
-        cdnOk = u.protocol === "https:" && u.hostname === "fictionlab.ai" && u.pathname.startsWith("/image-cdn/");
-    } catch { cdnOk = false; }
-    if (cdnOk) return true;
-    const catalogue = new Set((Array.isArray(images) ? images : []).map(img => img && img.url).filter(Boolean));
-    return catalogue.has(url);
+        return u.protocol === "https:" && u.hostname === "fictionlab.ai" && u.pathname.startsWith("/image-cdn/");
+    } catch { return false; }
 }
 
 /** Split HTML into alternating text and tag tokens, respecting quoted
@@ -172,7 +170,21 @@ function richTagName(raw) {
 
 function richIsSelfClosing(raw) { return /\/\s*>$/.test(raw); }
 
-function richHasSpoilerClass(raw) { return /ql-spoiler-true/.test(raw); }
+// Void elements can never contain a spoiler body, so they must never open a
+// spoiler container that would consume the rest of the document.
+const RICH_TEXT_VOID_ELEMENTS = new Set(["area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"]);
+
+function richHasSpoilerClass(raw) {
+    // Inspect actual class tokens, not a substring match anywhere in the raw
+    // tag: "xql-spoiler-true" or "ql-spoiler-true-extra" must not match.
+    const name = richTagName(raw);
+    if (!name) return false;
+    const body = raw.slice(1, raw.length - 1);
+    const afterName = body.slice(name.length).trim();
+    const attrs = parseRichAttributes(afterName);
+    const classes = String(attrs.class ?? "").split(/\s+/).filter(Boolean);
+    return classes.includes("ql-spoiler-true");
+}
 
 /** Sanitize a single opening or closing tag. Returns "" for disallowed tags,
  *  and strips an  entirely when its src is invalid/unsafe. */
@@ -220,13 +232,62 @@ function sanitizeRichTag(raw, images = []) {
         // alt and any other allowed attribute pass through escaped.
         parts.push(` ${lk}="${escapeHtml(value)}"`);
     }
+    let tagClass = classAttr;
+    if (name === "img") {
+        // Rich-text images are inline authored illustrations: responsive,
+        // never cropped, and silently removed when they fail to load.
+        tagClass = classAttr ? classAttr.replace(/^ class="/, ' class="fl-image-inline ') : ' class="fl-image-inline"';
+        parts.push(` onerror="this.remove()"`);
+    }
     const slash = selfClose ? " /" : "";
-    return `<${name}${classAttr}${styleAttr}${parts.join("")}${slash}>`.replace(/\s+>/, ">");
+    return `<${name}${tagClass}${styleAttr}${parts.join("")}${slash}>`.replace(/\s+>/, ">");
+}
+
+/** Render one spoiler block and everything up to its matching close tag.
+ *  Nested spoiler blocks become nested details elements. Returns the sanitized
+ *  inner HTML and the token index just past the closing tag (or the end of the
+ *  token stream when the block is unclosed, so nothing beyond it is lost to a
+ *  later sibling). */
+function renderSpoilerBlock(tokens, startIndex, name, images = []) {
+    const inner = [];
+    let i = startIndex + 1;
+    let depth = 1;
+    while (i < tokens.length && depth > 0) {
+        const t = tokens[i];
+        if (t.t === "text") { inner.push(escapeHtml(t.v)); i++; continue; }
+        const tn = richTagName(t.v);
+        if (tn && RICH_TEXT_ALLOWED_TAGS.has(tn)) {
+            if (!t.v.startsWith("</")) {
+                if (richHasSpoilerClass(t.v)) {
+                    if (RICH_TEXT_VOID_ELEMENTS.has(tn)) {
+                        // Void elements never open a spoiler container.
+                        inner.push(sanitizeRichTag(t.v, images));
+                    } else {
+                        const child = renderSpoilerBlock(tokens, i, tn, images);
+                        inner.push(child.html); // nested details element
+                        i = child.next;
+                        continue;
+                    }
+                } else {
+                    inner.push(sanitizeRichTag(t.v, images));
+                }
+            } else if (tn === name) {
+                depth--;
+                if (depth === 0) { i++; break; }
+            } else {
+                inner.push(`</${tn}>`);
+            }
+        }
+        i++;
+    }
+    const wrapper = `<details class="fictionlab-spoiler"><summary><span class="spoiler-icon">&#x1F441;</span> Spoiler <span class="spoiler-hint">Click to reveal</span></summary>${inner.join("")}</details>`;
+    return { html: wrapper, next: i };
 }
 
 /** Convert FictionLab's exported Quill HTML into safe, sanitized markup.
- *  Spoiler blocks render as collapsible details accordions; valid images are
- *  preserved and invalid ones are removed. */
+ *  Spoiler blocks render as collapsible details accordions (nested spoilers
+ *  become nested accordions); valid images are preserved and invalid ones are
+ *  removed. A spoiler block never swallows unrelated following content. */
 export function renderRichIntroduction(value, images = []) {
     const source = String(value ?? '');
     if (!source.trim()) return '';
@@ -243,29 +304,17 @@ export function renderRichIntroduction(value, images = []) {
         const raw = tok.v;
         const name = richTagName(raw);
         if (name && RICH_TEXT_ALLOWED_TAGS.has(name) && !raw.startsWith("</") && richHasSpoilerClass(raw)) {
-            out.push('<details class="fictionlab-spoiler"><summary><span class="spoiler-icon">&#x1F441;</span> Spoiler <span class="spoiler-hint">Click to reveal</span></summary>');
-            i++;
-            const inner = [];
-            let depth = 1;
-            while (i < tokens.length && depth > 0) {
-                const t = tokens[i];
-                if (t.t === "text") { inner.push(escapeHtml(t.v)); i++; continue; }
-                const tn = richTagName(t.v);
-                if (tn && RICH_TEXT_ALLOWED_TAGS.has(tn)) {
-                    if (!t.v.startsWith("</")) {
-                        if (richHasSpoilerClass(t.v)) depth++;
-                        inner.push(sanitizeRichTag(t.v, images));
-                    } else if (tn === name) {
-                        depth--;
-                        if (depth === 0) { i++; break; }
-                    } else {
-                        inner.push(`</${tn}>`);
-                    }
-                }
+            if (RICH_TEXT_VOID_ELEMENTS.has(name)) {
+                // A void element (img/br/hr) can never contain a spoiler body,
+                // so it must never open a spoiler container that would consume
+                // the rest of the document. Sanitize it inline instead.
+                out.push(sanitizeRichTag(raw, images));
                 i++;
+                continue;
             }
-            out.push(inner.join(""));
-            out.push("</details>");
+            const child = renderSpoilerBlock(tokens, i, name, images);
+            out.push(child.html); // complete details element, including nested spoilers
+            i = child.next;
             continue;
         }
         out.push(sanitizeRichTag(raw, images));
@@ -285,6 +334,18 @@ export function renderImage(asset, alt) {
         return `<span class="fl-image fl-image-missing" aria-label="${safeAlt}">${escapeHtml(alt ?? "Image unavailable")}</span>`;
     }
     return `<img class="fl-image" src="${escapeHtml(url)}" alt="${safeAlt}" loading="lazy" decoding="async" onerror="this.parentElement&&this.parentElement.querySelector&&(this.parentElement.querySelector('.fl-image-failed')?.classList.remove('fl-hidden'))" />`;
+}
+
+/** Build an inline rich-text image: never wider than the content area,
+ *  intrinsic aspect ratio preserved (height: auto), never cropped, and
+ *  silently removed when it fails to load. */
+export function renderImageInline(asset, alt) {
+    const url = (asset && asset.status === "valid" && asset.url) ? asset.url : null;
+    const safeAlt = escapeHtml(alt ?? "Image");
+    if (!url) {
+        return `<span class="fl-image fl-image-missing fl-image-inline" aria-label="${safeAlt}">${escapeHtml(alt ?? "Image unavailable")}</span>`;
+    }
+    return `<img class="fl-image-inline" src="${escapeHtml(url)}" alt="${safeAlt}" loading="lazy" decoding="async" onerror="this.remove()" />`;
 }
 
 /** An image with a deterministic placeholder fallback. */
@@ -363,15 +424,17 @@ export function renderEntryControls(record) {
     const smart = record.source?.smartActivation === false ? "" : "fl-btn-active";
     const weight = typeof record.source?.weight === "number" ? record.source.weight : 0;
     const triggers = Array.isArray(record.source?.triggers) ? record.source.triggers.join(", ") : "";
-    const type = escapeHtml(String(record.source?.type || record.type || "unknown"));
+    const rawType = String(record.source?.type || record.type || "unknown");
+    const type = escapeHtml(rawType);
     const title = escapeHtml(String(record.title || record.source?.title || "Untitled"));
+    const typeLabel = rawType.charAt(0).toUpperCase() + rawType.slice(1);
     return `
       <div class="fl-entry-actions" aria-label="Entry actions for ${title}">
-        <button type="button" class="fl-btn fl-btn-edit" data-fl-action="edit-entry" data-fl-record-id="${id}" title="Edit entry">${escapeHtml(String(record.source?.type || record.type || "entry")).charAt(0).toUpperCase() + String(record.source?.type || record.type || "entry").slice(1)} details</button>
-        <button type="button" class="fl-btn fl-btn-pin ${pinned}" data-fl-action="toggle-pin" data-fl-record-id="${id}" title="${pinned ? "Unpin" : "Pin"} entry">${pinned ? "&#10003;" : "&#9733;"}</button>
-        <button type="button" class="fl-btn fl-btn-hide ${hidden}" data-fl-action="toggle-hide" data-fl-record-id="${id}" title="${hidden ? "Show" : "Hide"} entry">${hidden ? "&#10003;" : "&#126;"}</button>
-        <button type="button" class="fl-btn fl-btn-smart ${smart}" data-fl-action="toggle-smart" data-fl-record-id="${id}" title="Smart activation">${smart ? "&#10003;" : "&#8227;"}</button>
-        <button type="button" class="fl-btn fl-btn-delete" data-fl-action="delete-entry" data-fl-record-id="${id}" title="Delete entry">&#10007;</button>
+        <button type="button" class="fl-btn fl-btn-edit" data-fl-action="edit-entry" data-fl-record-id="${id}" aria-label="Edit ${typeLabel} entry" title="Edit ${typeLabel} entry">Edit</button>
+        <button type="button" class="fl-btn fl-btn-pin ${pinned}" data-fl-action="toggle-pin" data-fl-record-id="${id}" aria-label="${pinned ? "Unpin" : "Pin"} ${typeLabel} entry" title="${pinned ? "Unpin" : "Pin"} entry">${pinned ? "Unpin" : "Pin"}</button>
+        <button type="button" class="fl-btn fl-btn-hide ${hidden}" data-fl-action="toggle-hide" data-fl-record-id="${id}" aria-label="${hidden ? "Show" : "Hide"} ${typeLabel} entry" title="${hidden ? "Show" : "Hide"} entry">${hidden ? "Show" : "Hide"}</button>
+        <button type="button" class="fl-btn fl-btn-smart ${smart}" data-fl-action="toggle-smart" data-fl-record-id="${id}" aria-label="${smart ? "Smart on" : "Smart off"}" title="${smart ? "Smart on" : "Smart off"}">${smart ? "Smart on" : "Smart off"}</button>
+        <button type="button" class="fl-btn fl-btn-delete" data-fl-action="delete-entry" data-fl-record-id="${id}" aria-label="Delete ${typeLabel} entry" title="Delete entry">Delete</button>
         <span class="fl-entry-meta" title="Type: ${type}&#10;Weight: ${weight}&#10;Triggers: ${triggers || "(none)"}">${type} &#8226; w${weight}</span>
       </div>
     `;
@@ -446,9 +509,11 @@ export function renderEntryEditor({ mode = "add", record = null, types = SCENARI
     `;
 }
 
-/** Render the delete confirmation modal. */
-export function renderDeleteConfirm(recordTitle) {
+/** Render the delete confirmation modal. `recordId` is wired into the execute
+ *  button so the delegated handler deletes exactly the selected record. */
+export function renderDeleteConfirm(recordTitle, recordId) {
     const safe = escapeHtml(String(recordTitle || "this entry"));
+    const idAttr = recordId ? ` data-fl-record-id="${escapeHtml(String(recordId))}"` : "";
     return `
       <dialog class="fl-modal fl-delete-confirm" id="fl-delete-confirm" aria-modal="true">
         <div class="fl-modal-backdrop"></div>
@@ -457,7 +522,7 @@ export function renderDeleteConfirm(recordTitle) {
           <p>Delete "<span class="fl-delete-target">${safe}</span>" from this chat's scenario? This cannot be undone and only affects the current chat's mutable state; the imported blueprint is unchanged.</p>
           <div class="fl-modal-actions">
             <button type="button" class="fl-btn fl-btn-cancel" data-fl-action="cancel-delete">Cancel</button>
-            <button type="button" class="fl-btn fl-btn-danger" data-fl-action="execute-delete">Delete</button>
+            <button type="button" class="fl-btn fl-btn-danger" data-fl-action="execute-delete"${idAttr}>Delete</button>
           </div>
         </div>
       </div>
@@ -524,9 +589,9 @@ export function renderCharacterGallery(records, personaName = null) {
     const recordsById = new Map(records.map(record => [String(record.id), record]));
     const characters = records.filter(r => r.type === "character");
     const monsters = records.filter(r => r.type === "monster");
-    const others = records.filter(r => r.type !== "character" && r.type !== "monster");
-    const byType = {};
-    for (const r of others) (byType[r.type] = byType[r.type] || []).push(r);
+    // The Details gallery shows portrait-bearing records only. Every other
+    // record type is listed in the Lore tab categories; it is not dumped here
+    // as ungrouped character cards.
     let html = `<section class="fl-gallery fl-character-gallery" aria-label="Characters">`;
     html += `<h2 class="fl-section-title">Characters (${characters.length})</h2>`;
     html += `<div class="fl-card-grid">`;
@@ -536,12 +601,6 @@ export function renderCharacterGallery(records, personaName = null) {
         html += `<section class="fl-gallery fl-monster-gallery" aria-label="Monsters">`;
         html += `<h2 class="fl-section-title">Monsters (${monsters.length})</h2><div class="fl-card-grid">`;
         for (const r of monsters) html += renderCharacterCard(r, r.asset, recordsById);
-        html += `</div></section>`;
-    }
-    for (const [type, items] of Object.entries(byType)) {
-        html += `<section class="fl-gallery" aria-label="${escapeHtml(type)}">`;
-        html += `<h2 class="fl-section-title">${escapeHtml(type)} (${items.length})</h2><div class="fl-card-grid">`;
-        for (const r of items) html += renderCharacterCard(r, r.asset, recordsById);
         html += `</div></section>`;
     }
     return html;
@@ -577,9 +636,12 @@ export function renderLoreThumbnail(asset) {
 export function renderLoreCard(record, recordsById = new Map(), personaName = null) {
     const source = record.source || {};
     const title = escapeHtml(record.title || source.title || "Untitled");
-    const type = String(source.type || record.type || "unknown");
+    // Canonical normalized type: `record.type` is the single source of truth for
+    // grouping, rendering, filtering and action targeting. `source.type` is
+    // preserved on the source record but never used to override it here.
+    const type = String(record.type || source.type || "unknown");
     const typeColor = TYPE_PILL_COLORS[type] || TYPE_PILL_COLORS.unknown;
-    const typeLabel = String(type).charAt(0).toUpperCase() + String(type).slice(1);
+    const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
     const description = source.description ? renderLine(source.description) : "";
     const content = source.content ? renderParagraphs(renderMacros(source.content, personaName)) : "";
     const linked = renderLinkedPieceReferences(record, recordsById);
@@ -593,6 +655,14 @@ export function renderLoreCard(record, recordsById = new Map(), personaName = nu
     if (source.smartActivation === false) badges.push(`<span class="fl-badge">Smart off</span>`);
     if (typeof weight === "number") badges.push(`<span class="fl-badge">w${weight}</span>`);
     const controls = renderEntryControls(record);
+    // Long content collapses behind an explicit toggle so cards stay compact
+    // and controls remain reachable on narrow viewports; the text itself is
+    // never destroyed or truncated.
+    const contentBlock = content ? `
+      <details class="fl-lore-content-collapse">
+        <summary class="fl-lore-content-toggle" role="button"><span class="fl-content-toggle-show">Show content</span><span class="fl-content-toggle-hide">Hide content</span></summary>
+        <div class="fl-lore-card-content">${content}</div>
+      </details>` : "";
     return `
       <article class="fl-lore-card" data-fl-record-id="${escapeHtml(String(record.id))}" data-fl-type="${escapeHtml(type)}">
         <div class="fl-lore-card-inner">
@@ -603,7 +673,7 @@ export function renderLoreCard(record, recordsById = new Map(), personaName = nu
               <span class="fl-lore-type-pill" style="background:${escapeHtml(typeColor)}">${escapeHtml(typeLabel)}</span>
             </div>
             ${description ? `<p class="fl-lore-card-preview">${description}</p>` : ""}
-            ${content ? `<div class="fl-lore-card-content">${content}</div>` : ""}
+            ${contentBlock}
             ${linked}
             <div class="fl-lore-card-badges">${badges.join("")}</div>
             <div class="fl-lore-card-controls">${controls}</div>
@@ -618,7 +688,12 @@ export function renderLoreCard(record, recordsById = new Map(), personaName = nu
 export function renderLoreCards(records, personaName = null) {
     const recordsById = new Map(records.map(record => [String(record.id), record]));
     const byType = {};
-    for (const r of records) (byType[r.type] = byType[r.type] || []).push(r);
+    for (const r of records) {
+        // Canonical grouping type: missing/non-string types fall back to
+        // "unknown" so every record lands in exactly one visible category.
+        const type = String(r.type || "unknown");
+        (byType[type] = byType[type] || []).push(r);
+    }
     const typeOrder = ["character","rule","location","faction","monster","event","intimacy","item","starts","secret","lore","unknown"];
     const orderedTypes = typeOrder.filter(t => byType[t]).concat(Object.keys(byType).filter(t => !typeOrder.includes(t)));
     const sections = orderedTypes.map(type => {
@@ -695,6 +770,15 @@ export function renderUnsupportedTabNotice(tab, kind) {
     return `<p class="fl-paragraph fl-unsupported-notice"><span class="fl-badge fl-badge-unsupported">preserved, not rendered</span> Captured ${kind} tab data is stored with the blueprint but not rendered as executable content${detailText}.</p>`;
 }
 
+/** Notice shown in place of a captured tab snapshot. The snapshot (rawText,
+ *  images, inputs, textareas, richEditors) remains preserved on the blueprint
+ *  for diagnostics and recovery, but a full-page website capture is not
+ *  authored tab content and cannot be reliably segmented into per-tab content,
+ *  so it is not rendered here. */
+export function renderTabPreservedNotice(tab) {
+    return `<p class="fl-paragraph fl-unsupported-notice"><span class="fl-badge fl-badge-unsupported">preserved, not rendered</span> The captured ${escapeHtml(String(tab))} tab snapshot is preserved with the blueprint for diagnostics and data recovery. It is a full-page website capture (navigation, controls and page text) and is not rendered as authored scenario content.</p>`;
+}
+
 // ---------------------------------------------------------------------------
 // Full scenario view
 // ---------------------------------------------------------------------------
@@ -719,8 +803,6 @@ export function renderFictionLabScenarioView({ scenario = {}, records = [], imag
     const header = hasScenario ? renderScenarioHeader(scenario) : renderEmptyState("No scenario is loaded. Import a FictionLab scenario to view its Details, Story, Lore and Settings.");
     const nav = renderTabNav(activeTab);
 
-    const tabFor = name => (tabsData && typeof tabsData === "object" ? tabsData[name] : null);
-
     const addedCount = editsSummary && typeof editsSummary.added === "number" ? editsSummary.added : 0;
     const modifiedCount = editsSummary && typeof editsSummary.modified === "number" ? editsSummary.modified : 0;
     const deletedCount = editsSummary && typeof editsSummary.deleted === "number" ? editsSummary.deleted : 0;
@@ -735,14 +817,18 @@ export function renderFictionLabScenarioView({ scenario = {}, records = [], imag
       </section>
     `;
 
+    // Content-source policy: authored scenario content comes from the
+    // normalized scenario metadata and structured lore records. tabsData
+    // snapshots are full-page website captures - they are preserved on the
+    // blueprint but are not rendered as authored tab content, and the same
+    // global image catalogue is never repeated once per tab.
+    const storyBody = scenario.customGreeting || scenario.scenario || scenario.description || "";
+    const addEntryBtn = `<button type="button" class="fl-btn fl-btn-add" data-fl-action="add-entry" title="Add a new lore entry to this chat">Add Entry</button>`;
+
     let tabBody = "";
     if (activeTab === "Details") {
-        const detailsTab = tabFor("Details");
         tabBody = `
           ${hasScenario ? renderSection("Introduction", (scenario.customIntroduction ? renderRichIntroduction(scenario.customIntroduction, images) : renderParagraphs(scenario.description || "")), { collapsible: false }) : ""}
-          ${detailsTab ? renderTabRawText(detailsTab) : renderEmptyState("No Details tab content captured in the export.")}
-          ${detailsTab ? renderTabImages(detailsTab.images) : ""}
-          ${detailsTab ? renderUnsupportedTabNotice(detailsTab, "Details") : ""}
           <section class="fl-details-meta" aria-label="Scenario details">
             <div class="fl-meta-row"><span class="fl-meta-label">Records</span><span class="fl-meta-value">${records.length}</span></div>
             <div class="fl-meta-row"><span class="fl-meta-label">Characters</span><span class="fl-meta-value">${characters.length}</span></div>
@@ -750,26 +836,20 @@ export function renderFictionLabScenarioView({ scenario = {}, records = [], imag
             <div class="fl-meta-row"><span class="fl-meta-label">Assets</span><span class="fl-meta-value">${images.length}</span></div>
           </section>
           ${renderCharacterGallery(records, personaName)}
+          ${renderTabPreservedNotice("Details")}
         `;
     } else if (activeTab === "Story") {
-        const storyTab = tabFor("Story");
         tabBody = compactHeader("Story", `
-          ${storyTab ? renderTabRawText(storyTab) : renderSection("Story", renderParagraphs(scenario.customGreeting || scenario.scenario || scenario.description || ""), { collapsible: false })}
-          ${storyTab ? renderTabImages(storyTab.images) : ""}
-          ${storyTab ? renderUnsupportedTabNotice(storyTab, "Story") : ""}
+          ${renderSection("Story", renderParagraphs(storyBody), { collapsible: false })}
+          ${renderTabPreservedNotice("Story")}
         `, "fl-compact-story");
     } else if (activeTab === "Lore") {
-        const loreTab = tabFor("Lore");
-        const addEntryBtn = `<button type="button" class="fl-btn fl-btn-add" data-fl-action="add-entry" title="Add a new lore entry to this chat">&#10010; Add Entry</button>`;
         tabBody = compactHeader("Lore", `
-          ${loreTab ? renderTabRawText(loreTab) : renderSection("Lore", "", { collapsible: false })}
-          ${loreTab ? renderTabImages(loreTab.images) : ""}
-          ${loreTab ? renderUnsupportedTabNotice(loreTab, "Lore") : ""}
           <div class="fl-lore-toolbar">${addEntryBtn}</div>
           ${renderLoreCards(records, personaName)}
+          ${renderTabPreservedNotice("Lore")}
         `, "fl-compact-lore");
     } else if (activeTab === "Settings") {
-        const settingsTab = tabFor("Settings");
         tabBody = compactHeader("Settings", `
           <section class="fl-section" aria-label="Scenario settings"><h2 class="fl-section-title">Settings</h2><div class="fl-section-body">
             <div class="fl-meta-row"><span class="fl-meta-label">Scenario ID</span><span class="fl-meta-value">${escapeHtml(scenario.id || "")}</span></div>
@@ -787,9 +867,7 @@ export function renderFictionLabScenarioView({ scenario = {}, records = [], imag
             <button type="button" class="fl-btn" data-fl-action="export-scenario">Export Modified Scenario JSON</button>
             <button type="button" class="fl-btn fl-btn-danger" data-fl-action="reset-scenario">Reset Scenario Changes</button>
           </div>
-          ${settingsTab ? renderTabRawText(settingsTab) : ""}
-          ${settingsTab ? renderTabImages(settingsTab.images) : ""}
-          ${settingsTab ? renderUnsupportedTabNotice(settingsTab, "Settings") : ""}
+          ${renderTabPreservedNotice("Settings")}
         `, "fl-compact-settings");
     }
 
@@ -798,7 +876,7 @@ export function renderFictionLabScenarioView({ scenario = {}, records = [], imag
         ${header}
         ${nav}
         <div class="fl-tab-panels">
-          <div class="fl-tab-panel${activeTab === "Details" ? " fl-tab-panel-active" : ""}" id="fl-panel-details">${tabBody}</div>
+          <div class="fl-tab-panel${activeTab === "Details" ? " fl-tab-panel-active" : ""}" id="fl-panel-details">${activeTab === "Details" ? tabBody : ""}</div>
           <div class="fl-tab-panel${activeTab === "Story" ? " fl-tab-panel-active" : ""}" id="fl-panel-story">${activeTab === "Story" ? tabBody : ""}</div>
           <div class="fl-tab-panel${activeTab === "Lore" ? " fl-tab-panel-active" : ""}" id="fl-panel-lore">${activeTab === "Lore" ? tabBody : ""}</div>
           <div class="fl-tab-panel${activeTab === "Settings" ? " fl-tab-panel-active" : ""}" id="fl-panel-settings">${activeTab === "Settings" ? tabBody : ""}</div>

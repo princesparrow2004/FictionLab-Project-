@@ -115,8 +115,10 @@ test("r5.tabsdata missing tabsData renders gracefully", () => {
         tabsData: null,
         activeTab: "Details"
     });
-    assert.ok(html.includes("T"));
-    assert.ok(html.includes("No Details tab content captured") || html.includes("No scenario is loaded"));
+    assert.ok(html.includes("T"), "scenario title rendered");
+    assert.ok(html.includes("intro"), "structured introduction rendered from scenario metadata");
+    assert.ok(html.includes("preserved, not rendered"), "snapshot preserved-not-rendered notice shown");
+    assert.ok(html.includes("fl-panel-details"), "Details panel rendered");
 });
 
 test("r5.tabsdata null tab data for a specific tab", () => {
@@ -134,10 +136,10 @@ test("r5.tabsdata null tab data for a specific tab", () => {
 // Hostile content in tabsData is escaped
 // ---------------------------------------------------------------------------
 
-test("r5.tabsdata hostile rawText is escaped, never executable", async () => {
+test("r5.tabsdata captured snapshot hostile markup is never rendered as authored content", async () => {
     const payload = await loadFixture();
     const result = parseAndPreserveFictionLabExport(payload);
-    // Inject hostile markup into a copy of the Details rawText.
+    // Inject hostile markup into a copy of the Details rawText snapshot.
     const hostileTabsData = {
         Details: { ...result.source.tabsData.Details, rawText: "<script>alert('xss')</script><img src=x onerror=alert(1)>" },
         Story: result.source.tabsData.Story,
@@ -151,12 +153,19 @@ test("r5.tabsdata hostile rawText is escaped, never executable", async () => {
         tabsData: hostileTabsData,
         activeTab: "Details"
     });
-    // No executable script tag or event handler attribute in raw (unescaped) form.
-    assert.ok(!html.includes("<script>"));
-    assert.ok(!html.includes("<img src=x"));
-    // Hostile markup is escaped as text.
-    assert.ok(html.includes("&lt;script&gt;"));
-    assert.ok(html.includes("&lt;img"));
+    // The captured snapshot is not rendered as authored content: hostile
+    // markup must not appear in the view, escaped or otherwise.
+    assert.ok(!html.includes("<script>"), "no executable script from snapshot");
+    assert.ok(!html.includes("alert('xss')"), "no snapshot script content rendered");
+    assert.ok(!html.includes("<img src=x"), "no snapshot image markup rendered");
+    assert.ok(!html.includes("&lt;script&gt;"), "escaped snapshot script not rendered either");
+    // The snapshot remains preserved on the source (not discarded).
+    assert.ok(hostileTabsData.Details.rawText.includes("<script>"), "hostile snapshot preserved on source");
+    // The view shows the preserved-not-rendered notice instead of the snapshot.
+    assert.ok(html.includes("preserved, not rendered"), "preserved notice shown");
+    // Authored scenario content still renders.
+    assert.ok(html.includes(result.scenario.title), "scenario title rendered");
+    assert.ok(html.includes("fl-panel-details"), "Details panel rendered");
 });
 
 // ---------------------------------------------------------------------------

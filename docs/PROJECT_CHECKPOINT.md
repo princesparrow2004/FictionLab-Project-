@@ -123,7 +123,18 @@
 ### Known limitations
 - Live SillyTavern drawer mounting, Android layout, and accessibility testing remain deferred until after R6.
 - Visual-regression screenshot comparison requires a live browser/host; Node tests cover structure and safe rendering instead.
-- Exact-SHA GitHub Actions verification is pending push to `main`.
+
+## Follow-up — R5D live scenario UI repair — 2026-12-31
+
+**Live mobile symptoms corrected on the real 2 MB Lunmere fixture:** repeated full-page capture text in all four tabs; the 154-image catalogue repeated per tab; apparently ungrouped lore entries; inaccessible/glyph-only edit controls; incorrectly cropped images; stale renders after CRUD mutations; an unreachable `[data-fl-action]` delegation path (early return after `[data-fl-tab]`).
+
+**Changes:** `extension/fictionlab-ui.js` (content-source policy: snapshots preserved as "preserved, not rendered" notices; canonical `record.type` grouping with counts and UNKNOWN fallback; collapsible long content; explicit CRUD labels with accessible names; `fl-image-inline` responsive rich-text images; compact 64px lore thumbnails), `extension/index.js` (independent tab/action delegation; fresh state read + `replaceChatState` commit + re-render on every action; visible persistence-failure feedback; exported `applyScenarioViewAction`/`parseScenarioViewEntry` for testing), `extension/style.css` (image and collapse rules; no horizontal overflow). No export field deleted.
+
+**Tests:** `tests/fictionlab-lore-cards-layout.test.js` (rewritten, no tautologies), `tests/fictionlab-rich-text-spoilers.test.js` (spoiler token/void/nested/malformed/trust-boundary cases), `tests/fictionlab-ui-actions.test.js` (handler drives real mutations: add/edit/pin/hide/smart/delete/cancel/bulk/linked navigation, fresh re-render, failure path), `tests/fictionlab-real-fixture-ui.test.js` (real fixture: 275 records, type counts, unique IDs, counted categories, each record once, CRUD controls per record, snapshots/catalogue not repeated), plus policy updates to `tests/r5-tabsdata.test.js` and `tests/scenario-chrome-stripping.test.js`. Documentation: `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md`, `extension/README.md`.
+
+**Local verification:** `npm test` = 986/986 passing; `node --check` on all production and test modules passed.
+
+**Exact-SHA GitHub Actions verification:** pending push to `main`.
 
 ## R4B dialogue-capacity reconciliation — audited cumulative implementation baseline
 

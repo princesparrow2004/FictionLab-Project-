@@ -729,6 +729,50 @@ textarea.fl-field { min-height: 5rem; resize: vertical; }
 .fl-character-card { min-height: 0; }
 .fl-card-no-image .fl-character-body { padding-top: 0.55rem; }
 
+/* Inline rich-text images: never exceed the content width, preserve the
+ * intrinsic aspect ratio (height: auto), never crop authored illustrations,
+ * and prevent horizontal overflow. A max-height keeps very tall images from
+ * becoming uncontrolled vertical blocks while scaling width proportionally. */
+.fl-image-inline {
+  max-width: 100%;
+  max-height: 60vh;
+  height: auto;
+  display: block;
+  margin: 0.75rem 0;
+  border-radius: 6px;
+  background: #0f1014;
+}
+
+/* Scenario / gallery portrait frames keep intentional cover cropping; the
+ * universal .fl-image rule still applies to them (width/height 100%,
+ * object-fit: cover inside an explicit aspect-ratio frame). */
+
+/* Lore card long-content expansion: content collapses behind an explicit
+ * Show/Hide toggle so cards stay compact and controls remain reachable. */
+.fl-lore-content-collapse {
+  margin: 0.5rem 0;
+  border: 1px solid var(--SmartThemeBorderColor, #2a2d36);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #141519;
+}
+.fl-lore-content-toggle {
+  padding: 0.45rem 0.85rem;
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 700;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: #1b1d23;
+}
+.fl-lore-content-toggle::-webkit-details-marker { display: none; }
+.fl-lore-content-toggle .fl-content-toggle-hide { display: none; }
+.fl-lore-content-collapse[open] .fl-content-toggle-show { display: none; }
+.fl-lore-content-collapse[open] .fl-content-toggle-hide { display: inline; }
+.fl-lore-content-collapse[open] .fl-lore-card-content { padding: 0.65rem 0.85rem; border-top: 1px solid var(--SmartThemeBorderColor, #2a2d36); }
+
 /* Ensure no horizontal overflow anywhere in the scenario view */
 .fl-scenario-view,
 .fl-scenario-view * {

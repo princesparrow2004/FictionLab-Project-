@@ -35,6 +35,36 @@ This is an independent SillyTavern extension. It does not modify SillyTavern cor
 - Unlimited / Full-Match is the default. Budget cap `0` means unlimited; optional caps measure rendered characters or approximate tokens (four characters per token). `/fl-inspect` reports omitted lore IDs.
 - `/fl-inspect` prints the latest activation trace, date-gating status, budget usage, and omitted IDs.
 
+## FictionLab Scenario View
+
+The Scenario View (Details / Story / Lore / Settings inside the SillyTavern drawer) renders the FictionLab export as follows:
+
+**Authoritative rendered content**
+- Details: scenario title, tags and description from the export metadata; the introduction from `customIntroduction` (Quill HTML, sanitized at render time) or `description`; record, character, monster and asset counts; the character/monster portrait gallery.
+- Story: structured story fields (`customGreeting`, `scenario`, `description`).
+- Lore: the 11 structured record types (character, intimacy, rule, lore, faction, location, item, monster, starts, event, secret), grouped into collapsible type-based category accordions with live item counts, in source order.
+- Settings: scenario ID, source format, record/asset/added/modified/deleted counts and the edit actions (Add Entry, Bulk Pin/Unpin, Export, Reset).
+
+**Preserved snapshots, not authored content**
+`tabsData.*.rawText` and `tabsData.*.images` are full-page website captures (navigation, page controls, scenario fields). Every tab of the real export captures the same page, so they cannot be segmented into reliable per-tab authored content. They are preserved on the blueprint for diagnostics, compatibility and data recovery (never deleted), and the view shows them as "preserved, not rendered" notices instead of dumping the same capture into every tab. The 154-image catalogue is never repeated once per tab; only validated assets from the resolved catalogue render as images. Unsupported captured structures (inputs, textareas, rich editors) remain preserved and are explicitly flagged as not rendered. All imported content is escaped text, never executable HTML.
+
+**Lore cards and actions**
+Each record is a distinct card in its type category: title, type pill, optional short description, optional long content behind an explicit Show/Hide toggle (text is never destroyed), status badges (Pinned, Hidden, Smart off, weight), linked-piece navigation buttons, and an action area with explicit labeled buttons — Edit, Pin/Unpin, Hide/Show, Smart on/off, Delete — plus aria labels and focus-visible states. Add Entry opens the editor; Edit pre-fills it; Save persists through per-chat edits and re-renders from fresh state; Delete requires confirmation and removes only the selected record. Unknown record types fall back to a visible UNKNOWN category.
+
+**Image rendering rules**
+- Rich-text images: `fl-image-inline` — max-width 100%, height: auto, never cropped, bounded max-height, removed on load failure.
+- Scenario/gallery portraits: `fl-image` inside explicit aspect-ratio frames; `object-fit: cover` only where cropping is intentional.
+- Lore thumbnails: compact 64px `fl-lore-thumb`, removed on load failure, never full viewport.
+- No image may overflow its container; verified at 320/360/393/430px viewports.
+
+**Mobile verification (manual; no browser harness is installed)**
+The repository has no browser automation dependency, so mobile behaviour is verified by unit/layout tests plus the following repeatable SillyTavern check:
+1. Install the extension, import the Lunmare fixture, open the FictionLab drawer on a phone (or DevTools at 320–430px width).
+2. Open each tab: no horizontal overflow, no image wider than its parent, no giant blank image areas, no repeated full-page text, no repeated image catalogue.
+3. Lore tab: categories show headings and counts; every card is distinct with visible Edit/Pin/Hide/Smart/Delete buttons that are tappable without zoom and not hidden behind accordions.
+4. Open Add Entry, edit a record, toggle Pin/Hide/Smart, delete a record: the view re-renders from the persisted state and shows the change immediately.
+5. Open the editor; trigger a save failure (e.g. storage unavailable): an inline error shows and the editor input is retained.
+
 ## Verified Phase 0–2 retrieval and prompt behaviour
 
 The automated suite at f1c022a covers deterministic trigger/keyword, cleaned-title, parsed-date, pinned, and Full-Scenario matching; one-hop primary-parent linked traversal with cycle protection and deduplication; hidden-lore and multi-window date gates; corpus-specific descriptive character matching (including demographic nouns, with suppression when more than two character candidates tie); deterministic non-overlapping score bands and merged provenance; immutable fingerprinted index caching; and the optional external `evaluateScenarioAsync()` hook.

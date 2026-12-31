@@ -3,7 +3,7 @@ import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 import { buildEffectiveScenario, getScenarioEdits, editScenarioEntry, addScenarioEntry, deleteScenarioEntry, pinScenarioEntry, resetScenarioEdits } from "./playthrough-state.js";
 import { assemblePrompt } from "./prompt-assembler.js";
 import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
-import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, importScenarioAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, importScenarioAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, replaceChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { createConversationMemoryStore } from "./conversation-memory-store.js";
 import { resolveConversationMemoryIdentity, collectConversationSources } from "./conversation-memory.js";
@@ -35,7 +35,7 @@ import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, readScenarioFileText, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 import { parseAndPreserveFictionLabExport, resolveAssetReference, summarizeAccounting, resolveRecordImageAssets } from "./scenario-compatibility.js";
-import { renderFictionLabScenarioView, renderEntryEditor, renderDeleteConfirm, TABS } from "./fictionlab-ui.js";
+import { renderFictionLabScenarioView, renderEntryEditor, renderDeleteConfirm, renderErrorState, TABS } from "./fictionlab-ui.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -501,6 +501,96 @@ function computeEditsSummary(state) {
     };
 }
 
+/** Apply a scenario-view entry action to the current chat state and commit it
+ *  atomically. Exported so the delegated handler's mutation behavior can be
+ *  tested without a DOM. `commitState` defaults to replaceChatState and may be
+ *  replaced by tests to simulate persistence failure. */
+export async function applyScenarioViewAction({
+    context, source, action, recordId, entry, recordIds,
+    commitState = replaceChatState
+} = {}) {
+    const state = readChatState(context);
+    if (!state) throw new Error("Playthrough state is not loaded for this chat.");
+    if (!source || !Array.isArray(source.lorePieces)) throw new Error("No scenario blueprint loaded.");
+    let next;
+    switch (action) {
+        case "save-add":
+            next = addScenarioEntry(state, entry, source);
+            break;
+        case "save-edit":
+            if (!recordId) throw new Error("No record ID for edit.");
+            next = editScenarioEntry(state, recordId, entry, source);
+            break;
+        case "toggle-pin":
+        case "toggle-hide":
+        case "toggle-smart": {
+            if (!recordId) throw new Error("No record ID.");
+            const existing = state.scenarioEdits?.overrides?.[recordId] ||
+                (source.lorePieces || []).find(p => String(p.id) === recordId);
+            let changes = {};
+            if (action === "toggle-pin") changes = { pinned: !(existing && existing.pinned === true) };
+            else if (action === "toggle-hide") changes = { hidden: !(existing && existing.hidden === true) };
+            else changes = { smartActivation: !(existing && existing.smartActivation !== false) };
+            next = editScenarioEntry(state, recordId, changes, source);
+            break;
+        }
+        case "delete":
+            if (!recordId) throw new Error("No record ID.");
+            next = deleteScenarioEntry(state, recordId, source);
+            break;
+        case "bulk-pin":
+        case "bulk-unpin": {
+            const pinned = action === "bulk-pin";
+            const ids = Array.isArray(recordIds) ? recordIds : [];
+            next = state;
+            for (const id of ids) next = pinScenarioEntry(next, id, pinned, source);
+            break;
+        }
+        case "reset-scenario":
+            next = resetScenarioEdits(state, source);
+            break;
+        default:
+            throw new Error(`Unknown scenario action: ${action}`);
+    }
+    await commitState(context, source, next);
+    return next;
+}
+
+/** Parse the entry editor form into an entry record. Exported so the
+ *  delegated click handler's form parsing can be exercised without a DOM. */
+export function parseScenarioViewEntry(formData, isEdit = false) {
+    const rawId = formData.get("fl-edit-id");
+    const title = String(formData.get("fl-edit-title") || "").trim();
+    const type = String(formData.get("fl-edit-type") || "character");
+    const description = String(formData.get("fl-edit-description") || "");
+    const content = String(formData.get("fl-edit-content") || "");
+    const triggersRaw = formData.get("fl-edit-triggers");
+    const weightRaw = formData.get("fl-edit-weight");
+    const imageUrlRaw = formData.get("fl-edit-image-url");
+    const linkedRaw = formData.get("fl-edit-linked-pieces");
+    const pinned = formData.get("fl-edit-pinned") === "on";
+    const hidden = formData.get("fl-edit-hidden") === "on";
+    const smart = formData.get("fl-edit-smart") !== "off";
+    const triggers = String(triggersRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
+    const weight = Number(weightRaw);
+    const linkedPieces = String(linkedRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
+    const entry = {
+        id: isEdit ? String(rawId || "").trim() : (String(rawId || "").trim() || undefined),
+        title,
+        type,
+        description,
+        content,
+        triggers,
+        weight: Number.isFinite(weight) ? weight : 0,
+        pinned, hidden,
+        smartActivation: smart,
+        imageUrl: String(imageUrlRaw || "").trim(),
+        linkedPieces
+    };
+    if (!entry.title) throw new Error("Title is required.");
+    return entry;
+}
+
 function buildScenarioViewData(source, state) {
     if (!source) return null;
     const images = Array.isArray(source.resolvedImages) ? source.resolvedImages : [];
@@ -549,28 +639,36 @@ function buildScenarioViewData(source, state) {
     };
 }
 
-function renderScenarioView(drawer = document) {
-    const container = drawer.querySelector("#fl-scenario-view-container");
-    if (!container) return;
-    const context = getContext();
+/** Build fresh view data from the current blueprint and chat state. Read on
+ *  every render so the view never displays stale, pre-mutation data. */
+function buildFreshViewData(source, context) {
     const state = readChatState(context);
-    const source = blueprint;
-    const data = buildScenarioViewData(source, state);
-    if (!data || !data.scenario) {
+    return buildScenarioViewData(source, state);
+}
+
+/** Render the scenario view from freshly-read state. Replaces render()
+ *  closures that captured data before mutations: every call re-reads the
+ *  chat state and rebuilds effective scenario data, so the visible result
+ *  always reflects the persisted mutation. `store` is an optional playthrough
+ *  state store override (used by tests; production uses the module store).
+ *  */
+export function renderScenarioViewInto(container, source, context, store) {
+    if (!container) return;
+    const fresh = buildFreshViewData(source, context);
+    if (!fresh || !fresh.scenario) {
         container.innerHTML = `<div class="fl-empty-state"><p class="fl-empty">No FictionLab scenario is bound to this chat. Import a scenario to view Details, Story, Lore and Settings.</p></div>`;
         container.dataset.flScenarioViewWired = "false";
         return;
     }
-    const tabsData = data.tabsData || {};
+    const state = readChatState(context);
+    const tabsData = fresh.tabsData || {};
     const personaName = resolvePersonaName(context);
     const editsSummary = state ? computeEditsSummary(state) : null;
-    const render = () => {
-        container.innerHTML = renderFictionLabScenarioView({
-            scenario: data.scenario, records: data.records, images: data.images, tabsData,
-            activeTab: scenarioViewActiveTab, personaName, editsSummary
-        });
-    };
-    render();
+    const commitState = (ctx, src, next) => replaceChatState(ctx, src, next, store ? { store } : {});
+    container.innerHTML = renderFictionLabScenarioView({
+        scenario: fresh.scenario, records: fresh.records, images: fresh.images, tabsData,
+        activeTab: scenarioViewActiveTab, personaName, editsSummary
+    });
     // Install exactly one delegated click listener per container element.
     // innerHTML replaces children but not the container, so the listener
     // survives re-renders without accumulating.
@@ -579,9 +677,10 @@ function renderScenarioView(drawer = document) {
             const linked = event.target.closest("[data-fl-link-record-id]");
             if (linked) {
                 const id = linked.getAttribute("data-fl-link-record-id");
-                if (!id || !data.records.some(record => String(record.id) === id)) return;
+                const fresh = buildFreshViewData(source, context);
+                if (!id || !fresh || !fresh.records.some(record => String(record.id) === id)) return;
                 scenarioViewActiveTab = "Lore";
-                render();
+                renderScenarioViewInto(container, source, context);
                 const target = Array.from(container.querySelectorAll(".fl-lore-card[data-fl-record-id]"))
                     .find(element => element.getAttribute("data-fl-record-id") === id);
                 if (target) {
@@ -591,22 +690,37 @@ function renderScenarioView(drawer = document) {
                 }
                 return;
             }
-            const button = event.target.closest("[data-fl-tab]");
-            if (!button) return;
-            const tab = button.getAttribute("data-fl-tab");
-            if (tab && TABS.includes(tab)) {
-                scenarioViewActiveTab = tab;
-                render();
+            const tabButton = event.target.closest("[data-fl-tab]");
+            if (tabButton) {
+                // Tab navigation is an independent path: never blocked by the
+                // entry-action handler below.
+                const tab = tabButton.getAttribute("data-fl-tab");
+                if (tab && TABS.includes(tab)) {
+                    scenarioViewActiveTab = tab;
+                    renderScenarioViewInto(container, source, context);
+                }
                 return;
             }
-            // Entry management actions
+            // Entry management actions: independent from tab navigation.
             const actionBtn = event.target.closest("[data-fl-action]");
             if (!actionBtn) return;
             const action = actionBtn.getAttribute("data-fl-action");
             const recordId = actionBtn.getAttribute("data-fl-record-id");
             try {
                 if (action === "add-entry") {
+                    if (container.querySelector("#fl-entry-editor, #fl-delete-confirm")) return;
                     container.insertAdjacentHTML("beforeend", renderEntryEditor({ mode: "add", types: FICTIONLAB_RECORD_TYPES }));
+                    return;
+                }
+                if (action === "edit-entry") {
+                    if (!recordId) throw new Error("No record ID.");
+                    if (container.querySelector("#fl-entry-editor, #fl-delete-confirm")) return;
+                    const state = readChatState(context);
+                    if (!state) throw new Error("Playthrough state not loaded.");
+                    const fresh = buildFreshViewData(source, context);
+                    const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
+                    if (!record) throw new Error("Unknown record ID.");
+                    container.insertAdjacentHTML("beforeend", renderEntryEditor({ mode: "edit", record, types: FICTIONLAB_RECORD_TYPES }));
                     return;
                 }
                 if (action === "close-editor" || action === "cancel-delete") {
@@ -620,82 +734,33 @@ function renderScenarioView(drawer = document) {
                 if (action === "save-add" || action === "save-edit") {
                     const form = container.querySelector("#fl-entry-editor-form");
                     if (!form) return;
-                    const formData = new FormData(form);
-                    const rawId = formData.get("fl-edit-id");
-                    const title = formData.get("fl-edit-title");
-                    const type = formData.get("fl-edit-type");
-                    const description = formData.get("fl-edit-description");
-                    const content = formData.get("fl-edit-content");
-                    const triggersRaw = formData.get("fl-edit-triggers");
-                    const weightRaw = formData.get("fl-edit-weight");
-                    const imageUrlRaw = formData.get("fl-edit-image-url");
-                    const linkedRaw = formData.get("fl-edit-linked-pieces");
-                    const pinned = formData.get("fl-edit-pinned") === "on";
-                    const hidden = formData.get("fl-edit-hidden") === "on";
-                    const smart = formData.get("fl-edit-smart") !== "off";
-                    const triggers = String(triggersRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
-                    const weight = Number(weightRaw);
-                    const linkedPieces = String(linkedRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
-                    const entry = {
-                        id: String(rawId || "").trim() || undefined,
-                        title: String(title || "").trim(),
-                        type: String(type || "character"),
-                        description: String(description || ""),
-                        content: String(content || ""),
-                        triggers,
-                        weight: Number.isFinite(weight) ? weight : 0,
-                        pinned, hidden,
-                        smartActivation: smart,
-                        imageUrl: String(imageUrlRaw || "").trim(),
-                        linkedPieces
-                    };
+                    const entry = parseScenarioViewEntry(new FormData(form), action === "save-edit");
                     const isEdit = action === "save-edit";
-                    if (isEdit) {
-                        if (!recordId) throw new Error("No record ID for edit.");
-                        const next = editScenarioEntry(readChatState(context) || createInitialState(getChatKey(context)), recordId, entry, blueprint);
-                        await persistChatState(context);
-                    } else {
-                        const next = addScenarioEntry(readChatState(context) || createInitialState(getChatKey(context)), entry, blueprint);
-                        await persistChatState(context);
-                    }
-                    render();
-                    for (const sel of ["#fl-entry-editor", ".fl-modal-backdrop", ".fl-modal-panel"]) {
-                        const el = container.querySelector(sel);
-                        if (el) el.remove();
-                    }
+                    if (isEdit && !recordId) throw new Error("No record ID for edit.");
+                    const next = await applyScenarioViewAction({
+                        context, source, action, recordId: isEdit ? recordId : undefined, entry, commitState
+                    });
+                    // Re-render from fresh persisted state; the editor is
+                    // replaced by the fresh view (never left in a stale state).
+                    renderScenarioViewInto(container, source, context);
                     return;
                 }
                 if (action === "toggle-pin" || action === "toggle-hide" || action === "toggle-smart") {
-                    if (!recordId) throw new Error("No record ID.");
-                    const current = readChatState(context);
-                    if (!current) throw new Error("Playthrough state not loaded.");
-                    let field;
-                    if (action === "toggle-pin") field = { pinned: true };
-                    else if (action === "toggle-hide") field = { hidden: true };
-                    else field = { smartActivation: true };
-                    const existing = current.scenarioEdits?.overrides?.[recordId] ||
-                        (blueprint.lorePieces || []).find(p => String(p.id) === recordId);
-                    if (action === "toggle-pin") field.pinned = !(existing && existing.pinned === true);
-                    if (action === "toggle-hide") field.hidden = !(existing && existing.hidden === true);
-                    if (action === "toggle-smart") field.smartActivation = !(existing && existing.smartActivation !== false);
-                    const next = editScenarioEntry(current, recordId, field, blueprint);
-                    await persistChatState(context);
-                    render();
+                    const next = await applyScenarioViewAction({ context, source, action, recordId, commitState });
+                    renderScenarioViewInto(container, source, context);
                     return;
                 }
                 if (action === "delete-entry") {
                     if (!recordId) throw new Error("No record ID.");
-                    const record = data.records.find(r => String(r.id) === recordId);
-                    container.insertAdjacentHTML("beforeend", renderDeleteConfirm(record ? record.title : recordId));
+                    const fresh = buildFreshViewData(source, context);
+                    const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
+                    container.insertAdjacentHTML("beforeend", renderDeleteConfirm(record ? record.title : recordId, recordId));
                     return;
                 }
                 if (action === "execute-delete") {
                     if (!recordId) throw new Error("No record ID.");
-                    const current = readChatState(context);
-                    if (!current) throw new Error("Playthrough state not loaded.");
-                    const next = deleteScenarioEntry(current, recordId, blueprint);
-                    await persistChatState(context);
-                    render();
+                    const next = await applyScenarioViewAction({ context, source, action: "delete", recordId, commitState });
+                    renderScenarioViewInto(container, source, context);
                     for (const sel of ["#fl-delete-confirm", ".fl-modal-backdrop", ".fl-modal-panel"]) {
                         const el = container.querySelector(sel);
                         if (el) el.remove();
@@ -703,45 +768,50 @@ function renderScenarioView(drawer = document) {
                     return;
                 }
                 if (action === "bulk-pin" || action === "bulk-unpin") {
-                    const pinned = action === "bulk-pin";
-                    const current = readChatState(context);
-                    if (!current) throw new Error("Playthrough state not loaded.");
-                    const ids = data.records.map(r => String(r.id));
-                    let next = current;
-                    for (const id of ids) next = pinScenarioEntry(next, id, pinned, blueprint);
-                    await persistChatState(context);
-                    render();
+                    const fresh = buildFreshViewData(source, context);
+                    const ids = fresh ? fresh.records.map(r => String(r.id)) : [];
+                    const next = await applyScenarioViewAction({ context, source, action, recordIds: ids, commitState });
+                    renderScenarioViewInto(container, source, context);
                     return;
                 }
                 if (action === "export-scenario") {
                     const current = readChatState(context);
                     if (!current) throw new Error("Playthrough state not loaded.");
-                    const effective = buildEffectiveScenario(blueprint, current);
+                    const effective = buildEffectiveScenario(source, current);
                     const exportBlob = new Blob([JSON.stringify(effective, null, 2)], { type: "application/json" });
                     const url = URL.createObjectURL(exportBlob);
                     const a = document.createElement("a");
                     a.href = url;
-                    a.download = `fictionlab-scenario-modified-${String(data.scenario.id || "scenario")}.json`;
+                    a.download = `fictionlab-scenario-modified-${String(source.id || "scenario")}.json`;
                     a.click();
                     URL.revokeObjectURL(url);
                     return;
                 }
                 if (action === "reset-scenario") {
                     if (!globalThis.confirm("Reset all scenario changes for this chat? This restores the immutable blueprint and cannot be undone.")) return;
-                    const current = readChatState(context);
-                    if (!current) throw new Error("Playthrough state not loaded.");
-                    const next = resetScenarioEdits(current, blueprint);
-                    await persistChatState(context);
-                    render();
+                    const next = await applyScenarioViewAction({ context, source, action: "reset-scenario", commitState });
+                    renderScenarioViewInto(container, source, context);
                     return;
                 }
             } catch (error) {
                 console.error("[FictionLab] Scenario edit failed:", error);
                 globalThis.toastr?.error?.(error?.message || String(error), "FictionLab");
+                // Visible inline error feedback; the editor and the user's
+                // input remain in the DOM so nothing is silently discarded.
+                const previous = container.querySelector(".fl-action-error");
+                if (previous) previous.remove();
+                container.insertAdjacentHTML("afterbegin", renderErrorState(String(error?.message || error)));
             }
         });
         container.dataset.flScenarioViewWired = "true";
     }
+}
+
+function renderScenarioView(drawer = document) {
+    const container = drawer.querySelector("#fl-scenario-view-container");
+    if (!container) return;
+    const context = getContext();
+    renderScenarioViewInto(container, blueprint, context);
 }
 
 function mountDrawer() {

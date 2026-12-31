@@ -105,10 +105,16 @@ test("scenario-chrome.imported export strips chrome and does not render it in Sc
         "Scenario Name", "Scenario Description", "(5/5) Slots Used", "186 / 250"]) {
         assert.ok(!html.includes(line), `rendered view must not contain chrome: ${line}`);
     }
-    // Genuine scenario content is preserved and rendered (sanitized tab content).
-    assert.ok(html.includes("My real details content"), "sanitized genuine tab content rendered");
-    assert.ok(html.includes("Story continues here."), "genuine tab line containing 'Story' preserved");
-    // The lore record's content only renders on the Lore tab; verify it there.
+    // Genuine tab snapshot content remains preserved on the source but is not
+    // rendered as authored tab content (full-page capture, not segmentable).
+    assert.ok(result.source.tabsData.Details.rawText.includes("My real details content"), "genuine snapshot content preserved on source");
+    assert.ok(result.source.tabsData.Details.rawText.includes("Story continues here."), "genuine snapshot line preserved on source");
+    assert.ok(result.source.tabsData.Story.rawText.includes("Genuine story text."), "genuine snapshot line preserved on source");
+    assert.ok(!html.includes("My real details content"), "snapshot content not rendered as authored Details content");
+    assert.ok(!html.includes("Story continues here."), "snapshot content not rendered as authored Story content");
+    // The view shows the preserved-not-rendered notice instead.
+    assert.ok(html.includes("preserved, not rendered"), "preserved notice shown in place of snapshots");
+    // The lore record's structured content renders on the Lore tab.
     const loreHtml = renderFictionLabScenarioView({
         scenario: result.scenario,
         records: result.records,
@@ -118,6 +124,7 @@ test("scenario-chrome.imported export strips chrome and does not render it in Sc
     });
     assert.ok(loreHtml.includes("genuine scenario content"), "genuine record content rendered on Lore tab");
     assert.ok(loreHtml.includes("Real Record"), "real record rendered on Lore tab");
+    assert.ok(loreHtml.includes("fl-lore-card"), "lore card rendered for the source record");
 });
 
 test("scenario-chrome.exported content domSnapshot block does not render in normal tabs", () => {
