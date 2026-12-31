@@ -46,6 +46,7 @@ let lastInjectedPromptState = { sections: [] };
 let chatEpoch = 0;
 let activeChatKey = "";
 let conversationMemoryStore = null;
+let conversationMemoryProfileAdapter = null;
 let promptFenceGeneration = 0;
 const activeCompactionControllers = new Map();
 const tokenizerFenceIds = new WeakMap();
@@ -820,14 +821,14 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                 const baseText=sections.sections.filter(item=>item.content).map(item=>item.content).join("\n\n");
                                 const fenceBudget={maxItems:24,maxCharacters:6000,providerLimit,reservedTokens,
                                     maxTokens:Math.max(1,Math.min(1200,providerLimit-reservedTokens))};
-                                const compactionModel=await memoryProfileAdapter.getCompactionProfileIdentity();
+                                const compactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
                                 const dependencies=ledgerRevision===null||!retrievalFenceStable||!compactionModel?null:await buildMemoryPromptFenceDependencies({
                                     identity:memoryIdentity,memory:memoryAfterRetrieval.record.memory,retrieved,
                                     sourceFingerprint:snapshot.sourceFingerprint,erasureLedgerRevision:ledgerRevision,
                                     state,context:liveContext,budget:fenceBudget,promptMode:"world:"+String(type||"default"),compactionModel
                                 });
-                                if(compactionInput.status==="ok"&&dependencies&&counter&&typeof memoryProfileAdapter!=="undefined"&&
-                                    typeof memoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
+                                if(compactionInput.status==="ok"&&dependencies&&counter&&typeof conversationMemoryProfileAdapter!=="undefined"&&
+                                    typeof conversationMemoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
                                     const providerFence=await createPromptGenerationFence(dependencies,
                                         JSON.stringify(compactionInput.segments),memoryGeneration);
                                     const compactionController=new AbortController();
@@ -841,7 +842,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                     activeCompactionControllers.set(memoryGeneration,compactionController);
                                     let response;
                                     try {
-                                        response=await memoryProfileAdapter.requestCompaction({
+                                        response=await conversationMemoryProfileAdapter.requestCompaction({
                                             input:compactionInput,identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,
                                             fenceHash:providerFence.dependencyHash,generation:memoryGeneration,
                                             signal:compactionController.signal
@@ -886,7 +887,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                             const retrievalFenceStable=latestMemory.status==="valid"&&latestMemoryAfter.status==="valid"&&
                                                 latestMemory.record.revision===latestMemoryAfter.record.revision&&
                                                 latestLedgerBeforeRevision!==null&&latestLedgerRevision===latestLedgerBeforeRevision;
-                                            const latestCompactionModel=await memoryProfileAdapter.getCompactionProfileIdentity();
+                                            const latestCompactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
                                             const freshDependencies=!retrievalFenceStable||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                                                 await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemoryAfter.record.memory,
                                                     retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
@@ -949,7 +950,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     const retrievalFenceStable=latestMemory.status==="valid"&&latestMemoryAfter.status==="valid"&&
                         latestMemory.record.revision===latestMemoryAfter.record.revision&&
                         ledgerBeforeRevision!==null&&ledgerRevision===ledgerBeforeRevision;
-                    const latestCompactionModel=await memoryProfileAdapter.getCompactionProfileIdentity();
+                    const latestCompactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
                     const dependencies=!retrievalFenceStable||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                         await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemoryAfter.record.memory,
                             retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
@@ -1156,15 +1157,16 @@ if (typeof globalThis.jQuery === "function") {
         conversationMemoryStore = memoryStore;
         const memoryJobs = createConversationMemoryJobStore();
         const memoryChunks = createConversationMemoryChunkStore();
-        const memoryProfileAdapter = createMemoryProfileAdapter({
+        const profileAdapter = createMemoryProfileAdapter({
             getContext,
             onSelectionChanged: () => {
                 const identity = resolveConversationMemoryIdentity(getContext());
                 if (identity.valid) void memoryWorker.profileChanged(identity);
             }
         });
+        conversationMemoryProfileAdapter = profileAdapter;
         const memoryWorker = createConversationMemoryWorker({
-            getContext, store: memoryStore, jobs: memoryJobs, chunkStore: memoryChunks, profileAdapter: memoryProfileAdapter,
+            getContext, store: memoryStore, jobs: memoryJobs, chunkStore: memoryChunks, profileAdapter,
             concurrency: 2, leaseMs: 90000, timeoutMs: 60000,
             onError: (_error, detail) => console.warn("[FictionLab] Memory extraction worker:", detail?.code || "worker-error")
         });
@@ -1176,7 +1178,7 @@ if (typeof globalThis.jQuery === "function") {
         memoryRuntime.start();
         const memoryPanel = document.getElementById("fl-memory-panel");
         if (memoryPanel) {
-            mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), memoryProfileAdapter);
+            mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), profileAdapter);
             mountConversationMemoryUI({ root: memoryPanel, getContext, store: memoryStore });
         }
         try {
