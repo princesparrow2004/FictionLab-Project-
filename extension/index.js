@@ -802,7 +802,6 @@ if (typeof globalThis.jQuery === "function") {
                                             const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
                                             const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
                                             const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
-                    const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
                                             const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
                                             const freshRetrieved=latestMemory.status==="valid"&&fresh?.sourceFingerprint===snapshot.sourceFingerprint
                                                 ?await retrieveConversationMemory(latestMemory.record.memory,
@@ -821,7 +820,7 @@ if (typeof globalThis.jQuery === "function") {
                                             const fenceValid=freshDependencies&&await verifyPromptGenerationFence(providerFence,
                                                 freshDependencies,JSON.stringify(compactionInput.segments),promptFenceGeneration);
                                             if([baseTokens,memoryTokens,totalTokens].every(value=>Number.isFinite(value)&&value>=0)&&
-                                                Math.ceil(totalTokens)<=providerLimit-reservedTokens&&
+                                                Math.ceil(totalTokens)<=latestBudget.providerLimit-latestBudget.reservedTokens&&
                                                 fresh?.sourceFingerprint===snapshot.sourceFingerprint&&fenceValid&&requestIsCurrent()&&
                                                 requestEpoch===interceptorEpoch&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
                                                 const finalFence=await createPromptGenerationFence(freshDependencies,content,memoryGeneration);
@@ -846,6 +845,7 @@ if (typeof globalThis.jQuery === "function") {
                     const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
                     const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
                     const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
+                    const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
                     const recent=(fresh?.sources||[]).slice(-8).map(item=>item.text).join("\n").slice(0,12000);
                     const chapterKey=typeof latestState.currentChapterKey==="string"?latestState.currentChapterKey:
                         (typeof latestState.currentSceneKey==="string"?latestState.currentSceneKey:undefined);
