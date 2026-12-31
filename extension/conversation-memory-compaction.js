@@ -54,12 +54,18 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
             claimId: claim.id, text: claim.text, summaryIds,
             sourceRefs: refs, chronology: { sourceOrdinal: claim.firstSourceOrdinal, sourceOffset: claim.firstSourceOffset },
             certainty: claim.certainty, polarity: claim.polarity,
+            eventTime: claim.eventTime ?? null, temporalQualifier: claim.temporalQualifier ?? null,
+            threadId: claim.threadId ?? null,
             sourceContentStatus: claim.sourceContentStatus || "source-attested-truth-not-established",
             relation: structuredClone(claim.relation),
             attribution: {
                 sourceSpeakers: structuredClone(claim.attribution?.sourceSpeakers || []),
-                subject: claim.subject ?? null,
-                reportedSpeakerCandidate: claim.reportedSpeakerCandidate ?? null
+                subject: claim.subject ?? null, subjectCharacterId: claim.subjectCharacterId ?? null,
+                subjectAttributionStatus: claim.subjectAttributionStatus ?? null,
+                reportedSpeakerCandidate: claim.reportedSpeakerCandidate ?? null,
+                reportedSpeakerCharacterId: claim.reportedSpeakerCharacterId ?? null,
+                reportedSpeakerStatus: claim.reportedSpeakerStatus ?? null,
+                addresseeCharacterId: claim.addresseeCharacterId ?? null
             },
             visibility: claim.visibility ?? null,
             circulationOrigin: claim.circulationOrigin ?? null,
@@ -94,7 +100,8 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
             !sameArray(candidate.sourceRefs, source.sourceRefs) ||
             !sameArray(candidate.chronology, source.chronology) ||
             candidate.certainty !== source.certainty || candidate.polarity !== source.polarity ||
-            candidate.sourceContentStatus !== source.sourceContentStatus ||
+            candidate.eventTime !== source.eventTime || candidate.temporalQualifier !== source.temporalQualifier ||
+            candidate.threadId !== source.threadId || candidate.sourceContentStatus !== source.sourceContentStatus ||
             !sameArray(candidate.relation, source.relation) ||
             !sameArray(candidate.attribution, source.attribution) ||
             candidate.visibility !== source.visibility ||
@@ -123,6 +130,7 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
             sourceRefs: source.sourceRefs,
             chronology: source.chronology,
             certainty: source.certainty, polarity: source.polarity,
+            eventTime: source.eventTime, temporalQualifier: source.temporalQualifier, threadId: source.threadId,
             sourceContentStatus: source.sourceContentStatus,
             relation: source.relation, attribution: source.attribution,
             visibility: source.visibility, circulationOrigin: source.circulationOrigin,
