@@ -148,3 +148,63 @@ test("ordinary non-FictionLab generation does not invoke the memory callback", a
     assert.equal(called, false);
     assert.equal(prompt[0].mes, sourceText);
 });
+
+
+test("repeated message text without the matching source ID cannot reuse a proof", async () => {
+    const prompt = makePrompt();
+    prompt[0].extra.fictionlabMemorySourceId = "different-message";
+    const { prepared } = await invokeProductionGuard({ prompt });
+    assert.notEqual(prepared.status, "ok");
+    assert.equal(prompt[0].mes, sourceText);
+});
+
+test("stale message index and swipe source revision prevent replacement", async () => {
+    const staleIndex = makePrompt();
+    staleIndex[0].index = 99;
+    const indexResult = await invokeProductionGuard({ prompt: staleIndex });
+    assert.notEqual(indexResult.prepared.status, "ok");
+    const swipedSource = { ...source, sourceHash: "c".repeat(64), text: "Alice arrived by train." };
+    const swipeResult = await invokeProductionGuard({ sources: [swipedSource] });
+    assert.notEqual(swipeResult.prepared.status, "ok");
+    assert.equal(swipeResult.prompt[0].mes, sourceText);
+});
+
+test("foreign branch sources cannot reuse current-branch proofs", async () => {
+    const foreign = { ...source, branchId: "branch-other" };
+    const { prepared, prompt } = await invokeProductionGuard({ sources: [foreign] });
+    assert.notEqual(prepared.status, "ok");
+    assert.equal(prompt[0].mes, sourceText);
+});
+
+test("malformed host entries are preserved while a uniquely identified valid source can be reconstructed", async () => {
+    const prompt = makePrompt();
+    prompt.unshift(null);
+    const { prepared } = await invokeProductionGuard({ prompt });
+    assert.notEqual(prepared.status, "ok");
+    assert.equal(prompt[0], null);
+    assert.equal(prompt[1].mes, sourceText);
+});
+
+test("multiple eligible runs separated by uncovered text fail closed", async () => {
+    const secondText = "Bob opened the door.";
+    const second = { ...source, messageId: "m2", sourceHash: "d".repeat(64),
+        sourceOrdinal: 1, messageIndex: 2, text: secondText };
+    const secondRef = { ...ref, messageId: "m2", sourceHash: second.sourceHash,
+        sourceOrdinal: 1, end: secondText.length, evidenceQuote: secondText };
+    const secondRange = { ...range, messageId: "m2", sourceHash: second.sourceHash,
+        sourceOrdinal: 1, end: secondText.length };
+    const secondClaim = { ...claim, id: "c2", supportGroups: [[secondRef]], firstSourceOrdinal: 1 };
+    const secondSummary = { ...summary, id: "s2", claimIds: ["c2"], sourceRanges: [secondRange],
+        text: secondText, contentHash: JSON.stringify({ text: secondText, sourceRanges: [secondRange] }) };
+    const prompt = [
+        { extra: { fictionlabMemorySourceId: "m1" }, original_mes: sourceText, mes: sourceText, index: 0 },
+        { mes: "Uncovered.", index: 1 },
+        { extra: { fictionlabMemorySourceId: "m2" }, original_mes: secondText, mes: secondText, index: 2 },
+        { mes: "Recent.", index: 3 }, { mes: "Target.", index: 4 }
+    ];
+    const { prepared } = await invokeProductionGuard({ prompt, sources: [source, second],
+        claims: [claim, secondClaim], summaries: [summary, secondSummary] });
+    assert.notEqual(prepared.status, "ok");
+    assert.equal(prompt[0].mes, sourceText);
+    assert.equal(prompt[2].mes, secondText);
+});
