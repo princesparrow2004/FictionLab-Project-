@@ -723,7 +723,7 @@ if (typeof globalThis.jQuery === "function") {
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
             const memoryGeneration = ++promptFenceGeneration;
             const requestOwnsChat = () => typeof request.ownsChat !== "function" || request.ownsChat(chat);
-            const requestIsOwned = () => requestIsCurrent() && requestOwnsChat();
+            const requestIsOwned = () => request.signal?.aborted !== true && requestIsCurrent() && requestOwnsChat();
             const rejectIfStale = () => {
                 if (requestIsOwned()) return false;
                 request.reject?.();
@@ -765,8 +765,10 @@ if (typeof globalThis.jQuery === "function") {
             if (state.currentStoryDate !== result.currentStoryDate || state.currentStoryDateSource !== result.currentStoryDateSource) {
                 state.currentStoryDate = result.currentStoryDate;
                 state.currentStoryDateSource = result.currentStoryDateSource;
+                if (!requestIsOwned()) return;
                 try { await persistChatState(context); }
                 catch (error) { console.warn("[FictionLab] Automatic story-date state update was not persisted:", error); }
+                if (!requestIsOwned()) return;
             }
             const providerLimit = Number.isFinite(Number(contextSize)) && Number(contextSize) > 0 ? Math.floor(Number(contextSize))
                 : (Number.isFinite(Number(context?.contextSize)) && Number(context.contextSize) > 0 ? Math.floor(Number(context.contextSize)) : 0);
@@ -778,6 +780,7 @@ if (typeof globalThis.jQuery === "function") {
                 source: promptSource, result, options: assembleOptions, context, assemble: assemblePrompt,
                 isCurrent: () => requestIsCurrent() && requestIsOwned() && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
+            if (!requestIsOwned()) { request.reject?.(); return; }
             if (!sections) {
                 if (!requestIsOwned()) request.reject?.();
                 return;
@@ -856,16 +859,19 @@ if (typeof globalThis.jQuery === "function") {
                                         if(activeCompactionControllers.get(memoryGeneration)===compactionController)
                                             activeCompactionControllers.delete(memoryGeneration);
                                     }
+                                    if (!requestIsOwned()) return;
                                     if(response.status==="success"){
                                         const compacted=await validateCompactionProposal(compactionInput,response.record,{
                                             countTokens: value=>counter.call(liveContext,value),maxTokens:fenceBudget.maxTokens
                                         });
+                                        if (!requestIsOwned()) return;
                                         if(compacted.status==="ok"){
                                             const content=compacted.content;
                                             const [baseTokens,memoryTokens,totalTokens]=await Promise.all([
                                                 counter.call(liveContext,baseText),counter.call(liveContext,content),
                                                 counter.call(liveContext,baseText+"\n\n"+content)
                                             ]);
+                                            if (!requestIsOwned()) return;
                                             const latest=getContext(),latestIdentity=resolveConversationMemoryIdentity(latest||{});
                                             const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
                                                 ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
@@ -896,6 +902,7 @@ if (typeof globalThis.jQuery === "function") {
                                                     promptMode:"world:"+String(type||"default"),compactionModel:latestCompactionModel});
                                             const fenceValid=freshDependencies&&await verifyPromptGenerationFence(providerFence,
                                                 freshDependencies,JSON.stringify(compactionInput.segments),memoryGeneration);
+                                            if (!requestIsOwned()) return;
                                             if([baseTokens,memoryTokens,totalTokens].every(value=>Number.isFinite(value)&&value>=0)&&
                                                 Math.ceil(totalTokens)<=latestBudget.providerLimit-latestBudget.reservedTokens&&
                                                 fresh?.sourceFingerprint===snapshot.sourceFingerprint&&fenceValid&&requestIsCurrent()&&
@@ -957,6 +964,7 @@ if (typeof globalThis.jQuery === "function") {
                             promptMode:"world:"+String(type||"default"),compactionModel:latestCompactionModel});
                     const valid=dependencies&&await verifyPromptGenerationFence(memoryFenceState.fence,dependencies,
                         memoryFenceState.content,memoryGeneration);
+                    if (!requestIsOwned()) return;
                     if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(latest)) {
                         request.reject?.();
                         return;
@@ -970,6 +978,7 @@ if (typeof globalThis.jQuery === "function") {
                         const dialoguePlane = latestMemoryAfter.record.memory.dialoguePlane || null;
                         const dialogueMessageIds = [...(dialoguePlane?.candidates || []), ...(dialoguePlane?.reviewItems || [])]
                             .map(item => item?.source?.messageId || item?.messageId).filter(value => typeof value === "string");
+                        if (!requestIsOwned()) return;
                         const prepared = await prepareConversationMemoryPrompt({
                             promptMessages: chat, identity: latestIdentity, sources: fresh.sources,
                             claims: latestMemoryAfter.record.memory.claims,
@@ -980,6 +989,7 @@ if (typeof globalThis.jQuery === "function") {
                             providerLimit: latestBudget.providerLimit, reservedTokens: latestBudget.reservedTokens,
                             promptSections: sections.sections
                         });
+                        if (!requestIsOwned()) return;
                         const finalMemory = await conversationMemoryStore.read(latestIdentity);
                         const finalLedger = await conversationMemoryStore.readLedger(latestIdentity);
                         const finalSources = latestIdentity.valid && Array.isArray(latest.chat)
@@ -1011,28 +1021,42 @@ if (typeof globalThis.jQuery === "function") {
                     sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
                 }
             }
-            const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
-            const injected = injectPromptAndCommit(setPrompt, sections.sections, lastInjectedPromptState, () => {
-                const resolvedIndex = getResolvedEvaluationIndex(result);
-                lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
-                    schemaVersion: resolvedIndex.schemaVersion,
-                    sourceFingerprint: resolvedIndex.sourceFingerprint,
-                    recordCount: resolvedIndex.recordCount
-                } : null, prompt: sections, type, contextSize, contextLimitTokens: providerLimit, reservedTokens, characterBridge: characterBridge(blueprint, adapterConfig) };
-            });
-            if (!injected) {
-                console.warn("[FictionLab] Prompt injection failed; previous successfully injected prompt was restored where host API permitted.");
-                request.reject?.();
-                return;
-            }
-            if (pendingMemoryPromptMessages) {
-                try { chat.splice(0, chat.length, ...pendingMemoryPromptMessages); }
-                catch (error) {
-                    console.warn("[FictionLab] Compacted prompt publication failed; the original host prompt was retained.", error);
+            const registrationCompleted = await request.runPromptRegistration(async () => {
+                if (!requestIsOwned() || !request.ownsChat(chat)) {
+                    request.reject?.();
+                    return false;
                 }
-            }
-            notifyPromptOverflow(sections);
-            renderStatus();
+                const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
+                const injected = injectPromptAndCommit(setPrompt, sections.sections, lastInjectedPromptState, () => {
+                    if (!requestIsOwned()) return;
+                    const resolvedIndex = getResolvedEvaluationIndex(result);
+                    lastEvaluation = { ...result, indexSummary: resolvedIndex ? {
+                        schemaVersion: resolvedIndex.schemaVersion,
+                        sourceFingerprint: resolvedIndex.sourceFingerprint,
+                        recordCount: resolvedIndex.recordCount
+                    } : null, prompt: sections, type, contextSize, contextLimitTokens: providerLimit, reservedTokens, characterBridge: characterBridge(blueprint, adapterConfig) };
+                });
+                if (!injected) {
+                    console.warn("[FictionLab] Prompt injection failed; previous successfully injected prompt was restored where host API permitted.");
+                    request.reject?.();
+                    return false;
+                }
+                if (!requestIsOwned()) {
+                    request.reject?.();
+                    return false;
+                }
+                if (pendingMemoryPromptMessages) {
+                    try { chat.splice(0, chat.length, ...pendingMemoryPromptMessages); }
+                    catch (error) {
+                        console.warn("[FictionLab] Compacted prompt publication failed; the original host prompt was retained.", error);
+                    }
+                }
+                if (!requestIsOwned()) return false;
+                notifyPromptOverflow(sections);
+                renderStatus();
+                return true;
+            });
+            if (!registrationCompleted) return;
         }
     });
     
