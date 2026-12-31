@@ -284,14 +284,28 @@ test("a stale callback cannot claim or mutate another invocation's prompt array"
 
 test("interceptor exceptions are not an abort signal and invocation cleanup still occurs", async () => {
     const context = makeContext("listener-failure-chat");
+    let captured;
     const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
         resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
-        onReady: async () => { throw new Error("listener failed"); } });
+        onReady: async (...args) => { captured = args[6]; throw new Error("listener failed"); } });
     let dispatchCount = 0;
     const result = await hostRun(interceptor, [], "normal", () => { dispatchCount++; });
     assert.equal(result.dispatched, true);
     assert.equal(result.aborted, false);
     assert.equal(dispatchCount, 1);
+    assert.equal(captured.isCurrent(), false, "failed callback must release its invocation");
+});
+
+test("dispatch failure after an owned callback also leaves no active invocation", async () => {
+    const context = makeContext("dispatch-failure-chat");
+    let captured;
+    const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
+        resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
+        onReady: (...args) => { captured = args[6]; } });
+    await assert.rejects(hostRun(interceptor, [], "normal", async () => { throw new Error("provider dispatch failed"); }),
+        /provider dispatch failed/);
+    assert.ok(captured);
+    assert.equal(captured.isCurrent(), false, "request ownership is released before dispatch begins");
 });
 
 test("two overlapping raw generations mutate only their own prompt-ready payloads", async () => {
