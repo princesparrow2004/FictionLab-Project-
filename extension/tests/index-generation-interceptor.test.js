@@ -17,7 +17,7 @@ function fixture() {
     const context = {
         chatId: "timeout-chat",
         chat: [{ mes: "canonical transcript" }],
-        chatMetadata: {},
+        chatMetadata: { functionlabScenarioBinding: { blueprintId: "timeout-scenario", contentHash: "sha256:timeout" } },
         setExtensionPrompt() { this.promptWrites = (this.promptWrites || 0) + 1; }
     };
     return { blueprint, context, state: createPlaythroughState(blueprint, context.chatId) };
