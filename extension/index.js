@@ -711,6 +711,7 @@ function recentDateFromMessages(messages, adapterConfig) {
 
 export function createProductionGenerationOnReady(dependencies = {}) {
         return async (loadedBlueprint, context, chat, contextSize, abort, type, request = {}) => {
+            dependencies.onRequest?.(request);
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
             const memoryGeneration = ++promptFenceGeneration;
             const requestOwnsChat = () => typeof request.ownsChat !== "function" || request.ownsChat(chat);
