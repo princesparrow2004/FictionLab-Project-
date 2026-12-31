@@ -957,8 +957,11 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     const latest=getLiveContext(), latestIdentity=resolveConversationMemoryIdentity(latest||{});
                     const fresh=latestIdentity.valid&&latestIdentity.storageKey===resolveConversationMemoryIdentity(context).storageKey&&Array.isArray(latest.chat)
                         ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
+                    if (!requestIsOwned()) return;
                     const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                    if (!requestIsOwned()) return;
                     const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                    if (!requestIsOwned()) return;
                     const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
                     const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
                     const recent=(fresh?.sources||[]).slice(-8).map(item=>item.text).join("\n").slice(0,12000);
@@ -973,8 +976,11 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                 entityIds,threadIds,recentChapterKeys:Array.isArray(latestState.recentChapterKeys)?latestState.recentChapterKeys.filter(x=>typeof x==="string").slice(0,20):[]},
                             {identity:latestIdentity,sourceFingerprint:fresh.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}})
                         :null;
+                    if (!requestIsOwned()) return;
                     const latestMemoryAfter=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                    if (!requestIsOwned()) return;
                     const latestLedgerAfter=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                    if (!requestIsOwned()) return;
                     const ledgerBeforeRevision=latestLedger.status==="valid"?(latestLedger.record?.revision||0):
                         latestLedger.status==="missing"?0:null;
                     const ledgerRevision=latestLedgerAfter.status==="valid"?(latestLedgerAfter.record?.revision||0):
@@ -983,11 +989,13 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                         latestMemory.record.revision===latestMemoryAfter.record.revision&&
                         ledgerBeforeRevision!==null&&ledgerRevision===ledgerBeforeRevision;
                     const latestCompactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
+                    if (!requestIsOwned()) return;
                     const dependencies=!retrievalFenceStable||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                         await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemoryAfter.record.memory,
                             retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
                             erasureLedgerRevision:ledgerRevision,state:latestState,context:latest,budget:latestBudget,
                             promptMode:"world:"+String(type||"default"),compactionModel:latestCompactionModel});
+                    if (!requestIsOwned()) return;
                     const valid=dependencies&&await verifyPromptGenerationFence(memoryFenceState.fence,dependencies,
                         memoryFenceState.content,memoryGeneration);
                     if (!requestIsOwned()) return;
