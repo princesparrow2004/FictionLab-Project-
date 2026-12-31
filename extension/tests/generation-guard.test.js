@@ -312,19 +312,28 @@ test("an unrelated host interceptor exception is caught by SillyTavern and is no
     assert.equal(dispatchCount, 1);
 });
 
-test("a timed-out invocation aborts its own host dispatch, signal and late callback publication", async () => {
+test("a timed-out callback resolving later cannot write prompts, mutate chat or update runtime state", async () => {
     const context = makeContext("timeout-chat");
     let captured;
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     const chat = [];
+    const promptRegistry = [];
+    const runtimeState = { evaluations: 0, storyDate: "unchanged" };
     const interceptor = createFictionLabGenerateInterceptor({
         getContext: () => context, getStorage: () => ({}), invocationTimeoutMs: 5,
         resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
         onReady: async (...args) => {
             captured = args[6];
             await gate;
-            if (captured.isCurrent() && captured.ownsChat(chat)) chat.push({ mes: "late publication" });
+            if (!captured.isActive()) return;
+            await captured.runPromptRegistration(async () => {
+                if (!captured.isActive()) return;
+                promptRegistry.push("late prompt");
+                chat.push({ mes: "late publication" });
+                runtimeState.evaluations++;
+                runtimeState.storyDate = "2099-01-01";
+            });
         }
     });
     let dispatchCount = 0;
@@ -333,9 +342,46 @@ test("a timed-out invocation aborts its own host dispatch, signal and late callb
     assert.equal(captured.signal.aborted, true);
     assert.equal(captured.isCurrent(), false);
     release();
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(dispatchCount, 0);
+    assert.deepEqual(promptRegistry, []);
     assert.deepEqual(chat, []);
+    assert.deepEqual(runtimeState, { evaluations: 0, storyDate: "unchanged" });
+});
+
+test("prompt-registration mutex serializes overlapping invocations for same and different chats", async () => {
+    const context = makeContext("same-chat");
+    let releaseFirst;
+    const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+    const order = [];
+    const promptRegistry = new Map();
+    const interceptor = createFictionLabGenerateInterceptor({
+        getContext: () => context, getStorage: () => ({}),
+        resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
+        onReady: async (_source, _ctx, chat, _size, _abort, _type, request) => {
+            const label = chat[0].label;
+            await request.runPromptRegistration(async () => {
+                assert.equal(request.isActive(), true);
+                order.push(label + ":begin");
+                promptRegistry.set("FictionLab:scenarioRules", label);
+                if (label === "A") await firstGate;
+                assert.equal(promptRegistry.get("FictionLab:scenarioRules"), label);
+                order.push(label + ":end");
+            });
+        }
+    });
+    const sameChatA = [{ label: "A" }];
+    const sameChatB = [{ label: "B" }];
+    const otherBranch = [{ label: "C" }];
+    const a = interceptor(sameChatA, 1000, () => {}, "normal");
+    const b = interceptor(sameChatB, 1000, () => {}, "quiet");
+    const c = interceptor(otherBranch, 1000, () => {}, "normal");
+    for (let i = 0; i < 10 && order.length === 0; i++) await Promise.resolve();
+    assert.deepEqual(order, ["A:begin"]);
+    releaseFirst();
+    await Promise.all([a, b, c]);
+    assert.deepEqual(order, ["A:begin", "A:end", "B:begin", "B:end", "C:begin", "C:end"]);
+    assert.equal(promptRegistry.get("FictionLab:scenarioRules"), "C");
 });
 
 test("dispatch failure after an owned callback also leaves no active invocation", async () => {
