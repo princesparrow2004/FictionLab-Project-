@@ -928,8 +928,8 @@ if (typeof globalThis.jQuery === "function") {
                     } else if (fresh && freshRetrieved?.status === "ok" && latestMemoryAfter.status === "valid" &&
                         Array.isArray(chat) && Array.isArray(fresh.sources)) {
                         const selectedSummaryIds = new Set(freshRetrieved.summaries.map(item => item.id));
-                        const dialoguePlane = latestMemoryAfter.record.memory.dialoguePlane || {};
-                        const dialogueMessageIds = [...(dialoguePlane.candidates || []), ...(dialoguePlane.reviewItems || [])]
+                        const dialoguePlane = latestMemoryAfter.record.memory.dialoguePlane || null;
+                        const dialogueMessageIds = [...(dialoguePlane?.candidates || []), ...(dialoguePlane?.reviewItems || [])]
                             .map(item => item?.source?.messageId || item?.messageId).filter(value => typeof value === "string");
                         const prepared = await prepareConversationMemoryPrompt({
                             promptMessages: chat, identity: latestIdentity, sources: fresh.sources,
