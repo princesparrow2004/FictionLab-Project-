@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deriveWholeMessageCoverage, reconstructPromptMessages } from "../conversation-memory-coverage.js";
 import { sha256Hex } from "../runtime-contract.js";
-import { createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate } from "../conversation-memory-dialogue.js";
+import { createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate, verifyDialogueArchiveForRendering } from "../conversation-memory-dialogue.js";
 
 const identity = { valid: true, chatId: "chat-a", branchId: "branch-a" };
 const source = { messageId: "m1", chatId: "chat-a", branchId: "branch-a", sourceHash: "a".repeat(64),
@@ -172,4 +172,65 @@ test("stale archive hashes, malformed offsets and candidate-only entries fail cl
     const candidateFingerprint=await sha256Hex("m1:"+candidateSource.sourceHash);
     const result=await deriveWholeMessageCoverage({identity,sources:[candidateSource],claims:[],summaries:[],sourceFingerprint:candidateFingerprint,dialoguePlane:candidatePlane});
     assert.equal(result.status,"ok"); assert.equal(result.messages.length,0);
+});
+
+ 
+test("multiple verified dialogue excerpts retain source order and surrounding-source association", async () => {
+    const text="I promise I will return. I confess that I betrayed them.";
+    const current={...source,sourceHash:"e".repeat(64),text,sourceOrdinal:0};
+    const secondStart=text.indexOf("I confess");
+    const first=await classifyDialogueUnit({identity,source:current,startOffset:0,endOffset:secondStart-1});
+    const second=await classifyDialogueUnit({identity,source:current,startOffset:secondStart,endOffset:text.length});
+    let plane=createEmptyDialoguePlane(identity);
+    plane=(await addDialogueCandidate(plane,first)).plane;
+    plane=(await addDialogueCandidate(plane,second)).plane;
+    const fingerprint=await sha256Hex("m1:"+current.sourceHash);
+    const coverage=await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:plane});
+    assert.equal(coverage.status,"ok",coverage.reason);
+    assert.equal(coverage.messages.length,1);
+    const prompt=[{extra:{fictionlabMemorySourceId:"m1"},original_mes:text,mes:text,index:0},{mes:"recent",index:1}];
+    const rendered=reconstructPromptMessages(prompt,coverage,{content:"Validated summary",recentWindow:1});
+    assert.equal(rendered.status,"ok");
+    const firstAt=rendered.messages[0].mes.indexOf(first.candidate.verbatimText);
+    const secondAt=rendered.messages[0].mes.indexOf(second.candidate.verbatimText);
+    assert.ok(firstAt>=0 && secondAt>firstAt);
+    assert.deepEqual(rendered.dialogueEntryIds,[first.candidate.entryId,second.candidate.entryId]);
+});
+
+test("overlapping archives and altered verbatim excerpts reject rendering", async () => {
+    const text="I promise I will return.",current={...source,sourceHash:"f".repeat(64),text,sourceOrdinal:0};
+    const a=await classifyDialogueUnit({identity,source:current,startOffset:0,endOffset:text.length});
+    const b=await classifyDialogueUnit({identity,source:current,startOffset:0,endOffset:text.length-1});
+    let plane=createEmptyDialoguePlane(identity);
+    plane=(await addDialogueCandidate(plane,a)).plane;
+    plane=(await addDialogueCandidate(plane,b)).plane;
+    const overlap=await verifyDialogueArchiveForRendering({identity,plane,canonicalSources:[current]});
+    assert.equal(overlap.status,"rejected");
+    const single=(await addDialogueCandidate(createEmptyDialoguePlane(identity),a)).plane;
+    single.archive[0].verbatimText="I promise I will not return.";
+    const mismatch=await verifyDialogueArchiveForRendering({identity,plane:single,canonicalSources:[current]});
+    assert.equal(mismatch.status,"rejected");
+});
+
+test("dialogue archive cannot certify uncovered narrative around an exact excerpt", async () => {
+    const text="A quiet room. I promise I will return.";
+    const current={...source,sourceHash:"9".repeat(64),text,sourceOrdinal:0};
+    const start=text.indexOf("I promise");
+    const classified=await classifyDialogueUnit({identity,source:current,startOffset:start,endOffset:text.length});
+    const plane=(await addDialogueCandidate(createEmptyDialoguePlane(identity),classified)).plane;
+    const fingerprint=await sha256Hex("m1:"+current.sourceHash);
+    const result=await deriveWholeMessageCoverage({identity,sources:[current],claims:[],summaries:[],sourceFingerprint:fingerprint,dialoguePlane:plane});
+    assert.equal(result.status,"ok");
+    assert.equal(result.messages.length,0);
+});
+
+test("reported dialogue remains explicitly reported after archive verification", async () => {
+    const text='She said, "I promise I will return."';
+    const current={...source,sourceHash:"8".repeat(64),text,sourceOrdinal:0};
+    const start=text.indexOf('"');
+    const classified=await classifyDialogueUnit({identity,source:current,startOffset:start,endOffset:text.length});
+    const plane=(await addDialogueCandidate(createEmptyDialoguePlane(identity),classified)).plane;
+    const verified=await verifyDialogueArchiveForRendering({identity,plane,canonicalSources:[current]});
+    assert.equal(verified.status,"verified");
+    assert.equal(verified.entries[0].reportedSpeechStatus,"reported");
 });
