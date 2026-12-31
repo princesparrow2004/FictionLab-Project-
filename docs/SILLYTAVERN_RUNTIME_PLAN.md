@@ -499,7 +499,7 @@ The smallest robust host change is an invocation-scoped generation context share
 - **Complete extension suite:** 781/781 passed; zero failures, zero skipped, zero todos.
 - **Syntax:** configured JavaScript syntax check completed successfully. All workflow steps, including cleanup, completed successfully; no skipped/cancelled steps.
 - **Dependency reproducibility:** `npm ci` passed against the committed `fake-indexeddb@6.2.5` manifest and lockfile.
-- **Acceptance boundary:** this verifies the real IndexedDB rollback regression and stricter fail-closed capability validator. It does not supply the required companion host patch, raw/ordinary dispatch isolation, provider snapshot binding or prompt-registry isolation. Task 1 remains **NOT ACCEPTED**. R4C remains **NOT ACCEPTED** and R5 remains blocked. This evidence does not establish live SillyTavern/provider/Android acceptance.
+- **Acceptance boundary:** this verifies the real IndexedDB rollback regression and stricter fail-closed capability validator. It does not supply the required companion host patch, raw/ordinary dispatch isolation, provider snapshot binding or prompt-registry isolation. Task 1 remains **NOT ACCEPTED**. R4C remains **NOT ACCEPTED** and R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout. This evidence does not establish live SillyTavern/provider/Android acceptance.
 
 
 ### R4 Task 1 — final scheduled-write abort-event verification
@@ -509,7 +509,7 @@ The smallest robust host change is an invocation-scoped generation context share
 - **Raw checkout:** `Verified checkout SHA: 61ac2a4fb63f6994f2d46b63e33414f9110f837e`, exact match.
 - The real-IDB test now awaits both the production write rejection and the actual transaction abort event after an instrumented native `put()` has returned an `IDBRequest`. It reads the old envelope in a new transaction and asserts deep equality. The second transaction-error path also awaits abort and verifies that the last committed record survives; a subsequent valid write succeeds.
 - **Focused playthrough integration:** 165/165 passed, including the new real-IDB regression. **Complete extension suite:** 781/781 passed; zero failures, zero skips, zero todos. All configured focused suites passed. Syntax checks passed. No workflow job or step was skipped or cancelled.
-- **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 remains blocked.
+- **Disposition unchanged:** the companion SillyTavern patch and request-isolated provider/prompt dispatch contract are not implemented. Task 1 remains **NOT ACCEPTED** despite the persistence/capability work passing. R4C remains **NOT ACCEPTED**; R5 was blocked at this historical checkpoint; that restriction is superseded by the later Option A closeout.
 
 
 ### Option A pure-extension R4 closeout — R4B additive injection restored, R4C turn replacement deferred (2026-12-31)
