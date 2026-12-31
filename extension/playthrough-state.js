@@ -1,6 +1,17 @@
 const SCHEMA_VERSION = 1;
 const MAX_SNAPSHOTS = 20;
 const LEGACY_KEYS = ["storyDate", "discoveredIds", "activeVariants"];
+const SCENARIO_EDITS_SCHEMA_VERSION = 1;
+
+// Supported editable record types (mirrors runtime-contract FICTIONLAB_RECORD_TYPES).
+export const SCENARIO_RECORD_TYPES = Object.freeze([
+    "rule", "character", "intimacy", "location", "faction", "item", "lore",
+    "secret", "monster", "starts", "event"
+]);
+
+function isPlainString(value) { return typeof value === "string"; }
+function isPlainBoolean(value) { return typeof value === "boolean"; }
+function isFiniteNumber(value) { return typeof value === "number" && Number.isFinite(value); }
 
 function clone(value) {
     if (value === undefined) return undefined;
@@ -99,9 +110,388 @@ function emptyState(blueprint, chatId) {
     return {
         schemaVersion: SCHEMA_VERSION, ...identity, chatId: String(chatId),
         currentStoryDate: null, discoveredIds: [], stateOverlay: { disabledIds: [], activeVariantIds: [], values: {}, variantSelectionEnabled: false },
-        currentScene: null, currentLocation: null, activeCharacterIds: [], progressionFlags: {}, snapshots: []
+        currentScene: null, currentLocation: null, activeCharacterIds: [], progressionFlags: {}, snapshots: [],
+        scenarioEdits: defaultScenarioEdits()
     };
 }
+// ---------------------------------------------------------------------------
+// Scenario edits (mutable per-chat scenario management)
+// ---------------------------------------------------------------------------
+
+/** Default empty scenario-edits structure for a chat. */
+export function defaultScenarioEdits() {
+    return {
+        schemaVersion: SCENARIO_EDITS_SCHEMA_VERSION,
+        overrides: {},
+        added: [],
+        deleted: [],
+        metadata: {}
+    };
+}
+
+function validateTriggerValue(value) {
+    if (typeof value === "string") return value.trim().length > 0 ? value.trim() : null;
+    if (value && typeof value === "object") {
+        const selected = value.value ?? value.trigger ?? value.text;
+        return typeof selected === "string" && selected.trim().length > 0 ? selected.trim() : null;
+    }
+    return null;
+}
+function normalizeTriggers(value) {
+    if (value === null || value === undefined) return [];
+    if (typeof value === "string") {
+        const trimmed = value.trim();
+        return trimmed ? [trimmed] : [];
+    }
+    if (Array.isArray(value)) {
+        const out = [];
+        for (const item of value) {
+            const t = validateTriggerValue(item);
+            if (t) out.push(t);
+        }
+        return out;
+    }
+    throw new Error("triggers must be a string or an array of trigger strings/objects.");
+}
+function normalizeWeight(value) {
+    if (value === null || value === undefined) return 0;
+    if (typeof value === "number") {
+        if (!Number.isFinite(value)) throw new Error("weight must be a finite number.");
+        return Math.max(-100, Math.min(100, Math.round(value)));
+    }
+    throw new Error("weight must be a finite number or null.");
+}
+function normalizeLinkedPieces(value, ids) {
+    if (value === null || value === undefined) return [];
+    if (!Array.isArray(value)) throw new Error("linkedPieces must be an array.");
+    const out = [];
+    for (const raw of value) {
+        const id = typeof raw === "object" && raw !== null ? String(raw.id ?? "") : String(raw ?? "");
+        const trimmed = id.trim();
+        if (!trimmed) continue;
+        if (!ids.has(trimmed)) throw new Error("linkedPieces references unknown record ID: " + trimmed);
+        if (!out.includes(trimmed)) out.push(trimmed);
+    }
+    return out;
+}
+function validateRecordType(value) {
+    if (!isPlainString(value) || !SCENARIO_RECORD_TYPES.includes(value)) {
+        throw new Error("record type must be one of: " + SCENARIO_RECORD_TYPES.join(", "));
+    }
+    return value;
+}
+function normalizeEditableRecord(raw, blueprint, isNew = false) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("scenario record must be an object.");
+    }
+    checkUnsafeKeys(raw, "record");
+    const ids = blueprintIds(blueprint);
+    const allIds = new Set(ids);
+    // For new records, the ID is generated; for edits, the ID must exist.
+    const id = isNew ? String(raw.id ?? crypto.randomUUID?.() ?? fallbackUuid()).trim()
+        : String(raw.id ?? "").trim();
+    if (!id) throw new Error("scenario record must have a stable ID.");
+    if (!isNew && !allIds.has(id)) throw new Error("unknown record ID: " + id);
+    const title = String(raw.title ?? "Untitled record").trim();
+    if (!title) throw new Error("record title is required.");
+    validateRecordType(raw.type);
+    const triggers = normalizeTriggers(raw.triggers);
+    const weight = normalizeWeight(raw.weight);
+    const pinned = raw.pinned === true;
+    const hidden = raw.hidden === true;
+    const smartActivation = raw.smartActivation === false ? false : true;
+    const description = typeof raw.description === "string" ? raw.description : "";
+    const content = typeof raw.content === "string" ? raw.content : "";
+    const linkedPieces = normalizeLinkedPieces(raw.linkedPieces, allIds);
+    const imageUrl = typeof raw.imageUrl === "string" ? raw.imageUrl : "";
+    const avatar = typeof raw.avatar === "string" ? raw.avatar : "";
+    const image = typeof raw.image === "string" ? raw.image : "";
+    const avatarURL = typeof raw.avatarURL === "string" ? raw.avatarURL : "";
+    const record = {
+        id, title, type: raw.type, description, content, triggers, weight, pinned, hidden,
+        smartActivation, linkedPieces, imageUrl, avatar, image, avatarURL
+    };
+    // Preserve unknown source properties (non-standard fields).
+    const standard = new Set(["id","title","content","description","type","triggers","linkedPieces",
+        "weight","pinned","hidden","smartActivation","color","traits","avatarURL","isPlayable",
+        "isSceneBackground","areaNotification","isStartLocation","imageUrl","avatar","image"]);
+    for (const [key, value] of Object.entries(raw)) {
+        if (!standard.has(key)) {
+            plainJson(value, "record." + key);
+            record[key] = clone(value);
+        }
+    }
+    return record;
+}
+function fallbackUuid() {
+    return "fl-edit-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+function checkUnsafeKeys(value, path) {
+    if (value === null || typeof value !== "object") return;
+    // Detect prototype pollution: a plain object whose prototype was altered.
+    if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+        throw new Error(path + " has an altered prototype (possible prototype pollution).");
+    }
+    const keys = Reflect.ownKeys(value);
+    for (const key of keys) {
+        if (typeof key === "string" && UNSAFE_KEYS.has(key)) {
+            throw new Error(path + " contains an unsafe key: " + key);
+        }
+        const item = value[key];
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+            checkUnsafeKeys(item, path + "." + String(key));
+        }
+    }
+}
+function validateScenarioEdits(edits, blueprint) {
+    if (!edits || typeof edits !== "object" || Array.isArray(edits)) {
+        throw new Error("scenarioEdits must be an object.");
+    }
+    checkUnsafeKeys(edits, "scenarioEdits");
+    if (edits.schemaVersion !== undefined && edits.schemaVersion !== SCENARIO_EDITS_SCHEMA_VERSION) {
+        throw new Error("unsupported scenarioEdits schema version: " + edits.schemaVersion);
+    }
+    const ids = blueprintIds(blueprint);
+    const out = { schemaVersion: SCENARIO_EDITS_SCHEMA_VERSION, overrides: {}, added: [], deleted: [], metadata: {} };
+
+    // Overrides: keyed by original record ID, partial modifications.
+    if (edits.overrides !== undefined) {
+        if (!isObject(edits.overrides)) throw new Error("scenarioEdits.overrides must be an object.");
+        for (const [recordId, patch] of Object.entries(edits.overrides)) {
+            if (!ids.has(recordId)) throw new Error("scenarioEdits override references unknown record ID: " + recordId);
+            if (patch && typeof patch === "object" && !Array.isArray(patch)) {
+                const normalized = {};
+                if (Object.hasOwn(patch, "title")) normalized.title = String(patch.title).trim();
+                if (Object.hasOwn(patch, "type")) validateRecordType(patch.type);
+                if (Object.hasOwn(patch, "description")) normalized.description = String(patch.description);
+                if (Object.hasOwn(patch, "content")) normalized.content = String(patch.content);
+                if (Object.hasOwn(patch, "triggers")) normalized.triggers = normalizeTriggers(patch.triggers);
+                if (Object.hasOwn(patch, "weight")) normalized.weight = normalizeWeight(patch.weight);
+                if (Object.hasOwn(patch, "pinned")) normalized.pinned = patch.pinned === true;
+                if (Object.hasOwn(patch, "hidden")) normalized.hidden = patch.hidden === true;
+                if (Object.hasOwn(patch, "smartActivation")) normalized.smartActivation = patch.smartActivation !== false;
+                if (Object.hasOwn(patch, "linkedPieces")) normalized.linkedPieces = normalizeLinkedPieces(patch.linkedPieces, ids);
+                if (Object.hasOwn(patch, "imageUrl")) normalized.imageUrl = typeof patch.imageUrl === "string" ? patch.imageUrl : "";
+                if (Object.hasOwn(patch, "avatar")) normalized.avatar = typeof patch.avatar === "string" ? patch.avatar : "";
+                if (Object.hasOwn(patch, "image")) normalized.image = typeof patch.image === "string" ? patch.image : "";
+                if (Object.hasOwn(patch, "avatarURL")) normalized.avatarURL = typeof patch.avatarURL === "string" ? patch.avatarURL : "";
+                // Preserve unknown override properties.
+                for (const [key, value] of Object.entries(patch)) {
+                    if (!["id","title","type","description","content","triggers","weight","pinned","hidden",
+                        "smartActivation","linkedPieces","imageUrl","avatar","image","avatarURL"].includes(key)) {
+                        plainJson(value, "override." + recordId + "." + key);
+                        normalized[key] = clone(value);
+                    }
+                }
+                out.overrides[recordId] = normalized;
+            }
+        }
+    }
+
+    // Added records: complete new records.
+    if (edits.added !== undefined) {
+        if (!Array.isArray(edits.added)) throw new Error("scenarioEdits.added must be an array.");
+        const newIds = new Set();
+        for (const raw of edits.added) {
+            const record = normalizeEditableRecord(raw, blueprint, true);
+            if (newIds.has(record.id)) throw new Error("scenarioEdits contains duplicate added record ID: " + record.id);
+            newIds.add(record.id);
+            out.added.push(record);
+        }
+    }
+
+    // Deleted record IDs.
+    if (edits.deleted !== undefined) {
+        if (!Array.isArray(edits.deleted)) throw new Error("scenarioEdits.deleted must be an array.");
+        const deletedSet = new Set();
+        for (const rawId of edits.deleted) {
+            const id = String(rawId).trim();
+            if (!id) continue;
+            if (!ids.has(id)) throw new Error("scenarioEdits deleted references unknown record ID: " + id);
+            if (deletedSet.has(id)) continue;
+            deletedSet.add(id);
+            out.deleted.push(id);
+        }
+    }
+
+    // Modified scenario metadata.
+    if (edits.metadata !== undefined) {
+        if (!isObject(edits.metadata)) throw new Error("scenarioEdits.metadata must be an object.");
+        for (const [key, value] of Object.entries(edits.metadata)) {
+            plainJson(value, "scenarioEdits.metadata." + key);
+            out.metadata[key] = clone(value);
+        }
+    }
+
+    return out;
+}
+
+/** Merge scenario edits over a blueprint to produce the effective scenario source. */
+export function buildEffectiveScenario(blueprint, state) {
+    if (!blueprint || !Array.isArray(blueprint.lorePieces)) {
+        throw new Error("A validated scenario blueprint is required to build the effective scenario.");
+    }
+    const edits = getScenarioEdits(state, blueprint);
+    const deleted = new Set(edits.deleted || []);
+    const overrides = edits.overrides || {};
+    const added = Array.isArray(edits.added) ? edits.added : [];
+
+    const effectivePieces = [];
+    for (const piece of blueprint.lorePieces) {
+        const id = String(piece.id ?? "");
+        if (!id || deleted.has(id)) continue;
+        const override = overrides[id];
+        if (override && typeof override === "object" && !Array.isArray(override)) {
+            const merged = { ...structuredClone(piece), ...override };
+            // Re-validate weight if present.
+            if (Object.hasOwn(override, "weight")) {
+                merged.weight = normalizeWeight(override.weight);
+            }
+            if (Object.hasOwn(override, "triggers")) {
+                merged.triggers = normalizeTriggers(override.triggers);
+            }
+            if (Object.hasOwn(override, "linkedPieces")) {
+                merged.linkedPieces = normalizeLinkedPieces(override.linkedPieces, blueprintIds(blueprint));
+            }
+            effectivePieces.push(merged);
+        } else {
+            effectivePieces.push(structuredClone(piece));
+        }
+    }
+    for (const addedRecord of added) {
+        if (!addedRecord.id || deleted.has(String(addedRecord.id))) continue;
+        effectivePieces.push(structuredClone(addedRecord));
+    }
+
+    const source = { ...structuredClone(blueprint), lorePieces: effectivePieces };
+    if (edits.metadata && typeof edits.metadata === "object") {
+        for (const [key, value] of Object.entries(edits.metadata)) {
+            source[key] = clone(value);
+        }
+    }
+    return Object.freeze(source);
+}
+
+/** Return the scenario-edits sub-state, initializing defaults if absent. */
+export function getScenarioEdits(state, blueprint) {
+    if (!isObject(state)) return defaultScenarioEdits();
+    if (state.scenarioEdits && isObject(state.scenarioEdits)) {
+        // Validate and normalize stored edits against the current blueprint.
+        try { return validateScenarioEdits(state.scenarioEdits, blueprint); }
+        catch { return defaultScenarioEdits(); }
+    }
+    return defaultScenarioEdits();
+}
+
+/** Add a new lore entry to the per-chat scenario edits. */
+export function addScenarioEntry(state, entry, blueprint) {
+    if (!isObject(state)) throw new Error("A playthrough state is required.");
+    if (!blueprint || !Array.isArray(blueprint.lorePieces)) throw new Error("A validated scenario blueprint is required.");
+    const edits = getScenarioEdits(state, blueprint);
+    const record = normalizeEditableRecord(entry, blueprint, true);
+    const next = { ...clone(state), scenarioEdits: clone(edits) };
+    next.scenarioEdits.overrides = clone(next.scenarioEdits.overrides);
+    next.scenarioEdits.added = clone(next.scenarioEdits.added);
+    next.scenarioEdits.deleted = clone(next.scenarioEdits.deleted);
+    next.scenarioEdits.metadata = clone(next.scenarioEdits.metadata);
+    next.scenarioEdits.added.push(record);
+    return applyPlaythroughStatePatch(next, { scenarioEdits: next.scenarioEdits }, blueprint).state;
+}
+
+/** Edit an existing lore entry's per-chat override. Preserves the original ID. */
+export function editScenarioEntry(state, recordId, changes, blueprint) {
+    if (!isObject(state)) throw new Error("A playthrough state is required.");
+    const id = String(recordId).trim();
+    if (!id) throw new Error("A record ID is required.");
+    const edits = getScenarioEdits(state, blueprint);
+    const ids = blueprintIds(blueprint);
+    if (!ids.has(id)) throw new Error("Unknown record ID: " + id);
+    // If the record was deleted, un-delete it first.
+    next: for (let i = 0; i < (edits.deleted || []).length; i++) {
+        if ((edits.deleted)[i] === id) { edits.deleted.splice(i, 1); break next; }
+    }
+    const existingOverride = edits.overrides[id] || {};
+    checkUnsafeKeys(changes, "edit changes");
+    const merged = { ...existingOverride, ...changes };
+    if (merged.id && String(merged.id) !== id) throw new Error("Record ID is immutable and cannot be changed.");
+    delete merged.id;
+    const normalized = validateScenarioEdits({ overrides: { [id]: merged } }, blueprint).overrides[id];
+    const next = { ...clone(state), scenarioEdits: clone(edits) };
+    next.scenarioEdits.overrides = clone(next.scenarioEdits.overrides);
+    next.scenarioEdits.overrides[id] = normalized;
+    return applyPlaythroughStatePatch(next, { scenarioEdits: next.scenarioEdits }, blueprint).state;
+}
+
+/** Mark a record as deleted in per-chat state (not the blueprint). */
+export function deleteScenarioEntry(state, recordId, blueprint) {
+    if (!isObject(state)) throw new Error("A playthrough state is required.");
+    const id = String(recordId).trim();
+    if (!id) throw new Error("A record ID is required.");
+    const edits = getScenarioEdits(state, blueprint);
+    const ids = blueprintIds(blueprint);
+    if (!ids.has(id)) throw new Error("Unknown record ID: " + id);
+    const next = { ...clone(state), scenarioEdits: clone(edits) };
+    next.scenarioEdits.overrides = clone(next.scenarioEdits.overrides);
+    next.scenarioEdits.added = clone(next.scenarioEdits.added);
+    next.scenarioEdits.deleted = clone(next.scenarioEdits.deleted);
+    next.scenarioEdits.metadata = clone(next.scenarioEdits.metadata);
+    if (!next.scenarioEdits.deleted.includes(id)) next.scenarioEdits.deleted.push(id);
+    // Remove any override and any added record with this ID.
+    delete next.scenarioEdits.overrides[id];
+    next.scenarioEdits.added = next.scenarioEdits.added.filter(r => String(r.id) !== id);
+    return applyPlaythroughStatePatch(next, { scenarioEdits: next.scenarioEdits }, blueprint).state;
+}
+
+/** Set the pinned state of a record. */
+export function pinScenarioEntry(state, recordId, pinned, blueprint) {
+    return editScenarioEntry(state, recordId, { pinned: pinned === true }, blueprint);
+}
+
+/** Set the hidden state of a record. */
+export function hideScenarioEntry(state, recordId, hidden, blueprint) {
+    return editScenarioEntry(state, recordId, { hidden: hidden === true }, blueprint);
+}
+
+/** Set the triggers of a record. */
+export function setScenarioTriggers(state, recordId, triggers, blueprint) {
+    return editScenarioEntry(state, recordId, { triggers }, blueprint);
+}
+
+/** Set the weight of a record. */
+export function setScenarioWeight(state, recordId, weight, blueprint) {
+    return editScenarioEntry(state, recordId, { weight }, blueprint);
+}
+
+/** Set smartActivation of a record. */
+export function setScenarioSmartActivation(state, recordId, smartActivation, blueprint) {
+    return editScenarioEntry(state, recordId, { smartActivation: smartActivation !== false }, blueprint);
+}
+
+/** Set linkedPieces of a record. */
+export function setScenarioLinkedPieces(state, recordId, linkedPieces, blueprint) {
+    return editScenarioEntry(state, recordId, { linkedPieces }, blueprint);
+}
+
+/** Bulk pin or unpin multiple records. */
+export function bulkPinScenarioEntries(state, recordIds, pinned, blueprint) {
+    if (!isObject(state)) throw new Error("A playthrough state is required.");
+    if (!Array.isArray(recordIds)) throw new Error("recordIds must be an array.");
+    let next = state;
+    for (const id of recordIds) {
+        next = pinScenarioEntry(next, id, pinned, blueprint);
+    }
+    return next;
+}
+
+/** Reset all scenario edits for the current chat back to the blueprint. */
+export function resetScenarioEdits(state, blueprint) {
+    if (!isObject(state)) throw new Error("A playthrough state is required.");
+    const next = { ...clone(state), scenarioEdits: defaultScenarioEdits() };
+    return applyPlaythroughStatePatch(next, { scenarioEdits: next.scenarioEdits }, blueprint).state;
+}
+
 function normalizeState(raw, blueprint, chatId = raw?.chatId) {
     if (!isObject(raw)) throw new Error("Playthrough state must be an object.");
     const defaults = emptyState(blueprint, chatId);
@@ -118,6 +508,9 @@ function normalizeState(raw, blueprint, chatId = raw?.chatId) {
     plainJson(progressionFlags, "progressionFlags");
     const snapshots = raw.snapshots ?? [];
     if (!Array.isArray(snapshots)) throw new Error("snapshots must be an array.");
+    const scenarioEdits = raw.scenarioEdits !== undefined
+        ? validateScenarioEdits(raw.scenarioEdits, blueprint)
+        : defaultScenarioEdits();
     const state = {
         ...defaults,
         currentStoryDate,
@@ -131,10 +524,11 @@ function normalizeState(raw, blueprint, chatId = raw?.chatId) {
             if (!isObject(snapshot) || typeof snapshot.id !== "string" || typeof snapshot.label !== "string" || typeof snapshot.createdAt !== "string" || !isObject(snapshot.state)) throw new Error("Malformed playthrough snapshot.");
             if (snapshot.chatId !== defaults.chatId || snapshot.blueprintId !== defaults.blueprintId || snapshot.sourceFingerprint !== defaults.sourceFingerprint) throw new Error("Snapshot is bound to a different chat or blueprint.");
             return clone(snapshot);
-        })
+        }),
+        scenarioEdits
     };
     for (const [key, value] of Object.entries(raw)) {
-        if (!Object.hasOwn(state, key) && !["schemaVersion", "blueprintId", "sourceFingerprint", "chatId"].includes(key)) {
+        if (!Object.hasOwn(state, key) && !["schemaVersion", "blueprintId", "sourceFingerprint", "chatId", "scenarioEdits"].includes(key)) {
             plainJson(value, "extension." + key);
             state[key] = clone(value);
         }
@@ -181,7 +575,8 @@ export function clonePlaythroughStateForBranch(sourceState, { targetChatId, mode
         schemaVersion: copy.schemaVersion, blueprintId: copy.blueprintId, sourceFingerprint: copy.sourceFingerprint,
         chatId: String(targetChatId), currentStoryDate: null, discoveredIds: [],
         stateOverlay: { disabledIds: [], activeVariantIds: [], values: {}, variantSelectionEnabled: false },
-        currentScene: null, currentLocation: null, activeCharacterIds: [], progressionFlags: {}, snapshots: []
+        currentScene: null, currentLocation: null, activeCharacterIds: [], progressionFlags: {}, snapshots: [],
+        scenarioEdits: defaultScenarioEdits()
     };
     return { ...copy, chatId: String(targetChatId), snapshots: [] };
 }

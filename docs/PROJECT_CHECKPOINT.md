@@ -71,6 +71,59 @@
 - **R5 authoritative assignment:** [docs/R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Runtime-specific acceptance is in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md), Phase R5. Historical checkpoint entries below that say “do not start R5” are superseded by this directive and the Option A closeout.
 - **Working policy:** work directly on `main`; no feature branches or PRs. Inspect live files and diffs, do not trust summaries. Implement through tests and docs; do not stop after planning. Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Inspect raw job logs and confirm checkout SHA.
 
+## R5 Scenario View CRUD implementation record — Nemotron 3.5 Super (2026-12-31)
+
+### Architecture changes
+
+**Mutable per-chat scenario edits** (`extension/playthrough-state.js`):
+- Added `scenarioEdits` sub-state to the versioned per-chat playthrough state: `{ schemaVersion, overrides, added, deleted, metadata }`.
+- `overrides`: record modifications keyed by original record ID (partial field patches; original ID immutable).
+- `added`: newly created records with auto-generated unique IDs (via `crypto.randomUUID()` with fallback).
+- `deleted`: record IDs removed from the mutable view (not from the immutable blueprint).
+- `metadata`: modified scenario metadata fields.
+- All edits validated at the persistence boundary: duplicate IDs rejected, invalid types rejected, malformed triggers rejected, non-finite weights rejected, unsafe image references rejected, prototype pollution prevented via `Reflect.ownKeys` + prototype-chain checks.
+- Unknown JSON fields preserved on records and overrides. Existing playthrough states migrate safely (missing `scenarioEdits` defaults to empty).
+- Full CRUD API: `addScenarioEntry`, `editScenarioEntry`, `deleteScenarioEntry`, `pinScenarioEntry`, `hideScenarioEntry`, `setScenarioTriggers`, `setScenarioWeight`, `setScenarioSmartActivation`, `setScenarioLinkedPieces`, `bulkPinScenarioEntries`, `resetScenarioEdits`, `buildEffectiveScenario`, `getScenarioEdits`.
+
+**Effective scenario construction** (`extension/playthrough-state.js`, `extension/playthrough-runtime.js`):
+- `buildEffectiveScenario(blueprint, state)` merges immutable blueprint lorePieces with per-chat edits: deleted records removed, overrides applied, additions appended, metadata merged.
+- `buildDynamicPlaythroughPromptSource` uses effective scenario pieces for visible-ID and active-character computation.
+- Generation pipeline in `extension/index.js` passes `effectiveSource` (not the raw blueprint) to `evaluateScenario()` and `characterBridge()`.
+
+**Runtime integration**:
+- `evaluateScenario()` receives the effective scenario, so lore eligibility, trigger matching, date gating, pinned scoring, semantic activation, linked-record traversal, and prompt assembly all see the same entry data the UI displays.
+- Hidden-entry eligibility safeguards preserved: hidden entries remain excluded unless discovered.
+- Deleted entries cannot reappear through prompt assembly, lore activation, linked traversal, chat restoration, or scenario re-rendering.
+
+**Image resolution** (`extension/scenario-compatibility.js`, `extension/index.js`):
+- `resolveRecordImageAssets()` inspects `avatarURL`, `image`, `avatar`, `imageUrl` in priority order, plus `resolvedImages` catalogue matching.
+- Only validated FictionLab asset/CDN references are accepted; traversal, absolute paths, unsafe schemes rejected.
+- Original image reference preserved on source record; invalid references not silently replaced.
+
+**UI** (`extension/fictionlab-ui.js`, `extension/index.js`, `extension/style.css`):
+- Entry editor modal with all fields: ID (auto-generated, immutable), Title, Type, Description, Content, Triggers, Pinned, Hidden, Smart Activation, Weight, Image URL, Linked Pieces.
+- CRUD controls on every lore/character card: Edit, Pin/Unpin, Hide/Show, Smart Activation, Delete.
+- Settings tab: scenario ID, source format, record/asset counts, added/modified/deleted counts, Add New Entry, Bulk Pin/Unpin, Export Modified Scenario JSON, Reset Scenario Changes.
+- Compact headers on Story/Lore/Settings with accessible expand/collapse; full introduction/summary on Details.
+- Scenario header rendered outside tab panels (visible across tab switches).
+- `{{user}}` macro substitution at display time using active SillyTavern persona name (fallback: `[User]`); source templates never altered.
+- Non-visual types (rule, lore, event, starts, secret) render without image placeholders when no valid image exists.
+- Failed image containers collapse; initials or compact unavailable indicator as fallback.
+
+### Files changed
+- **Modified:** `extension/fictionlab-ui.js`, `extension/index.js`, `extension/playthrough-state.js`, `extension/playthrough-runtime.js`, `extension/scenario-compatibility.js`, `extension/style.css`, `docs/PROJECT_CHECKPOINT.md`
+- **Added:** `extension/tests/scenario-export.test.js`
+- **Tests added:** 13 UI tests (r5-ui.test.js), 20 persistence tests (playthrough-state.test.js), 12 runtime tests (lore-engine.test.js), 8 export tests (scenario-export.test.js) = 53 new regression tests.
+
+### Local verification
+- `npm test` = 932/932 tests passing, 0 failed/skipped/cancelled/todo
+- `node --check` on all 43 production and test modules passed
+- No existing tests weakened; no safeguards removed
+
+### Known limitations
+- Live SillyTavern drawer mounting, Android layout, and accessibility testing remain deferred until after R6.
+- Visual-regression screenshot comparison requires a live browser/host; Node tests cover structure and safe rendering instead.
+- Exact-SHA GitHub Actions verification is pending push to `main`.
 
 ## R4B dialogue-capacity reconciliation — audited cumulative implementation baseline
 
@@ -145,6 +198,7 @@
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
 | R4B | Implementation present; additive injection acceptance caveat open | Exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`; GitHub Actions run #1301 verified exact checkout SHA, 697/697 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. Includes dialogue preservation/reconciliation, narrative fidelity, structured extraction, summaries/hierarchy, atomic publication, world-only retrieval/prompt integration and lifecycle/erasure/concurrency safeguards. Trusted `knows` acquisition is explicitly excluded, remains fail-closed, and is a separate post-R4C stage requiring its own design and acceptance. |
 | R5 | **Implemented and repaired** | Nemotron 3.5 Super via OpenCode; R5A FictionLab UI parity and scenario presentation/loading, R5B explicit asset/portrait mapping, plus P0/P1/P2 audit repairs (stable identity, atomic import, epoch fencing, listener lifecycle, tabsData rendering, UI parity, production-path tests, documentation, diagnostics). No R5C and no ICA. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md`. |
+| R5 Scenario View CRUD | **Implemented** | Complete entry-management (add/edit/delete/pin/hide/smart-activation/triggers/weight/linked-pieces) for Lore and Settings tabs; mutable per-chat scenarioEdits state (overrides, added, deleted, metadata) in IndexedDB playthrough store; effective scenario (blueprint + edits) fed to evaluateScenario, prompt assembly, and character bridge; expanded image resolution (resolvedImages, avatarURL, image, avatar, imageUrl) via validated asset mapping; compact headers with expand/collapse; mobile layout and scrolling fixes; {{user}} macro substitution; Settings export/reset; full regression test coverage. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
 

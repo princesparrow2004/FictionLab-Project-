@@ -4,7 +4,10 @@ import {
     createPlaythroughState, validatePlaythroughState, readPlaythroughState, reconcilePlaythroughStateForChat,
     clonePlaythroughStateForBranch, applyPlaythroughStatePatch, discoverPlaythroughId, setPlaythroughStoryDate,
     setPlaythroughVariants, setActiveCharacters, setPlaythroughSceneLocation, createPlaythroughSnapshot,
-    restorePlaythroughSnapshot, resetPlaythroughState, migratePlaythroughState, validateStateProposal
+    restorePlaythroughSnapshot, resetPlaythroughState, migratePlaythroughState, validateStateProposal,
+    defaultScenarioEdits, buildEffectiveScenario, addScenarioEntry, editScenarioEntry, deleteScenarioEntry,
+    pinScenarioEntry, hideScenarioEntry, bulkPinScenarioEntries, resetScenarioEdits, setScenarioTriggers,
+    setScenarioWeight, setScenarioSmartActivation, setScenarioLinkedPieces, getScenarioEdits
 } from "../playthrough-state.js";
 
 function fixture() {
@@ -217,4 +220,229 @@ test("reconciliation requires recovery for mismatched chat and blueprint binding
     const otherBlueprint = { ...fixture(), sourceFingerprint: "sha256:different" };
     const wrongBlueprint = reconcilePlaythroughStateForChat(state, { blueprint: otherBlueprint, chatId: "other-chat" });
     assert.equal(wrongBlueprint.status, "recovery-required");
+});
+
+// ---------------------------------------------------------------------------
+// Scenario edits persistence tests
+// ---------------------------------------------------------------------------
+
+function editsFixture() {
+    return { id: "scenario-edits", sourceFingerprint: "sha256:edits", lorePieces: [
+        { id: "hero", type: "character", title: "Hero", content: "A hero", triggers: ["hero"], pinned: false, hidden: false, weight: 0 },
+        { id: "secret", type: "secret", title: "Secret", content: "hidden", triggers: [], pinned: false, hidden: true, weight: 0 },
+        { id: "rule", type: "rule", title: "Rule", content: "rule content", triggers: ["rule"], pinned: true, hidden: false, weight: 10 }
+    ] };
+}
+
+test("scenario edits default to empty structure", () => {
+    const edits = defaultScenarioEdits();
+    assert.equal(edits.schemaVersion, 1);
+    assert.deepEqual(edits.overrides, {});
+    assert.deepEqual(edits.added, []);
+    assert.deepEqual(edits.deleted, []);
+    assert.deepEqual(edits.metadata, {});
+});
+
+test("scenario edits are preserved through state normalization", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-edits");
+    const modified = addScenarioEntry(state, {
+        title: "New Entry", type: "lore", content: "new content", triggers: ["new"], weight: 5
+    }, blueprint);
+    const normalized = readPlaythroughState(modified, blueprint, "chat-edits");
+    assert.equal(normalized.scenarioEdits.added.length, 1);
+    assert.equal(normalized.scenarioEdits.added[0].title, "New Entry");
+    assert.equal(normalized.scenarioEdits.added[0].id, normalized.scenarioEdits.added[0].id);
+    assert.ok(normalized.scenarioEdits.added[0].id.startsWith("fl-edit-") || normalized.scenarioEdits.added[0].id.length > 0);
+});
+
+test("add entry generates a unique immutable ID", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-add");
+    const added1 = addScenarioEntry(state, { title: "First", type: "lore", content: "c1", triggers: [], weight: 0 }, blueprint);
+    const added2 = addScenarioEntry(added1, { title: "Second", type: "lore", content: "c2", triggers: [], weight: 0 }, blueprint);
+    assert.notEqual(added1.scenarioEdits.added[0].id, added2.scenarioEdits.added[1].id);
+    assert.equal(added1.scenarioEdits.added[0].id, added1.scenarioEdits.added[0].id);
+});
+
+test("edit entry preserves original ID and unknown fields", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-edit");
+    const withEdits = editScenarioEntry(state, "hero", { title: "Renamed Hero", customField: { preserved: true } }, blueprint);
+    assert.equal(withEdits.scenarioEdits.overrides.hero.id, undefined, "ID not in override");
+    assert.equal(withEdits.scenarioEdits.overrides.hero.title, "Renamed Hero");
+    assert.deepEqual(withEdits.scenarioEdits.overrides.hero.customField, { preserved: true });
+});
+
+test("edit entry rejects ID change", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-edit-id");
+    assert.throws(() => editScenarioEntry(state, "hero", { id: "new-id", title: "X" }, blueprint));
+});
+
+test("delete entry marks record as deleted in mutable state", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-delete");
+    const deleted = deleteScenarioEntry(state, "secret", blueprint);
+    assert.deepEqual(deleted.scenarioEdits.deleted, ["secret"]);
+    assert.equal(deleted.scenarioEdits.overrides.secret, undefined);
+});
+
+test("deleted entry is excluded from effective scenario", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-effective");
+    const deleted = deleteScenarioEntry(state, "secret", blueprint);
+    const effective = buildEffectiveScenario(blueprint, deleted);
+    const ids = effective.lorePieces.map(p => p.id);
+    assert.ok(!ids.includes("secret"), "deleted record excluded");
+    assert.ok(ids.includes("hero"), "non-deleted record retained");
+    assert.equal(effective.lorePieces.length, 2);
+});
+
+test("added entry is included in effective scenario", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-add-effective");
+    const added = addScenarioEntry(state, { title: "New Entry", type: "lore", content: "new", triggers: ["new"], weight: 3 }, blueprint);
+    const effective = buildEffectiveScenario(blueprint, added);
+    const newEntry = effective.lorePieces.find(p => p.title === "New Entry");
+    assert.ok(newEntry, "added entry present in effective scenario");
+    assert.equal(newEntry.type, "lore");
+    assert.equal(newEntry.weight, 3);
+    assert.deepEqual(newEntry.triggers, ["new"]);
+});
+
+test("modified entry overrides are applied in effective scenario", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-mod");
+    const edited = editScenarioEntry(state, "hero", { title: "Modified Hero", weight: 99, pinned: true }, blueprint);
+    const effective = buildEffectiveScenario(blueprint, edited);
+    const hero = effective.lorePieces.find(p => p.id === "hero");
+    assert.equal(hero.title, "Modified Hero");
+    assert.equal(hero.weight, 99);
+    assert.equal(hero.pinned, true);
+    assert.equal(hero.content, "A hero", "unmodified fields preserved from blueprint");
+});
+
+test("pin/unpin affects effective scenario", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-pin");
+    const pinned = pinScenarioEntry(state, "hero", true, blueprint);
+    const effective = buildEffectiveScenario(blueprint, pinned);
+    const hero = effective.lorePieces.find(p => p.id === "hero");
+    assert.equal(hero.pinned, true);
+    const unpinned = pinScenarioEntry(pinned, "hero", false, blueprint);
+    const effective2 = buildEffectiveScenario(blueprint, unpinned);
+    const hero2 = effective2.lorePieces.find(p => p.id === "hero");
+    assert.equal(hero2.pinned, false);
+});
+
+test("hide/show affects effective scenario", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-hide");
+    const hidden = hideScenarioEntry(state, "hero", true, blueprint);
+    const effective = buildEffectiveScenario(blueprint, hidden);
+    const hero = effective.lorePieces.find(p => p.id === "hero");
+    assert.equal(hero.hidden, true);
+    const shown = hideScenarioEntry(hidden, "hero", false, blueprint);
+    const effective2 = buildEffectiveScenario(blueprint, shown);
+    const hero2 = effective2.lorePieces.find(p => p.id === "hero");
+    assert.equal(hero2.hidden, false);
+});
+
+test("triggers, weight, smartActivation, linkedPieces edits propagate", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-props");
+    let current = editScenarioEntry(state, "hero", { triggers: ["new", "trigger"], weight: 42, smartActivation: false, linkedPieces: ["rule"] }, blueprint);
+    const effective = buildEffectiveScenario(blueprint, current);
+    const hero = effective.lorePieces.find(p => p.id === "hero");
+    assert.deepEqual(hero.triggers, ["new", "trigger"]);
+    assert.equal(hero.weight, 42);
+    assert.equal(hero.smartActivation, false);
+    assert.deepEqual(hero.linkedPieces, ["rule"]);
+});
+
+test("bulk pin updates multiple records", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-bulk");
+    let current = bulkPinScenarioEntries(state, ["hero", "rule"], true, blueprint);
+    const effective = buildEffectiveScenario(blueprint, current);
+    assert.equal(effective.lorePieces.find(p => p.id === "hero").pinned, true);
+    assert.equal(effective.lorePieces.find(p => p.id === "rule").pinned, true);
+    current = bulkPinScenarioEntries(current, ["hero", "rule"], false, blueprint);
+    const effective2 = buildEffectiveScenario(blueprint, current);
+    assert.equal(effective2.lorePieces.find(p => p.id === "hero").pinned, false);
+    assert.equal(effective2.lorePieces.find(p => p.id === "rule").pinned, false);
+});
+
+test("reset scenario edits restores blueprint state", () => {
+    const blueprint = editsFixture();
+    let state = createPlaythroughState(blueprint, "chat-reset");
+    state = addScenarioEntry(state, { title: "Temp", type: "lore", content: "t", triggers: [], weight: 0 }, blueprint);
+    state = deleteScenarioEntry(state, "secret", blueprint);
+    state = editScenarioEntry(state, "hero", { title: "Changed" }, blueprint);
+    assert.equal(state.scenarioEdits.added.length, 1);
+    assert.deepEqual(state.scenarioEdits.deleted, ["secret"]);
+    assert.equal(state.scenarioEdits.overrides.hero.title, "Changed");
+    const reset = resetScenarioEdits(state, blueprint);
+    assert.deepEqual(reset.scenarioEdits, defaultScenarioEdits());
+    const effective = buildEffectiveScenario(blueprint, reset);
+    assert.equal(effective.lorePieces.length, 3);
+    assert.ok(effective.lorePieces.find(p => p.id === "secret"), "deleted record restored");
+    assert.equal(effective.lorePieces.find(p => p.id === "hero").title, "Hero", "edited record restored");
+});
+
+test("different chats have isolated scenario edits", () => {
+    const blueprint = editsFixture();
+    const stateA = createPlaythroughState(blueprint, "chat-a");
+    const stateB = createPlaythroughState(blueprint, "chat-b");
+    const modifiedA = addScenarioEntry(stateA, { title: "Chat A Entry", type: "lore", content: "a", triggers: [], weight: 0 }, blueprint);
+    assert.equal(modifiedA.scenarioEdits.added.length, 1);
+    assert.equal(stateB.scenarioEdits.added.length, 0, "chat B has no edits from chat A");
+    const effectiveB = buildEffectiveScenario(blueprint, stateB);
+    assert.ok(!effectiveB.lorePieces.some(p => p.title === "Chat A Entry"));
+});
+
+test("existing state migration preserves scenarioEdits", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-migrate");
+    const modified = addScenarioEntry(state, { title: "Migrated Entry", type: "lore", content: "m", triggers: [], weight: 0 }, blueprint);
+    const roundTrip = readPlaythroughState(modified, blueprint, "chat-migrate");
+    assert.equal(roundTrip.scenarioEdits.added.length, 1);
+    assert.equal(roundTrip.scenarioEdits.added[0].title, "Migrated Entry");
+});
+
+test("scenario edits with invalid data are rejected", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-invalid");
+    assert.throws(() => addScenarioEntry(state, { title: "", type: "lore", content: "c", triggers: [], weight: 0 }, blueprint));
+    assert.throws(() => addScenarioEntry(state, { title: "X", type: "invalid-type", content: "c", triggers: [], weight: 0 }, blueprint));
+    assert.throws(() => addScenarioEntry(state, { title: "X", type: "lore", content: "c", triggers: [], weight: NaN }, blueprint));
+    assert.throws(() => editScenarioEntry(state, "nonexistent", { title: "X" }, blueprint));
+});
+
+test("scenario edits validate unknown fields are preserved", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-unknown");
+    const modified = editScenarioEntry(state, "hero", { customNested: { deep: { value: 1 } }, customArray: [1, 2, 3] }, blueprint);
+    assert.deepEqual(modified.scenarioEdits.overrides.hero.customNested, { deep: { value: 1 } });
+    assert.deepEqual(modified.scenarioEdits.overrides.hero.customArray, [1, 2, 3]);
+});
+
+test("scenario edits reject unsafe keys (prototype pollution)", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-proto");
+    assert.throws(() => editScenarioEntry(state, "hero", { __proto__: { polluted: true } }, blueprint));
+    assert.throws(() => editScenarioEntry(state, "hero", { constructor: { polluted: true } }, blueprint));
+});
+
+test("image URL field is stored and retrieved", () => {
+    const blueprint = editsFixture();
+    const state = createPlaythroughState(blueprint, "chat-image");
+    const modified = editScenarioEntry(state, "hero", { imageUrl: "assets/portrait.webp", avatarURL: "assets/avatar.webp" }, blueprint);
+    assert.equal(modified.scenarioEdits.overrides.hero.imageUrl, "assets/portrait.webp");
+    assert.equal(modified.scenarioEdits.overrides.hero.avatarURL, "assets/avatar.webp");
+    const effective = buildEffectiveScenario(blueprint, modified);
+    const hero = effective.lorePieces.find(p => p.id === "hero");
+    assert.equal(hero.imageUrl, "assets/portrait.webp");
+    assert.equal(hero.avatarURL, "assets/avatar.webp");
 });

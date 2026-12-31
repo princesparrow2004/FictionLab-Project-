@@ -209,6 +209,7 @@
 #fl-scenario-view-container {
   margin: 0.85rem 0 0.55rem;
   min-width: 0;
+  position: relative;
 }
 .fl-scenario-view {
   display: flex;
@@ -312,4 +313,309 @@
 /* respect prefers-reduced-motion */
 @media (prefers-reduced-motion: reduce) {
   .fl-tab { transition: none; }
+  .fl-compact-header-bar { transition: none; }
+}
+
+/* ---- Compact headers for Story / Lore / Settings tabs ---- */
+.fl-compact-header {
+  border: 1px solid var(--SmartThemeBorderColor, #555);
+  border-radius: 0.55rem;
+  overflow: hidden;
+  min-width: 0;
+  margin-bottom: 0.5rem;
+  background: var(--SmartThemeBlurTintColor, rgba(0,0,0,0.04));
+}
+.fl-compact-header-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  cursor: pointer;
+  background: var(--SmartThemeBlurTintColor, rgba(0,0,0,0.12));
+  border-bottom: 1px solid var(--SmartThemeBorderColor, #555);
+  min-width: 0;
+}
+.fl-compact-header-bar:focus-visible {
+  outline: 2px solid var(--SmartThemeEmColor, #8c8);
+  outline-offset: 2px;
+}
+.fl-compact-header-title {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.fl-compact-header-toggle {
+  font-size: 1.1rem;
+  line-height: 1;
+  min-width: 1.4rem;
+  text-align: center;
+}
+.fl-compact-header-body {
+  padding: 0.6rem 0.75rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.fl-compact-header-body.fl-panel-open { display: block; }
+.fl-compact-header-body:not(.fl-panel-open) { display: none; }
+
+/* ---- Entry action controls ---- */
+.fl-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--SmartThemeBorderColor, #555);
+  min-width: 0;
+}
+.fl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.4rem;
+  min-height: 2.4rem;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid var(--SmartThemeBorderColor, #555);
+  border-radius: 0.35rem;
+  background: var(--SmartThemeBlurTintColor, rgba(0,0,0,0.15));
+  color: var(--SmartThemeBodyColor, #eee);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.fl-btn:hover { filter: brightness(1.15); }
+.fl-btn:focus-visible { outline: 2px solid var(--SmartThemeEmColor, #8c8); outline-offset: 2px; }
+.fl-btn.fl-btn-active { background: var(--SmartThemeEmColor, #8c8); color: #000; }
+.fl-btn.fl-btn-add { background: var(--SmartThemeEmColor, #8c8); color: #000; }
+.fl-btn.fl-btn-danger { border-color: var(--SmartThemeQuoteColor, #c66); color: var(--SmartThemeQuoteColor, #f88); }
+.fl-btn.fl-btn-danger:hover { background: rgba(200,60,60,0.15); }
+.fl-btn.fl-btn-close, .fl-btn.fl-btn-cancel { background: transparent; }
+.fl-btn.fl-btn-save { background: var(--SmartThemeEmColor, #8c8); color: #000; }
+
+.fl-entry-meta {
+  font-size: 0.65rem;
+  opacity: 0.65;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* ---- Lore toolbar ---- */
+.fl-lore-toolbar {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+  min-width: 0;
+}
+
+/* ---- Settings actions ---- */
+.fl-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.75rem 0;
+  min-width: 0;
+}
+
+/* ---- Modal / editor ---- */
+.fl-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+.fl-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.6);
+  backdrop-filter: blur(2px);
+}
+.fl-modal-panel {
+  position: relative;
+  width: min(92vw, 46rem);
+  max-height: 85vh;
+  overflow: auto;
+  background: var(--SmartThemeBodyColor, #eee);
+  color: var(--SmartThemeHeaderColor, #000);
+  border: 1px solid var(--SmartThemeBorderColor, #555);
+  border-radius: 0.65rem;
+  margin: 1rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fl-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--SmartThemeBorderColor, #555);
+  background: var(--SmartThemeBlurTintColor, rgba(0,0,0,0.1));
+}
+.fl-modal-header h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.fl-modal-body, .fl-modal-panel form {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.fl-modal-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--SmartThemeBorderColor, #555);
+  min-width: 0;
+}
+.fl-field-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin: 0.5rem 0 0.25rem;
+}
+.fl-field {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.4rem 0.55rem;
+  font-size: 0.85rem;
+  border: 1px solid var(--SmartThemeBorderColor, #555);
+  border-radius: 0.35rem;
+  background: var(--SmartThemeBlurTintColor, rgba(0,0,0,0.08));
+  color: var(--SmartThemeBodyColor, #eee);
+  box-sizing: border-box;
+}
+textarea.fl-field { min-height: 5rem; resize: vertical; }
+.fl-hint {
+  font-size: 0.7rem;
+  opacity: 0.7;
+  margin-top: 0.15rem;
+}
+.fl-field-error {
+  font-size: 0.7rem;
+  color: var(--SmartThemeQuoteColor, #f88);
+  margin-top: 0.15rem;
+}
+.fl-toggle-row {
+  display: flex;
+  gap: 1rem;
+  margin-top: 0.25rem;
+  flex-wrap: wrap;
+}
+.fl-toggle-row label {
+  font-size: 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+}
+.fl-delete-panel { text-align: center; }
+.fl-delete-target { font-weight: 700; }
+
+/* ---- Portrait / image fixes ---- */
+.fl-portrait-failed .fl-image {
+  display: none !important;
+}
+.fl-portrait-failed .fl-image-failed {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 0.65rem;
+  opacity: 0.55;
+  color: #666;
+  text-align: center;
+  line-height: 1.3;
+}
+.fl-card-no-image .fl-character-portrait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.fl-card-no-image .fl-initials {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  font-weight: 700;
+  color: #888;
+}
+
+/* Non-visual types: hide portrait container entirely */
+.fl-character-card[data-fl-type="rule"] .fl-character-portrait,
+.fl-character-card[data-fl-type="lore"] .fl-character-portrait,
+.fl-character-card[data-fl-type="event"] .fl-character-portrait,
+.fl-character-card[data-fl-type="starts"] .fl-character-portrait,
+.fl-character-card[data-fl-type="secret"] .fl-character-portrait {
+  display: none;
+}
+
+/* ---- Mobile layout fixes ---- */
+@media (max-width: 600px) {
+  #fl-runtime-panel {
+    max-height: none;
+    height: auto;
+    padding-inline: 0.3rem;
+  }
+  .fl-scenario-view {
+    gap: 0.4rem;
+  }
+  .fl-compact-header-bar {
+    padding: 0.5rem 0.6rem;
+  }
+  .fl-compact-header-title { font-size: 0.85rem; }
+  .fl-entry-actions {
+    gap: 0.2rem;
+  }
+  .fl-btn {
+    min-height: 2.6rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.78rem;
+  }
+  .fl-tab { font-size: 0.78rem; padding: 0.45rem 0.35rem; }
+  .fl-card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    gap: 0.5rem;
+  }
+  .fl-modal-panel {
+    width: min(96vw, 42rem);
+    margin: 0.5rem;
+  }
+  .fl-modal-panel form { padding: 0.75rem; gap: 0.5rem; }
+  .fl-toggle-row { gap: 0.75rem; flex-direction: column; }
+  .fl-toggle-row label { width: 100%; }
+  .fl-lore-toolbar { flex-direction: column; }
+  .fl-settings-actions { flex-direction: column; }
+  .fl-settings-actions .fl-btn { width: 100%; justify-content: center; }
+  #fl-entry-editor-form .fl-field { font-size: 0.8rem; }
+}
+@media (max-width: 480px) {
+  .fl-compact-header-bar { padding: 0.45rem 0.55rem; }
+  .fl-btn { min-height: 2.5rem; padding: 0.3rem 0.45rem; font-size: 0.75rem; }
+  .fl-modal-panel { width: min(98vw, 40rem); margin: 0.35rem; }
+}
+
+/* Ensure no horizontal overflow anywhere in the scenario view */
+.fl-scenario-view,
+.fl-scenario-view * {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.fl-scenario-view {
+  max-width: 100%;
 }

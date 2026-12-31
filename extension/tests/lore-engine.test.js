@@ -764,3 +764,175 @@ test("real fixture descriptive evidence stacks independently and rechecks eligib
     assert.equal(disabled.activated.some(piece => piece.id === celeste.id), false, "disabled IDs are rechecked on every evaluation");
     assert.ok(disabled.activated.some(piece => piece.id === seraphine.id), "other eligible character evidence remains active");
 });
+
+// ---------------------------------------------------------------------------
+// Effective scenario runtime integration tests
+// ---------------------------------------------------------------------------
+
+import { buildEffectiveScenario } from "../playthrough-state.js";
+
+test("effective scenario incorporates newly added record trigger activation", () => {
+    const blueprint = { id: "eff-1", lorePieces: [
+        { id: "root", type: "lore", title: "Root", content: "root", triggers: ["root"], pinned: false, hidden: false, weight: 0 }
+    ] };
+    const state = { ...createInitialState("eff-add"), scenarioEdits: {
+        schemaVersion: 1,
+        overrides: {},
+        added: [{ id: "new-entry", type: "lore", title: "New Entry", content: "new", triggers: ["new-trigger"], pinned: false, hidden: false, weight: 0 }],
+        deleted: [],
+        metadata: {}
+    } };
+    const effective = buildEffectiveScenario(blueprint, state);
+    const result = evaluateScenario(effective, "root; new-trigger", createInitialState("eff-add"));
+    assert.deepEqual(result.activated.map(p => p.id).sort(), ["new-entry", "root"]);
+});
+
+test("effective scenario incorporates modified trigger activation", () => {
+    const blueprint = { id: "eff-2", lorePieces: [
+        { id: "mod", type: "lore", title: "Mod", content: "mod", triggers: ["old-trigger"], pinned: false, hidden: false, weight: 0 }
+    ] };
+    const state = { ...createInitialState("eff-mod"), scenarioEdits: {
+        schemaVersion: 1,
+        overrides: { mod: { triggers: ["new-trigger"] } },
+        added: [],
+        deleted: [],
+        metadata: {}
+    } };
+    const effective = buildEffectiveScenario(blueprint, state);
+    const result = evaluateScenario(effective, "new-trigger", createInitialState("eff-mod"));
+    assert.deepEqual(result.activated.map(p => p.id), ["mod"]);
+    const result2 = evaluateScenario(effective, "old-trigger", createInitialState("eff-mod"));
+    assert.equal(result2.activated.length, 0, "old trigger no longer matches");
+});
+
+test("effective scenario excludes deleted entries", () => {
+    const blueprint = { id: "eff-3", lorePieces: [
+        { id: "keep", type: "lore", title: "Keep", content: "keep", triggers: ["keep"], pinned: false, hidden: false, weight: 0 },
+        { id: "gone", type: "lore", title: "Gone", content: "gone", triggers: ["gone"], pinned: false, hidden: false, weight: 0 }
+    ] };
+    const state = { ...createInitialState("eff-del"), scenarioEdits: {
+        schemaVersion: 1,
+        overrides: {},
+        added: [],
+        deleted: ["gone"],
+        metadata: {}
+    } };
+    const effective = buildEffectiveScenario(blueprint, state);
+    const result = evaluateScenario(effective, "keep; gone", createInitialState("eff-del"));
+    assert.deepEqual(result.activated.map(p => p.id), ["keep"]);
+    assert.ok(!result.activated.some(p => p.id === "gone"), "deleted entry not activated");
+});
+
+test("effective scenario applies pinned scoring", () => {
+    const blueprint = { id: "eff-4", lorePieces: [
+        { id: "unpinned", type: "lore", title: "Unpinned", content: "u", triggers: ["t"], pinned: false, hidden: false, weight: 0 },
+        { id: "pin", type: "lore", title: "Pin", content: "p", triggers: ["t"], pinned: false, hidden: false, weight: 0 }
+    ] };
+    const state = { ...createInitialState("eff-pin"), scenarioEdits: {
+        schemaVersion: 1,
+        overrides: { pin: { pinned: true } },
+        added: [],
+        deleted: [],
+        metadata: {}
+    } };
+    const effective = buildEffectiveScenario(blueprint, state);
+    const result = evaluateScenario(effective, "t", createInitialState("eff-pin"));
+    const pinScore = result.activated.find(p => p.id === "pin").score;
+    const unpinScore = result.activated.find(p => p.id === "unpinned").score;
+    assert.ok(pinScore > unpinScore, "pinned entry has higher score");
+});
+
+test("effective scenario respects hidden-entry safeguards", () => {
+    const blueprint = { id: "eff-5", lorePieces: [
+        { id: "hidden", type: "lore", title: "Hidden", content: "h", triggers: ["secret"], pinned: false, hidden: true, weight: 0 }
+    ] };
+    const state1 = { ...createInitialState("eff-hid1"), scenarioEdits: {
+        schemaVersion: 1, overrides: {}, added: [], deleted: [], metadata: {}
+    }, discoveredIds: [] };
+    const effective1 = buildEffectiveScenario(blueprint, state1);
+    const result1 = evaluateScenario(effective1, "secret", state1);
+    assert.deepEqual(result1.activated, []);
+    const state2 = { ...createInitialState("eff-hid2"), scenarioEdits: {
+        schemaVersion: 1, overrides: {}, added: [], deleted: [], metadata: {}
+    }, discoveredIds: ["hidden"] };
+    const effective2 = buildEffectiveScenario(blueprint, state2);
+    const result2 = evaluateScenario(effective2, "secret", state2);
+    assert.deepEqual(result2.activated.map(p => p.id), ["hidden"]);
+});
+
+test("effective scenario applies smartActivation changes", () => {
+    const blueprint = { id: "eff-6", lorePieces: [
+        { id: "smart", type: "character", title: "Smart", content: "# Appearance\nAuburn hair.", triggers: [], pinned: false, hidden: false, smartActivation: true, weight: 0 }
+    ] };
+    const state1 = { ...createInitialState("eff-smart1"), scenarioEdits: {
+        schemaVersion: 1, overrides: { smart: { smartActivation: false } }, added: [], deleted: [], metadata: {}
+    } };
+    const effective1 = buildEffectiveScenario(blueprint, state1);
+    const result1 = evaluateScenario(effective1, "auburn hair", createInitialState("eff-smart1"));
+    assert.equal(result1.activated.length, 0, "smart-off excludes descriptive match");
+    const state2 = { ...createInitialState("eff-smart2"), scenarioEdits: {
+        schemaVersion: 1, overrides: { smart: { smartActivation: true } }, added: [], deleted: [], metadata: {}
+    } };
+    const effective2 = buildEffectiveScenario(blueprint, state2);
+    const result2 = evaluateScenario(effective2, "auburn hair", createInitialState("eff-smart2"));
+    assert.ok(result2.activated.some(p => p.id === "smart"), "smart-on includes descriptive match");
+});
+
+test("effective scenario applies weight changes", () => {
+    const blueprint = { id: "eff-7", lorePieces: [
+        { id: "low", type: "lore", title: "Low", content: "l", triggers: ["t"], pinned: false, hidden: false, weight: 0 },
+        { id: "high", type: "lore", title: "High", content: "h", triggers: ["t"], pinned: false, hidden: false, weight: 0 }
+    ] };
+    const state = { ...createInitialState("eff-weight"), scenarioEdits: {
+        schemaVersion: 1,
+        overrides: { high: { weight: 50 } },
+        added: [],
+        deleted: [],
+        metadata: {}
+    } };
+    const effective = buildEffectiveScenario(blueprint, state);
+    const result = evaluateScenario(effective, "t", createInitialState("eff-weight"));
+    const lowScore = result.activated.find(p => p.id === "low").score;
+    const highScore = result.activated.find(p => p.id === "high").score;
+    assert.ok(highScore > lowScore, "higher weight yields higher score");
+});
+
+test("effective scenario linked-record behavior after editing/deletion", () => {
+    const blueprint = { id: "eff-8", lorePieces: [
+        { id: "parent", type: "lore", title: "Parent", content: "p", triggers: ["parent"], pinned: true, hidden: false, linkedPieces: ["child"], weight: 0 },
+        { id: "child", type: "lore", title: "Child", content: "c", triggers: [], pinned: false, hidden: false, weight: 0 }
+    ] };
+    const state1 = { ...createInitialState("eff-link1"), scenarioEdits: {
+        schemaVersion: 1, overrides: {}, added: [], deleted: ["child"], metadata: {}
+    } };
+    const effective1 = buildEffectiveScenario(blueprint, state1);
+    const result1 = evaluateScenario(effective1, "parent", createInitialState("eff-link1"));
+    assert.ok(result1.activated.some(p => p.id === "parent"), "parent activated");
+    assert.ok(!result1.activated.some(p => p.id === "child"), "deleted child not activated");
+    assert.ok(!result1.concealed.some(p => p.id === "child"), "deleted child not concealed");
+    const state2 = { ...createInitialState("eff-link2"), scenarioEdits: {
+        schemaVersion: 1, overrides: { child: { title: "Renamed Child" } }, added: [], deleted: [], metadata: {}
+    } };
+    const effective2 = buildEffectiveScenario(blueprint, state2);
+    const result2 = evaluateScenario(effective2, "parent", createInitialState("eff-link2"));
+    const childActivated = result2.activated.find(p => p.id === "child");
+    assert.ok(childActivated, "child activated via link");
+    assert.equal(childActivated.title, "Renamed Child", "modified title reflected");
+});
+
+test("effective scenario includes new records in linked-record traversal", () => {
+    const blueprint = { id: "eff-9", lorePieces: [
+        { id: "parent", type: "lore", title: "Parent", content: "p", triggers: ["parent"], pinned: true, hidden: false, weight: 0 }
+    ] };
+    const state = { ...createInitialState("eff-newlink"), scenarioEdits: {
+        schemaVersion: 1,
+        overrides: {},
+        added: [{ id: "new-child", type: "lore", title: "New Child", content: "nc", triggers: [], pinned: false, hidden: false, weight: 0, linkedPieces: [] }],
+        deleted: [],
+        metadata: {}
+    } };
+    const effective = buildEffectiveScenario(blueprint, state);
+    const result = evaluateScenario(effective, "parent", createInitialState("eff-newlink"));
+    assert.ok(result.activated.some(p => p.id === "parent"), "parent activated");
+    assert.ok(!result.activated.some(p => p.id === "new-child"), "unlinked new child not activated");
+});

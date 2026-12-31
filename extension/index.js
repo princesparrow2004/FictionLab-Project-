@@ -1,5 +1,6 @@
 import { createInitialState, evaluateScenario, characterBridge, extractLatestStoryDate, resolveStoryDateForEvaluation, getResolvedEvaluationIndex } from "./lore-engine.js";
 import { resolvePlaythroughIdentity } from "./playthrough-store.js";
+import { buildEffectiveScenario, getScenarioEdits, editScenarioEntry, addScenarioEntry, deleteScenarioEntry, pinScenarioEntry, resetScenarioEdits } from "./playthrough-state.js";
 import { assemblePrompt } from "./prompt-assembler.js";
 import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
 import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, importScenarioAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
@@ -33,8 +34,8 @@ if (!hostGenerationDispatchCapability.available) {
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, readScenarioFileText, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
-import { parseAndPreserveFictionLabExport, resolveAssetReference, summarizeAccounting } from "./scenario-compatibility.js";
-import { renderFictionLabScenarioView, TABS } from "./fictionlab-ui.js";
+import { parseAndPreserveFictionLabExport, resolveAssetReference, summarizeAccounting, resolveRecordImageAssets } from "./scenario-compatibility.js";
+import { renderFictionLabScenarioView, renderEntryEditor, renderDeleteConfirm, TABS } from "./fictionlab-ui.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -443,15 +444,17 @@ function saveDrawerAdapterConfig() {
 function scenarioViewDataFromBlueprint(source) {
     if (!source) return null;
     const images = Array.isArray(source.resolvedImages) ? source.resolvedImages : [];
-    const records = (Array.isArray(source.lorePieces) ? source.lorePieces : []).map(piece => ({
-        id: String(piece.id ?? ""),
-        title: String(piece.title ?? piece.name ?? "Untitled record"),
-        type: typeof piece.type === "string" ? piece.type : "unknown",
-        source: piece,
-        asset: typeof piece.avatarURL === "string" && piece.avatarURL !== ""
-            ? resolveAssetReference(piece.avatarURL, images, "portrait")
-            : null
-    }));
+    const records = (Array.isArray(source.lorePieces) ? source.lorePieces : []).map(piece => {
+        const { asset, sourceField } = resolveRecordImageAssets({ source: piece }, images);
+        return {
+            id: String(piece.id ?? ""),
+            title: String(piece.title ?? piece.name ?? "Untitled record"),
+            type: typeof piece.type === "string" ? piece.type : "unknown",
+            source: piece,
+            asset,
+            imageSource: sourceField
+        };
+    });
     return {
         scenario: {
             id: source.id, displayName: source.displayName, title: source.title, description: source.description,
@@ -462,7 +465,8 @@ function scenarioViewDataFromBlueprint(source) {
             sourceFormat: source.sourceFormat || "fictionlab-export-v1"
         },
         records,
-        images
+        images,
+        tabsData: source.tabsData ?? null
     };
 }
 
@@ -474,19 +478,96 @@ function resetScenarioViewTab() {
     scenarioViewActiveTab = "Details";
 }
 
+function resolvePersonaName(context = getContext()) {
+    if (!context || typeof context !== "object") return null;
+    // Inspect supported SillyTavern context properties for the active persona
+    // name. Do not assume a single property name.
+    for (const key of ["persona", "character", "personaName", "userName", "activePersona", "displayName"]) {
+        const value = context[key];
+        if (typeof value === "string" && value.trim()) return value.trim();
+    }
+    const character = context.characters?.[context.characterId];
+    if (character && typeof character.name === "string" && character.name.trim()) return character.name.trim();
+    return null;
+}
+
+function computeEditsSummary(state) {
+    if (!state) return { added: 0, modified: 0, deleted: 0 };
+    const edits = getScenarioEdits(state, blueprint);
+    return {
+        added: Array.isArray(edits.added) ? edits.added.length : 0,
+        modified: edits.overrides ? Object.keys(edits.overrides).length : 0,
+        deleted: Array.isArray(edits.deleted) ? edits.deleted.length : 0
+    };
+}
+
+function buildScenarioViewData(source, state) {
+    if (!source) return null;
+    const images = Array.isArray(source.resolvedImages) ? source.resolvedImages : [];
+    let records;
+    if (state) {
+        // Build the effective scenario (blueprint + per-chat edits) so the UI
+        // displays exactly what generation sees.
+        const effective = buildEffectiveScenario(source, state);
+        const effectivePieces = Array.isArray(effective.lorePieces) ? effective.lorePieces : [];
+        records = effectivePieces.map(piece => {
+            const { asset, sourceField } = resolveRecordImageAssets({ source: piece }, images);
+            return {
+                id: String(piece.id ?? ""),
+                title: String(piece.title ?? piece.name ?? "Untitled record"),
+                type: typeof piece.type === "string" ? piece.type : "unknown",
+                source: piece,
+                asset,
+                imageSource: sourceField
+            };
+        });
+    } else {
+        records = (Array.isArray(source.lorePieces) ? source.lorePieces : []).map(piece => {
+            const { asset, sourceField } = resolveRecordImageAssets({ source: piece }, images);
+            return {
+                id: String(piece.id ?? ""),
+                title: String(piece.title ?? piece.name ?? "Untitled record"),
+                type: typeof piece.type === "string" ? piece.type : "unknown",
+                source: piece,
+                asset,
+                imageSource: sourceField
+            };
+        });
+    }
+    return {
+        scenario: {
+            id: source.id, displayName: source.displayName, title: source.title, description: source.description,
+            customGreeting: source.customGreeting, customIntroduction: source.customIntroduction, scenario: source.scenario,
+            backStory: source.backStory, customInstructions: source.customInstructions,
+            mainImage: source.mainImage, avatarURL: source.avatarURL,
+            genres: Array.isArray(source.genres) ? source.genres : [],
+            sourceFormat: source.sourceFormat || "fictionlab-export-v1"
+        },
+        records,
+        images,
+        tabsData: source.tabsData ?? null
+    };
+}
+
 function renderScenarioView(drawer = document) {
     const container = drawer.querySelector("#fl-scenario-view-container");
     if (!container) return;
-    const data = fictionLabScenarioData || scenarioViewDataFromBlueprint(blueprint);
+    const context = getContext();
+    const state = readChatState(context);
+    const source = blueprint;
+    const data = buildScenarioViewData(source, state);
     if (!data || !data.scenario) {
         container.innerHTML = `<div class="fl-empty-state"><p class="fl-empty">No FictionLab scenario is bound to this chat. Import a scenario to view Details, Story, Lore and Settings.</p></div>`;
         container.dataset.flScenarioViewWired = "false";
         return;
     }
     const tabsData = data.tabsData || {};
+    const personaName = resolvePersonaName(context);
+    const editsSummary = state ? computeEditsSummary(state) : null;
     const render = () => {
         container.innerHTML = renderFictionLabScenarioView({
-            scenario: data.scenario, records: data.records, images: data.images, tabsData, activeTab: scenarioViewActiveTab
+            scenario: data.scenario, records: data.records, images: data.images, tabsData,
+            activeTab: scenarioViewActiveTab, personaName, editsSummary
         });
     };
     render();
@@ -494,7 +575,7 @@ function renderScenarioView(drawer = document) {
     // innerHTML replaces children but not the container, so the listener
     // survives re-renders without accumulating.
     if (container.dataset.flScenarioViewWired !== "true") {
-        container.addEventListener("click", event => {
+        container.addEventListener("click", async event => {
             const linked = event.target.closest("[data-fl-link-record-id]");
             if (linked) {
                 const id = linked.getAttribute("data-fl-link-record-id");
@@ -516,6 +597,147 @@ function renderScenarioView(drawer = document) {
             if (tab && TABS.includes(tab)) {
                 scenarioViewActiveTab = tab;
                 render();
+                return;
+            }
+            // Entry management actions
+            const actionBtn = event.target.closest("[data-fl-action]");
+            if (!actionBtn) return;
+            const action = actionBtn.getAttribute("data-fl-action");
+            const recordId = actionBtn.getAttribute("data-fl-record-id");
+            try {
+                if (action === "add-entry") {
+                    container.insertAdjacentHTML("beforeend", renderEntryEditor({ mode: "add", types: FICTIONLAB_RECORD_TYPES }));
+                    return;
+                }
+                if (action === "close-editor" || action === "cancel-delete") {
+                    // Remove all modal-related elements from the container.
+                    for (const sel of ["#fl-entry-editor", "#fl-delete-confirm", ".fl-modal-backdrop", ".fl-modal-panel"]) {
+                        const el = container.querySelector(sel);
+                        if (el) el.remove();
+                    }
+                    return;
+                }
+                if (action === "save-add" || action === "save-edit") {
+                    const form = container.querySelector("#fl-entry-editor-form");
+                    if (!form) return;
+                    const formData = new FormData(form);
+                    const rawId = formData.get("fl-edit-id");
+                    const title = formData.get("fl-edit-title");
+                    const type = formData.get("fl-edit-type");
+                    const description = formData.get("fl-edit-description");
+                    const content = formData.get("fl-edit-content");
+                    const triggersRaw = formData.get("fl-edit-triggers");
+                    const weightRaw = formData.get("fl-edit-weight");
+                    const imageUrlRaw = formData.get("fl-edit-image-url");
+                    const linkedRaw = formData.get("fl-edit-linked-pieces");
+                    const pinned = formData.get("fl-edit-pinned") === "on";
+                    const hidden = formData.get("fl-edit-hidden") === "on";
+                    const smart = formData.get("fl-edit-smart") !== "off";
+                    const triggers = String(triggersRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
+                    const weight = Number(weightRaw);
+                    const linkedPieces = String(linkedRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
+                    const entry = {
+                        id: String(rawId || "").trim() || undefined,
+                        title: String(title || "").trim(),
+                        type: String(type || "character"),
+                        description: String(description || ""),
+                        content: String(content || ""),
+                        triggers,
+                        weight: Number.isFinite(weight) ? weight : 0,
+                        pinned, hidden,
+                        smartActivation: smart,
+                        imageUrl: String(imageUrlRaw || "").trim(),
+                        linkedPieces
+                    };
+                    const isEdit = action === "save-edit";
+                    if (isEdit) {
+                        if (!recordId) throw new Error("No record ID for edit.");
+                        const next = editScenarioEntry(readChatState(context) || createInitialState(getChatKey(context)), recordId, entry, blueprint);
+                        await persistChatState(context);
+                    } else {
+                        const next = addScenarioEntry(readChatState(context) || createInitialState(getChatKey(context)), entry, blueprint);
+                        await persistChatState(context);
+                    }
+                    render();
+                    for (const sel of ["#fl-entry-editor", ".fl-modal-backdrop", ".fl-modal-panel"]) {
+                        const el = container.querySelector(sel);
+                        if (el) el.remove();
+                    }
+                    return;
+                }
+                if (action === "toggle-pin" || action === "toggle-hide" || action === "toggle-smart") {
+                    if (!recordId) throw new Error("No record ID.");
+                    const current = readChatState(context);
+                    if (!current) throw new Error("Playthrough state not loaded.");
+                    let field;
+                    if (action === "toggle-pin") field = { pinned: true };
+                    else if (action === "toggle-hide") field = { hidden: true };
+                    else field = { smartActivation: true };
+                    const existing = current.scenarioEdits?.overrides?.[recordId] ||
+                        (blueprint.lorePieces || []).find(p => String(p.id) === recordId);
+                    if (action === "toggle-pin") field.pinned = !(existing && existing.pinned === true);
+                    if (action === "toggle-hide") field.hidden = !(existing && existing.hidden === true);
+                    if (action === "toggle-smart") field.smartActivation = !(existing && existing.smartActivation !== false);
+                    const next = editScenarioEntry(current, recordId, field, blueprint);
+                    await persistChatState(context);
+                    render();
+                    return;
+                }
+                if (action === "delete-entry") {
+                    if (!recordId) throw new Error("No record ID.");
+                    const record = data.records.find(r => String(r.id) === recordId);
+                    container.insertAdjacentHTML("beforeend", renderDeleteConfirm(record ? record.title : recordId));
+                    return;
+                }
+                if (action === "execute-delete") {
+                    if (!recordId) throw new Error("No record ID.");
+                    const current = readChatState(context);
+                    if (!current) throw new Error("Playthrough state not loaded.");
+                    const next = deleteScenarioEntry(current, recordId, blueprint);
+                    await persistChatState(context);
+                    render();
+                    for (const sel of ["#fl-delete-confirm", ".fl-modal-backdrop", ".fl-modal-panel"]) {
+                        const el = container.querySelector(sel);
+                        if (el) el.remove();
+                    }
+                    return;
+                }
+                if (action === "bulk-pin" || action === "bulk-unpin") {
+                    const pinned = action === "bulk-pin";
+                    const current = readChatState(context);
+                    if (!current) throw new Error("Playthrough state not loaded.");
+                    const ids = data.records.map(r => String(r.id));
+                    let next = current;
+                    for (const id of ids) next = pinScenarioEntry(next, id, pinned, blueprint);
+                    await persistChatState(context);
+                    render();
+                    return;
+                }
+                if (action === "export-scenario") {
+                    const current = readChatState(context);
+                    if (!current) throw new Error("Playthrough state not loaded.");
+                    const effective = buildEffectiveScenario(blueprint, current);
+                    const exportBlob = new Blob([JSON.stringify(effective, null, 2)], { type: "application/json" });
+                    const url = URL.createObjectURL(exportBlob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `fictionlab-scenario-modified-${String(data.scenario.id || "scenario")}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    return;
+                }
+                if (action === "reset-scenario") {
+                    if (!globalThis.confirm("Reset all scenario changes for this chat? This restores the immutable blueprint and cannot be undone.")) return;
+                    const current = readChatState(context);
+                    if (!current) throw new Error("Playthrough state not loaded.");
+                    const next = resetScenarioEdits(current, blueprint);
+                    await persistChatState(context);
+                    render();
+                    return;
+                }
+            } catch (error) {
+                console.error("[FictionLab] Scenario edit failed:", error);
+                globalThis.toastr?.error?.(error?.message || String(error), "FictionLab");
             }
         });
         container.dataset.flScenarioViewWired = "true";
@@ -910,7 +1132,11 @@ export function createProductionGenerationOnReady(dependencies = {}) {
             const state = stateLoad.state;
             const adapterConfig = (dependencies.getScenarioAdapterConfig || getScenarioAdapterConfig)(blueprint);
             const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
-            const result = (dependencies.evaluateScenario || evaluateScenario)(blueprint, chat || [], state, {
+            // The effective scenario merges the immutable blueprint with validated
+            // per-chat edits (overrides, additions, deletions, metadata). Generation
+            // must see exactly the same entry data the UI displays.
+            const effectiveSource = buildEffectiveScenario(blueprint, state);
+            const result = (dependencies.evaluateScenario || evaluateScenario)(effectiveSource, chat || [], state, {
                 mode: settings.mode, scanDepth, dateExtractor: adapterConfig.dateExtractor || null,
                 dateTriggerMap: adapterConfig.dateTriggerMap || {},
                 scanGreetingForTriggers: settings.scanGreetingForTriggers, futureLoreMode: settings.futureLoreMode
@@ -1235,7 +1461,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                         schemaVersion: resolvedIndex.schemaVersion,
                         sourceFingerprint: resolvedIndex.sourceFingerprint,
                         recordCount: resolvedIndex.recordCount
-                    } : null, prompt: sections, type, contextSize, contextLimitTokens: providerLimit, reservedTokens, characterBridge: characterBridge(blueprint, adapterConfig) };
+                    } : null, prompt: sections, type, contextSize, contextLimitTokens: providerLimit, reservedTokens, characterBridge: characterBridge(effectiveSource, adapterConfig) };
                 });
                 if (!injected) {
                     console.warn("[FictionLab] Prompt injection failed; previous successfully injected prompt was restored where host API permitted.");

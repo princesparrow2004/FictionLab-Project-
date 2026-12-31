@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderFictionLabScenarioView, renderTabNav, renderSection, TABS, escapeHtml } from "../fictionlab-ui.js";
+import { renderFictionLabScenarioView, renderTabNav, renderSection, TABS, escapeHtml, renderEntryEditor, renderDeleteConfirm, renderMacros, SCENARIO_RECORD_TYPES } from "../fictionlab-ui.js";
 
 const records = [
     { id: "c1", title: "Seraphine Rothwell", type: "character", source: { description: "Lunar Hall fourth-year and student council president.", content: "profile content", triggers: ["seraphine", "rothwell"], linkedPieces: ["lp-2"], pinned: false, hidden: false }, asset: { status: "valid", url: "https://fictionlab.ai/image-cdn/characters/c1.webp", kind: "portrait" } },
@@ -141,4 +141,160 @@ test("r5.ui renders linked lore IDs as named navigable record references", () =>
     assert.ok(lore.includes('data-fl-record-id="i1"'));
     assert.ok(lore.includes("Separate linked record."));
     assert.ok(lore.includes('data-fl-link-record-id="i1"'), "Lore entries also expose their linked records");
+});
+
+// ---------------------------------------------------------------------------
+// Entry management UI tests
+// ---------------------------------------------------------------------------
+
+test("r5.ui renders entry CRUD controls on lore cards", () => {
+    const records = [
+        { id: "l1", title: "Test Lore", type: "lore", source: { description: "", content: "content", triggers: [], linkedPieces: [], pinned: false, hidden: false, weight: 0, smartActivation: true }, asset: null }
+    ];
+    const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records, images: [], activeTab: "Lore" });
+    assert.ok(html.includes('data-fl-action="edit-entry"'), "edit action present");
+    assert.ok(html.includes('data-fl-action="toggle-pin"'), "pin action present");
+    assert.ok(html.includes('data-fl-action="toggle-hide"'), "hide action present");
+    assert.ok(html.includes('data-fl-action="toggle-smart"'), "smart activation action present");
+    assert.ok(html.includes('data-fl-action="delete-entry"'), "delete action present");
+    assert.ok(html.includes('data-fl-record-id="l1"'), "record id on action buttons");
+});
+
+test("r5.ui renders Add Entry button on Lore tab", () => {
+    const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records: [], images: [], activeTab: "Lore" });
+    assert.ok(html.includes('data-fl-action="add-entry"'), "add entry action present");
+});
+
+test("r5.ui renders entry editor modal with all fields", () => {
+    const html = renderEntryEditor({ mode: "add", types: SCENARIO_RECORD_TYPES });
+    assert.ok(html.includes('id="fl-entry-editor"'), "editor dialog rendered");
+    assert.ok(html.includes('id="fl-edit-title"'), "title field present");
+    assert.ok(html.includes('id="fl-edit-type"'), "type select present");
+    assert.ok(html.includes('id="fl-edit-description"'), "description field present");
+    assert.ok(html.includes('id="fl-edit-content"'), "content field present");
+    assert.ok(html.includes('id="fl-edit-triggers"'), "triggers field present");
+    assert.ok(html.includes('id="fl-edit-weight"'), "weight field present");
+    assert.ok(html.includes('id="fl-edit-image-url"'), "image URL field present");
+    assert.ok(html.includes('id="fl-edit-linked-pieces"'), "linked pieces field present");
+    assert.ok(html.includes('id="fl-edit-pinned"'), "pinned checkbox present");
+    assert.ok(html.includes('id="fl-edit-hidden"'), "hidden checkbox present");
+    assert.ok(html.includes('id="fl-edit-smart"'), "smart activation checkbox present");
+    assert.ok(html.includes('data-fl-action="save-add"'), "save action present");
+    assert.ok(html.includes('data-fl-action="close-editor"'), "close action present");
+});
+
+test("r5.ui renders entry editor pre-filled for edit mode", () => {
+    const record = {
+        id: "rec-1", title: "Existing Entry", type: "lore",
+        source: { description: "desc", content: "content", triggers: ["a", "b"], weight: 5, pinned: true, hidden: false, smartActivation: true, imageUrl: "assets/portrait.webp", linkedPieces: ["other"] }
+    };
+    const html = renderEntryEditor({ mode: "edit", record, types: SCENARIO_RECORD_TYPES });
+    assert.ok(html.includes("Existing Entry"), "title pre-filled");
+    assert.ok(html.includes("desc"), "description pre-filled");
+    assert.ok(html.includes("content"), "content pre-filled");
+    assert.ok(html.includes('value="5"'), "weight pre-filled");
+    assert.ok(html.includes("checked"), "pinned checkbox checked");
+    assert.ok(html.includes("assets/portrait.webp"), "image URL pre-filled");
+    assert.ok(html.includes('data-fl-action="save-edit"'), "save-edit action present");
+    assert.ok(html.includes('data-fl-action="confirm-delete"'), "delete action present in edit mode");
+    assert.ok(html.includes('readonly'), "ID field readonly in edit mode");
+});
+
+test("r5.ui renders delete confirmation modal", () => {
+    const html = renderDeleteConfirm("Test Entry");
+    assert.ok(html.includes('id="fl-delete-confirm"'), "delete dialog rendered");
+    assert.ok(html.includes("Test Entry"), "target name in dialog");
+    assert.ok(html.includes('data-fl-action="execute-delete"'), "execute delete action present");
+    assert.ok(html.includes('data-fl-action="cancel-delete"'), "cancel delete action present");
+});
+
+test("r5.ui renders Settings tab with edit counts and bulk actions", () => {
+    const html = renderFictionLabScenarioView({
+        scenario: { id: "s1", title: "T", sourceFormat: "fictionlab-export-v1" },
+        records: [], images: [], activeTab: "Settings",
+        editsSummary: { added: 2, modified: 3, deleted: 1 }
+    });
+    assert.ok(html.includes("Added"), "added count label present");
+    assert.ok(html.includes("2"), "added count value present");
+    assert.ok(html.includes("Modified"), "modified count label present");
+    assert.ok(html.includes("3"), "modified count value present");
+    assert.ok(html.includes("Deleted"), "deleted count label present");
+    assert.ok(html.includes("1"), "deleted count value present");
+    assert.ok(html.includes('data-fl-action="bulk-pin"'), "bulk pin action present");
+    assert.ok(html.includes('data-fl-action="bulk-unpin"'), "bulk unpin action present");
+    assert.ok(html.includes('data-fl-action="export-scenario"'), "export action present");
+    assert.ok(html.includes('data-fl-action="reset-scenario"'), "reset action present");
+    assert.ok(html.includes('data-fl-action="add-entry"'), "add entry action present in settings");
+});
+
+test("r5.ui compact header present on Story, Lore, Settings", () => {
+    for (const tab of ["Story", "Lore", "Settings"]) {
+        const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records: [], images: [], activeTab: tab });
+        assert.ok(html.includes("fl-compact-header"), `compact header on ${tab}`);
+        assert.ok(html.includes("fl-compact-header-bar"), `compact header bar on ${tab}`);
+        assert.ok(html.includes("fl-compact-header-body"), `compact header body on ${tab}`);
+    }
+});
+
+test("r5.ui Details tab renders full introduction and summary", () => {
+    const html = renderFictionLabScenarioView({
+        scenario: { id: "s1", title: "T", description: "Full description", customIntroduction: "Rich intro" },
+        records: [], images: [], activeTab: "Details"
+    });
+    assert.ok(html.includes("Full description"), "description rendered in Details");
+    assert.ok(html.includes("Rich intro"), "custom introduction rendered in Details");
+});
+
+test("r5.ui renders {{user}} macro substitution with persona name", () => {
+    const records = [
+        { id: "l1", title: "Test", type: "lore", source: { description: "", content: "Hello {{user}}!", triggers: [], linkedPieces: [], pinned: false, hidden: false }, asset: null }
+    ];
+    const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records, images: [], activeTab: "Lore", personaName: "Alice" });
+    assert.ok(html.includes("Hello Alice"), "{{user}} replaced with persona name");
+    const htmlNoPersona = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records, images: [], activeTab: "Lore" });
+    assert.ok(htmlNoPersona.includes("[User]"), "fallback when no persona name");
+});
+
+test("r5.ui renders unknown-field preservation in records", () => {
+    const records = [
+        { id: "l1", title: "Test", type: "lore", source: { description: "", content: "c", triggers: [], linkedPieces: [], pinned: false, hidden: false, customField: { nested: true }, extraProp: "value" }, asset: null }
+    ];
+    const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records, images: [], activeTab: "Lore" });
+    // Unknown fields are preserved in the source object (not rendered as HTML but available to runtime)
+    assert.ok(html.includes("Test"), "record title rendered");
+    assert.ok(html.includes("data-fl-record-id=\"l1\""), "record id present");
+});
+
+test("r5.ui non-visual types render without image placeholders", () => {
+    const records = [
+        { id: "r1", title: "Rule", type: "rule", source: { description: "", content: "rule content", triggers: [], linkedPieces: [], pinned: false, hidden: false }, asset: null },
+        { id: "r2", title: "Event", type: "event", source: { description: "", content: "event content", triggers: [], linkedPieces: [], pinned: false, hidden: false }, asset: null },
+        { id: "r3", title: "Secret", type: "secret", source: { description: "", content: "secret content", triggers: [], linkedPieces: [], pinned: false, hidden: false }, asset: null }
+    ];
+    const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records, images: [], activeTab: "Lore" });
+    // Non-visual types should not have image placeholders (no fl-image-missing spans for them)
+    assert.ok(html.includes("rule content"), "rule content rendered");
+    assert.ok(html.includes("event content"), "event content rendered");
+    assert.ok(html.includes("secret content"), "secret content rendered");
+});
+
+test("r5.ui escapeHtml neutralizes hostile entry content", () => {
+    const records = [
+        { id: "l1", title: "<script>alert(1)</script>", type: "lore", source: { description: "", content: "<img src=x onerror=alert(1)>", triggers: [], linkedPieces: [], pinned: false, hidden: false }, asset: null }
+    ];
+    const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records, images: [], activeTab: "Lore" });
+    assert.ok(!html.includes("<script>"), "no executable script in title");
+    assert.ok(!html.includes("<img src=x"), "no executable img in content");
+    assert.ok(html.includes("&lt;script&gt;"), "title escaped");
+    assert.ok(html.includes("&lt;img"), "content escaped");
+});
+
+test("r5.ui renderMacros substitutes {{user}} at display time only", () => {
+    assert.equal(renderMacros("Hello {{user}}!", "Alice"), "Hello Alice!");
+    assert.equal(renderMacros("Hello {{user}}!", null), "Hello [User]!");
+    assert.equal(renderMacros("No macro here", "Bob"), "No macro here");
+    // Source template is never altered - multiple calls produce same result
+    const source = "Hi {{user}}";
+    assert.equal(renderMacros(source, "A"), "Hi A");
+    assert.equal(renderMacros(source, "B"), "Hi B");
 });

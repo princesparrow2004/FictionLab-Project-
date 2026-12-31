@@ -1,6 +1,7 @@
 import {
     createPlaythroughState, validatePlaythroughState, migratePlaythroughState, getBlueprintIdentity,
-    createPlaythroughSnapshot, restorePlaythroughSnapshot, resetPlaythroughState
+    createPlaythroughSnapshot, restorePlaythroughSnapshot, resetPlaythroughState,
+    buildEffectiveScenario, getScenarioEdits
 } from "./playthrough-state.js";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "./playthrough-store.js";
 
@@ -414,15 +415,19 @@ export function buildDynamicPlaythroughPromptSource(blueprint, state) {
     const checked = validatePlaythroughState(state, blueprint, state?.chatId);
     if (!checked.valid) throw new Error("Cannot build prompt state from invalid playthrough data: " + checked.errors.join("; "));
     const current = checked.state;
+    // The effective scenario merges immutable blueprint lore with per-chat edits
+    // (overrides, additions, deletions) so generation sees exactly what the UI displays.
+    const effectiveSource = buildEffectiveScenario(blueprint, current);
+    const effectivePieces = Array.isArray(effectiveSource.lorePieces) ? effectiveSource.lorePieces : [];
     const discovered = new Set(current.discoveredIds || []);
-    const visibleIds = new Set((blueprint.lorePieces || [])
+    const visibleIds = new Set(effectivePieces
         .filter(piece => piece?.hidden !== true || discovered.has(String(piece?.id)))
         .map(piece => String(piece?.id)));
     const activeCharacters = (current.activeCharacterIds || []).filter(id => visibleIds.has(String(id))).map(id =>
-        blueprint.lorePieces.find(piece => String(piece?.id) === String(id) &&
+        effectivePieces.find(piece => String(piece?.id) === String(id) &&
             String(piece?.type || "").toLowerCase() === "character")
     ).filter(Boolean).map(piece => structuredClone(piece));
-    const usedIds = new Set((blueprint.lorePieces || []).map(piece => String(piece?.id ?? "")));
+    const usedIds = new Set(effectivePieces.map(piece => String(piece?.id ?? "")));
     let stateRecordId = "__fictionlab_runtime_state__";
     while (usedIds.has(stateRecordId)) stateRecordId += "_";
     const previousStateSection = Array.isArray(blueprint.playthroughState)
@@ -444,7 +449,7 @@ export function buildDynamicPlaythroughPromptSource(blueprint, state) {
             progressionFlags: current.progressionFlags
         }, null, 2)
     }];
-    return { ...blueprint, playthroughState: statePrompt, activeCharacters };
+    return { ...effectiveSource, playthroughState: statePrompt, activeCharacters };
 }
 
 export function getPlaythroughSessionStatus(context = {}) {

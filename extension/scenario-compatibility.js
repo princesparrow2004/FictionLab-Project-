@@ -175,6 +175,52 @@ function enrichRecord(record, resolvedImages) {
     return { id, title, type, source, asset };
 }
 
+/**
+ * Resolve the best available validated image asset for a record by inspecting
+ * every supported source representation in priority order: avatarURL, image,
+ * avatar, imageUrl. Falls back to a catalogue match in resolvedImages when a
+ * record field names an asset that exists in the catalogue but none of the
+ * per-record URL fields are set. Only references that pass the existing
+ * validated FictionLab asset/CDN mapping are returned.
+ *
+ * Returns { asset: { path, url, kind, status, reason } | null, sourceField: string | null }
+ * where `url` is null when no valid image could be resolved. The original image
+ * reference is preserved on the source record; it is never silently replaced.
+ */
+export function resolveRecordImageAssets(record, resolvedImages = []) {
+    if (!record || typeof record !== "object" || Array.isArray(record)) {
+        return { asset: { path: null, url: null, kind: "portrait", status: "invalid", reason: "record is not an object" }, sourceField: null };
+    }
+    const source = record.source || record;
+    const imageFields = ["avatarURL", "image", "avatar", "imageUrl"];
+    for (const field of imageFields) {
+        const value = source[field];
+        if (typeof value === "string" && value !== "") {
+            const ref = resolveAssetReference(value, resolvedImages, "portrait");
+            // Return the first field-level resolution (valid, missing, or invalid).
+            return { asset: ref, sourceField: field };
+        }
+    }
+    // No per-record URL field is set. Check the catalogue for a match by title
+    // or ID without inventing associations.
+    const id = String(source.id ?? "").trim();
+    const title = String(source.title ?? source.name ?? "").trim();
+    for (const img of (Array.isArray(resolvedImages) ? resolvedImages : [])) {
+        const label = String(img && img.label ? img.label : "");
+        const path = String(img && img.path ? img.path : "");
+        const url = String(img && img.url ? img.url : "");
+        if (!url) continue;
+        const safe = validateAssetPath(path);
+        if (!safe) continue;
+        const ref = resolveAssetReference(path, resolvedImages, "portrait");
+        if (ref.status === "valid" && (label === title || path.includes(id) || label.includes(id))) {
+            return { asset: ref, sourceField: "resolvedImages" };
+        }
+    }
+    // No image reference found at all.
+    return { asset: { path: null, url: null, kind: "portrait", status: "invalid", reason: "no valid image reference found on this record" }, sourceField: null };
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
