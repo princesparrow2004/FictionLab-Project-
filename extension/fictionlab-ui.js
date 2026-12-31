@@ -189,16 +189,17 @@ export function renderCharacterGallery(records) {
 }
 
 export function renderLoreCards(records) {
-    let html = `<section class="fl-lore" aria-label="Lore cards">${records.length} record(s)</section>`;
+    const recordsById = new Map(records.map(record => [String(record.id), record]));
     const bodies = records.map(r => {
         const title = escapeHtml(r.title || r.source.title || "Untitled");
         const type = escapeHtml(r.source.type || "unknown");
         const content = r.source.content ? renderParagraphs(r.source.content) : "";
+        const linked = renderLinkedPieceReferences(r, recordsById);
         const hidden = r.source.hidden === true ? ` <span class="fl-badge fl-badge-hidden">hidden</span>` : "";
         const pinned = r.source.pinned === true ? ` <span class="fl-badge fl-badge-pinned">pinned</span>` : "";
-        return `<details class="fl-lore-card" data-fl-record-id="${escapeHtml(String(r.id))}"><summary class="fl-lore-summary" role="button">${title} <span class="fl-lore-type">${type}</span>${hidden}${pinned}</summary><div class="fl-lore-body">${content}</div></details>`;
+        return `<details class="fl-lore-card" data-fl-record-id="${escapeHtml(String(r.id))}"><summary class="fl-lore-summary" role="button">${title} <span class="fl-lore-type">${type}</span>${hidden}${pinned}</summary><div class="fl-lore-body">${content}${linked}</div></details>`;
     }).join("");
-    return `<section class="fl-lore" aria-label="Lore cards"><div class="fl-lore-grid">${bodies}</div></section>`;
+    return `<section class="fl-lore" aria-label="Lore cards"><h2 class="fl-section-title">Lore and scenario records (${records.length})</h2><div class="fl-lore-grid">${bodies}</div></section>`;
 }
 
 export function renderEmptyState(message) {

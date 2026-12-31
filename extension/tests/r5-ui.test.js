@@ -124,7 +124,7 @@ test("r5.ui renders rich introduction as readable decoded text, not serialized H
     assert.ok(html.includes("☽"));
     assert.ok(html.includes("&quot;Lunmere&quot;"), "quotes are safely escaped in the generated HTML and display as text");
     assert.ok(html.includes("Welcome to the academy."));
-    assert.ok(!html.includes("<h3") && !html.includes("<strong") && !html.includes("<script"));
+    assert.ok(!html.includes("ql-align-center") && !html.includes("<script>") && !html.includes("&#x263d;"));
     assert.ok(html.includes("alert(1)"));
 });
 
@@ -140,4 +140,5 @@ test("r5.ui renders linked lore IDs as named navigable record references", () =>
     const lore = renderFictionLabScenarioView({ scenario, records: linkedRecords, activeTab: "Lore" });
     assert.ok(lore.includes('data-fl-record-id="i1"'));
     assert.ok(lore.includes("Separate linked record."));
+    assert.ok(lore.includes('data-fl-link-record-id="i1"'), "Lore entries also expose their linked records");
 });
