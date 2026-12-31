@@ -322,11 +322,12 @@ test("ordinary and raw generation overlap without sharing invocation ownership",
         resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
         onReady: async (...args) => { seen.push(args[6]); args[2].push({ mes: "ordinary-only" }); } });
     const raw = makeRawHostHarness();
+    raw.eventSource.on("chat_completion_prompt_ready", async eventData => {
+        eventData.chat[0].content += "-raw-only";
+    });
     const ordinaryChat = [];
     const ordinary = hostRun(interceptor, ordinaryChat, "normal", async () => "ordinary-dispatched");
-    const rawDispatch = raw.generateRaw("raw-chat", async eventData => {
-        eventData.chat[0].content += "-raw-only";
-    }, async chat => chat[0].content);
+    const rawDispatch = raw.generateRaw("raw-chat", null, async chat => chat[0].content);
     const [ordinaryResult, rawResult] = await Promise.all([ordinary, rawDispatch]);
     assert.equal(ordinaryResult.dispatched, true);
     assert.equal(rawResult, "raw-chat-raw-only");
@@ -340,13 +341,17 @@ test("the raw GENERATION_STOPPED bridge cancels every overlapping raw request, n
     const gateA = new Promise(resolve => { releaseA = resolve; });
     const gateB = new Promise(resolve => { releaseB = resolve; });
     const dispatches = [];
-    const a = raw.generateRaw("A", async () => gateA, async (_chat, signal) => {
+    raw.eventSource.on("chat_completion_prompt_ready", async eventData => {
+        if (eventData.chat[0].content === "A") await gateA;
+        else await gateB;
+    });
+    const a = raw.generateRaw("A", null, async (_chat, signal) => {
         signal.throwIfAborted(); dispatches.push("A");
     }).catch(error => error);
-    const b = raw.generateRaw("B", async () => gateB, async (_chat, signal) => {
+    const b = raw.generateRaw("B", null, async (_chat, signal) => {
         signal.throwIfAborted(); dispatches.push("B");
     }).catch(error => error);
-    await Promise.resolve();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     await raw.eventSource.emit("generation_stopped");
     releaseA(); releaseB();
     const [resultA, resultB] = await Promise.all([a, b]);
