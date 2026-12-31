@@ -1022,3 +1022,15 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Pinned host:** SillyTavern 1.20.2, `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`. Ordinary early interceptor cancellation is request-local; raw cancellation and dispatch routing remain coupled to global state. Global extension-prompt registration cannot prove per-request isolation.
 - **Blocker:** a companion patch that does not thread invocation-specific provider snapshots and cancellation through every relevant downstream dispatch path, and does not isolate global prompt sections, would be unsafe and misleading. No patch, patch helper or apply/reverse test is claimed in this increment.
 - **Status:** Task 1 NOT ACCEPTED. R4C NOT ACCEPTED. R5 blocked. Await exact-SHA CI; this is not a passing-run record.
+
+
+### R4 Task 1 — exact-SHA persistence/capability verification follow-up
+
+- **Implementation SHA tested:** `27c7a3a5e2cb590ffdfc68e637dc22decb878fa5`.
+- **GitHub Actions:** Run [#1517 / 52928714775](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52928714775), job `163866003458`, completed successfully.
+- **Raw checkout:** `Verified checkout SHA: 27c7a3a5e2cb590ffdfc68e637dc22decb878fa5`, exact match to the run head SHA.
+- **Focused results:** R3 16/16; scheduled prompt 1/1; runtime preview 32/32; generation guard 23/23; legacy adapter 5/5; strict host capability 4/4; compaction/fence/coverage 29/29; production callback timeout 6/6; production interceptor 14/14; R4B chunk worker 7/7; structured extraction 59/59; hierarchy 7/7; publication 17/17; Conversation Memory 217/217; playthrough integration including real IndexedDB 165/165. All focused commands passed, zero skipped or cancelled tests.
+- **Complete extension suite:** 781/781 passed; zero failures, zero skipped, zero todos.
+- **Syntax:** configured JavaScript syntax check completed successfully. All workflow steps, including cleanup, completed successfully; no skipped/cancelled steps.
+- **Dependency reproducibility:** `npm ci` passed against the committed `fake-indexeddb@6.2.5` manifest and lockfile.
+- **Acceptance boundary:** this verifies the real IndexedDB rollback regression and stricter fail-closed capability validator. It does not supply the required companion host patch, raw/ordinary dispatch isolation, provider snapshot binding or prompt-registry isolation. Task 1 remains **NOT ACCEPTED**. R4C remains **NOT ACCEPTED** and R5 remains blocked. This evidence does not establish live SillyTavern/provider/Android acceptance.
