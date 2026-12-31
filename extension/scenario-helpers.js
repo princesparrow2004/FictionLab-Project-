@@ -1,3 +1,19 @@
+export async function readScenarioFileText(file, options = {}) {
+ if (!file) throw new Error("Selected import file is unavailable.");
+ if (typeof file.text === "function") return await file.text();
+ const Reader = options.FileReaderImpl ?? globalThis.FileReader;
+ if (typeof Reader !== "function") throw new Error("This browser cannot read the selected file: File.text() and FileReader are unavailable.");
+ return await new Promise((resolve, reject) => {
+  const reader = new Reader();
+  reader.onload = () => {
+   if (typeof reader.result !== "string") { reject(new Error("The selected file could not be decoded as text.")); return; }
+   resolve(reader.result);
+  };
+  reader.onerror = () => reject(reader.error || new Error("The selected file could not be read."));
+  reader.onabort = () => reject(new Error("Reading the selected file was cancelled."));
+  reader.readAsText(file);
+ });
+}
 export function selectScenarioImportFiles(inputFiles = []) {
  const files=Array.from(inputFiles||[]);
  const sourceFile=files.find(f=>String(f.webkitRelativePath||"").endsWith("raw/source.json"))||files.find(f=>f.name==="source.json")||(files.length===1&&/\.json$/i.test(files[0].name)?files[0]:null);
