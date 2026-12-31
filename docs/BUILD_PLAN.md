@@ -1061,3 +1061,38 @@ The smallest robust host change is an invocation-scoped generation context share
 - **R4C raw-turn replacement remains deferred / fail-closed:** `prepareConversationMemoryPrompt()` and `chat.splice(...)` remain strictly gated behind `hostGenerationDispatchCapability.available === true`, and production continues passing `null` to `inspectGenerationDispatchContract(null)`. Upstream SillyTavern issues `#6092` (pre-dispatch contract) and `#6547` (cross-path per-generation correlation) remain external backlog items; R4C turn replacement is **DEFERRED (not accepted)** until upstream exposes a request-isolated dispatch contract (or an optional companion patch is explicitly pursued later).
 - **Regression coverage:** added tests in `extension/tests/index-generation-interceptor.test.js` verifying that with the default stock capability (`available === false`), fenced R4B world memory is injected additively without mutating `chat`, and stale source fingerprint / memory revision / erasure ledger / over-budget / lost `requestIsOwned()` states omit the `conversationMemory` section cleanly.
 - **Verification boundary:** exact-SHA verification is performed through GitHub Actions `.github/workflows/extension-tests.yml` (no local test or syntax execution). Live SillyTavern, provider-wire HTTP byte inspection, and Android validation remain deferred until after R6. Trusted character `knows` acquisition remains deferred and fail-closed.
+
+
+## Phase R5 — UI, scenario browsing, assets and optional ICA (current execution authority)
+
+**Status:** UNBLOCKED — next implementation phase. The pure-extension Option A decision allows R5 to proceed without a SillyTavern core patch. R4C remains deferred and must stay fail-closed. R5 must not depend on raw-turn replacement, trusted character-knowledge acquisition, or conversation-memory prompt injection.
+
+**Implementation agent:** Nemotron 3.5 Super in OpenCode, as selected by the project owner. Do not substitute another model/agent without explicit authorization. Do not introduce this model as a package, API, provider, or runtime dependency.
+
+**Authoritative task:** [R5 Implementation Assignment](R5_IMPLEMENTATION_ASSIGNMENT.md). It supersedes older R5 sequencing notes and contains the implementation order, test matrix, security requirements, and exact-SHA acceptance gate.
+
+### R5A — Scenario dashboard and read-only browser
+- Build a compact, accessible, mobile-first dashboard using the extension's existing drawer/mounting conventions and current design tokens.
+- Present verified blueprint data (characters/NPCs, locations, factions, items, lore records, links, and conditions) only where the imported schema actually provides it. Unknown/unsupported fields must be labelled or omitted, never inferred.
+- Keep immutable source blueprint data visibly separate from mutable per-chat playthrough state. All edits must go through existing validated state APIs; never mutate imported source objects.
+- Add bounded search/filtering, record detail, activation/exclusion trace, and existing manual state controls. Preserve lore-mode and budget controls already present; do not duplicate them.
+- Handle empty, malformed, partial, large, and unavailable data without blocking generation or hiding the rest of the extension.
+
+### R5B — Explicit asset and portrait resolution
+- Resolve assets only through canonical package manifest/source references and validated relative paths. No filename guessing, display-name matching, implicit directory scans, or remote URL fetching.
+- Validate path traversal, encoded traversal, absolute paths, URL schemes, MIME/type, size limits, missing files, duplicate IDs, and ambiguous mappings before rendering.
+- Keep package-owned source assets immutable. Any derived/cache copy must have explicit ownership, bounded lifecycle, and safe invalidation.
+- Render safe placeholders and actionable diagnostics for missing/invalid/ambiguous assets. Asset failure must never block chat generation or scenario browsing.
+
+### R5C — Optional standalone ICA adapter (after audit)
+- Audit the current standalone ICA repository, licence, public interfaces, data ownership, lifecycle, compatibility, and supported SillyTavern versions before implementing an adapter.
+- Define a narrow, versioned adapter contract and feature-detect capabilities. ICA must remain optional; FictionLab must work with ICA absent, disabled, outdated, or partially available.
+- Preserve stable source character IDs and explicit aliases; reject ambiguous first-name collisions rather than guessing. Never couple core lore/runtime storage to ICA internals or create a duplicate portrait database.
+- Support multiple portraits and group-chat identities only where the audited ICA API can represent them. Otherwise document a deliberate unsupported boundary.
+
+### R5 acceptance gates
+- R5A is independently accepted only after dashboard rendering, state isolation, accessibility, and adversarial UI tests pass.
+- R5B is accepted only after safe asset mapping, traversal/XSS/MIME/size and failure-fallback tests pass.
+- R5C is accepted only after the upstream audit, adapter contract, absent/disabled/unsupported integration tests, and mapping/ownership tests pass. If the upstream project cannot safely support the required contract, record R5C as deferred; do not block R5A/R5B.
+- Full R5 acceptance requires all accepted sub-stages, no silent data loss, no cross-chat/branch leakage, no source-blueprint mutation, no unsafe imported-data rendering, and exact-SHA CI success.
+- R6 remains the separate final integration/release phase. Live SillyTavern/provider/Android validation remains scheduled after automated R1–R6 acceptance unless a test is explicitly needed to establish an R5 adapter contract.
