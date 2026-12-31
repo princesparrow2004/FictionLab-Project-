@@ -93,7 +93,7 @@ function getContext() {
 // Keep import identity resolution as a directly testable production seam: the
 // loadFiles path and integration tests exercise the same imported binding.
 export function resolveScenarioImportIdentity(context = getContext()) {
-    return resolveScenarioImportIdentity(context);
+    return resolvePlaythroughIdentity(context);
 }
 
 function latestContextTokenCounter(context) {
