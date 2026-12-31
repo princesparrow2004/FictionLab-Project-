@@ -93,8 +93,15 @@ async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved,
         const content = {
             id: claim.id, kind: claim.kind, text: claim.text, certainty: claim.certainty,
             polarity: claim.polarity, eventTime: claim.eventTime ?? null,
-            temporalQualifier: claim.temporalQualifier ?? null, sourceContentStatus: claim.sourceContentStatus ?? null,
-            relation: claim.relation, supportGroups: claim.supportGroups,
+            temporalQualifier: claim.temporalQualifier ?? null, threadId: claim.threadId ?? null,
+            sourceContentStatus: claim.sourceContentStatus ?? null, relation: claim.relation,
+            subject: claim.subject ?? null, subjectCharacterId: claim.subjectCharacterId ?? null,
+            subjectAttributionStatus: claim.subjectAttributionStatus ?? null,
+            reportedSpeakerCandidate: claim.reportedSpeakerCandidate ?? null,
+            reportedSpeakerCharacterId: claim.reportedSpeakerCharacterId ?? null,
+            reportedSpeakerStatus: claim.reportedSpeakerStatus ?? null,
+            addresseeCharacterId: claim.addresseeCharacterId ?? null,
+            attribution: claim.attribution ?? null, supportGroups: claim.supportGroups,
             visibility: claim.visibility ?? null, circulationOrigin: claim.circulationOrigin ?? null,
             visibilityLocation: claim.visibilityLocation ?? null
         };
