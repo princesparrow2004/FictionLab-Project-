@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createFictionLabGenerateInterceptor } from "../generation-guard.js";
 import { prepareConversationMemoryPrompt } from "../conversation-memory-interceptor.js";
+import { createEmptyDialoguePlane, classifyDialogueUnit, addDialogueCandidate } from "../conversation-memory-dialogue.js";
 import { sha256Hex } from "../runtime-contract.js";
 
 const identity = { valid: true, chatId: "chat-a", branchId: "branch-a" };
@@ -22,19 +23,20 @@ const summary = { id: "s1", sourceFingerprint, claimIds: ["c1"], sourceRanges: [
 const segment = { claimId: "c1", sourceRefs: [range],
     summaryMaterial: [{ summaryId: "s1", sourceRefs: [range] }] };
 
-function makePrompt() {
+function makePrompt(text = sourceText) {
     return [
         { extra: { fictionlabMemorySourceId: "m1", nested: { keep: true } },
-            original_mes: sourceText, mes: sourceText, index: 0, name: "Alice" },
+            original_mes: text, mes: text, index: 0, name: "Alice" },
         { is_user: true, mes: "A recent user turn.", index: 1 },
         { is_user: false, mes: "Current generation target.", index: 2 }
     ];
 }
 
 async function invokeProductionGuard({ prompt = makePrompt(), sources = [source], claims = [claim],
-    summaries = [summary], excludedMessageIds = [], countTokens = async value => Math.ceil(value.length / 4),
+    summaries = [summary], excludedMessageIds = [], dialoguePlane = null, promptSourceText = sourceText,
+    segments = [segment], countTokens = async value => Math.ceil(value.length / 4),
     providerLimit = 10000, promptSections = [] } = {}) {
-    const canonical = [{ mes: sourceText, extra: { fictionlabMemorySourceId: "m1",
+    const canonical = [{ mes: promptSourceText, extra: { fictionlabMemorySourceId: "m1",
         nested: { keep: true } }, name: "Alice" }];
     const context = { chatId: "chat-a", chatMetadata: {
         functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "hash" }
@@ -48,8 +50,8 @@ async function invokeProductionGuard({ prompt = makePrompt(), sources = [source]
         onReady: async (_blueprint, _context, ephemeralChat) => {
             prepared = await prepareConversationMemoryPrompt({
                 promptMessages: ephemeralChat, identity, sources, claims, summaries: liveSummaries,
-                sourceFingerprint: liveFingerprint,
-                excludedMessageIds, content: "A", segments: [segment],
+                sourceFingerprint: liveFingerprint, dialoguePlane,
+                excludedMessageIds, content: "A", segments,
                 recentWindow: 2, countTokens, providerLimit, reservedTokens: 100, promptSections
             });
             if (prepared.status === "ok") ephemeralChat.splice(0, ephemeralChat.length, ...prepared.messages);
@@ -207,4 +209,24 @@ test("multiple eligible runs separated by uncovered text fail closed", async () 
     assert.notEqual(prepared.status, "ok");
     assert.equal(prompt[0].mes, sourceText);
     assert.equal(prompt[2].mes, secondText);
+});
+
+
+test("production generation guard reconstructs verified archived dialogue exactly without mutating canonical chat", async () => {
+    const exactDialogue="I promise I will return.";
+    const longSource=" ".repeat(1600)+exactDialogue;
+    const currentSource={...source,sourceHash:"d".repeat(64),text:longSource};
+    const classified=await classifyDialogueUnit({identity,source:currentSource,startOffset:1600,endOffset:longSource.length});
+    const plane=(await addDialogueCandidate(createEmptyDialoguePlane(identity),classified)).plane;
+    assert.equal(plane.archive.length,1);
+    const prompt=makePrompt(longSource);
+    const beforeCanonical=structuredClone(longSource);
+    const result=await invokeProductionGuard({prompt,promptSourceText:longSource,sources:[currentSource],
+        claims:[],summaries:[],segments:[],dialoguePlane:plane});
+    assert.equal(result.prepared.status,"ok",result.prepared.reason);
+    assert.equal(result.prepared.coverage.messages[0].dialoguePreserved,true);
+    assert.deepEqual(result.prepared.dialogueEntryIds,[classified.candidate.entryId]);
+    assert.ok(result.prompt[0].mes.includes(exactDialogue));
+    assert.equal(result.prompt[0].mes.slice(result.prompt[0].mes.indexOf(exactDialogue)),exactDialogue);
+    assert.equal(result.canonical[0].mes,beforeCanonical);
 });
