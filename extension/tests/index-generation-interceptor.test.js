@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createProductionGenerationOnReady } from "../index.js";
+import { createFictionLabGenerateInterceptor } from "../generation-guard.js";
+import { createPlaythroughState } from "../playthrough-state.js";
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+}
+
+function fixture() {
+    const blueprint = { id: "timeout-scenario", sourceFingerprint: "sha256:timeout", lorePieces: [
+        { id: "hero", type: "character", title: "Hero" }
+    ] };
+    const context = {
+        chatId: "timeout-chat",
+        chat: [{ mes: "canonical transcript" }],
+        chatMetadata: {},
+        setExtensionPrompt() { this.promptWrites = (this.promptWrites || 0) + 1; }
+    };
+    return { blueprint, context, state: createPlaythroughState(blueprint, context.chatId) };
+}
+
+function makeInterceptor(context, dependencies, timeout = 15) {
+    const onReady = createProductionGenerationOnReady(dependencies);
+    return createFictionLabGenerateInterceptor({
+        getContext: () => context,
+        getStorage: () => ({}),
+        resolveBlueprint: async () => ({ source: dependencies.blueprint, error: null }),
+        onReady,
+        invocationTimeoutMs: timeout
+    });
+}
+
+function hostAbortRecorder() {
+    const record = { calls: 0, values: [] };
+    return { record, abort(value) { record.calls++; record.values.push(value); } };
+}
+
+test("actual production callback fences delayed state-load resolution after invocation timeout", async () => {
+    const { blueprint, context } = fixture();
+    const stateLoad = deferred();
+    const settled = deferred();
+    let request;
+    let statusRenders = 0;
+    const interceptor = makeInterceptor(context, {
+        blueprint,
+        loadChatState: () => stateLoad.promise,
+        renderStatus: () => { statusRenders++; },
+        onRequest: value => { request = value; }
+    });
+    const abort = hostAbortRecorder();
+    const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(abort.record.calls, 1);
+    assert.equal(request.signal.aborted, true);
+    const timeoutSnapshot = {
+        statusRenders,
+        promptWrites: context.promptWrites || 0,
+        chat: structuredClone(context.chat)
+    };
+    stateLoad.resolve({ state: {}, status: "ok" });
+    stateLoad.promise.then(() => settled.resolve());
+    await settled.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    await invocation;
+    assert.equal(statusRenders, timeoutSnapshot.statusRenders);
+    assert.equal(context.promptWrites || 0, timeoutSnapshot.promptWrites);
+    assert.deepEqual(context.chat, timeoutSnapshot.chat);
+});
+
+test("actual production callback observes delayed state-load rejection after timeout without unhandled rejection", async () => {
+    const { blueprint, context } = fixture();
+    const stateLoad = deferred();
+    let request;
+    const unhandled = [];
+    const listener = reason => unhandled.push(reason);
+    process.on("unhandledRejection", listener);
+    try {
+        const interceptor = makeInterceptor(context, {
+            blueprint,
+            loadChatState: () => stateLoad.promise,
+            onRequest: value => { request = value; }
+        });
+        const abort = hostAbortRecorder();
+        const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
+        await new Promise(resolve => setTimeout(resolve, 30));
+        assert.equal(abort.record.calls, 1);
+        assert.equal(request.signal.aborted, true);
+        stateLoad.reject(new Error("late state-load failure"));
+        await assert.doesNotReject(stateLoad.promise.catch(() => undefined));
+        await new Promise(resolve => setImmediate(resolve));
+        await invocation;
+        assert.deepEqual(unhandled, []);
+        assert.equal(abort.record.calls, 1);
+        assert.equal(context.promptWrites || 0, 0);
+    } finally {
+        process.removeListener("unhandledRejection", listener);
+    }
+});
+
+test("actual production callback cannot reach prompt registration when its final budget dependency resolves after timeout", async () => {
+    const { blueprint, context, state } = fixture();
+    const budget = deferred();
+    let request;
+    let statusRenders = 0;
+    const interceptor = makeInterceptor(context, {
+        blueprint,
+        loadChatState: async () => ({ state, status: "ok" }),
+        persistChatState: async () => {},
+        applyProviderTokenBudget: () => budget.promise,
+        renderStatus: () => { statusRenders++; },
+        onRequest: value => { request = value; }
+    });
+    const abort = hostAbortRecorder();
+    const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(abort.record.calls, 1);
+    assert.equal(request.signal.aborted, true);
+    const timeoutSnapshot = { statusRenders, promptWrites: context.promptWrites || 0,
+        chat: structuredClone(context.chat) };
+    budget.resolve({ sections: [] });
+    await new Promise(resolve => setImmediate(resolve));
+    await invocation;
+    assert.equal(statusRenders, timeoutSnapshot.statusRenders);
+    assert.equal(context.promptWrites || 0, timeoutSnapshot.promptWrites);
+    assert.deepEqual(context.chat, timeoutSnapshot.chat);
+});
+
+test("one timed-out production invocation does not abort an independent invocation on the same chat", async () => {
+    const { blueprint, context, state } = fixture();
+    const delayed = deferred();
+    let loads = 0;
+    const requests = [];
+    const interceptor = makeInterceptor(context, {
+        blueprint,
+        loadChatState: () => ++loads === 1 ? delayed.promise : Promise.resolve({ state, status: "ok" }),
+        persistChatState: async () => {},
+        applyProviderTokenBudget: async () => null,
+        onRequest: request => requests.push(request)
+    });
+    const firstAbort = hostAbortRecorder();
+    const secondAbort = hostAbortRecorder();
+    const first = interceptor(context.chat, 4096, firstAbort.abort, "normal");
+    const second = interceptor(context.chat, 4096, secondAbort.abort, "quiet");
+    await second;
+    assert.equal(secondAbort.record.calls, 0);
+    assert.equal(firstAbort.record.calls, 0);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(firstAbort.record.calls, 1);
+    assert.equal(secondAbort.record.calls, 0);
+    delayed.resolve({ state, status: "ok" });
+    await first;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(firstAbort.record.calls, 1);
+    assert.equal(secondAbort.record.calls, 0);
+    assert.equal(requests.length, 2);
+});
