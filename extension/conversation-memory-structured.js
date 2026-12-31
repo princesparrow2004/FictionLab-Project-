@@ -19,13 +19,25 @@ function visibilityCueMatches(value, quote) {
         private: /\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\b/i,
         rumor: /\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\b/i
     };
-    return patterns[value]?.test(quote) === true;
+    const match = patterns[value]?.exec(quote);
+    if (!match) return false;
+    const before = quote.slice(Math.max(0, match.index - 32), match.index);
+    return !/(?:not|never|isn't|is not|no longer)\s+(?:really\s+)?$/i.test(before);
 }
 function uniquelyQuoteGrounded(value, groups) {
     if (value == null) return true;
     if (typeof value !== "string" || !value.trim() || value.length > MAX_VISIBILITY_FIELD) return false;
-    return (groups || []).flat().filter(ref =>
-        typeof ref?.evidenceQuote === "string" && ref.evidenceQuote.includes(value)).length === 1;
+    let occurrences = 0;
+    for (const ref of (groups || []).flat()) {
+        const quote = ref?.evidenceQuote;
+        if (typeof quote !== "string") continue;
+        let offset = 0;
+        while ((offset = quote.indexOf(value, offset)) !== -1) {
+            occurrences++;
+            offset += Math.max(1, value.length);
+        }
+    }
+    return occurrences === 1;
 }
 function normalizeVisibility(proposal, groups) {
     const visibility = proposal.visibility == null ? null : proposal.visibility;

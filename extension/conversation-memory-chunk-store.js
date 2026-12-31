@@ -330,7 +330,14 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
         for (const key of ["circulationOrigin", "visibilityLocation"]) {
             const value = claim[key];
             if (value != null && (typeof value !== "string" || !value.trim() || value.length > 240 ||
-                claim.supportGroups.flat().filter(ref => typeof ref.evidenceQuote === "string" && ref.evidenceQuote.includes(value)).length !== 1)) {
+                claim.supportGroups.flat().reduce((count, ref) => {
+                    if (typeof ref.evidenceQuote !== "string") return count;
+                    let offset = 0;
+                    while ((offset = ref.evidenceQuote.indexOf(value, offset)) !== -1) {
+                        count++; offset += Math.max(1, value.length);
+                    }
+                    return count;
+                }, 0) !== 1)) {
                 fail("invalid-chunk-result", "Claim visibility metadata is not uniquely quote-grounded.");
             }
         }
@@ -396,10 +403,16 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
         }
         if (structuredPipeline) {
             if (claim.visibility != null) {
-                const cue = { public: /\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\b/i,
+                const cue = {
+                    public: /\b(public(?:ly)?|common knowledge|open to (?:the )?public|everyone can access|publicly accessible)\b/i,
                     private: /\b(private|secret|confidential|restricted|only (?:between|within|for)|not for public)\b/i,
-                    rumor: /\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\b/i }[claim.visibility];
-                if (!cue || !claim.supportGroups.flat().some(ref => cue.test(ref.evidenceQuote))) {
+                    rumor: /\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\b/i
+                }[claim.visibility];
+                if (!cue || !claim.supportGroups.flat().some(ref => {
+                    const quote = ref.evidenceQuote || "", match = cue.exec(quote);
+                    const before = match ? quote.slice(Math.max(0, match.index - 32), match.index) : "";
+                    return Boolean(match) && !/(?:not|never|isn't|is not|no longer)\s+(?:really\s+)?$/i.test(before);
+                })) {
                     fail("invalid-chunk-result", "Claim visibility classification is not explicit in its owned evidence.");
                 }
                 if ((claim.visibility !== "rumor" && claim.circulationOrigin != null) ||

@@ -306,7 +306,11 @@ export function validateConversationMemory(memory, identity) {
                 rumor: /\b(rumou?r|gossip|word is spreading|people are saying|heard that|unconfirmed report)\b/i
             };
             const refs = claim.supportGroups.flat();
-            if (!visibilityCues[claim.visibility] || !refs.some(ref => visibilityCues[claim.visibility].test(ref.evidenceQuote || ""))) {
+            if (!visibilityCues[claim.visibility] || !refs.some(ref => {
+                const quote = ref.evidenceQuote || "", match = visibilityCues[claim.visibility].exec(quote);
+                const before = match ? quote.slice(Math.max(0, match.index - 32), match.index) : "";
+                return Boolean(match) && !/(?:not|never|isn't|is not|no longer)\s+(?:really\s+)?$/i.test(before);
+            })) {
                 errors.push("A visibility classification is not explicitly grounded in its support evidence.");
             }
             if ((claim.visibility !== "rumor" && claim.circulationOrigin != null) ||
@@ -317,7 +321,14 @@ export function validateConversationMemory(memory, identity) {
         if (claim.modelVersion === MEMORY_MODEL_VERSION) {
             const refs = claim.supportGroups.flat();
             for (const key of ["circulationOrigin", "visibilityLocation"]) if (claim[key] != null &&
-                refs.filter(ref => typeof ref.evidenceQuote === "string" && ref.evidenceQuote.includes(claim[key])).length !== 1) {
+                refs.reduce((count, ref) => {
+                    if (typeof ref.evidenceQuote !== "string") return count;
+                    let offset = 0;
+                    while ((offset = ref.evidenceQuote.indexOf(claim[key], offset)) !== -1) {
+                        count++; offset += Math.max(1, claim[key].length);
+                    }
+                    return count;
+                }, 0) !== 1) {
                 errors.push("A visibility metadata value is not uniquely grounded in a support quote.");
             }
         }
