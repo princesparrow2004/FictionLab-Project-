@@ -12,6 +12,7 @@ import { createConversationMemoryChunkStore } from "./conversation-memory-chunk-
 import { mountConversationMemoryUI } from "./conversation-memory-ui.js";
 import { createMemoryProfileAdapter } from "./conversation-memory-profile.js";
 import { retrieveConversationMemory } from "./conversation-memory-retrieval.js";
+import { canonicalPromptFenceSerialization, createPromptGenerationFence, verifyPromptGenerationFence } from "./conversation-memory-prompt-fence.js";
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
@@ -30,6 +31,9 @@ let interceptorEpoch = 0;
 let chatEpoch = 0;
 let activeChatKey = "";
 let conversationMemoryStore = null;
+let promptFenceGeneration = 0;
+const tokenizerFenceIds = new WeakMap();
+let nextTokenizerFenceId = 1;
 let settings = { mode: "full-match", cap: 0, capUnit: "characters", scanDepth: 12, scanGreetingForTriggers: false, futureLoreMode: "concealed" };
 function getExtensionSettings(context=getContext()){context.extensionSettings||={};context.extensionSettings.fictionlab||={};return context.extensionSettings.fictionlab;}
 function persistSettings(){const context=getContext();const root=context.extensionSettings||(context.extensionSettings={});writeFictionLabSettings(root,{...settings,adapters:root.fictionlab?.adapters||{}});const save=context.saveSettingsDebounced||globalThis.saveSettingsDebounced;if(typeof save==="function")save.call(context);}
@@ -55,6 +59,58 @@ function getContext() {
 function latestContextTokenCounter(context) {
     const counter=context?.getTokenCountAsync||globalThis.getTokenCountAsync;
     return typeof counter==="function"?counter:null;
+}
+
+async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved, sourceFingerprint, erasureLedgerRevision, state, context, budget }) {
+    if (!identity?.valid || !memory || !retrieved || !Array.isArray(retrieved.claims) ||
+        !Array.isArray(retrieved.summaries) || !Number.isSafeInteger(erasureLedgerRevision) ||
+        !context || !state) return null;
+    const summariesById = new Map((memory.summaries || []).map(item => [item.id, item]));
+    const claimsById = new Map((memory.claims || []).map(item => [item.id, item]));
+    const summaries = [];
+    for (const item of retrieved.summaries) {
+        const source = summariesById.get(item.id);
+        if (!source || typeof source.contentHash !== "string" || !Number.isSafeInteger(source.revision)) return null;
+        summaries.push({ id: source.id, revision: source.revision, contentHash: source.contentHash });
+    }
+    const claims = [];
+    const visibility = [];
+    for (const selected of retrieved.claims) {
+        const claim = claimsById.get(selected.claimId);
+        if (!claim || !["verified", "manual"].includes(claim.groundingStatus) ||
+            !Array.isArray(claim.supportGroups) || !claim.supportGroups.length) return null;
+        const content = {
+            id: claim.id, kind: claim.kind, text: claim.text, certainty: claim.certainty,
+            polarity: claim.polarity, eventTime: claim.eventTime ?? null,
+            temporalQualifier: claim.temporalQualifier ?? null, sourceContentStatus: claim.sourceContentStatus ?? null,
+            relation: claim.relation, supportGroups: claim.supportGroups,
+            visibility: claim.visibility ?? null, circulationOrigin: claim.circulationOrigin ?? null,
+            visibilityLocation: claim.visibilityLocation ?? null
+        };
+        claims.push({ id: claim.id, contentHash: await sha256Hex(canonicalPromptFenceSerialization(content)) });
+        visibility.push({ claimId: claim.id, visibility: claim.visibility ?? null,
+            circulationOrigin: claim.circulationOrigin ?? null, visibilityLocation: claim.visibilityLocation ?? null });
+    }
+    const counter = latestContextTokenCounter(context);
+    if (typeof counter !== "function") return null;
+    if (!tokenizerFenceIds.has(counter)) tokenizerFenceIds.set(counter, "host-tokenizer-" + nextTokenizerFenceId++);
+    const tokenizerConfig = context.tokenizerConfig ?? context.tokenizer?.config ?? null;
+    const safeTokenizerConfig = tokenizerConfig == null ? null : JSON.parse(JSON.stringify(tokenizerConfig));
+    return {
+        chatId: identity.chatId, branchId: identity.branchId,
+        promptMode: "world", viewpoint: "narrator",
+        storyTime: typeof state.currentStoryDate === "string" ? state.currentStoryDate : null,
+        summaries, claims, sourceFingerprint,
+        erasureLedgerRevision,
+        visibility,
+        budget: structuredClone(budget),
+        tokenizer: {
+            identity: tokenizerFenceIds.get(counter),
+            version: String(context.tokenizerVersion ?? context.tokenizer?.version ?? "host-version-unreported"),
+            configuration: safeTokenizerConfig
+        },
+        pipelineVersion: "r4c-prompt-fence-1"
+    };
 }
 
 function getScenarioAdapterConfig(source=blueprint){if(!source)return{};const id=String(source.id??source.displayName??"default");const adapters=getExtensionSettings().adapters||{};if(adapters[id])return structuredClone(adapters[id]);try{return JSON.parse(localStorage.getItem(ADAPTER_CONFIG_PREFIX+id)||"{}");}catch{return{};}}
@@ -630,6 +686,7 @@ if (typeof globalThis.jQuery === "function") {
         onReady: async (loadedBlueprint, context, chat, contextSize, abort, type, request = {}) => {
             if (typeof request.isCurrent === "function" && !request.isCurrent()) return;
             const requestEpoch = ++interceptorEpoch;
+            const memoryGeneration = ++promptFenceGeneration;
             const requestIsCurrent = typeof request.isCurrent === "function" ? request.isCurrent : () => true;
             const thisChat = getChatKey(context);
             if (thisChat !== activeChatKey) {
@@ -674,6 +731,7 @@ if (typeof globalThis.jQuery === "function") {
                 isCurrent: () => requestIsCurrent() && requestEpoch === interceptorEpoch && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
             if (!sections || !requestIsCurrent() || requestEpoch !== interceptorEpoch || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) return;
+            let memoryFenceState = null;
             if (conversationMemoryStore) {
                 try {
                     const liveContext=getContext(), memoryIdentity=resolveConversationMemoryIdentity(liveContext||{});
@@ -693,11 +751,27 @@ if (typeof globalThis.jQuery === "function") {
                                 {identity:memoryIdentity,sourceFingerprint:snapshot.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}});
                             if(retrieved.status==="ok"&&retrieved.claims.length){
                                 const selected=new Set(retrieved.claims.map(item=>item.claimId));
-                                const content="[Conversation Memory — current world context; source-grounded claims only]\n"+
-                                    loaded.record.memory.claims.filter(item=>selected.has(item.id)).map(item=>"- "+item.text).join("\n");
+                                const selectedClaims=loaded.record.memory.claims.filter(item=>selected.has(item.id));
+                                const content="[Conversation Memory — derived world context; source-grounded claims only]\n"+
+                                    selectedClaims.map(item=>{
+                                        const tag=item.visibility==="public"?"[public] ":item.visibility==="private"
+                                            ?"[private"+(item.visibilityLocation?" | location: "+item.visibilityLocation:"")+"] "
+                                            :item.visibility==="rumor"?"[rumor"+(item.circulationOrigin?" | origin: "+item.circulationOrigin:"")+"] ":"";
+                                        return "- "+tag+item.text;
+                                    }).join("\n");
                                 const counter=latestContextTokenCounter(memoryContext);
                                 const baseText=sections.sections.filter(item=>item.content).map(item=>item.content).join("\n\n");
-                                if(content.length<=6500&&typeof counter==="function"&&providerLimit>reservedTokens){
+                                const ledgerRead=await conversationMemoryStore.readLedger(memoryIdentity);
+                                const ledgerRevision=ledgerRead.status==="valid"?(ledgerRead.record?.revision||0):
+                                    ledgerRead.status==="missing"?0:null;
+                                const fenceBudget={maxItems:24,maxCharacters:6000,providerLimit,reservedTokens};
+                                const dependencies=ledgerRevision===null?null:await buildMemoryPromptFenceDependencies({
+                                    identity:memoryIdentity,memory:loaded.record.memory,retrieved,
+                                    sourceFingerprint:snapshot.sourceFingerprint,erasureLedgerRevision:ledgerRevision,
+                                    state,context:memoryContext,budget:fenceBudget
+                                });
+                                const fence=dependencies?await createPromptGenerationFence(dependencies,content,memoryGeneration):null;
+                                if(content.length<=6500&&typeof counter==="function"&&providerLimit>reservedTokens&&fence){
                                     const [baseTokens,memoryTokens,totalTokens]=await Promise.all([
                                         counter.call(memoryContext,baseText),counter.call(memoryContext,content),
                                         counter.call(memoryContext,baseText+"\n\n"+content)
@@ -707,9 +781,26 @@ if (typeof globalThis.jQuery === "function") {
                                     const latest=getContext(),latestIdentity=resolveConversationMemoryIdentity(latest||{});
                                     const fresh=latestIdentity.valid&&latestIdentity.storageKey===memoryIdentity.storageKey&&Array.isArray(latest.chat)
                                         ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
+                                    const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                                    const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                                    const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
+                                    const freshRetrieved=latestMemory.status==="valid"&&fresh?.sourceFingerprint===snapshot.sourceFingerprint
+                                        ?await retrieveConversationMemory(latestMemory.record.memory,
+                                            {mode:"world",text:recent,terms:recent,currentChapterKey:chapterKey,claimIds:explicitIds,
+                                                entityIds,threadIds,recentChapterKeys:Array.isArray(state.recentChapterKeys)?state.recentChapterKeys.filter(x=>typeof x==="string").slice(0,20):[]},
+                                            {identity:latestIdentity,sourceFingerprint:fresh.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}})
+                                        :null;
+                                    const latestLedgerRevision=latestLedger.status==="valid"?(latestLedger.record?.revision||0):
+                                        latestLedger.status==="missing"?0:null;
+                                    const freshDependencies=latestLedgerRevision===null||freshRetrieved?.status!=="ok"?null:
+                                        await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemory.record.memory,
+                                            retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
+                                            erasureLedgerRevision:latestLedgerRevision,state:latestState,context:latest,budget:fenceBudget});
+                                    const fenceValid=freshDependencies&&await verifyPromptGenerationFence(fence,freshDependencies,content,promptFenceGeneration);
                                     if(validCounts&&Math.ceil(totalTokens)<=providerLimit-reservedTokens&&
-                                        fresh?.sourceFingerprint===snapshot.sourceFingerprint&&requestIsCurrent()&&
+                                        fresh?.sourceFingerprint===snapshot.sourceFingerprint&&fenceValid&&requestIsCurrent()&&
                                         requestEpoch===interceptorEpoch&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
+                                        memoryFenceState={fence,dependencies,content,generation:memoryGeneration,budget:fenceBudget};
                                         sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
                                             type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
                                             tokenAccounting:{tokens:Math.ceil(memoryTokens),isEstimate:false}});
@@ -719,6 +810,42 @@ if (typeof globalThis.jQuery === "function") {
                         }
                     }
                 } catch(error) { console.warn("[FictionLab] Conversation-memory retrieval omitted:",error?.code||"retrieval-unavailable"); }
+            }
+            if (memoryFenceState) {
+                try {
+                    const latest=getContext(), latestIdentity=resolveConversationMemoryIdentity(latest||{});
+                    const fresh=latestIdentity.valid&&latestIdentity.storageKey===resolveConversationMemoryIdentity(context).storageKey&&Array.isArray(latest.chat)
+                        ?await collectConversationSources(structuredClone(latest.chat),latestIdentity,latest):null;
+                    const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
+                    const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
+                    const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
+                    const recent=(fresh?.sources||[]).slice(-8).map(item=>item.text).join("\n").slice(0,12000);
+                    const chapterKey=typeof latestState.currentChapterKey==="string"?latestState.currentChapterKey:
+                        (typeof latestState.currentSceneKey==="string"?latestState.currentSceneKey:undefined);
+                    const explicitIds=Array.isArray(latestState.conversationMemoryClaimIds)?latestState.conversationMemoryClaimIds.filter(x=>typeof x==="string").slice(0,40):[];
+                    const entityIds=Array.isArray(latestState.activeEntityIds)?latestState.activeEntityIds.filter(x=>typeof x==="string").slice(0,40):[];
+                    const threadIds=Array.isArray(latestState.unresolvedThreadIds)?latestState.unresolvedThreadIds.filter(x=>typeof x==="string").slice(0,40):[];
+                    const freshRetrieved=latestMemory.status==="valid"&&fresh?.sourceFingerprint===latestMemory.record.memory.sourceFingerprint
+                        ?await retrieveConversationMemory(latestMemory.record.memory,
+                            {mode:"world",text:recent,terms:recent,currentChapterKey:chapterKey,claimIds:explicitIds,
+                                entityIds,threadIds,recentChapterKeys:Array.isArray(latestState.recentChapterKeys)?latestState.recentChapterKeys.filter(x=>typeof x==="string").slice(0,20):[]},
+                            {identity:latestIdentity,sourceFingerprint:fresh.sourceFingerprint,budget:{maxItems:24,maxCharacters:6000}})
+                        :null;
+                    const ledgerRevision=latestLedger.status==="valid"?(latestLedger.record?.revision||0):
+                        latestLedger.status==="missing"?0:null;
+                    const dependencies=ledgerRevision===null||freshRetrieved?.status!=="ok"?null:
+                        await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemory.record.memory,
+                            retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
+                            erasureLedgerRevision:ledgerRevision,state:latestState,context:latest,budget:memoryFenceState.budget});
+                    const valid=dependencies&&await verifyPromptGenerationFence(memoryFenceState.fence,dependencies,
+                        memoryFenceState.content,promptFenceGeneration);
+                    if(!valid||memoryFenceState.generation!==promptFenceGeneration||!requestIsCurrent()||
+                        requestEpoch!==interceptorEpoch||capturedChatEpoch!==chatEpoch||thisChat!==getChatKey(latest)) {
+                        sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
+                    }
+                } catch {
+                    sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
+                }
             }
             const setPrompt = context.setExtensionPrompt || globalThis.setExtensionPrompt;
             const injected = injectPromptAndCommit(setPrompt, sections.sections, lastInjectedPromptState, () => {
