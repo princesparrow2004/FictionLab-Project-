@@ -30,7 +30,7 @@ export async function deriveWholeMessageCoverage({
             !/^[a-f0-9]{64}$/i.test(source.sourceHash) || typeof source.text !== "string" ||
             !Number.isSafeInteger(source.sourceOrdinal) || source.sourceOrdinal < 0 ||
             ordinals.has(source.sourceOrdinal)) return reject("invalid-or-duplicate-source");
-        if (source.sourceOrdinal !== sources.indexOf(source)) return reject("source-order-mismatch");
+        if (source.sourceOrdinal !== bySource.size) return reject("source-order-mismatch");
         bySource.set(source.messageId, source);
         ordinals.add(source.sourceOrdinal);
     }
