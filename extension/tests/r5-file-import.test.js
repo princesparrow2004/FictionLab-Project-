@@ -17,7 +17,7 @@ test("import falls back to FileReader when File.text is unavailable", async () =
 
 test("import reports a clear error when neither browser file reader exists", async () => {
  await assert.rejects(
-  () => readScenarioFileText({}, { FileReaderImpl: null }),
+  () => readScenarioFileText({}, { FileReaderImpl: false }),
   /File\.text\(\) and FileReader are unavailable/
  );
 });
