@@ -90,6 +90,7 @@ test("actual production callback observes delayed state-load rejection after tim
         const interceptor = makeInterceptor(context, {
             blueprint,
             getContext: () => context,
+            getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
             renderStatus: () => {},
             loadChatState: () => stateLoad.promise,
             onRequest: value => { request = value; requestReady.resolve(value); }
