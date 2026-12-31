@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore, IDBRequest } from "fake-indexeddb";
 import { createPlaythroughState } from "../playthrough-state.js";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
 
@@ -52,7 +52,7 @@ async function openStore() {
 }
 
 test("real IndexedDB commits, rolls back an already-scheduled put, preserves the full old envelope, and recovers", async () => {
-    const { indexedDB, store } = await openStore();
+    const { store } = await openStore();
     const identity = resolvePlaythroughIdentity(context("real-idb-rollback"));
     const first = await store.write(identity, proposal(identity.chatId, "committed-before-abort", 0, 0));
     assert.equal(first.revision, 1);
@@ -76,7 +76,7 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     let observedAbort = false;
     const instrument = patchPutAfterScheduling({
         afterPut(call) {
-            assert.ok(call.request instanceof IDBObjectStore.prototype.put.constructor === false || call.request);
+            assert.ok(call.request instanceof IDBRequest, "put() must return a real IDBRequest");
             assert.equal(call.transaction.mode, "readwrite");
             call.transaction.addEventListener("abort", () => { observedAbort = true; }, { once: true });
             scheduled.resolve(call);
@@ -115,22 +115,33 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     assert.equal(recovered.generation, 1);
     assert.equal((await store.read(identity)).record.state.currentScene, "valid-after-abort");
 
-    // A separate real IDB uniqueness violation exercises request-error/transaction-abort rollback.
-    const db = await store.openDatabase();
-    db.close();
-    const upgrade = indexedDB.open("FictionLabBlueprints", 4);
-    await new Promise((resolve, reject) => {
-        upgrade.onupgradeneeded = () => upgrade.result.transaction.objectStore("playthroughStates")
-            .createIndex("uniqueBlueprintForErrorFixture", "blueprintId", { unique: true });
-        upgrade.onsuccess = resolve;
-        upgrade.onerror = () => reject(upgrade.error);
+    // A distinct storage-error path aborts after a real put() is queued. This
+    // models a transaction-level quota/storage failure without pretending the
+    // in-memory IndexedDB implementation can enforce an operating-system quota.
+    const errorScheduled = deferred();
+    let errorAbortObserved = false;
+    const errorInstrument = patchPutAfterScheduling({
+        afterPut(call) {
+            call.transaction.addEventListener("abort", () => { errorAbortObserved = true; }, { once: true });
+            errorScheduled.resolve(call);
+            queueMicrotask(() => call.transaction.abort());
+        }
     });
-    upgrade.result.close();
-    const errorStore = createPlaythroughStateStore({ indexedDB });
-    const otherIdentity = resolvePlaythroughIdentity(context("real-idb-constraint-error"));
-    await assert.rejects(errorStore.write(otherIdentity, proposal(otherIdentity.chatId, "constraint-must-rollback", 0, 0)));
-    const preserved = await errorStore.read(identity);
-    assert.equal(preserved.status, "valid");
-    assert.equal(preserved.record.revision, 3);
-    assert.equal(preserved.record.state.currentScene, "valid-after-abort");
+    try {
+        const failedWrite = errorStore.write(identity, proposal(identity.chatId, "storage-error-must-rollback", 3, 1));
+        const call = await errorScheduled.promise;
+        assert.ok(call.request instanceof IDBRequest);
+        assert.equal(errorInstrument.calls.length, 1);
+        await assert.rejects(failedWrite);
+        assert.equal(errorAbortObserved, true);
+    } finally {
+        errorInstrument.restore();
+    }
+    const afterStorageError = await errorStore.read(identity);
+    assert.deepEqual(afterStorageError.record, recovered, "transaction-level storage error must preserve the previous committed record");
+
+    // The store queue and database remain usable after both transaction aborts.
+    const afterErrorRecovery = await errorStore.write(identity, proposal(identity.chatId, "valid-after-storage-error", 4, 1));
+    assert.equal(afterErrorRecovery.revision, 5);
+    assert.equal((await errorStore.read(identity)).record.state.currentScene, "valid-after-storage-error");
 });
