@@ -749,7 +749,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                 return;
             }
             const state = stateLoad.state;
-            const adapterConfig = getScenarioAdapterConfig(blueprint);
+            const adapterConfig = (dependencies.getScenarioAdapterConfig || getScenarioAdapterConfig)(blueprint);
             const scanDepth = Math.max(1, Math.min(200, Number(adapterConfig.scanDepth) || settings.scanDepth));
             const result = evaluateScenario(blueprint, chat || [], state, {
                 mode: settings.mode, scanDepth, dateExtractor: adapterConfig.dateExtractor || null,
