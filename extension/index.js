@@ -927,7 +927,7 @@ if (typeof globalThis.jQuery === "function") {
                         Array.isArray(chat) && Array.isArray(fresh.sources)) {
                         const selectedClaimIds = new Set(freshRetrieved.claims.map(item => item.claimId));
                         const selectedSummaryIds = new Set(freshRetrieved.summaries.map(item => item.id));
-                        const selectedClaims = latestMemoryAfter.record.memory.claims.filter(item => selectedClaimIds.has(item.id));
+                        const selectedClaims = latestMemoryAfter.record.memory.claims;
                         const selectedSummaries = latestMemoryAfter.record.memory.summaries.filter(item => selectedSummaryIds.has(item.id));
                         const dialoguePlane = latestMemoryAfter.record.memory.dialoguePlane || {};
                         const dialogueMessageIds = [...(dialoguePlane.candidates || []), ...(dialoguePlane.archive || [])]
