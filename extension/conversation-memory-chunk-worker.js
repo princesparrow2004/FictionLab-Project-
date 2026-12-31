@@ -251,7 +251,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         if (sessions.get(session.identity.storageKey) === session) sessions.delete(session.identity.storageKey);
     }
 
-    async function failSession(session, code, retryable = false) {
+    async function failSession(session, code, retryable = false, diagnostic = null) {
         session.lost = true;
         abortSession(session, code === "cancelled" ? "cancelled" : "generation-failed");
         try {
@@ -264,10 +264,22 @@ export function createConversationMemoryChunkWorker(options = {}) {
             await jobs.fail(session.identity, session.job.jobId, session.job.leaseToken, code, { retryable });
         } catch (error) { report(error?.code || "storage-error", session.identity); }
         // Record the terminal outcome so getStatus can report it after the
-        // session closes and no active session remains.
+        // session closes and no active session remains. Keep the machine code
+        // separate from the human-readable diagnostic message.
         lastTerminal.set(session.identity.storageKey, {
             state: code === "cancelled" ? "cancelled" : (retryable ? "retry-scheduled" : "failed"),
-            progress: null, error: code
+            progress: null,
+            error: (diagnostic && diagnostic.message) || code,
+            errorCode: code,
+            diagnostic: diagnostic ? {
+                code: diagnostic.code,
+                httpStatus: diagnostic.httpStatus,
+                httpStatusText: diagnostic.httpStatusText,
+                phase: diagnostic.phase,
+                provider: diagnostic.provider,
+                message: diagnostic.message,
+                retryable: diagnostic.retryable
+            } : null
         });
         // The session is terminal: clear any running-chunk lease-expiry watchdog
         // timer so getStatus reports the terminal outcome instead of retry-scheduled.
@@ -332,13 +344,25 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 !Array.isArray(response.knowledge.transitions)) {
                 const rawCode = response?.status === "success" ? "invalid-response" : (response?.status || "provider-error");
                 const code = safeCode(rawCode);
+                const diagnostic = response?.diagnostic || null;
+                // Prefer the adapter's structured classification (e.g.
+                // authentication-failed) over the generic transport code so the
+                // specific diagnostic reaches the UI instead of being replaced
+                // by a generic status code (R6G.7).
+                const sessionCode = (diagnostic && diagnostic.code) || code;
                 if (PROFILE_BLOCKERS.has(rawCode)) {
                     await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
                         chunk.leaseToken, code, { retryable: false });
-                    await failSession(session, rawCode, false);
+                    await failSession(session, sessionCode, false, diagnostic);
                     return;
                 }
                 const retryable = RETRYABLE.has(rawCode) || (RETRYABLE.has(code) && !PROFILE_BLOCKERS.has(rawCode));
+                if (!retryable) {
+                    await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
+                        chunk.leaseToken, code, { retryable: false });
+                    await failSession(session, sessionCode, false, diagnostic);
+                    return;
+                }
                 await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
                     chunk.leaseToken, code, { retryable, retryAt: retryable
                         ? new Date(Date.parse(now()) + retryDelay(chunk.attempts)).toISOString() : null });
@@ -391,6 +415,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
     }
 
     async function inspectSession(session) {
+        if (session.lost) return;
         const listed = await chunkStore.listChunks(session.identity, session.generationId);
         if (stopped) return;
         if (listed.status !== "valid") {
@@ -478,7 +503,11 @@ export function createConversationMemoryChunkWorker(options = {}) {
             return;
         }
         if (chunks.some(chunk => chunk.status === "failed" || chunk.status === "cancelled" || chunk.status === "stale")) {
-            await failSession(session, "unknown-provider-error", false);
+            // Preserve the adapter's structured diagnostic if one was already
+            // recorded, so the failure details reach the UI instead of being
+            // replaced by a generic unknown-provider-error code (R6G.7).
+            const terminal = lastTerminal.get(session.identity.storageKey);
+            await failSession(session, "unknown-provider-error", false, terminal?.diagnostic || null);
             return;
         }
         if (scheduleChunkRetry(session, chunks)) return;
@@ -608,7 +637,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (terminal) return terminal;
             return { state: "idle", progress: null, error: null };
         }
-        if (session.lost) return { state: "failed", progress: null, error: "session interrupted" };
+        if (session.lost) return { state: "failed", progress: null, error: "session interrupted", errorCode: "session-interrupted" };
         try {
             const listed = await chunkStore.listChunks(identity, session.generationId);
             if (listed.status === "valid" && Array.isArray(listed.chunks)) {
@@ -620,7 +649,12 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 const waiting = chunks.filter(item => item.status === "retry_wait").length;
                 const planned = chunks.filter(item => item.status === "planned").length;
                 const progress = total > 0 ? { completed, total, running, waiting, failed, planned } : null;
-                if (failed > 0) return { state: "failed", progress, error: "one or more chunks failed" };
+                if (failed > 0) {
+                    const failedChunk = chunks.find(item => item.status === "failed" || item.status === "cancelled" || item.status === "stale");
+                    return { state: "failed", progress,
+                        error: "one or more chunks failed",
+                        errorCode: failedChunk?.lastErrorCode || "provider-error" };
+                }
                 if (waiting > 0) return { state: "retry-scheduled", progress, error: null };
                 if (running > 0) return { state: "extracting-chunks", progress, error: null };
                 if (planned > 0 || completed === 0) return { state: "planning-extraction", progress, error: null };

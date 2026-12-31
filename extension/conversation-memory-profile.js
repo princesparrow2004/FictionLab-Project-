@@ -26,7 +26,12 @@ const CHAT_COMPLETION_SAMPLERS = Object.freeze({
     claude: ["temperature", "top_p", "top_k"],
     makersuite: ["temperature", "top_p"],
     vertexai: ["temperature", "top_p"],
-    azure_openai: ["temperature", "top_p", "frequency_penalty", "presence_penalty"]
+    azure_openai: ["temperature", "top_p", "frequency_penalty", "presence_penalty"],
+    // NanoGPT is an OpenAI-compatible chat-completion backend reached through a
+    // fixed provider endpoint with a saved bearer key (no active-chat fallback).
+    // Its sampler surface matches the general OpenAI path plus NanoGPT-specific
+    // body parameters (min_p, repetition_penalty).
+    nanogpt: ["temperature", "top_p", "top_k", "min_p", "repetition_penalty"]
 });
 
 const TEXT_COMPLETION_SAMPLERS = Object.freeze({
@@ -79,7 +84,18 @@ function profileFamily(profile, apiMap) {
             throw Object.assign(new Error("This provider profile has no saved region/endpoint; using it could fall back to active chat connection settings."), { code: "unsupported-profile" });
         }
         if (source === "openrouter" && String(profile["openrouter-providers"] || "").trim()) {
-            throw Object.assign(new Error("OpenRouter profiles with provider-routing overrides are not supported by the Memory adapter."), { code: "unsupported-profile" });
+            // OpenRouter provider-routing overrides can be passed through isolated
+            // per-request without touching active chat settings, but they must be
+            // a valid provider list. Malformed overrides are rejected fail-closed
+            // at selection time so they are never silently discarded or applied.
+            try {
+                const providers = JSON.parse(String(profile["openrouter-providers"]));
+                if (!Array.isArray(providers) || !providers.every(item => typeof item === "string" && item.trim())) {
+                    throw new Error("invalid provider list");
+                }
+            } catch {
+                throw Object.assign(new Error("OpenRouter provider-routing override is not a valid provider list; Memory requests cannot safely apply routing overrides."), { code: "unsupported-profile" });
+            }
         }
         return { family: "chat-completion", source, allowed };
     }
@@ -95,7 +111,7 @@ function profileFamily(profile, apiMap) {
     throw Object.assign(new Error("This saved profile family is not supported for Memory generation."), { code: "unsupported-profile" });
 }
 
-function buildSamplerPayload(family, settings) {
+function buildSamplerPayload(family, settings, profile = undefined) {
     const payload = {};
     const keys = family.allowed;
     const values = {
@@ -114,6 +130,22 @@ function buildSamplerPayload(family, settings) {
     if (family.family === "chat-completion") {
         payload.additional_parameters = {};
         payload.custom_prompt_post_processing = "";
+    }
+    // OpenRouter provider-routing overrides are passed through isolated per
+    // request. They come from the saved Memory profile only (validated at
+    // selection time), never from active chat settings, and are not merged into
+    // the host's active connection. `family.provider` holds the isolated source
+    // as returned by inspectProfile (validateProfile source).
+    if (family.provider === "openrouter" && profile) {
+        const rawProviders = profile["openrouter-providers"];
+        if (rawProviders !== undefined && rawProviders !== null && String(rawProviders).trim()) {
+            try {
+                const providers = JSON.parse(String(rawProviders));
+                if (Array.isArray(providers) && providers.every(item => typeof item === "string" && item.trim())) {
+                    payload.provider = providers.map(item => item.trim());
+                }
+            } catch { /* malformed overrides are rejected at selection time */ }
+        }
     }
     return payload;
 }
@@ -205,27 +237,158 @@ function profileAvailabilityStatus(error) {
     return /Connection Manager is not available/i.test(error?.message || "") ? "manager-disabled" : "profile-unavailable";
 }
 
-function errorStatus(error, timedOut, externalSignal) {
-    if (timedOut || error?.code === "memory-timeout") return "timeout";
-    if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") return "cancelled";
-    const code = String(error?.code || error?.error?.code || "").toLowerCase();
-    const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status);
-    if (code === "missing-profile") return "missing-profile";
-    if (code === "unsupported-profile") return "unsupported-profile";
-    if (code === "manager-disabled" || /Connection Manager is not available/i.test(error?.message || "")) return "manager-disabled";
-    if (code === "unsupported-host-api") return "unsupported-host-api";
-    if (code === "invalid-response") return "invalid-response";
-    if (code === "profile-unavailable") return "profile-unavailable";
-    if (status === 401 || /invalid[_ -]?api[_ -]?key|unauthorized|authentication/i.test(code)) return "authentication-failed";
-    if (status === 403 || /forbidden|permission[_ -]?denied|not[_ -]?authorized/i.test(code)) return "authorization-failed";
-    if ([400, 404, 405, 413, 422].includes(status) || /invalid[_ -]?request|bad[_ -]?request|model[_ -]?not[_ -]?found|unsupported[_ -]?model|context[_ -]?length/i.test(code)) {
-        return /model[_ -]?not[_ -]?found|unsupported[_ -]?model/i.test(code) ? "unsupported-model" : "invalid-request";
+const escapeHtmlDiagnostic = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+})[char]);
+
+// Maximum length of a human-readable diagnostic message. Keeps diagnostics
+// bounded and prevents them from becoming a storage channel for large payloads.
+const DIAGNOSTIC_MESSAGE_MAX = 220;
+
+// Provider names surfaced in diagnostics are safe, host-derived classifications,
+// never raw provider output or conversation content.
+const PROVIDER_DISPLAY_NAMES = Object.freeze({
+    openai: "OpenAI", openrouter: "OpenRouter", deepseek: "DeepSeek", mistralai: "Mistral AI",
+    groq: "Groq", xai: "xAI", claude: "Anthropic Claude", makersuite: "Google AI Studio",
+    vertexai: "Google Vertex AI", azure_openai: "Azure OpenAI", nanogpt: "NanoGPT"
+});
+
+function providerDisplayName(source) {
+    if (!source || typeof source !== "string") return null;
+    return Object.prototype.hasOwnProperty.call(PROVIDER_DISPLAY_NAMES, source)
+        ? PROVIDER_DISPLAY_NAMES[source] : String(source);
+}
+
+// Returns a safe, derived human-readable message for a classified error. Raw
+// provider messages are never propagated: they can contain credentials, keys or
+// private content, and the host does not attach HTTP status codes to the errors
+// it throws (see R6F root-cause notes). A derived message is actionable without
+// exposing provider output.
+function diagnosticMessage(code, httpStatus, provider) {
+    const providerName = provider ? ` ${provider}` : "";
+    const statusText = Number.isFinite(httpStatus) ? ` (HTTP ${httpStatus})` : "";
+    switch (code) {
+        case "authentication-failed": return `Authentication failed${providerName}: the provider rejected the saved credentials.`;
+        case "authorization-failed": return `Authorization failed${providerName}: the provider refused the request.`;
+        case "invalid-request": return `Invalid request${providerName}: the provider could not process the request.`;
+        case "unsupported-model": return `Unsupported model${providerName}: the provider does not recognize the requested model.`;
+        case "rate-limited": return `Rate limited${providerName}: the provider is throttling requests. Try again later.`;
+        case "provider-server-error": return `Provider server error${providerName}${statusText}.`;
+        case "network-error": return `Network error: could not reach the provider${providerName}.`;
+        case "timeout": return "The provider request timed out.";
+        case "cancelled": return "The provider request was cancelled.";
+        case "invalid-response": return "The provider returned an invalid or unparseable response.";
+        case "missing-profile": return "No Memory profile is selected.";
+        case "unsupported-profile": return "The selected Memory profile is not supported for Memory generation.";
+        case "manager-disabled": return "SillyTavern Connection Manager is not available.";
+        case "profile-unavailable": return "Saved Memory profiles are unavailable.";
+        case "unsupported-host-api": return "The host request service is unavailable or has an incompatible contract.";
+        default: return `Provider request failed${providerName}${statusText}. No safe diagnostic information was available.`;
     }
-    if (status === 429 || /rate[_ -]?limit|too[_ -]?many[_ -]?requests/i.test(code)) return "rate-limited";
-    if (Number.isFinite(status) && status >= 500 && status <= 599) return "provider-server-error";
-    if (/econnreset|econnrefused|etimedout|enotfound|eai_again|networkerror|fetch[_ -]?failed|socket[_ -]?hang[_ -]?up/i.test(code)) return "network-error";
-    if (error?.name === "TypeError" && /fetch|network|socket/i.test(error?.message || "")) return "network-error";
-    return "unknown-provider-error";
+}
+
+// Bounded, structured diagnostic representation. Safe to propagate from the
+// provider adapter through the worker to the UI and to persist. Never contains
+// API keys, bearer tokens, authorization headers, credential URLs, raw request
+// payloads or unbounded raw response bodies.
+function sanitizeDiagnosticString(value) {
+    if (value === null || value === undefined) return "";
+    let text = String(value);
+    // Strip control characters except common whitespace.
+    text = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+    // Redact credential-bearing patterns so diagnostics cannot become a key or
+    // token storage channel.
+    text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
+    text = text.replace(/Authorization\s*:\s*\S+/gi, "Authorization: [redacted]");
+    text = text.replace(/sk-[A-Za-z0-9]{16,}/g, "[redacted]");
+    text = text.replace(/gsk-[A-Za-z0-9]{16,}/g, "[redacted]");
+    text = text.replace(/sk-or-v1-[A-Za-z0-9]{16,}/g, "[redacted]");
+    text = text.replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&]+/gi, "$1=[redacted]");
+    // Escape unsafe markup.
+    text = escapeHtmlDiagnostic(text);
+    if (text.length > DIAGNOSTIC_MESSAGE_MAX) {
+        text = text.slice(0, DIAGNOSTIC_MESSAGE_MAX).replace(/\s+$/, "") + "\u2026";
+    }
+    return text;
+}
+
+const RETRYABLE_CODES = new Set(["timeout", "network-error", "rate-limited", "provider-server-error"]);
+
+function phaseLabel(phase) {
+    return ["before-dispatch", "transport", "parsing", "extraction"].includes(phase) ? phase : "transport";
+}
+
+/**
+ * Builds a structured, machine-readable + human-readable diagnostic for a
+ * provider/host failure. Keeps stable codes separate from human messages.
+ * The host (ConnectionManagerRequestService -> ChatCompletionService) throws
+ * plain Error objects on provider HTTP failures without attaching an HTTP
+ * status code, so httpStatus is null unless the caller or a future host
+ * attaches one; classification then falls back to the error code/message.
+ * @param {Error} error
+ * @param {boolean} timedOut
+ * @param {AbortSignal|undefined} externalSignal
+ * @param {string} phase - before-dispatch | transport | parsing | extraction
+ * @param {string|undefined} providerSource - isolated saved profile provider
+ * @returns {{code:string, httpStatus:number|null, httpStatusText:string|null, phase:string, provider:string|null, message:string, retryable:boolean}}
+ */
+function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource) {
+    const provider = providerDisplayName(providerSource);
+    const currentPhase = phaseLabel(phase);
+    if (timedOut || error?.code === "memory-timeout") {
+        return { code: "timeout", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
+            message: diagnosticMessage("timeout", null, provider), retryable: true };
+    }
+    if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR" || error?.code === "cancelled") {
+        return { code: "cancelled", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
+            message: diagnosticMessage("cancelled", null, provider), retryable: false };
+    }
+    const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status);
+    const rawCode = String(error?.code || error?.error?.code || "").toLowerCase();
+    const message = sanitizeDiagnosticString(error?.message);
+
+    let code;
+    if (rawCode === "missing-profile") code = "missing-profile";
+    else if (rawCode === "unsupported-profile") code = "unsupported-profile";
+    else if (rawCode === "manager-disabled" || /Connection Manager is not available/i.test(error?.message || "")) code = "manager-disabled";
+    else if (rawCode === "unsupported-host-api") code = "unsupported-host-api";
+    else if (rawCode === "invalid-response") code = "invalid-response";
+    else if (rawCode === "profile-unavailable") code = "profile-unavailable";
+    else if (status === 401 || /invalid[_ -]?api[_ -]?key|unauthorized|authentication/i.test(rawCode)
+        || /invalid[_ -]?api[_ -]?key|unauthorized|authentication|credential/i.test(message)) code = "authentication-failed";
+    else if (status === 403 || /forbidden|permission[_ -]?denied|not[_ -]?authorized/i.test(rawCode)
+        || /forbidden|permission[_ -]?denied|not[_ -]?authorized/i.test(message)) code = "authorization-failed";
+    else if ([400, 404, 405, 413, 422].includes(status)
+        || /invalid[_ -]?request|bad[_ -]?request|model[_ -]?not[_ -]?found|unsupported[_ -]?model|context[_ -]?length/i.test(rawCode)
+        || /invalid[_ -]?request|bad[_ -]?request|model[_ -]?not[_ -]?found|unsupported[_ -]?model|context[_ -]?length/i.test(message)) {
+        code = (/model[_ -]?not[_ -]?found|unsupported[_ -]?model/i.test(rawCode)
+            || /model[_ -]?not[_ -]?found|unsupported[_ -]?model/i.test(message)) ? "unsupported-model" : "invalid-request";
+    }
+    else if (status === 429 || /rate[_ -]?limit|too[_ -]?many[_ -]?requests/i.test(rawCode)
+        || /rate[_ -]?limit|too[_ -]?many[_ -]?requests/i.test(message)) code = "rate-limited";
+    else if (Number.isFinite(status) && status >= 500 && status <= 599) code = "provider-server-error";
+    else if (/econnreset|econnrefused|etimedout|enotfound|eai_again|networkerror|fetch[_ -]?failed|socket[_ -]?hang[_ -]?up/i.test(rawCode)
+        || /econnreset|econnrefused|etimedout|enotfound|eai_again|networkerror|fetch[_ -]?failed|socket[_ -]?hang[_ -]?up/i.test(message)) code = "network-error";
+    else if (error?.name === "TypeError" && /fetch|network|socket/i.test(error?.message || "")) code = "network-error";
+    else code = "unknown-provider-error";
+
+    return {
+        code,
+        httpStatus: Number.isFinite(status) ? status : null,
+        httpStatusText: null,
+        phase: currentPhase,
+        provider,
+        message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider)),
+        retryable: RETRYABLE_CODES.has(code)
+    };
+}
+
+/**
+ * Backward-compatible machine-readable code only. Callers that need the full
+ * structured diagnostic should use buildDiagnostic directly.
+ */
+function errorStatus(error, timedOut, externalSignal) {
+    return buildDiagnostic(error, timedOut, externalSignal, "transport", undefined).code;
 }
 
 /**
@@ -383,6 +546,11 @@ export function createMemoryProfileAdapter({
             // Attach handlers now so an early rejection is never unhandled.
             void aborted.catch(() => {});
             void timeout.catch(() => {});
+            let family = null;
+            // Tracks where in the request lifecycle a failure occurred, so the
+            // diagnostic can distinguish before-dispatch, transport, parsing and
+            // extraction failures (R6G.2).
+            let phase = "before-dispatch";
             try {
                 const service = await getService();
                 let profiles;
@@ -398,10 +566,12 @@ export function createMemoryProfileAdapter({
                 if (!profiles.some(item => item?.id === profileId)) {
                     throw Object.assign(new Error("Selected profile is no longer supported by the host Connection Manager."), { code: "unsupported-profile" });
                 }
-                const family = inspectProfile(profile, service);
+                const family_ = inspectProfile(profile, service);
+                family = family_;
                 if (controller.signal.aborted) throw Object.assign(new Error("Memory request was cancelled before provider dispatch."), { name: "AbortError" });
                 const generation = getGenerationSettings();
-                const payload = buildSamplerPayload(family, generation);
+                const payload = buildSamplerPayload(family, generation, profile);
+                phase = "transport";
                 const response = await Promise.race([
                     service.sendRequest(profileId, structured ? String(prompt || "") + "\n\n" + KNOWLEDGE_RESPONSE_INSTRUCTIONS : prompt, generation.maxTokens, {
                         stream: false,
@@ -414,10 +584,12 @@ export function createMemoryProfileAdapter({
                     timeout,
                     aborted
                 ]);
+                phase = "parsing";
                 const parsed = parseStructuredResponse(response, structured);
                 if (!structured && (parsed.observations.length || parsed.disclosures.length || parsed.knowledgeTransitions.length)) {
                     throw Object.assign(new Error("Legacy claim-only requests cannot publish knowledge-plane records."), { code: "invalid-response" });
                 }
+                phase = "extraction";
                 const grounded = structured
                     ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
@@ -441,8 +613,22 @@ export function createMemoryProfileAdapter({
                 return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted,
                     knowledge: knowledge.accepted };
             } catch (error) {
-                const status = errorStatus(error, timedOut, signal);
-                return { status, error: "Memory provider request failed.", code: status };
+                const diagnostic = buildDiagnostic(error, timedOut, signal, phase, family?.provider);
+                return {
+                    status: diagnostic.code,
+                    error: diagnostic.message,
+                    code: diagnostic.code,
+                    // Bounded structured diagnostic, safe to surface in the UI and persist.
+                    diagnostic: {
+                        code: diagnostic.code,
+                        httpStatus: diagnostic.httpStatus,
+                        httpStatusText: diagnostic.httpStatusText,
+                        phase: diagnostic.phase,
+                        provider: diagnostic.provider,
+                        message: diagnostic.message,
+                        retryable: diagnostic.retryable
+                    }
+                };
             } finally {
                 if (timer !== null) clearTimer(timer);
                 if (abortListener) controller.signal.removeEventListener("abort", abortListener);
@@ -460,20 +646,20 @@ export function createMemoryProfileAdapter({
         if(signal?.aborted)return{status:"cancelled"};const profileId=getSelection();if(!profileId)return{status:"missing-profile"};
         const key=identity.storageKey+":"+sourceFingerprint+":hierarchy:"+kind+":"+(input.expectedChildIds||input.expectedClaimIds||[]).join(",");
         if(inFlight.has(key))return inFlight.get(key);
-        const task=(async()=>{let timer=null;const controller=new AbortController();const abort=()=>controller.abort(signal?.reason||"cancelled");signal?.addEventListener?.("abort",abort,{once:true});
+        const task=(async()=>{let timer=null;let family=null;const controller=new AbortController();const abort=()=>controller.abort(signal?.reason||"cancelled");signal?.addEventListener?.("abort",abort,{once:true});
           try{const service=await getService();const profiles=service.getSupportedProfiles();if(!Array.isArray(profiles)||!profiles.some(p=>p?.id===profileId))return{status:"missing-profile"};
-            const family=inspectProfile(service.getProfile(profileId),service),settings=getGenerationSettings();
+            family=inspectProfile(service.getProfile(profileId),service);const settings=getGenerationSettings();
             const prompt="Generate one grounded "+kind+" summary. Return JSON only: summary, claimIds, sourceRanges, childIds, chronology, unresolvedThreads, uncertainty, speakerAttribution, contradictions, dialogueReferences. Include all expected references exactly once; never invent support, chronology, attribution or dialogue. Preserve uncertainty and contradictions.\n"+JSON.stringify(input);
             // The host request service owns its transport deadline. The adapter
             // still forwards cancellation; racing a second timer here can expire
             // a healthy provider request while the host is serializing its prompt.
             const response=await service.sendRequest(profileId,prompt,settings.maxTokens,
                 {stream:false,signal:controller.signal,extractData:true,includePreset:false,includeInstruct:false,instructSettings:{}},
-                buildSamplerPayload(family,settings));
+                buildSamplerPayload(family,settings,service.getProfile(profileId)));
             const raw=typeof response==="string"?response:response?.content;if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
             let record;try{record=JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i,"").replace(/\s*\u0060{3}$/i,""));}catch{return{status:"invalid-response"};}
             return{status:"success",record};
-          }catch(error){return{status:errorStatus(error,false,signal)};}finally{signal?.removeEventListener?.("abort",abort);}
+          }catch(error){const diagnostic=buildDiagnostic(error,false,signal,"transport",family?.provider);return{status:diagnostic.code,error:diagnostic.message,code:diagnostic.code,diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,httpStatusText:diagnostic.httpStatusText,phase:diagnostic.phase,provider:diagnostic.provider,message:diagnostic.message,retryable:diagnostic.retryable}};}finally{signal?.removeEventListener?.("abort",abort);}
         })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}
     }
 
@@ -530,7 +716,7 @@ export function createMemoryProfileAdapter({
                 const response = await service.sendRequest(profileId, prompt, settings.maxTokens,
                     { stream: false, signal: controller.signal, extractData: true,
                         includePreset: false, includeInstruct: false, instructSettings: {} },
-                    buildSamplerPayload(family, settings));
+                    buildSamplerPayload(family, settings, service.getProfile(profileId)));
                 const raw = typeof response === "string" ? response : response?.content;
                 if (typeof raw !== "string" || !raw.trim() || raw.length > 250000) return { status: "invalid-response" };
                 let record;
@@ -538,7 +724,11 @@ export function createMemoryProfileAdapter({
                 catch { return { status: "invalid-response" }; }
                 return { status: "success", record };
             } catch (error) {
-                return { status: errorStatus(error, false, signal) };
+                const diagnostic = buildDiagnostic(error, false, signal, "transport", family?.provider);
+                return { status: diagnostic.code, error: diagnostic.message, code: diagnostic.code,
+                    diagnostic: { code: diagnostic.code, httpStatus: diagnostic.httpStatus,
+                        httpStatusText: diagnostic.httpStatusText, phase: diagnostic.phase,
+                        provider: diagnostic.provider, message: diagnostic.message, retryable: diagnostic.retryable } };
             } finally {
                 signal?.removeEventListener?.("abort", abort);
             }

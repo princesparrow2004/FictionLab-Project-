@@ -156,6 +156,11 @@
 .fl-memory-panel>summary{padding:.75rem;cursor:pointer;font-weight:700}
 #fl-memory-content{padding:.55rem;min-width:0}
 .fl-memory-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.4rem;font-size:.8rem}
+.fl-memory-status-line{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;font-size:.8rem}
+.fl-memory-progress{font-size:.78rem;opacity:.85;white-space:nowrap}
+.fl-memory-error-label{font-size:.72rem;font-weight:700;white-space:nowrap}
+.fl-memory-error-detail{font-size:.78rem;opacity:.85;max-width:34ch;overflow-wrap:anywhere;white-space:normal}
+.fl-memory-error{font-size:.78rem;color:var(--SmartThemeQuoteColor,#f88);overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:.2rem;align-items:center}
 .fl-memory-explanation,.fl-memory-api p,.fl-memory-empty{font-size:.78rem;opacity:.8}
 .fl-memory-api{margin:.55rem 0;padding:.55rem;border:1px solid var(--SmartThemeBorderColor,#555);border-radius:.4rem}
 .fl-memory-api p{margin:.25rem 0 0}
@@ -178,7 +183,6 @@
 .fl-memory-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem}
 .fl-memory-actions button{min-width:0;min-height:2.4rem;white-space:normal;overflow-wrap:anywhere}
 .fl-memory-actions .danger{border-color:var(--SmartThemeQuoteColor,#c66)}
-.fl-memory-error{color:var(--SmartThemeQuoteColor,#f88);overflow-wrap:anywhere}
 .fl-memory-summaries p{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){.fl-memory-actions{grid-template-columns:minmax(0,1fr)}#fl-memory-content{padding:.4rem}}
 
@@ -784,7 +788,10 @@ textarea.fl-field { min-height: 5rem; resize: vertical; }
 }
 
 /* ---- FictionLab dark-theme form controls (scoped to extension containers) ---- */
-/* Checkboxes keep compact native dimensions; never stretch into a full-width bar. */
+/* Checkboxes keep compact native dimensions; never stretch into a full-width bar.
+   The host stylesheet declares input[type='checkbox'] { display: grid; width: var(--mainFontSize); ... }.
+   width: auto alone cannot override a grid cell stretching to fill its container, so
+   reset the box model to inline-grid, scoped strictly to extension checkboxes. */
 #fl-runtime-panel input[type="checkbox"],
 .fl-memory-panel input[type="checkbox"],
 #fl-memory-content input[type="checkbox"] {
@@ -798,6 +805,8 @@ textarea.fl-field { min-height: 5rem; resize: vertical; }
     border: 1px solid #2a2d36;
     color: #eee;
     vertical-align: middle;
+    display: inline-grid;
+    place-content: center;
 }
 
 /* Text/number inputs, selects and textareas: dark background, visible border,

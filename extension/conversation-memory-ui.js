@@ -73,17 +73,24 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
 function renderExecutionStatus(status) {
     const state = EXECUTION_STATES.includes(status.state) ? status.state : "idle";
     const progress = status.progress;
+    const error = status.error || null;
+    const diagnostic = status.diagnostic || null;
     let progressHtml = "";
     if (progress && typeof progress === "object" && Number.isFinite(progress.completed) && Number.isFinite(progress.total) && progress.total > 0) {
         const pct = Math.round((progress.completed / progress.total) * 100);
-        progressHtml = `<span class="fl-memory-progress" aria-label="${escapeHtml(STATE_LABELS[state])} progress">${escapeHtml(pct)}% (${escapeHtml(String(progress.completed))} of ${escapeHtml(String(progress.total))})</span>`;
+        progressHtml = `<span class="fl-memory-progress" aria-label="${escapeHtml(STATE_LABELS[state])} progress">${escapeHtml(pct)}%</span>`;
     }
     let errorHtml = "";
-    if (status.error && status.state === "failed") {
-        errorHtml = `<span class="fl-memory-error" role="alert">${escapeHtml(String(status.error))}</span>`;
+    if (error && status.state === "failed") {
+        // Surface the sanitized human-readable diagnostic message when available,
+        // otherwise fall back to the stored error code text. Never show both raw
+        // code fragments concatenated together.
+        const humanMessage = diagnostic && diagnostic.message ? diagnostic.message : escapeHtml(String(error));
+        errorHtml = `<span class="fl-memory-error" role="alert"><span class="fl-memory-error-label">${escapeHtml(STATE_LABELS.failed)}:</span><span class="fl-memory-error-detail">${humanMessage}</span></span>`;
     }
     return `<section class="fl-memory-execution" aria-label="Memory generation execution status">
-        <strong>Generation status:</strong> <span class="fl-memory-state fl-memory-state-${state}" role="status">${escapeHtml(STATE_LABELS[state])}</span>${progressHtml}${errorHtml}
+        <strong>Generation status:</strong>
+        <div class="fl-memory-status-line"><span class="fl-memory-state fl-memory-state-${state}" role="status">${escapeHtml(STATE_LABELS[state])}</span>${progressHtml}${errorHtml}</div>
     </section>`;
 }
 

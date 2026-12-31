@@ -136,21 +136,93 @@ Form controls in the Memory panel (such as the Automatic memory generation check
 
 Memory generation uses SillyTavern's public-but-undocumented `ConnectionManagerRequestService` to send requests to an independently selected saved profile. The active chat connection, credentials and sampler settings are never switched. Minimum verified host release: SillyTavern 1.20.2.
 
-Chat Completion provider mappings (sampler allowlists):
-- OpenAI, OpenRouter (no provider-routing overrides), DeepSeek, Mistral, Groq, xAI: temperature, top_p, frequency_penalty, presence_penalty.
-- Claude: temperature, top_p, top_k (requires a `claude-*` model ID).
-- Gemini via Makersuite / Vertex AI: temperature, top_p only (requires a `gemini-*` model ID; no Gemini safety settings are sent). `gemini-3.5-flash-lite` is a supported configuration, not a mandatory dependency.
-- Azure OpenAI: temperature, top_p, frequency_penalty, presence_penalty (requires a saved endpoint/region URL).
+### Verified host request contract
 
-Text Completion backend mappings (sampler allowlists):
-- KoboldCpp: temperature, top_p, top_k, min_p, rep_pen (requires a saved endpoint).
-- Ooba, Tabby, Aphrodite, vLLM: temperature, top_p, top_k, min_p, repetition_penalty (requires a saved endpoint).
+Memory generation routes through SillyTavern's public `ConnectionManagerRequestService` (`public/scripts/extensions/shared.js`, installed with SillyTavern core). The authoritative contract used by the adapter:
+
+- `ConnectionManagerRequestService.sendRequest(profileId, prompt, maxTokens, custom = { stream, signal, extractData, includePreset, includeInstruct, instructSettings }, overridePayload = {})`
+  - `profileId` selects a saved connection profile; the host resolves endpoint, credentials and sampler isolation from that profile only.
+  - `prompt` is the message(s) sent to the provider.
+  - `maxTokens` maps to `max_tokens` in the request payload.
+  - `custom.stream=false`, `custom.signal` (AbortSignal), `custom.extractData=true`, `custom.includePreset=false`, `custom.includeInstruct=false`, `custom.instructSettings={}` prevent the host from inheriting the active chat preset/instruct/sampler settings.
+  - `overridePayload` is spread into the chat-completion payload (sampler fields, `provider` routing, etc.) and wins over profile defaults.
+- Response shape: `{ content: string, reasoning?: string }` when `extractData=true`; content is extracted by the host via `extractMessageFromData`.
+- Failure: the host throws plain `Error` objects on provider HTTP/transport failures. It does **not** attach an HTTP status code to the thrown error (verified against `ChatCompletionService.sendRequest` → `/api/backends/chat-completions/generate` → provider backend). Classification therefore derives from the error code/message, not a status header.
+- Abort propagation: the supplied `signal` aborts the host fetch; the adapter races a bounded timeout and an abort promise against `sendRequest`.
+
+Host source inspected: `public/scripts/extensions/shared.js` (`ConnectionManagerRequestService`, `validateProfile`, `getSupportedProfiles`, `getProfile`), `public/scripts/custom-request.js` (`ChatCompletionService.processRequest`/`sendRequest`, `createRequestData`), `src/endpoints/backends/chat-completions.js` (server-side Makersuite/VertexAI/OpenRouter/NanoGPT backends), `public/scripts/slash-commands.js` (`CONNECT_API_MAP`), `public/scripts/openai.js` (`chat_completion_sources`).
+
+### Gemini (Makersuite) `gemini-3.5-flash-lite` root cause
+
+The reported `unknown-provider-error` for Google AI Studio / Makersuite Gemini 3.5 Flash Lite was investigated against the real host contract and is **not** caused by sampler rejection, incorrect `sendRequest()` arguments, or an unexpected response shape.
+
+Root cause: Gemini 3.5 Flash Lite and Gemini 4 models are "no sampling" models. The host's `sendMakerSuiteRequest` (`src/endpoints/backends/chat-completions.js`) deletes `temperature`, `topP`, `topK`, and `candidateCount` from the Gemini `generationConfig` for `noSamplingModel` models (`/gemini-3\.5-flash-lite/` and `/^gemini-4-/`). The FictionLab sampler allowlist for `makersuite`/`vertexai` already sends only `temperature` and `top_p` (no `top_k`), so the sampler payload is compatible. The `unknown-provider-error` classifies genuine provider HTTP/transport failures (network, 5xx, 401, etc.) and is now surfaced as a structured diagnostic rather than a generic message.
+
+The adapter continues to gate Gemini on a `gemini-*` model ID and sends no Gemini safety settings. `gemini-3.5-flash-lite` remains a supported configuration.
+
+### Provider diagnostics (sanitized)
+
+Provider failures now produce a bounded, structured diagnostic that survives the adapter → worker → UI boundary and is safe to persist:
+
+| Field | Meaning |
+|-------|---------|
+| `code` | Stable machine-readable code (e.g. `authentication-failed`, `network-error`, `provider-server-error`, `invalid-response`, `missing-profile`, `unsupported-profile`, `manager-disabled`, `unsupported-host-api`, `unknown-provider-error`). |
+| `httpStatus` | HTTP status when the host attaches one; otherwise `null`. |
+| `httpStatusText` | Reserved for future host status text; currently `null`. |
+| `phase` | Where the failure occurred: `before-dispatch`, `transport`, `parsing`, or `extraction`. |
+| `provider` | Safe host-derived provider display name (e.g. `OpenAI`, `Google AI Studio`); never provider output or conversation content. |
+| `message` | Human-readable, sanitized, length-bounded (<= 220 chars) diagnostic. |
+| `retryable` | Whether the worker should schedule a retry. |
+
+Redaction guarantees (never exposed or persisted):
+- API keys, bearer tokens, `Authorization` headers, credential-bearing URL query parameters (`api_key`, `access_token`, `secret`, `token`, `password`).
+- Raw request payloads, raw provider response bodies, private provider output, conversation content.
+- Unbounded messages; control characters and unsafe markup are stripped; messages are HTML-escaped and truncated with `…`.
+
+Machine-readable codes are kept separate from human-readable messages. A useful fallback ("No safe diagnostic information was available.") is provided when the provider or host exposes none.
+
+### Execution status and progress presentation
+
+Status text, progress percentages and error details are rendered in a `.fl-memory-status-line` flex row with consistent spacing and alignment:
+- Progress percentages never run into labels.
+- Error codes never run into the word `Failed`.
+- The sanitized human-readable diagnostic is displayed when available (not hidden behind hover).
+- Readable at narrow mobile viewports (flex-wrap, bounded error detail width).
+- Accessible status semantics preserved; polling stops at terminal states and on chat identity changes.
+
+### Memory profile checkbox
+
+The Memory panel checkboxes use compact native dimensions. The host stylesheet declares `input[type='checkbox'] { display: grid; width: var(--mainFontSize); ... }`, which a bare `width: auto` cannot override on a grid cell. FictionLab's scoped rule resets extension checkboxes to `display: inline-grid; place-content: center;` so they stay compact and aligned with their labels, without affecting unrelated checkboxes in the extension or SillyTavern core.
+
+### Provider compatibility
+
+Provider integrations are supported only when endpoint, credentials, model selection, request options and sampler behavior can be isolated from active chat settings. Credentials never fall back to active-chat settings, and active-chat provider settings are never mutated during memory generation.
+
+**Supported Chat Completion mappings** (sampler allowlists; isolated saved profile):
+- OpenAI, OpenRouter, DeepSeek, Mistral, Groq, xAI: temperature, top_p, frequency_penalty, presence_penalty.
+- Claude: temperature, top_p, top_k (requires a `claude-*` model ID).
+- Gemini via Makersuite / Vertex AI: temperature, top_p only (requires a `gemini-*` model ID; no Gemini safety settings sent). `gemini-3.5-flash-lite` is supported.
+- Azure OpenAI: temperature, top_p, frequency_penalty, presence_penalty (requires a saved endpoint/region URL).
+- NanoGpt: temperature, top_p, top_k, min_p, repetition_penalty. NanoGpt is an OpenAI-compatible chat backend reached through a fixed provider endpoint with a saved bearer key (no saved-endpoint requirement); credentials and model are fully isolated from active chat.
+
+**OpenRouter provider-routing overrides**: A saved `openrouter-providers` list on the Memory profile is validated at selection time (must be a JSON array of provider strings) and passed through isolated per-request as `payload.provider`. It is never merged into active chat settings. Malformed overrides are rejected fail-closed. Empty/absent routing overrides send no `provider` field.
+
+**Text Completion backend mappings** (sampler allowlists; requires a saved endpoint):
+- KoboldCpp: temperature, top_p, top_k, min_p, rep_pen.
+- Ooba, Tabby, Aphrodite, vLLM: temperature, top_p, top_k, min_p, repetition_penalty.
+
+**Intentionally unsupported (fail-closed, with specific UI explanation):**
+- Custom / legacy Custom profiles: SillyTavern rebuilds Custom request settings from active chat settings, so independent sampler isolation and credential isolation cannot be guaranteed. Rejected with an explicit reason in the profile UI.
+- Unsupported provider families: not in `ConnectionManagerRequestService.getAllowedTypes()`.
+- OpenAI-compatible providers without a verified sampler map (e.g. AI Credits, CallMissed by display name alone): not mapped until endpoint, auth, model selection, request options and sampler behavior are verified against the host.
+- Vertex AI / Azure OpenAI without a saved endpoint: rejected to avoid falling back to active chat connection settings.
+- OpenRouter with malformed provider-routing overrides: rejected fail-closed.
 
 Custom profiles are rejected because SillyTavern rebuilds Custom request settings from active chat settings, so independent sampler isolation cannot be guaranteed. This is an intentional isolation safeguard and is not weakened.
 
 Provider-enforced JSON schema (responseSchema) support is not assumed. All provider responses are validated after return against exact source evidence, source hashes, branch identity, evidence spans, and claim ownership. Invalid or partially grounded output is never accepted merely because it is syntactically valid JSON.
 
-AI Credits, CallMissed and NanoGPT are provider display names; their actual API-map family and compatibility cannot be determined from display name alone and require live-host verification.
+AI Credits, CallMissed and NanoGpt are provider names; compatibility is established by host source inspection and sampler mapping, not by display name. NanoGpt is supported after verification; AI Credits and CallMissed remain unmapped pending verification.
 
 ## Tests
 

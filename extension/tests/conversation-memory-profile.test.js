@@ -203,6 +203,70 @@ test("provider errors are classified conservatively by structured status and cod
     }
 });
 
+test("provider diagnostics carry a structured code, HTTP status, phase, provider and human message", async () => {
+    const h = harness({ sendRequest: () => Promise.reject(Object.assign(new Error("upstream failure"), { status: 503 })) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "provider-server-error");
+    assert.equal(result.code, "provider-server-error");
+    assert.equal(result.diagnostic.code, "provider-server-error");
+    assert.equal(result.diagnostic.httpStatus, 503);
+    assert.equal(result.diagnostic.phase, "transport");
+    assert.equal(result.diagnostic.provider, "OpenAI");
+    assert.equal(result.diagnostic.retryable, true);
+    assert.ok(/provider server error/i.test(result.diagnostic.message));
+    assert.ok(/HTTP 503/.test(result.diagnostic.message));
+    assert.equal(JSON.stringify(result.diagnostic).includes("upstream failure"), false, "raw provider message must not leak");
+});
+
+test("provider diagnostics redact credentials and never expose private content", async () => {
+    const h = harness({ sendRequest: () => Promise.reject(Object.assign(new Error("Bearer sk-1234567890abcdef rejected; api_key=secret-token"), { status: 401 })) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "authentication-failed");
+    const serialized = JSON.stringify(result.diagnostic);
+    assert.equal(serialized.includes("sk-1234567890abcdef"), false, "API key must be redacted");
+    assert.equal(serialized.includes("Bearer"), false, "Bearer token must be redacted");
+    assert.equal(serialized.includes("secret-token"), false, "credential URL param must be redacted");
+    assert.equal(serialized.includes("upstream"), false, "raw provider message must not leak");
+});
+
+test("provider diagnostics are length-bounded and control characters are stripped", async () => {
+    const long = "x".repeat(400) + "\u0001\u0002\ntrailing   ";
+    const h = harness({ sendRequest: () => Promise.reject(Object.assign(new Error(long), { status: 500 })) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    const message = result.diagnostic.message;
+    assert.ok(message.length <= 220 + 40, "diagnostic message must be bounded");
+    assert.equal(message.includes("\u0001"), false, "control characters must be stripped");
+    assert.equal(message.endsWith("\u2026") || !message.includes("x".repeat(400)), true, "long messages must be truncated");
+});
+
+test("extraction-phase failures report the parsing/extraction phase", async () => {
+    // The provider returns a 200 with unparseable content: failure is in parsing.
+    const h = harness({ sendRequest: () => Promise.resolve({ content: "not-json" }) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "invalid-response");
+    assert.equal(result.diagnostic.phase, "parsing");
+    assert.equal(result.diagnostic.code, "invalid-response");
+});
+
+test("before-dispatch failures report the before-dispatch phase", async () => {
+    const h = harness({ sendRequest: () => Promise.resolve({ content: JSON.stringify({ claims: [] }) }) });
+    await h.adapter.selectProfile("memory-profile");
+    h.context.extensionSettings.connectionManager.profiles.length = 0;
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "missing-profile");
+    assert.equal(result.diagnostic.phase, "before-dispatch");
+    assert.equal(result.diagnostic.code, "missing-profile");
+});
+
 test("caller cancellation settles even when the host provider ignores its abort signal", async () => {
     const h = harness({ sendRequest: () => new Promise(() => {}), timeoutMs: 1000 });
     await h.adapter.selectProfile("memory-profile");
@@ -377,7 +441,7 @@ async function requestSuccess(harnessObj, profileId) {
 test("every declared Chat Completion provider mapping is enumerated as supported", async () => {
     const providers = [
         "openai", "openrouter", "deepseek", "mistralai", "groq", "xai", "claude",
-        "makersuite", "vertexai", "azure_openai"
+        "makersuite", "vertexai", "azure_openai", "nanogpt"
     ];
     const profiles = providers.map((source, index) => {
         const model = source === "claude" ? "claude-3-5-sonnet" :
@@ -450,6 +514,31 @@ test("Chat Completion sampler payloads include only allowed fields per provider"
         assert.equal(h.calls[h.calls.length - 1][3].includePreset, false);
         assert.equal(h.calls[h.calls.length - 1][3].includeInstruct, false);
     }
+});
+
+test("NanoGPT is an isolated OpenAI-compatible chat backend with no saved-endpoint requirement", async () => {
+    const h = harness({ profiles: [chatProfile("nanogpt", "nanogpt", "nano-model")] });
+    const listed = await h.adapter.listProfiles();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].supported, true, listed[0].reason);
+    assert.equal(listed[0].provider, "nanogpt");
+    assert.equal(listed[0].family, "chat-completion");
+    await h.adapter.selectProfile("nanogpt");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    const payload = h.calls[h.calls.length - 1][4];
+    // NanoGPT sends the general OpenAI sampler surface plus NanoGPT-specific body params.
+    assert.equal(payload.temperature, 0.2);
+    assert.equal(payload.top_p, 0.9);
+    assert.equal(payload.top_k, 40);
+    assert.equal(payload.min_p, 0);
+    assert.equal(payload.repetition_penalty, 1);
+    assert.equal(payload.frequency_penalty, undefined);
+    assert.equal(payload.presence_penalty, undefined);
+    // No api-url is required: NanoGPT uses a fixed provider endpoint.
+    assert.equal(listed[0].model, "nano-model");
+    assert.equal(JSON.stringify(h.context.extensionSettings.fictionlab).includes("nano-model"), false);
 });
 
 test("Text Completion sampler payloads include only backend-allowed fields per provider", async () => {
@@ -527,16 +616,31 @@ test("Vertex AI and Azure require a saved endpoint", async () => {
     assert.equal(a.status, "success");
 });
 
-test("OpenRouter profiles with provider-routing overrides are rejected", async () => {
+test("OpenRouter profiles pass provider-routing overrides through isolated per-request", async () => {
     const h = harness({ profiles: [
         chatProfile("openrouter-ok", "openrouter", "openrouter-model"),
-        chatProfile("openrouter-route", "openrouter", "openrouter-model", { "openrouter-providers": "openai" })
+        chatProfile("openrouter-route", "openrouter", "openrouter-model", { "openrouter-providers": "[\"openai\",\"groq\"]" })
     ] });
     await h.adapter.selectProfile("openrouter-ok");
     const collected = await h.ready;
     const ok = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
     assert.equal(ok.status, "success");
-    await assert.rejects(h.adapter.selectProfile("openrouter-route"), error => error.code === "unsupported-profile");
+    assert.equal(h.calls[h.calls.length - 1][4].provider, undefined, "no routing override when profile has none");
+    await h.adapter.selectProfile("openrouter-route");
+    const routed = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(routed.status, "success");
+    assert.deepEqual(h.calls[h.calls.length - 1][4].provider, ["openai", "groq"], "provider routing override passed through");
+    // The active chat profile is never changed to the OpenRouter profile.
+    assert.equal(h.context.extensionSettings.connectionManager.selectedProfile, "active-chat-profile");
+    // No credential or endpoint from the profile leaks into fictionlab storage.
+    assert.equal(JSON.stringify(h.context.extensionSettings.fictionlab).includes("openrouter-model"), false);
+});
+
+test("OpenRouter profiles with malformed provider-routing overrides are rejected fail-closed", async () => {
+    const h = harness({ profiles: [
+        chatProfile("openrouter-bad-route", "openrouter", "openrouter-model", { "openrouter-providers": "not-json" })
+    ] });
+    await assert.rejects(h.adapter.selectProfile("openrouter-bad-route"), error => error.code === "unsupported-profile");
 });
 
 test("Custom profiles are rejected as an intentional isolation safeguard", async () => {

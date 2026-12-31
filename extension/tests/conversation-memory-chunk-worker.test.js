@@ -571,6 +571,29 @@ test("a greeting or swipe message is a valid source and reaches a terminal state
     worker.stop();
 });
 
+test("provider diagnostic propagates through the worker to getStatus", async t => {
+    const h = makeHarness({
+        messageCount: 2, messageLength: 40,
+        provider: async () => ({ status: "authentication-failed",
+            diagnostic: { code: "authentication-failed", httpStatus: 401, httpStatusText: null,
+                phase: "transport", provider: "OpenAI", message: "Bad credentials.", retryable: false } })
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "failed");
+    assert.equal(status.error, "Bad credentials.");
+    assert.ok(status.diagnostic, "diagnostic must survive the worker boundary");
+    assert.equal(status.diagnostic.code, "authentication-failed");
+    assert.equal(status.diagnostic.httpStatus, 401);
+    assert.equal(status.diagnostic.phase, "transport");
+    assert.equal(status.diagnostic.provider, "OpenAI");
+    assert.equal(status.diagnostic.message, "Bad credentials.");
+    assert.equal(status.diagnostic.retryable, false);
+});
+
 test("an empty source range (all messages empty) reaches an explicit terminal outcome instead of staying queued", async t => {
     const context = {
         chatId: "empty-chat", characterId: 0, characters: [{ avatar: "empty.png" }],
