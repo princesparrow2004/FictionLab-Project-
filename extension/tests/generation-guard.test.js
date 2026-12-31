@@ -115,3 +115,24 @@ test("a newer concurrent generation wins even when an older blueprint lookup res
     resolveOlder({ source: { id: "older", lorePieces: [] } }); await older;
     assert.deepEqual(ready, ["newer"]);
 });
+
+
+test("branch identity change invalidates a pending generation callback", async () => {
+    let resolvePending;
+    const pending = new Promise(resolve => { resolvePending = resolve; });
+    const context = { chatId: "same-chat", chatMetadata: {
+        integrity: "branch-a",
+        functionlabScenarioBinding: { blueprintId: "scenario", contentHash: "hash" }
+    } };
+    const ready = [];
+    const interceptor = createFictionLabGenerateInterceptor({
+        getContext: () => context, getStorage: () => ({}),
+        resolveBlueprint: () => pending,
+        onReady: () => ready.push("obsolete")
+    });
+    const request = interceptor([], 1000, () => {}, "normal");
+    context.chatMetadata.integrity = "branch-b";
+    resolvePending({ source: { id: "scenario", lorePieces: [] } });
+    await request;
+    assert.deepEqual(ready, []);
+});
