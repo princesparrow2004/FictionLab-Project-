@@ -187,7 +187,9 @@ test("two overlapping ordinary generations keep independent ownership when they 
     const interceptor = createFictionLabGenerateInterceptor({ getContext: () => context, getStorage: () => ({}),
         resolveBlueprint: () => ++calls === 1 ? firstLookup : Promise.resolve({ source: { id: "scenario", lorePieces: [] } }),
         onReady: async (source, ctx, chat, size, abort, type, request) => {
-            requests.push({ source: source.id, chat, request });
+            requests.push({ source: source.id, chat, request,
+                ownsSelf: request.ownsChat(chat),
+                ownsOther: request.ownsChat(chat === firstChat ? secondChat : firstChat) });
             chat.push({ mes: type });
         } });
     const firstChat = [];
@@ -199,9 +201,11 @@ test("two overlapping ordinary generations keep independent ownership when they 
     await first;
     assert.equal(requests.length, 2);
     assert.notEqual(requests[0].request.invocationId, requests[1].request.invocationId);
-    assert.equal(requests[0].request.ownsChat(firstChat), true);
-    assert.equal(requests[0].request.ownsChat(secondChat), false);
-    assert.equal(requests[1].request.ownsChat(secondChat), true);
+    assert.equal(requests[0].ownsSelf, true);
+    assert.equal(requests[0].ownsOther, false);
+    assert.equal(requests[1].ownsSelf, true);
+    assert.equal(requests[1].ownsOther, false);
+    assert.equal(requests[0].request.ownsChat(firstChat), false, "ownership is released after completion");
     assert.deepEqual(firstChat, [{ mes: "normal" }]);
     assert.deepEqual(secondChat, [{ mes: "regenerate" }]);
     assert.equal(requests.every(x => x.request.isCurrent()), false, "invocations are closed after the callback returns");
