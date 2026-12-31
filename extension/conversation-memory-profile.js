@@ -422,6 +422,8 @@ export function createMemoryProfileAdapter({
                     ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
                 if (grounded.rejected.length || grounded.accepted.length !== parsed.claims.length) {
+                    console.warn("[FictionLab] Structured memory claim validation rejected a provider response.",
+                        grounded.rejected.map(item => ({ index: item.index, errors: item.errors })));
                     throw Object.assign(new Error("Memory response failed source/evidence validation; no claims were accepted."), { code: "invalid-response" });
                 }
                 const normalizedKnowledge = structured
