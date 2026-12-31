@@ -31,7 +31,7 @@ if (!hostGenerationDispatchCapability.available) {
 }
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
-import { selectScenarioImportFiles, readScenarioFileText, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
+import { selectScenarioImportFiles, readScenarioFileText, readScenarioFileBytes, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 import { parseAndPreserveFictionLabExport, resolveAssetReference, summarizeAccounting } from "./scenario-compatibility.js";
 import { renderFictionLabScenarioView, TABS } from "./fictionlab-ui.js";
 
@@ -598,19 +598,21 @@ function mountDrawer() {
         globalThis.toastr?.error?.(blueprintLoadError, "FictionLab import failed");
     };
     const loadFiles = async files => {
-        const epoch = ++chatEpoch;
-        // Capture immutable chat identity at import start for fencing.
-        const importContext0 = getContext();
-        const importChatKey = getChatKey(importContext0);
-        const importIdentity = resolvePlaythroughIdentity(importContext0);
-        const fenceStillCurrent = () => {
-            if (epoch !== chatEpoch) return false;
-            const current = getContext();
-            if (getChatKey(current) !== importChatKey) return false;
-            if (importIdentity.valid && !resolvePlaythroughIdentity(current).valid) return false;
-            return true;
-        };
         try {
+            if (!files?.length) return;
+            const epoch = ++chatEpoch;
+            // Capture immutable chat identity at import start for fencing.
+            // Keep all host calls inside this try so preflight failures are visible.
+            const importContext0 = getContext();
+            const importChatKey = getChatKey(importContext0);
+            const importIdentity = resolvePlaythroughIdentity(importContext0);
+            const fenceStillCurrent = () => {
+                if (epoch !== chatEpoch) return false;
+                const current = getContext();
+                if (getChatKey(current) !== importChatKey) return false;
+                if (importIdentity.valid && !resolvePlaythroughIdentity(current).valid) return false;
+                return true;
+            };
             let rawSourceText, parsed, suppliedIndex = null;
             const isZip = files.length === 1 && /\.zip$/i.test(files[0].name || "");
             if (isZip) {
@@ -726,7 +728,7 @@ function mountDrawer() {
     drawer.querySelector("#fl-backup-import").addEventListener("change",async event=>{
         try{
             const file=event.target.files?.[0];if(!file)return;
-            const backup=JSON.parse(await file.text());
+            const backup=JSON.parse(await readScenarioFileText(file));
             const accepted=globalThis.confirm("Restore this backup into the current chat? Existing scenario binding and playthrough state will be overwritten. Raw source may contain an unrelated homepage packet.");
             if(!accepted)return;
             const restored=await restoreScenarioBackup(getContext(),backup,getBlueprintStorage(),{confirmed:true});
@@ -741,8 +743,8 @@ function mountDrawer() {
     drawer.querySelector("#fl-viewer-search").addEventListener("input",()=>renderBlueprintViewer(drawer));
     drawer.querySelector("#fl-import-json-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-source").click());
     drawer.querySelector("#fl-import-folder-button").addEventListener("click", () => drawer.querySelector("#fl-runtime-folder").click());
-    drawer.querySelector("#fl-runtime-folder").addEventListener("change", async event => { try { await loadFiles([...(event.target.files || [])]); } finally { event.target.value = ""; } });
-    drawer.querySelector("#fl-runtime-source").addEventListener("change", async event => { try { await loadFiles([...(event.target.files || [])]); } finally { event.target.value = ""; } });
+    drawer.querySelector("#fl-runtime-folder").addEventListener("change", async event => { try { await loadFiles([...(event.target.files || [])]); } catch (error) { showImportError(error); } finally { event.target.value = ""; } });
+    drawer.querySelector("#fl-runtime-source").addEventListener("change", async event => { try { await loadFiles([...(event.target.files || [])]); } catch (error) { showImportError(error); } finally { event.target.value = ""; } });
     drawer.querySelector("#fl-start-scenario-button").addEventListener("click", () => { void startScenarioChat().catch(showImportError); });
     drawer.querySelector("#fl-set-cover-button").addEventListener("click", () => { void setScenarioCoverForCharacter(blueprint, {
         getContext,
