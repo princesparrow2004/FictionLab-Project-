@@ -50,7 +50,7 @@ async function invokeProductionGuard({ prompt = makePrompt(), sources = [source]
                 promptMessages: ephemeralChat, identity, sources, claims, summaries: liveSummaries,
                 sourceFingerprint: liveFingerprint,
                 excludedMessageIds, content: "Compacted memory", segments: [segment],
-                countTokens, providerLimit, reservedTokens: 100, promptSections
+                recentWindow: 2, countTokens, providerLimit, reservedTokens: 100, promptSections
             });
             if (prepared.status === "ok") ephemeralChat.splice(0, ephemeralChat.length, ...prepared.messages);
         }
