@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createProductionGenerationOnReady } from "../index.js";
+import { createProductionGenerationOnReady, getProductionGenerationStateSnapshot } from "../index.js";
 import { createFictionLabGenerateInterceptor } from "../generation-guard.js";
 import { createPlaythroughState } from "../playthrough-state.js";
 
@@ -48,6 +48,7 @@ test("actual production callback fences delayed state-load resolution after invo
     const { blueprint, context } = fixture();
     const stateLoad = deferred();
     const settled = deferred();
+    const sinks = { persist: 0, clear: 0, inject: 0, overflow: 0 };
     let request;
     const requestReady = deferred();
     let statusRenders = 0;
@@ -55,6 +56,10 @@ test("actual production callback fences delayed state-load resolution after invo
         blueprint,
         getContext: () => context,
         loadChatState: () => stateLoad.promise,
+        persistChatState: async () => { sinks.persist++; },
+        clearFictionLabPrompts: () => { sinks.clear++; },
+        injectPromptAndCommit: () => { sinks.inject++; return true; },
+        notifyPromptOverflow: () => { sinks.overflow++; },
         renderStatus: () => { statusRenders++; },
         onRequest: value => { request = value; requestReady.resolve(value); }
     });
@@ -66,7 +71,9 @@ test("actual production callback fences delayed state-load resolution after invo
     const timeoutSnapshot = {
         statusRenders,
         promptWrites: context.promptWrites || 0,
-        chat: structuredClone(context.chat)
+        chat: structuredClone(context.chat),
+        sinks: { ...sinks },
+        runtime: structuredClone(getProductionGenerationStateSnapshot())
     };
     stateLoad.resolve({ state: {}, status: "ok" });
     stateLoad.promise.then(() => settled.resolve());
@@ -76,6 +83,10 @@ test("actual production callback fences delayed state-load resolution after invo
     assert.equal(statusRenders, timeoutSnapshot.statusRenders);
     assert.equal(context.promptWrites || 0, timeoutSnapshot.promptWrites);
     assert.deepEqual(context.chat, timeoutSnapshot.chat);
+    assert.deepEqual(sinks, timeoutSnapshot.sinks);
+    assert.deepEqual(getProductionGenerationStateSnapshot(), timeoutSnapshot.runtime);
+    assert.deepEqual(sinks, timeoutSnapshot.sinks);
+    assert.deepEqual(getProductionGenerationStateSnapshot(), timeoutSnapshot.runtime);
 });
 
 test("actual production callback observes delayed state-load rejection after timeout without unhandled rejection", async () => {
@@ -115,6 +126,7 @@ test("actual production callback observes delayed state-load rejection after tim
 test("actual production callback cannot reach prompt registration when its final budget dependency resolves after timeout", async () => {
     const { blueprint, context, state } = fixture();
     const budget = deferred();
+    const sinks = { persist: 0, clear: 0, inject: 0, overflow: 0 };
     let request;
     const requestReady = deferred();
     let statusRenders = 0;
@@ -123,7 +135,10 @@ test("actual production callback cannot reach prompt registration when its final
         getContext: () => context,
         getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
         loadChatState: async () => ({ state, status: "ok" }),
-        persistChatState: async () => {},
+        persistChatState: async () => { sinks.persist++; },
+        clearFictionLabPrompts: () => { sinks.clear++; },
+        injectPromptAndCommit: () => { sinks.inject++; return true; },
+        notifyPromptOverflow: () => { sinks.overflow++; },
         applyProviderTokenBudget: () => budget.promise,
         renderStatus: () => { statusRenders++; },
         onRequest: value => { request = value; requestReady.resolve(value); }
@@ -134,7 +149,8 @@ test("actual production callback cannot reach prompt registration when its final
     assert.equal(abort.record.calls, 1);
     assert.equal(request.signal.aborted, true);
     const timeoutSnapshot = { statusRenders, promptWrites: context.promptWrites || 0,
-        chat: structuredClone(context.chat) };
+        chat: structuredClone(context.chat), sinks: { ...sinks },
+        runtime: structuredClone(getProductionGenerationStateSnapshot()) };
     budget.resolve({ sections: [] });
     await new Promise(resolve => setImmediate(resolve));
     await invocation;
