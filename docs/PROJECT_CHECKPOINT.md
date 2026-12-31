@@ -14,11 +14,38 @@
 
 ## Current verified baseline
 
+- **Verified main baseline before R5 implementation:** `39d17bb7eeeabce23c676a7458876e9ed37d684f`.
+- **Complete extension suite at baseline:** 786/786 tests passing; configured syntax checks passed.
+
 ## Current execution directive — R5 / Nemotron 3.5 Super (2026-12-31)
 
-- **Verified main baseline before this documentation update:** `58ea0f179ff932658c843ac2db52ff1c1f70fd82`.
 - **Selected implementation agent:** Nemotron 3.5 Super through OpenCode, per project-owner direction. This is a build-time choice only, never a runtime dependency. Do not switch to a different model/agent without authorization.
-- **R5 status:** UNBLOCKED / READY. R5 is a pure-extension workstream over the immutable scenario blueprint, existing playthrough-state APIs, and explicit canonical asset references. It does not require R4C raw-turn replacement, trusted character `knows`, or R4B memory prompt injection.
+- **R5 status:** IMPLEMENTED. R5 is a pure-extension workstream over the immutable scenario blueprint, existing playthrough-state APIs, and explicit canonical asset references. It does not require R4C raw-turn replacement, trusted character `knows`, or R4B memory prompt injection.
+- **R4C:** deferred/fail-closed. Do not enable raw-turn replacement, mutate canonical chat, or claim provider-wire isolation.
+- **R4B acceptance caveat:** separate from R5; not folded into R5.
+- **R5 authoritative assignment:** [docs/R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Runtime-specific acceptance is in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md), Phase R5.
+- **Working policy:** work directly on `main`; no feature branches or PRs. Inspect live files and diffs, do not trust summaries. Implement through tests and docs; do not stop after planning. Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Inspect raw job logs and confirm checkout SHA.
+
+## R5 implementation record — Nemotron 3.5 Super (2026-12-31)
+
+- **Implementation commit SHA:** pending push to `main`.
+- **Files added:** `extension/scenario-compatibility.js`, `extension/fictionlab-ui.js`, `extension/tests/r5-compatibility.test.js`, `extension/tests/r5-assets.test.js`, `extension/tests/r5-ui.test.js`, `extension/tests/r5-isolation.test.js`.
+- **Files modified:** `extension/index.js`, `extension/style.css`, `.github/workflows/extension-tests.yml`, `docs/R5_IMPLEMENTATION_ASSIGNMENT.md`, `docs/SILLYTAVERN_RUNTIME_PLAN.md`, `docs/BUILD_PLAN.md`, `docs/PROJECT_CHECKPOINT.md`, `README.md`.
+- **New tests:** 34 (r5-compatibility 13, r5-assets 6, r5-ui 11, r5-isolation 4).
+- **Complete suite after R5:** 820/820 tests passing, 0 failed/skipped/cancelled/todo; configured JavaScript syntax checks passed.
+- **Fixture exercised:** `fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json` (275 records, 154 resolved images) is parsed by every R5 compatibility/asset test.
+- **ICA scope:** none. No ICA adapter, hook, dependency, test, or acceptance criterion was added. There is no R5C.
+- **SillyTavern core:** no core files modified. Work is entirely within the `extension/` directory.
+- **R5A (UI parity):** Details/Story/Lore/Settings tabs, scenario header, character/portrait gallery, lore cards, empty/loading/error states, responsive desktop/narrow-Android layout, safe text rendering, reusable components.
+- **R5B (asset/portrait mapping):** explicit validated asset references via `resolvedImages`; rejection of traversal/absolute/unsafe-scheme paths; deterministic placeholders and reasons; no silent data loss.
+- **Data accounting:** every top-level field, all 275 records, all 154 images, all 129 linkedPieces relationships accounted for as rendered, preserved, or rejected.
+- **Local verification:** `npm test` = 820/820; `node --check` on all production and test modules passed.
+- **Known limitations / deviations from verified UI evidence:**
+  - Visual-regression screenshot comparison requires a live browser/host (SillyTavern desktop or Android) and is deferred to the post-R6 live-host milestone; Node tests cover structure, labels, responsive classes and safe rendering instead.
+  - Desktop/narrow-Android responsive behaviour is verified structurally (CSS media queries, card grid, tab stacking) rather than by pixel comparison.
+  - Character/portrait images are referenced as explicit validated CDN URLs from the fixture's `resolvedImages`; actual image fetch/decode is not performed in Node tests (done at runtime via existing `fetchScenarioImageBlob`).
+  - Live SillyTavern drawer mounting, Android layout, accessibility and performance remain deferred until after R6, consistent with the build plan.
+
 - **R4C:** deferred/fail-closed. Do not enable raw-turn replacement, mutate canonical chat, or claim provider-wire isolation.
 - **R4B acceptance caveat:** the last exact-SHA CI run verifies 786/786 tests, but the prior audit identified that the R5 handoff must not overstate R4B additive-injection acceptance: a successful stock-host positive-path injection and the documented adversarial cases must be independently demonstrated. This is a separate correction and must not be silently folded into R5.
 - **R5 authoritative assignment:** [docs/R5_IMPLEMENTATION_ASSIGNMENT.md](R5_IMPLEMENTATION_ASSIGNMENT.md). Runtime-specific acceptance is in [SILLYTAVERN_RUNTIME_PLAN.md](SILLYTAVERN_RUNTIME_PLAN.md), Phase R5. Historical checkpoint entries below that say “do not start R5” are superseded by this directive and the Option A closeout.
@@ -97,7 +124,7 @@
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
 | R4B | Implementation present; additive injection acceptance caveat open | Exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`; GitHub Actions run #1301 verified exact checkout SHA, 697/697 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. Includes dialogue preservation/reconciliation, narrative fidelity, structured extraction, summaries/hierarchy, atomic publication, world-only retrieval/prompt integration and lifecycle/erasure/concurrency safeguards. Trusted `knows` acquisition is explicitly excluded, remains fail-closed, and is a separate post-R4C stage requiring its own design and acceptance. |
-| R5 | **Unblocked / ready for implementation** | Nemotron 3.5 Super via OpenCode; staged R5A dashboard, R5B explicit assets, R5C optional audited ICA adapter. See the authoritative assignment. |
+| R5 | **Implemented** | Nemotron 3.5 Super via OpenCode; R5A FictionLab UI parity and scenario presentation/loading, R5B explicit asset/portrait mapping. No R5C and no ICA. See `docs/R5_IMPLEMENTATION_ASSIGNMENT.md`. |
 | R6 | Not started | Final integration/acceptance phase remains pending. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
 

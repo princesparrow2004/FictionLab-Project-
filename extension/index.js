@@ -32,6 +32,8 @@ if (!hostGenerationDispatchCapability.available) {
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
+import { parseAndPreserveFictionLabExport, resolveAssetReference, summarizeAccounting } from "./scenario-compatibility.js";
+import { renderFictionLabScenarioView, TABS } from "./fictionlab-ui.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -40,6 +42,7 @@ let blueprintLoadError = "";
 let blueprintStorage = null;
 let activeRawSourceHash = null;
 let blueprintChatKey = "";
+let fictionLabScenarioData = null;
 let lastEvaluation = null;
 let lastOverflowNotice = "";
 let lastInjectedPromptState = { sections: [] };
@@ -422,6 +425,58 @@ function saveDrawerAdapterConfig() {
     });
 }
 
+function scenarioViewDataFromBlueprint(source) {
+    if (!source) return null;
+    const images = Array.isArray(source.resolvedImages) ? source.resolvedImages : [];
+    const records = (Array.isArray(source.lorePieces) ? source.lorePieces : []).map(piece => ({
+        id: String(piece.id ?? ""),
+        title: String(piece.title ?? piece.name ?? "Untitled record"),
+        type: typeof piece.type === "string" ? piece.type : "unknown",
+        source: piece,
+        asset: typeof piece.avatarURL === "string" && piece.avatarURL !== ""
+            ? resolveAssetReference(piece.avatarURL, images, "portrait")
+            : null
+    }));
+    return {
+        scenario: {
+            id: source.id, displayName: source.displayName, title: source.title, description: source.description,
+            customGreeting: source.customGreeting, customIntroduction: source.customIntroduction, scenario: source.scenario,
+            backStory: source.backStory, customInstructions: source.customInstructions,
+            mainImage: source.mainImage, avatarURL: source.avatarURL,
+            genres: Array.isArray(source.genres) ? source.genres : [],
+            sourceFormat: source.sourceFormat || "fictionlab-export-v1"
+        },
+        records,
+        images
+    };
+}
+
+function renderScenarioView(drawer = document) {
+    const container = drawer.querySelector("#fl-scenario-view-container");
+    if (!container) return;
+    const data = fictionLabScenarioData || scenarioViewDataFromBlueprint(blueprint);
+    if (!data || !data.scenario) {
+        container.innerHTML = `<div class="fl-empty-state"><p class="fl-empty">No FictionLab scenario is bound to this chat. Import a scenario to view Details, Story, Lore and Settings.</p></div>`;
+        return;
+    }
+    let activeTab = "Details";
+    const render = () => {
+        container.innerHTML = renderFictionLabScenarioView({
+            scenario: data.scenario, records: data.records, images: data.images, tabsData: {}, activeTab
+        });
+    };
+    render();
+    container.addEventListener("click", event => {
+        const button = event.target.closest("[data-fl-tab]");
+        if (!button) return;
+        const tab = button.getAttribute("data-fl-tab");
+        if (tab && TABS.includes(tab)) {
+            activeTab = tab;
+            render();
+        }
+    });
+}
+
 function mountDrawer() {
     if (document.getElementById("fl-runtime-drawer")) return;
     const drawer = document.createElement("section");
@@ -446,6 +501,9 @@ function mountDrawer() {
             <label>Record type <select id="fl-viewer-type"><option value="all">All types</option></select></label>
             <label>Search <input id="fl-viewer-search" type="search" placeholder="Search visible records" /></label>
             <div id="fl-viewer-records" aria-live="polite"></div>
+          </details>
+          <details class="fl-scenario-view-section"><summary>FictionLab Scenario View</summary>
+            <div id="fl-scenario-view-container" class="fl-scenario-view-container"></div>
           </details>
         </div>
         <div class="fl-scenario-card" id="fl-scenario-card" hidden>
@@ -553,18 +611,29 @@ function mountDrawer() {
             }
             const unwrapped = unwrapScenarioExport(parsed);
             if (!unwrapped) throw new Error("No FictionLab scenario was found. Expected a lorePieces array, including inside apiPackets[].data.");
+            const enriched = parseAndPreserveFictionLabExport(parsed);
+            if (enriched.ok) {
+                console.info("[FictionLab] Import accounting:", JSON.stringify(summarizeAccounting(enriched.accounting)));
+            } else {
+                console.warn("[FictionLab] Import produced no enriched envelope; falling back to unwrapped source.", enriched.errors);
+            }
+            const sourceToBind = (enriched.ok && enriched.source) ? enriched.source : unwrapped;
             if (epoch !== chatEpoch) return;
             const importContext = getContext();
             const activeBinding = importContext.chatMetadata?.functionlabScenarioBinding;
             const activeCharacter = importContext.characters?.[importContext.characterId];
             const characterName = String(activeCharacter?.name || activeCharacter?.avatar || "current character");
             const chatName = String(importContext.chatId || importContext.chatMetadata?.chatName || "current chat");
-            const alreadyBoundDifferent = activeBinding && (activeBinding.blueprintId !== String(unwrapped.id ?? unwrapped.displayName ?? "") || activeBinding.contentHash !== await sha256Hex(JSON.stringify(unwrapped)));
+            const alreadyBoundDifferent = activeBinding && (activeBinding.blueprintId !== String(sourceToBind.id ?? sourceToBind.displayName ?? "") || activeBinding.contentHash !== await sha256Hex(JSON.stringify(sourceToBind)));
             if (alreadyBoundDifferent || (!activeBinding && (activeCharacter || (Array.isArray(importContext.chat) && importContext.chat.length > 0)))) {
                 const accepted = globalThis.confirm(buildScenarioImportConfirmation(importContext));
                 if (!accepted) return;
             }
-            await setBlueprint(unwrapped, rawSourceText, suppliedIndex);
+            await setBlueprint(sourceToBind, rawSourceText, suppliedIndex);
+            fictionLabScenarioData = enriched.ok
+                ? { scenario: enriched.scenario, records: enriched.records, images: enriched.images }
+                : scenarioViewDataFromBlueprint(unwrapped);
+            renderScenarioView(drawer);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
             drawer.querySelector("#fl-runtime-trace").classList.remove("fl-runtime-error");
             renderScenarioCard();
@@ -593,6 +662,7 @@ function mountDrawer() {
         const context = getContext();
         if (!globalThis.confirm("Detach the FictionLab scenario from this chat? Stored blueprints will not be deleted.")) return;
         await detachScenarioFromChat(context, clearFictionLabPrompts);
+        fictionLabScenarioData = null;
         blueprint = null;
         blueprintLoadError = "";
         activeRawSourceHash = null;
@@ -600,6 +670,7 @@ function mountDrawer() {
         renderStatus();
         renderScenarioCard();
         renderBlueprintViewer(drawer);
+        renderScenarioView(drawer);
         drawer.querySelector("#fl-runtime-trace").textContent = "Scenario detached from this chat. Stored blueprints were preserved.";
     });
     drawer.querySelector("#fl-backup-import").addEventListener("change",async event=>{
@@ -699,6 +770,7 @@ function mountDrawer() {
     renderScenarioCard();
     renderBlueprintViewer(drawer);
     renderPlaythroughSnapshots(drawer);
+    renderScenarioView(drawer);
 }
 
 export function registerInspectCommand(context) {
@@ -1134,6 +1206,7 @@ if (typeof globalThis.jQuery === "function") {
         const onChange = async () => {
             chatEpoch++;
             for (const controller of activeCompactionControllers.values()) controller.abort("chat-changed");
+            fictionLabScenarioData = null;
             const nextContext = getContext();
             activeChatKey = getChatKey(nextContext);
             const eventChatKey = activeChatKey;
@@ -1165,6 +1238,7 @@ if (typeof globalThis.jQuery === "function") {
             renderScenarioCard();
             renderBlueprintViewer();
             renderPlaythroughSnapshots();
+            renderScenarioView();
         };
         for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_ID_CHANGED"]) {
             const eventName = types[name] || name;

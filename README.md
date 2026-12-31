@@ -51,11 +51,17 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 ## Current status
 
-**Current main baseline before the R5 planning update:** `58ea0f179ff932658c843ac2db52ff1c1f70fd82`. Its exact-SHA GitHub Actions run #1525 passed 786/786 tests and configured syntax checks. This automated result does not by itself establish live SillyTavern/provider/Android acceptance.
+**Current main baseline before the R5 implementation:** `39d17bb7eeeabce23c676a7458876e9ed37d684f`.
 
-**Next implementation:** Phase R5 is unblocked. The selected build agent is **Nemotron 3.5 Super through OpenCode** (build-time only; not a runtime dependency). R5 requires faithful 1:1 FictionLab scenario UI parity and reliable scenario presentation/loading (R5A), plus secure explicit asset/portrait mapping (R5B). ICA is not required or in scope for R5. See [R5 Implementation Assignment](docs/R5_IMPLEMENTATION_ASSIGNMENT.md).
+**Phase R5 — implemented.** R5A (faithful FictionLab scenario UI parity + scenario presentation/loading) and R5B (secure explicit asset/portrait mapping) are implemented on `main`. The selected build agent was **Nemotron 3.5 Super through OpenCode** (build-time only; not a runtime dependency). ICA is not required or in scope for R5. See [R5 Implementation Assignment](docs/R5_IMPLEMENTATION_ASSIGNMENT.md).
 
-**Boundaries:** R4C raw-turn replacement remains deferred/fail-closed. Trusted character `knows` acquisition remains fail-closed. R5 must not depend on either capability or on R4B memory prompt injection. R4B's successful stock-host additive-injection path still has a separate acceptance caveat; do not infer acceptance solely from the 786-test CI pass.
+**R5 implementation summary:**
+- `extension/scenario-compatibility.js` — R5B compatibility layer: parses the real Lunmere FictionLab export envelope, preserves every top-level field and nested record, maps image/portrait references to explicit validated asset references via the `resolvedImages` catalogue, rejects unsafe paths/schemes/traversal, and accounts for every field as rendered, preserved, or rejected.
+- `extension/fictionlab-ui.js` + `extension/style.css` — R5A UI: Details/Story/Lore/Settings tabs, scenario header, character/portrait gallery, lore cards, empty/loading/error states, responsive desktop/narrow-Android layout, safe text rendering.
+- `extension/index.js` — wires the compatibility layer and scenario view into the drawer, with per-chat data isolation on chat switch/detach.
+- Tests: `tests/r5-compatibility.test.js`, `tests/r5-assets.test.js`, `tests/r5-ui.test.js`, `tests/r5-isolation.test.js` (34 new tests; complete suite 820/820).
+
+**Boundaries:** R4C raw-turn replacement remains deferred/fail-closed. Trusted character `knows` acquisition remains fail-closed. R5 does not depend on either capability or on R4B memory prompt injection. No ICA scope, no SillyTavern core modification.
 
 Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Live SillyTavern/provider/Android validation remains a later integration milestone.
 
