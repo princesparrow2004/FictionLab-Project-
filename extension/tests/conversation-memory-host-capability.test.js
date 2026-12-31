@@ -56,7 +56,7 @@ test("estimate-only, malformed, mismatched and untyped host counts cannot author
         { tokens: 12, isEstimate: false, payloadKind: "chat-messages", tokenizerId: "t", tokenizerVersion: "1", tokenizerConfigurationHash: "h" },
         { tokens: -1, isEstimate: false, reliability: "exact-provider-payload", payloadKind: "chat-messages", tokenizerId: "t", tokenizerVersion: "1", tokenizerConfigurationHash: "h" },
         { tokens: 12, isEstimate: false, reliability: "exact-provider-payload", payloadKind: "text", tokenizerId: "t", tokenizerVersion: "1", tokenizerConfigurationHash: "h" }
-    ]) assert.equal(validateHostPromptCount(result).valid, false);
+    ]) assert.equal(validateHostPromptCount(result, { payloadKind: "chat-messages" }).valid, false);
     const valid = validateHostPromptCount({
         tokens: 17, isEstimate: false, reliability: "exact-provider-payload",
         payloadKind: "chat-messages", tokenizerId: "t", tokenizerVersion: "1",
