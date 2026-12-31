@@ -885,3 +885,16 @@ The finalized specification is in `docs/BUILD_PLAN.md`. It requires AI-only sema
 - **CI evidence available at the prior implementation checkpoint:** run [#1402](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52874705620), job ID `163688534826`, checked out exact SHA `8d1b6112547b7c9b0d047105e5608aac7c7808cf`. Focused suites passed; full extension suite passed **735/735**, zero failures/skips/todos; configured syntax checks and all workflow steps passed. This is not evidence for later commits after `8d1b611`.
 - **Current exact-SHA verification:** pending for the later integration, erasure-projection, branch-fence and atomic-publication changes. Do not treat run #1402 as verification of the current head.
 - **Decision:** **R4C NOT ACCEPTED.** Exact dialogue rendering and complete final provider-prompt budgeting remain blockers. Do not begin trusted knowledge acquisition, R5 or R6.
+
+
+### Exact-SHA CI result — implementation checkpoint
+
+- **Verified SHA:** `233b3eaa5e21174e042de06558d0a2ad7fa061a9`.
+- **Actions run:** [#1410](https://github.com/princesparrow2004/FictionLab-Project-/actions/runs/52874867755), job `163689088118`.
+- **Checkout verification:** raw job log printed `Verified checkout SHA: 233b3eaa5e21174e042de06558d0a2ad7fa061a9`.
+- **Focused production interceptor integration:** passed; 9 tests.
+- **Focused compaction/prompt-fence/coverage gate:** passed; 32 tests.
+- **Complete extension suite:** passed; 741/741, zero failures, zero skipped, zero todo.
+- **Syntax check:** all configured `node --check` commands passed.
+- **All workflow steps:** success.
+- **Acceptance:** still **NOT ACCEPTED** because exact archive dialogue rendering and complete final provider-prompt budget enforcement are outstanding. This checkpoint update is documentation-only; its resulting SHA requires its own Actions verification.
