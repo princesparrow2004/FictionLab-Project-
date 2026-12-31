@@ -159,6 +159,45 @@ test("actual production callback cannot reach prompt registration when its final
     assert.deepEqual(context.chat, timeoutSnapshot.chat);
 });
 
+test("actual production callback propagates timeout cancellation into an in-flight state persistence operation", async () => {
+    const { blueprint, context, state } = fixture();
+    const persistStarted = deferred();
+    let persistenceSignal;
+    let durableCommits = 0;
+    let request;
+    const requestReady = deferred();
+    const interceptor = makeInterceptor(context, {
+        blueprint,
+        getContext: () => context,
+        getScenarioAdapterConfig: () => ({ scanDepth: 1, dateTriggerMap: {} }),
+        loadChatState: async () => ({ state, status: "ok" }),
+        evaluateScenario: () => ({ currentStoryDate: "2041-06-07", currentStoryDateSource: "manual" }),
+        persistChatState: (_context, options) => {
+            persistenceSignal = options.signal;
+            persistStarted.resolve();
+            return new Promise((resolve, reject) => {
+                if (options.signal.aborted) {
+                    reject(options.signal.reason);
+                    return;
+                }
+                options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+            }).then(value => { durableCommits++; return value; });
+        },
+        renderStatus: () => {},
+        onRequest: value => { request = value; requestReady.resolve(value); }
+    });
+    const abort = hostAbortRecorder();
+    const invocation = interceptor(context.chat, 4096, abort.abort, "normal");
+    await requestReady.promise;
+    await persistStarted.promise;
+    await waitForAbort(request);
+    await invocation;
+    assert.equal(abort.record.calls, 1);
+    assert.equal(persistenceSignal.aborted, true);
+    assert.equal(durableCommits, 0);
+    assert.equal(context.promptWrites || 0, 0);
+});
+
 test("one timed-out production invocation does not abort an independent invocation on the same chat", async () => {
     const { blueprint, context, state } = fixture();
     const delayed = deferred();
