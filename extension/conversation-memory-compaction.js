@@ -39,10 +39,28 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
         const summaryIds = (selected.summaryIds || []).slice();
         if (!summaryIds.length || summaryIds.some(id => {
             const summary = summaries.get(id);
-            return !summary || summary.sourceFingerprint !== sourceFingerprint ||
-                !summary.claimIds?.includes(claim.id) || !summary.sourceRanges?.length ||
-                !Number.isSafeInteger(summary.revision) || typeof summary.contentHash !== "string";
-        })) return { status: "rejected", reason: "summary-range-not-current", segments: [] };
+            if (!summary || summary.sourceFingerprint !== sourceFingerprint ||
+                !Array.isArray(summary.claimIds) || !summary.claimIds.includes(claim.id) ||
+                !Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length ||
+                !Number.isSafeInteger(summary.revision) || summary.revision < 1 ||
+                typeof summary.text !== "string" || summary.text.length > 10000 ||
+                !["scene", "chapter", "arc", "volume"].includes(summary.kind)) return true;
+            const summaryClaims = summary.claimIds.map(claimId => claims.get(claimId));
+            if (summaryClaims.some(item => !item || item.modelVersion !== 2 || item.groundingStatus !== "verified")) return true;
+            const expectedRanges = [...new Map(summaryClaims.flatMap(item => item.supportGroups.flat().map(stableRef))
+                .map(range => [canonicalPromptFenceSerialization(range), range])).values()];
+            const actualRanges = summary.sourceRanges.map(stableRef);
+            if (actualRanges.length !== summary.sourceRanges.length ||
+                canonicalPromptFenceSerialization(actualRanges) !== canonicalPromptFenceSerialization(expectedRanges)) return true;
+            const parentId = summary.parentId || null;
+            const validHashes = [
+                JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges }),
+                JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId }),
+                JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId,
+                    kind: summary.kind, key: summary.key, partIndex: summary.partIndex })
+            ];
+            return !validHashes.includes(summary.contentHash);
+        })) return { status: "rejected", reason: "summary-range-not-current-or-validated", segments: [] };
         const refs = claim.supportGroups.flat().map(stableRef).sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.messageId.localeCompare(b.messageId));
         if (refs.some(ref => ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||

@@ -11,7 +11,10 @@ const claim = { id: "c1", modelVersion: 2, groundingStatus: "verified", text: "M
     relation: { type: "none", targetClaimId: null }, attribution: { sourceSpeakers: ["Mira"], subject: null, subjectCharacterId: null, subjectAttributionStatus: null, reportedSpeakerCandidate: null, reportedSpeakerCharacterId: null, reportedSpeakerStatus: null, addresseeCharacterId: null },
     visibility: "private", visibilityLocation: "Study" };
 const memory = { sourceFingerprint: "b".repeat(64), claims: [claim], summaries: [
-    { id: "s1", sourceFingerprint: "b".repeat(64), claimIds: ["c1"], sourceRanges: [ref], revision: 1, contentHash: "c".repeat(64) }
+    { id: "s1", sourceFingerprint: "b".repeat(64), claimIds: ["c1"], sourceRanges: [ref], revision: 1,
+        kind: "scene", key: "scene-1", partIndex: 0, parentId: null, text: "Mira holds the silver key.",
+        contentHash: JSON.stringify({ text: "Mira holds the silver key.", sourceRanges: [ref], parentId: null,
+            kind: "scene", key: "scene-1", partIndex: 0 }) }
 ] };
 const retrieved = { status: "ok", claims: [{ claimId: "c1", summaryIds: ["s1"] }] };
 
@@ -77,6 +80,9 @@ test("multi-claim compaction rejects reordered, duplicate, missing and fabricate
     snapshot.claims.push(secondClaim);
     snapshot.summaries[0].claimIds.push("c2");
     snapshot.summaries[0].sourceRanges.push(secondRef);
+    snapshot.summaries[0].text += "\\nCeleste sees the folded map.";
+    snapshot.summaries[0].contentHash = JSON.stringify({ text: snapshot.summaries[0].text,
+        sourceRanges: snapshot.summaries[0].sourceRanges, parentId: null, kind: "scene", key: "scene-1", partIndex: 0 });
     const selection = { status: "ok", claims: [
         { claimId: "c1", summaryIds: ["s1"] }, { claimId: "c2", summaryIds: ["s1"] }
     ] };
