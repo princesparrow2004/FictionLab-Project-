@@ -30,7 +30,7 @@ function canonicalize(value, seen = new Set()) {
 const REQUIRED = Object.freeze([
     "chatId", "branchId", "promptMode", "viewpoint", "storyTime",
     "summaries", "claims", "sourceFingerprint", "erasureLedgerRevision",
-    "visibility", "budget", "tokenizer", "pipelineVersion"
+    "visibility", "budget", "tokenizer", "compactionPromptVersion", "compactionModel", "pipelineVersion"
 ]);
 
 export function canonicalPromptFenceSerialization(value) {

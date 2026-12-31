@@ -477,6 +477,24 @@ export function createMemoryProfileAdapter({
         })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}
     }
 
+    async function getCompactionProfileIdentity() {
+        const profileId = getSelection();
+        if (!profileId) return null;
+        try {
+            const service = await getService();
+            const profiles = service.getSupportedProfiles();
+            if (!Array.isArray(profiles) || !profiles.some(item => item?.id === profileId)) return null;
+            const profile = service.getProfile(profileId);
+            const family = inspectProfile(profile, service);
+            return {
+                profileId, model: String(profile.model || ""),
+                providerFamily: family.family, provider: family.source,
+                endpointHash: await sha256Hex(String(profile["api-url"] || "")),
+                generationSettings: getGenerationSettings()
+            };
+        } catch { return null; }
+    }
+
     async function requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation, signal } = {}) {
         if (!identity?.valid || typeof sourceFingerprint !== "string" || !/^[a-f0-9]{64}$/i.test(sourceFingerprint) ||
             typeof fenceHash !== "string" || !/^[a-f0-9]{64}$/i.test(fenceHash) ||
@@ -532,6 +550,6 @@ export function createMemoryProfileAdapter({
 
     return Object.freeze({
         listProfiles, selectProfile, getSelection, getGenerationSettings,
-        updateGenerationSettings, requestMemory, requestHierarchy, requestCompaction
+        updateGenerationSettings, requestMemory, requestHierarchy, requestCompaction, getCompactionProfileIdentity
     });
 }
