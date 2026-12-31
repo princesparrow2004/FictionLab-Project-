@@ -74,12 +74,15 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     const abortReason = new Error("generation cancelled after IndexedDB put was scheduled");
     const scheduled = deferred();
     let abortInvoked = false;
+    const abortEvent = deferred();
     const instrument = patchPutAfterScheduling({
         afterPut(call) {
             assert.ok(call.request instanceof IDBRequest, "put() must return a real IDBRequest");
             assert.equal(call.transaction.mode, "readwrite");
             const abort = call.transaction.abort.bind(call.transaction);
             call.transaction.abort = (...args) => { abortInvoked = true; return abort(...args); };
+            const onabort = call.transaction.onabort;
+            call.transaction.onabort = event => { abortEvent.resolve(event); return onabort?.call(call.transaction, event); };
             scheduled.resolve(call);
             // The native IDBObjectStore.put() has already returned its IDBRequest.
             // Abort synchronously while the transaction is still active.
@@ -97,6 +100,10 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
             return error === abortReason || /cancelled after IndexedDB put/.test(error.message);
         });
         assert.equal(abortInvoked, true, "the production AbortSignal path must call the real transaction.abort()");
+        await Promise.race([
+            abortEvent.promise,
+            new Promise((_, reject) => setTimeout(() => reject(new Error("real IndexedDB abort event was not observed")), 1000))
+        ]);
     } finally {
         instrument.restore();
     }
@@ -122,10 +129,13 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
     const errorStore = store;
     const errorScheduled = deferred();
     let errorAbortInvoked = false;
+    const errorAbortEvent = deferred();
     const errorInstrument = patchPutAfterScheduling({
         afterPut(call) {
             const abort = call.transaction.abort.bind(call.transaction);
             call.transaction.abort = (...args) => { errorAbortInvoked = true; return abort(...args); };
+            const onabort = call.transaction.onabort;
+            call.transaction.onabort = event => { errorAbortEvent.resolve(event); return onabort?.call(call.transaction, event); };
             errorScheduled.resolve(call);
             queueMicrotask(() => call.transaction.abort());
         }
@@ -137,6 +147,10 @@ test("real IndexedDB commits, rolls back an already-scheduled put, preserves the
         assert.equal(errorInstrument.calls.length, 1);
         await assert.rejects(failedWrite);
         assert.equal(errorAbortInvoked, true);
+        await Promise.race([
+            errorAbortEvent.promise,
+            new Promise((_, reject) => setTimeout(() => reject(new Error("storage-error IndexedDB abort event was not observed")), 1000))
+        ]);
     } finally {
         errorInstrument.restore();
     }
