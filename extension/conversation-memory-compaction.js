@@ -25,7 +25,8 @@ function stableRef(ref) {
 export function buildValidatedCompactionInput(memory, retrieved, identity, sourceFingerprint) {
     if (!memory || !identity?.valid || memory.sourceFingerprint !== sourceFingerprint ||
         !Array.isArray(memory.claims) || !Array.isArray(memory.summaries) ||
-        retrieved?.status !== "ok" || !Array.isArray(retrieved.claims) || !retrieved.claims.length) {
+        retrieved?.status !== "ok" || !Array.isArray(retrieved.claims) || !retrieved.claims.length ||
+        !Array.isArray(retrieved.summaries) || !retrieved.summaries.length) {
         return { status: "rejected", reason: "invalid-memory-or-retrieval-snapshot", segments: [] };
     }
     if (!memory.identity || memory.identity.chatId !== identity.chatId || memory.identity.branchId !== identity.branchId ||
@@ -40,10 +41,20 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
         }
         claims.set(item.id, item);
     }
-    const summaries = new Map();
+    const rawSummaryIds = new Set();
     for (const item of memory.summaries) {
-        if (!item || typeof item.id !== "string" || !item.id || summaries.has(item.id)) {
+        if (!item || typeof item.id !== "string" || !item.id || rawSummaryIds.has(item.id)) {
             return { status: "rejected", reason: "duplicate-or-invalid-summary-id", segments: [] };
+        }
+        rawSummaryIds.add(item.id);
+    }
+    // Retrieval exposes summary prose only after the authoritative erasure
+    // projection and schema validation. Never re-read raw persisted prose here:
+    // it may contain material removed from the projected view by tombstones.
+    const summaries = new Map();
+    for (const item of retrieved.summaries) {
+        if (!item || typeof item.id !== "string" || !item.id || summaries.has(item.id)) {
+            return { status: "rejected", reason: "duplicate-or-invalid-projected-summary-id", segments: [] };
         }
         summaries.set(item.id, item);
     }
