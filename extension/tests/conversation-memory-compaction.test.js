@@ -59,7 +59,7 @@ test("compaction contraction and token budgets fail closed", async () => {
         relation: input.segments[0].relation, attribution: input.segments[0].attribution,
         visibility: "private", circulationOrigin: null, visibilityLocation: "Study" };
     const over = await validateCompactionProposal(input, { segments: [candidate] },
-        { countTokens: async value => value === "Mira holds the key." ? 30 : Math.ceil(value.length / 5), maxTokens: 10 });
+        { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 2 });
     assert.equal(over.reason, "compacted-context-over-budget");
     const noContraction = await validateCompactionProposal(input, { segments: [{ ...candidate, text: claim.text }] },
         { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 10 });
