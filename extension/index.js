@@ -13,6 +13,7 @@ import { mountConversationMemoryUI } from "./conversation-memory-ui.js";
 import { createMemoryProfileAdapter } from "./conversation-memory-profile.js";
 import { retrieveConversationMemory } from "./conversation-memory-retrieval.js";
 import { buildValidatedCompactionInput, validateCompactionProposal } from "./conversation-memory-compaction.js";
+import { deriveWholeMessageCoverage, reconstructPromptMessages } from "./conversation-memory-coverage.js";
 import { canonicalPromptFenceSerialization, createPromptGenerationFence, verifyPromptGenerationFence } from "./conversation-memory-prompt-fence.js";
 import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
@@ -922,6 +923,57 @@ if (typeof globalThis.jQuery === "function") {
                         requestEpoch!==interceptorEpoch||capturedChatEpoch!==chatEpoch||thisChat!==getChatKey(latest)) {
                         console.info("[FictionLab] R4C fallback: final-dependency-fence-rejected; canonical transcript turns remain unchanged in the host prompt.");
                         sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
+                    } else if (fresh && freshRetrieved?.status === "ok" && latestMemoryAfter.status === "valid" &&
+                        Array.isArray(chat) && Array.isArray(fresh.sources)) {
+                        const selectedClaimIds = new Set(freshRetrieved.claims.map(item => item.claimId));
+                        const selectedSummaryIds = new Set(freshRetrieved.summaries.map(item => item.id));
+                        const selectedClaims = latestMemoryAfter.record.memory.claims.filter(item => selectedClaimIds.has(item.id));
+                        const selectedSummaries = latestMemoryAfter.record.memory.summaries.filter(item => selectedSummaryIds.has(item.id));
+                        const dialoguePlane = latestMemoryAfter.record.memory.dialoguePlane || {};
+                        const dialogueMessageIds = [...(dialoguePlane.candidates || []), ...(dialoguePlane.archive || [])]
+                            .map(item => item?.source?.messageId).filter(value => typeof value === "string");
+                        const coverage = await deriveWholeMessageCoverage({
+                            identity: latestIdentity, sources: fresh.sources, claims: selectedClaims,
+                            summaries: selectedSummaries, sourceFingerprint: fresh.sourceFingerprint,
+                            // Until archive rendering can be independently verified in the host prompt,
+                            // keep every dialogue-bearing source turn raw and byte-for-byte intact.
+                            excludedMessageIds: dialogueMessageIds
+                        });
+                        const reconstructed = reconstructPromptMessages(chat, coverage, {
+                            content: memoryFenceState.content, recentWindow: 8
+                        });
+                        if (reconstructed.status === "ok") {
+                            const serializedMessages = reconstructed.messages.map(message => ({
+                                role: message?.is_user ? "user" : message?.is_system ? "system" : message?.is_tool ? "tool" : "assistant",
+                                name: typeof message?.name === "string" ? message.name : "",
+                                text: typeof message?.original_mes === "string" ? message.original_mes :
+                                    typeof message?.mes === "string" ? message.mes : ""
+                            }));
+                            const finalPromptMaterial = JSON.stringify(serializedMessages) + "\n\n" +
+                                sections.sections.filter(item => item.content).map(item => item.content).join("\n\n");
+                            const finalPromptTokens = await latestContextTokenCounter(latest)?.call(latest, finalPromptMaterial);
+                            const finalBudget = latestBudget.providerLimit - latestBudget.reservedTokens;
+                            const finalMemory = await conversationMemoryStore.read(latestIdentity);
+                            const finalLedger = await conversationMemoryStore.readLedger(latestIdentity);
+                            const finalSources = latestIdentity.valid && Array.isArray(latest.chat)
+                                ? await collectConversationSources(structuredClone(latest.chat), latestIdentity, latest) : null;
+                            const finalLedgerRevision = finalLedger.status === "valid" ? (finalLedger.record?.revision || 0) :
+                                finalLedger.status === "missing" ? 0 : null;
+                            const finalFenceStable = finalMemory.status === "valid" &&
+                                finalMemory.record.revision === latestMemoryAfter.record.revision &&
+                                finalLedgerRevision === ledgerRevision &&
+                                finalSources?.sourceFingerprint === fresh.sourceFingerprint;
+                            if (Number.isFinite(finalPromptTokens) && finalPromptTokens >= 0 &&
+                                Math.ceil(finalPromptTokens) <= finalBudget && finalFenceStable &&
+                                requestIsCurrent() && requestEpoch === interceptorEpoch &&
+                                capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())) {
+                                // chat is SillyTavern's ephemeral prompt array, not context.chat.
+                                // Commit only after all source, erasure, identity and budget fences pass.
+                                chat.splice(0, chat.length, ...reconstructed.messages);
+                            } else {
+                                console.info("[FictionLab] R4C fallback: reconstructed-prompt-budget-or-final-fence-rejected; original host prompt retained.");
+                            }
+                        }
                     }
                 } catch {
                     console.info("[FictionLab] R4C fallback: final-dependency-read-failed; canonical transcript turns remain unchanged in the host prompt.");
