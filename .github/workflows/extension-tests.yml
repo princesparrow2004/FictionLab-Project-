@@ -96,6 +96,9 @@ jobs:
       - name: Run focused R4 playthrough-state integration suites
         run: node --test tests/playthrough-state.test.js tests/playthrough-store.test.js tests/playthrough-store-real-indexeddb.test.js tests/runtime-blockers.test.js tests/conversation-memory.test.js tests/conversation-memory-runtime.test.js
         working-directory: extension
+      - name: Verify existing v5 IndexedDB database upgrades to v6
+        run: node --test tests/playthrough-store-real-indexeddb.test.js
+        working-directory: extension
       - name: Run focused R5 scenario compatibility, asset, UI and isolation regressions
         run: node --test tests/r5-compatibility.test.js tests/r5-assets.test.js tests/r5-ui.test.js tests/r5-isolation.test.js
         working-directory: extension
