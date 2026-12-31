@@ -773,7 +773,10 @@ if (typeof globalThis.jQuery === "function") {
                 source: promptSource, result, options: assembleOptions, context, assemble: assemblePrompt,
                 isCurrent: () => requestIsCurrent() && requestIsOwned() && capturedChatEpoch === chatEpoch && thisChat === getChatKey(getContext())
             });
-            if (!sections) return;
+            if (!sections) {
+                if (!requestIsOwned()) request.reject?.();
+                return;
+            }
             if (!requestIsOwned() || capturedChatEpoch !== chatEpoch || thisChat !== getChatKey(getContext())) {
                 request.reject?.();
                 return;
@@ -879,7 +882,7 @@ if (typeof globalThis.jQuery === "function") {
                                                     erasureLedgerRevision:latestLedgerRevision,state:latestState,context:latest,budget:latestBudget,
                                                     promptMode:"world:"+String(type||"default"),compactionModel:latestCompactionModel});
                                             const fenceValid=freshDependencies&&await verifyPromptGenerationFence(providerFence,
-                                                freshDependencies,JSON.stringify(compactionInput.segments),promptFenceGeneration);
+                                                freshDependencies,JSON.stringify(compactionInput.segments),memoryGeneration);
                                             if([baseTokens,memoryTokens,totalTokens].every(value=>Number.isFinite(value)&&value>=0)&&
                                                 Math.ceil(totalTokens)<=latestBudget.providerLimit-latestBudget.reservedTokens&&
                                                 fresh?.sourceFingerprint===snapshot.sourceFingerprint&&fenceValid&&requestIsCurrent()&&
@@ -974,9 +977,12 @@ if (typeof globalThis.jQuery === "function") {
                             finalMemory.record.revision === latestMemoryAfter.record.revision &&
                             finalLedgerRevision === ledgerRevision &&
                             finalSources?.sourceFingerprint === fresh.sourceFingerprint;
-                        if (prepared.status === "ok" && finalFenceStable && requestIsCurrent() &&
-                            requestIsOwned() && capturedChatEpoch === chatEpoch &&
-                            thisChat === getChatKey(getContext())) {
+                        if (!requestIsOwned() || capturedChatEpoch !== chatEpoch ||
+                            thisChat !== getChatKey(getContext())) {
+                            request.reject?.();
+                            return;
+                        }
+                        if (prepared.status === "ok" && finalFenceStable) {
                             // chat is SillyTavern's ephemeral prompt array, not context.chat.
                             // Commit only after all source, erasure, identity and budget fences pass.
                             pendingMemoryPromptMessages = prepared.messages;
