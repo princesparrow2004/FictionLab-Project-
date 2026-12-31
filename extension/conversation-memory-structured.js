@@ -328,8 +328,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
             volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
             relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
-            visibility: visibility.visibility, circulationOrigin: visibility.circulationOrigin,
-            visibilityLocation: visibility.visibilityLocation
+            ...(visibility.visibility ? { visibility: visibility.visibility } : {}),
+            ...(visibility.circulationOrigin ? { circulationOrigin: visibility.circulationOrigin } : {}),
+            ...(visibility.visibilityLocation ? { visibilityLocation: visibility.visibilityLocation } : {})
         }));
         if (seen.has(stableClaimId)) {
             rejected.push(reject(index, proposal.id, "Duplicate semantic claim in one chunk."));
