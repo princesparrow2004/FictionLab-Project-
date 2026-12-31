@@ -412,7 +412,8 @@ test("edited or deleted source revisions invalidate dependent claims and summari
     memory.sourceFingerprint = "old-fingerprint";
     memory.claims = [claim];
     memory.summaries = buildIncrementalMemorySummaries([], [claim], { sourceFingerprint: "old-fingerprint" }).summaries;
-    assert.equal(validateConversationMemory(memory, identity).valid, true);
+    const memoryValidation = validateConversationMemory(memory, identity);
+    assert.equal(memoryValidation.valid, true, memoryValidation.errors.join("; "));
     const changed = { ...src, text: "Mira refuses to return the silver key.", sourceHash: "new-revision-hash" };
     const reconciled = reconcileConversationMemory(memory, [changed], {
         identity, sourceFingerprint: "new-fingerprint"
