@@ -835,6 +835,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                     sourceFingerprint:snapshot.sourceFingerprint,erasureLedgerRevision:ledgerRevision,
                                     state,context:liveContext,budget:fenceBudget,promptMode:"world:"+String(type||"default"),compactionModel
                                 });
+                                if (!requestIsOwned()) return;
                                 if(compactionInput.status==="ok"&&dependencies&&counter&&conversationMemoryProfileAdapter&&
                                     typeof conversationMemoryProfileAdapter.requestCompaction==="function"&&providerLimit>reservedTokens){
                                     const providerFence=await createPromptGenerationFence(dependencies,
@@ -880,10 +881,8 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                             if (!requestIsOwned()) return;
                                             const latestMemory=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                                            if (!requestIsOwned()) return;
                                             const latestLedger=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                                            if (!requestIsOwned()) return;
                                             const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
                                             const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
                                             const freshRetrieved=latestMemory.status==="valid"&&fresh?.sourceFingerprint===snapshot.sourceFingerprint
@@ -894,10 +893,8 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                                 :null;
                                             const latestMemoryAfter=latestIdentity.valid?await conversationMemoryStore.read(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                                            if (!requestIsOwned()) return;
                                             const latestLedgerAfter=latestIdentity.valid?await conversationMemoryStore.readLedger(latestIdentity):{status:"invalid"};
                     if (!requestIsOwned()) return;
-                                            if (!requestIsOwned()) return;
                                             const latestLedgerRevision=latestLedgerAfter.status==="valid"?(latestLedgerAfter.record?.revision||0):
                                                 latestLedgerAfter.status==="missing"?0:null;
                                             const latestLedgerBeforeRevision=latestLedger.status==="valid"?(latestLedger.record?.revision||0):
@@ -907,7 +904,6 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                                 latestLedgerBeforeRevision!==null&&latestLedgerRevision===latestLedgerBeforeRevision;
                                             const latestCompactionModel=await conversationMemoryProfileAdapter.getCompactionProfileIdentity();
                     if (!requestIsOwned()) return;
-                                            if (!requestIsOwned()) return;
                                             const freshDependencies=!retrievalFenceStable||freshRetrieved?.status!=="ok"||!latestCompactionModel?null:
                                                 await buildMemoryPromptFenceDependencies({identity:latestIdentity,memory:latestMemoryAfter.record.memory,
                                                     retrieved:freshRetrieved,sourceFingerprint:fresh.sourceFingerprint,
