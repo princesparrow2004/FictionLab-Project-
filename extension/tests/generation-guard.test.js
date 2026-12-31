@@ -349,6 +349,24 @@ test("a timed-out callback resolving later cannot write prompts, mutate chat or 
     assert.deepEqual(runtimeState, { evaluations: 0, storyDate: "unchanged" });
 });
 
+test("a timed-out callback rejection is observed after the host invocation has already aborted", async () => {
+    const context = makeContext("late-rejection-chat");
+    let captured;
+    let rejectLate;
+    const late = new Promise((_resolve, reject) => { rejectLate = reject; });
+    const interceptor = createFictionLabGenerateInterceptor({
+        getContext: () => context, getStorage: () => ({}), invocationTimeoutMs: 5,
+        resolveBlueprint: async () => ({ source: { id: "scenario", lorePieces: [] } }),
+        onReady: async (...args) => { captured = args[6]; await late; }
+    });
+    const result = await hostRun(interceptor, [], "normal", () => assert.fail("timed-out request must not dispatch"));
+    assert.deepEqual(result, { dispatched: false, aborted: true });
+    assert.equal(captured.signal.aborted, true);
+    rejectLate(new Error("late provider callback rejection"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(captured.isCurrent(), false);
+});
+
 test("prompt-registration mutex serializes overlapping invocations for same and different chats", async () => {
     const context = makeContext("same-chat");
     let releaseFirst;
