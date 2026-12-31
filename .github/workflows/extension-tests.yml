@@ -11,6 +11,7 @@ on:
       - "docs/R4B_NARRATIVE_KNOWLEDGE_PLAN.md"
       - "docs/SILLYTAVERN_RUNTIME_PLAN.md"
       - "docs/BUILD_PLAN.md"
+      - "docs/R5_IMPLEMENTATION_ASSIGNMENT.md"
       - ".github/workflows/extension-tests.yml"
   workflow_dispatch:
     inputs:
