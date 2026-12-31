@@ -222,6 +222,11 @@ export async function persistChatState(context = {}, options = {}) {
                 replaceStateObject(session.state, session.committedState);
             }
         };
+        if (options.signal?.aborted) {
+            rollbackIfUnchanged();
+            throw options.signal.reason instanceof Error ? options.signal.reason
+                : Object.assign(new Error("Playthrough state persistence was cancelled."), { name: "AbortError" });
+        }
         if (session.readOnly || !session.record) {
             rollbackIfUnchanged();
             throw new Error("Playthrough state is read-only because durable IndexedDB storage is unavailable.");
@@ -238,7 +243,8 @@ export async function persistChatState(context = {}, options = {}) {
                 blueprintId: checked.state.blueprintId, state: checked.state,
                 expectedRevision: session.record.revision, expectedGeneration: session.record.generation,
                 incrementGeneration: options.incrementGeneration === true,
-                rawRecovery: session.record.rawRecovery
+                rawRecovery: session.record.rawRecovery,
+                signal: options.signal
             });
         } catch (error) {
             // Roll back only if no newer mutation has been captured or applied.
