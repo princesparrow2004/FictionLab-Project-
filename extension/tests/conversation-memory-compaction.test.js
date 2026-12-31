@@ -52,6 +52,7 @@ test("compaction rejects missing, duplicate, reordered or epistemically altered 
         visibilityLocation: "Study" };
     const accepted = await validateCompactionProposal(input, { segments: [base] }, { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 100 });
     assert.equal(accepted.status, "ok");
+    assert.deepEqual(accepted.segments[0].summaryMaterial, input.segments[0].summaryMaterial);
     assert.ok(accepted.content.startsWith(AI_COMPACTED_SUMMARY_PREFIX));
     const changed = await validateCompactionProposal(input, { segments: [{ ...base, polarity: "negative" }] },
         { countTokens: async value => Math.ceil(value.length / 5), maxTokens: 100 });
