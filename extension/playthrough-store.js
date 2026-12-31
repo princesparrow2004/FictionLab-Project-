@@ -1,9 +1,7 @@
-const DATABASE_NAME = "FictionLabBlueprints";
-const DATABASE_VERSION = 3;
 const BLUEPRINT_STORE = "blueprints";
 const STATE_STORE = "playthroughStates";
 const KEY_PREFIX = "ptstate:v1:";
-import { ensureFictionLabDatabaseSchema } from "./storage-schema.js";
+import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 
 function encodeKeyPart(value) {
     const bytes = new TextEncoder().encode(String(value));
@@ -124,7 +122,7 @@ export function createPlaythroughStateStore(options = {}) {
         if (!databasePromise) {
             databasePromise = new Promise((resolve, reject) => {
                 let request, wasBlocked = false;
-                try { request = indexedDb.open(DATABASE_NAME, DATABASE_VERSION); }
+                try { request = indexedDb.open(FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION); }
                 catch (error) { reject(error); return; }
                 request.onupgradeneeded = () => ensureFictionLabDatabaseSchema(request.result, request.transaction);
                 request.onblocked = () => {
