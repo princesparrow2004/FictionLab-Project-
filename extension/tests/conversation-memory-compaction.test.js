@@ -39,7 +39,8 @@ test("unvalidated claims and stale summary ranges are rejected before provider w
     assert.equal(buildValidatedCompactionInput(invalid, retrieved, identity, invalid.sourceFingerprint).status, "rejected");
     const stale = structuredClone(memory);
     stale.summaries[0].sourceFingerprint = "d".repeat(64);
-    assert.equal(buildValidatedCompactionInput(stale, retrieved, identity, stale.sourceFingerprint).status, "rejected");
+    const staleProjection = { ...retrieved, summaries: stale.summaries };
+    assert.equal(buildValidatedCompactionInput(stale, staleProjection, identity, stale.sourceFingerprint).status, "rejected");
 });
 
 test("compaction rejects missing, duplicate, reordered or epistemically altered claims atomically", async () => {
