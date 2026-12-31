@@ -51,8 +51,11 @@ test("foreign source identity and hash cannot establish coverage", async () => {
 test("overlapping evidence intervals reject coverage atomically", async () => {
     const overlapRef = { ...ref, start: 5, evidenceQuote: source.text.slice(5) };
     const overlap = { ...claim, id: "c2", supportGroups: [[overlapRef]] };
+    const ranges = [sourceRange, { ...sourceRange, start: 5 }];
+    const combined = { ...summary, claimIds: ["c1", "c2"], sourceRanges: ranges };
+    combined.contentHash = JSON.stringify({ text: combined.text, sourceRanges: ranges });
     const result = await deriveWholeMessageCoverage({ identity, sources: [source], claims: [claim, overlap],
-        summaries: [summary], sourceFingerprint: "f".repeat(64) });
+        summaries: [combined], sourceFingerprint: "f".repeat(64) });
     assert.equal(result.status, "rejected");
     assert.equal(result.reason, "overlapping-source-coverage");
 });
