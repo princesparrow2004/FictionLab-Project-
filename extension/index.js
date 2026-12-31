@@ -863,7 +863,7 @@ if (typeof globalThis.jQuery === "function") {
                                                 fresh?.sourceFingerprint===snapshot.sourceFingerprint&&fenceValid&&requestIsCurrent()&&
                                                 requestEpoch===interceptorEpoch&&capturedChatEpoch===chatEpoch&&thisChat===getChatKey(latest)){
                                                 const finalFence=await createPromptGenerationFence(freshDependencies,content,memoryGeneration);
-                                                memoryFenceState={fence:finalFence,content,generation:memoryGeneration,budget:fenceBudget};
+                                                memoryFenceState={fence:finalFence,content,segments:compacted.segments,generation:memoryGeneration,budget:fenceBudget};
                                                 sections.sections.push({id:"conversationMemory",key:"conversationMemory",name:"Conversation Memory",
                                                     type:"memory",order:sections.sections.length,content,placement:1,role:0,depth:1,scan:true,
                                                     tokenAccounting:{tokens:Math.ceil(memoryTokens),isEstimate:false}});
@@ -925,7 +925,6 @@ if (typeof globalThis.jQuery === "function") {
                         sections.sections=sections.sections.filter(item=>item.id!=="conversationMemory");
                     } else if (fresh && freshRetrieved?.status === "ok" && latestMemoryAfter.status === "valid" &&
                         Array.isArray(chat) && Array.isArray(fresh.sources)) {
-                        const selectedClaimIds = new Set(freshRetrieved.claims.map(item => item.claimId));
                         const selectedSummaryIds = new Set(freshRetrieved.summaries.map(item => item.id));
                         const selectedClaims = latestMemoryAfter.record.memory.claims;
                         const selectedSummaries = latestMemoryAfter.record.memory.summaries.filter(item => selectedSummaryIds.has(item.id));
@@ -942,7 +941,13 @@ if (typeof globalThis.jQuery === "function") {
                         const reconstructed = reconstructPromptMessages(chat, coverage, {
                             content: memoryFenceState.content, recentWindow: 8
                         });
-                        if (reconstructed.status === "ok") {
+                        const replacedIds = new Set(reconstructed.replacedMessageIds || []);
+                        const claimsStayInsideRun = reconstructed.status === "ok" &&
+                            replacedIds.size === coverage.messages.length &&
+                            memoryFenceState.segments.every(segment =>
+                                Array.isArray(segment.sourceRefs) && segment.sourceRefs.length > 0 &&
+                                segment.sourceRefs.every(ref => replacedIds.has(ref.messageId)));
+                        if (reconstructed.status === "ok" && claimsStayInsideRun) {
                             const serializedMessages = reconstructed.messages.map(message => ({
                                 role: message?.is_user ? "user" : message?.is_system ? "system" : message?.is_tool ? "tool" : "assistant",
                                 name: typeof message?.name === "string" ? message.name : "",
@@ -950,7 +955,8 @@ if (typeof globalThis.jQuery === "function") {
                                     typeof message?.mes === "string" ? message.mes : ""
                             }));
                             const finalPromptMaterial = JSON.stringify(serializedMessages) + "\n\n" +
-                                sections.sections.filter(item => item.content).map(item => item.content).join("\n\n");
+                                sections.sections.filter(item => item.content && item.id !== "conversationMemory")
+                                    .map(item => item.content).join("\n\n");
                             const finalPromptTokens = await latestContextTokenCounter(latest)?.call(latest, finalPromptMaterial);
                             const finalBudget = latestBudget.providerLimit - latestBudget.reservedTokens;
                             const finalMemory = await conversationMemoryStore.read(latestIdentity);
@@ -970,6 +976,7 @@ if (typeof globalThis.jQuery === "function") {
                                 // chat is SillyTavern's ephemeral prompt array, not context.chat.
                                 // Commit only after all source, erasure, identity and budget fences pass.
                                 chat.splice(0, chat.length, ...reconstructed.messages);
+                                sections.sections = sections.sections.filter(item => item.id !== "conversationMemory");
                             } else {
                                 console.info("[FictionLab] R4C fallback: reconstructed-prompt-budget-or-final-fence-rejected; original host prompt retained.");
                             }
