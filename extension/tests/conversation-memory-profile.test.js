@@ -107,7 +107,28 @@ test("Memory request uses explicit isolated sampler values and disables preset/i
     assert.equal(payload.custom_prompt_post_processing, "");
 });
 
-test("Gemini compatibility is model-gated and no unverified safety options are sent", async () => {
+test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent independently", async () => {
+    const h = harness();
+    assert.deepEqual(h.adapter.getGenerationSettings(), {
+        temperature: 0.2, topP: 1, topK: 40, minP: 0, repetitionPenalty: 1,
+        frequencyPenalty: 0, presencePenalty: 0, maxTokens: 600,
+        reasoningMode: "auto", geminiSafetyMode: "default"
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    const payload = h.calls[0][4];
+    assert.equal(h.calls[0][2], 600);
+    assert.equal(payload.temperature, 0.2);
+    assert.equal(payload.top_p, 1);
+    assert.equal(payload.frequency_penalty, 0);
+    assert.equal(payload.presence_penalty, 0);
+    assert.equal(payload.reasoning_effort, "");
+});
+
+test("Gemini compatibility is model-gated and Gemini safety controls are applied only when selected", async () => {
     const profile = makeProfile("gemini", { api: "google", model: "gemini-2.5-pro", apiMap: { selected: "openai", source: "makersuite" } });
     const h = harness({ profiles: [profile] });
     await h.adapter.selectProfile("gemini");
@@ -116,10 +137,18 @@ test("Gemini compatibility is model-gated and no unverified safety options are s
     assert.equal(result.status, "success");
     const payload = h.calls[0][4];
     assert.equal(payload.temperature, 0.2);
-    assert.equal(payload.top_p, 0.9);
+    assert.equal(payload.top_p, 1);
     assert.equal(payload.top_k, undefined);
     assert.equal(payload.safetySettings, undefined);
     assert.equal(payload.safety_settings, undefined);
+    h.adapter.updateGenerationSettings({ reasoningMode: "low", geminiSafetyMode: "block-none" });
+    const configured = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint + "-safety" });
+    assert.equal(configured.status, "success");
+    const safetyPayload = h.calls[1][4];
+    assert.equal(safetyPayload.reasoning_effort, "low");
+    assert.equal(safetyPayload.safetySettings.length, 4);
+    assert.ok(safetyPayload.safetySettings.every(item => item.threshold === "BLOCK_NONE"));
 });
 
 test("Google profile with a non-Gemini model is rejected", async () => {
@@ -128,16 +157,36 @@ test("Google profile with a non-Gemini model is rejected", async () => {
     await assert.rejects(h.adapter.selectProfile("google-other"), error => error.code === "unsupported-profile");
 });
 
-test("legacy and versioned Custom profiles are rejected because host settings cannot be isolated", async () => {
+test("legacy and excluded Custom profiles are rejected, but complete v1 snapshots are supported", async () => {
     const legacy = makeProfile("legacy-custom", { api: "custom", apiMap: { selected: "openai", source: "custom" } });
     const h = harness({ profiles: [legacy] });
     await assert.rejects(h.adapter.selectProfile("legacy-custom"), error => error.code === "unsupported-profile");
     const safe = makeProfile("safe-custom", { api: "custom", apiMap: { selected: "openai", source: "custom" },
-        "custom-connection": { version: 1, excluded: false, credential: { mode: "reference", id: "host-only-secret" } } });
+        "custom-connection": {
+            version: 1, excluded: false,
+            provider: { id: "third-party/nvidia", label: "NVIDIA" },
+            settings: { custom_url: "https://integrate.api.nvidia.com/v1/chat/completions", custom_model: "meta/llama-3.1-70b-instruct", custom_prompt_post_processing: "" },
+            auth: { mode: "bearer", required: true },
+            credential: { mode: "reference", key: "api_key_custom", id: "host-only-secret", endpoint: "https://integrate.api.nvidia.com/v1" },
+            models: { mode: "discover", suggestions: [] }
+        } });
     const h2 = harness({ profiles: [safe] });
-    await assert.rejects(h2.adapter.selectProfile("safe-custom"), error => error.code === "unsupported-profile");
-    assert.deepEqual(h2.context.extensionSettings.fictionlab, {});
+    const listed = await h2.adapter.listProfiles();
+    assert.equal(listed[0].supported, true);
+    assert.equal(listed[0].providerLabel, "NVIDIA");
+    await h2.adapter.selectProfile("safe-custom");
+    const collected = await h2.ready;
+    const result = await h2.adapter.requestMemory({ prompt: "x", identity: h2.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    assert.equal(h2.calls[0][0], "safe-custom");
+    assert.equal(h2.calls[0][4].temperature, 0.2);
+    assert.equal(h2.calls[0][4].top_p, 1);
     assert.equal(JSON.stringify(h2.context.extensionSettings.fictionlab).includes("host-only-secret"), false);
+    const excluded = makeProfile("excluded-custom", { api: "custom", apiMap: { selected: "openai", source: "custom" },
+        "custom-connection": { version: 1, excluded: true } });
+    const h3 = harness({ profiles: [excluded] });
+    assert.equal((await h3.adapter.listProfiles())[0].supported, false);
 });
 
 test("disabled Connection Manager is classified without changing active chat settings", async () => {

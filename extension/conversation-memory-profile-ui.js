@@ -25,13 +25,30 @@ export function mountMemoryProfileUI(root, adapter) {
                 <summary>Memory-only generation settings</summary>
                 <div class="fl-memory-sampler-grid">
                     ${FIELDS.map(([key, label, min, max, step]) => `<label>${escapeHtml(label)} <input type="number" data-memory-sampler="${key}" min="${min}" max="${max}" step="${step}" /></label>`).join("")}
+                    <label>Reasoning / Thinking Mode
+                        <select data-memory-setting="reasoningMode">
+                            <option value="auto">Auto / Provider Default</option>
+                            <option value="none">None</option>
+                            <option value="low">Low</option>
+                            <option value="medium">Medium</option>
+                            <option value="high">High</option>
+                        </select>
+                    </label>
+                    <label>Gemini Safety Filters
+                        <select data-memory-setting="geminiSafetyMode">
+                            <option value="default">Auto (Provider Default)</option>
+                            <option value="block-none">BLOCK_NONE (retain safety ratings)</option>
+                            <option value="off">OFF (no safety ratings)</option>
+                        </select>
+                    </label>
                 </div>
-                <p>These settings do not inherit chat presets or chat sampler values. Unsupported fields are omitted for the selected provider.</p>
+                <p>These settings do not inherit chat presets or chat sampler values. Unsupported fields are omitted for the selected provider. Gemini safety settings apply only to Google Gemini profiles.</p>
             </details>
         </section>`;
     const select = root.querySelector("[data-memory-profile]");
     const status = root.querySelector("[data-memory-profile-status]");
     const controls = [...root.querySelectorAll("[data-memory-sampler]")];
+    const settingControls = [...root.querySelectorAll("[data-memory-setting]")];
 
     function showStatus(message) { status.textContent = String(message || ""); }
 
@@ -40,7 +57,7 @@ export function mountMemoryProfileUI(root, adapter) {
         select.replaceChildren(new Option("Select a saved Memory profile", ""));
         for (const profile of profiles) {
             const label = profile.supported
-                ? `${profile.name} · ${profile.provider} · ${profile.model || "model not specified"}`
+                ? `${profile.name} · ${profile.providerLabel || profile.provider} · ${profile.model || "model not specified"}`
                 : `${profile.name} · unsupported: ${profile.reason}`;
             const option = new Option(label, profile.id);
             option.disabled = !profile.supported;
@@ -55,6 +72,7 @@ export function mountMemoryProfileUI(root, adapter) {
     function renderSettings() {
         const values = adapter.getGenerationSettings();
         for (const control of controls) control.value = String(values[control.dataset.memorySampler]);
+        for (const control of settingControls) control.value = String(values[control.dataset.memorySetting]);
     }
 
     async function refresh() {
@@ -96,6 +114,14 @@ export function mountMemoryProfileUI(root, adapter) {
             if (!Number.isFinite(value)) return;
             const settings = adapter.updateGenerationSettings({ [control.dataset.memorySampler]: value });
             control.value = String(settings[control.dataset.memorySampler]);
+            showStatus("Memory-only generation settings saved.");
+        });
+    }
+    for (const control of settingControls) {
+        control.addEventListener("change", () => {
+            const key = control.dataset.memorySetting;
+            const settings = adapter.updateGenerationSettings({ [key]: control.value });
+            control.value = String(settings[key]);
             showStatus("Memory-only generation settings saved.");
         });
     }

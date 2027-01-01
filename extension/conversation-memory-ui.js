@@ -70,15 +70,19 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
     };
 }
 
-function renderExecutionStatus(status) {
+function renderExecutionStatus(status, memory) {
     const state = EXECUTION_STATES.includes(status.state) ? status.state : "idle";
+    const stateLabel = state === "completed" && memory &&
+        memory.claims.length === 0 && memory.summaries.length === 0
+        ? "Completed — no memories extracted"
+        : STATE_LABELS[state];
     const progress = status.progress;
     const error = status.error || null;
     const diagnostic = status.diagnostic || null;
     let progressHtml = "";
     if (progress && typeof progress === "object" && Number.isFinite(progress.completed) && Number.isFinite(progress.total) && progress.total > 0) {
         const pct = Math.round((progress.completed / progress.total) * 100);
-        progressHtml = `<span class="fl-memory-progress" aria-label="${escapeHtml(STATE_LABELS[state])} progress">${escapeHtml(pct)}%</span>`;
+        progressHtml = `<span class="fl-memory-progress" aria-label="${escapeHtml(stateLabel)} progress">${escapeHtml(pct)}%</span>`;
     }
     let errorHtml = "";
     if (error && status.state === "failed") {
@@ -117,7 +121,7 @@ export function renderConversationMemoryMarkup(state) {
 
     let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' claims · ' +
         state.memory.summaries.length + ' summaries</span>';
-    html += renderExecutionStatus(execution);
+    html += renderExecutionStatus(execution, state.memory);
     html += renderAutomaticToggle(automaticEnabled, state.onAutomaticGenerationChange);
     html += '<button type="button" data-memory-action="generate-memories"' +
         (canGenerate && !busy ? "" : " disabled") +

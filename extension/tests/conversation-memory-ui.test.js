@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
     createEmptyConversationMemory, resolveConversationMemoryIdentity
 } from "../conversation-memory.js";
-import { createConversationMemoryController } from "../conversation-memory-ui.js";
+import { createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
 function makeContext(chatId, chat) {
     return {
@@ -179,4 +179,17 @@ test("UI reloads saved claims and summaries when generation completes", async ()
     assert.equal(final.status, "ready", "memory is reloaded to ready after completion");
     assert.ok(final.memory.claims.some(claim => claim.id === "claim-1"), "saved claims re-rendered after completion");
     assert.ok(final.memory.summaries.some(summary => summary.id === "scene-1"), "saved summaries re-rendered after completion");
+});
+
+
+test("completed generation with no claims is not presented as successful memory extraction", () => {
+    const context = makeContext("ui-empty-result", [{ mes: "Long enough source text.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, sources: [],
+        memory: createEmptyConversationMemory(identity),
+        execution: { state: "completed", progress: null, error: null },
+        automaticGeneration: true, profileSupported: true
+    });
+    assert.match(markup, /Completed — no memories extracted/);
 });

@@ -7,13 +7,15 @@ export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
 
 export const DEFAULT_MEMORY_GENERATION_SETTINGS = Object.freeze({
     temperature: 0.2,
-    topP: 0.9,
+    topP: 1,
     topK: 40,
     minP: 0,
     repetitionPenalty: 1,
     frequencyPenalty: 0,
     presencePenalty: 0,
-    maxTokens: 1200
+    maxTokens: 600,
+    reasoningMode: "auto",
+    geminiSafetyMode: "default"
 });
 
 const CHAT_COMPLETION_SAMPLERS = Object.freeze({
@@ -52,13 +54,17 @@ function normalizeGenerationSettings(input = {}) {
     };
     return {
         temperature: number("temperature", 0.2, 0, 2),
-        topP: number("topP", 0.9, 0, 1),
+        topP: number("topP", 1, 0, 1),
         topK: number("topK", 40, 0, 1000, true),
         minP: number("minP", 0, 0, 1),
         repetitionPenalty: number("repetitionPenalty", 1, 0, 3),
         frequencyPenalty: number("frequencyPenalty", 0, -2, 2),
         presencePenalty: number("presencePenalty", 0, -2, 2),
-        maxTokens: number("maxTokens", 1200, 16, 8192, true)
+        maxTokens: number("maxTokens", 600, 16, 8192, true),
+        reasoningMode: ["auto", "none", "low", "medium", "high"].includes(String(source.reasoningMode).toLowerCase())
+            ? String(source.reasoningMode).toLowerCase() : "auto",
+        geminiSafetyMode: ["default", "block-none", "off"].includes(String(source.geminiSafetyMode).toLowerCase())
+            ? String(source.geminiSafetyMode).toLowerCase() : "default"
     };
 }
 
@@ -69,7 +75,16 @@ function profileFamily(profile, apiMap) {
             throw Object.assign(new Error("The saved profile has no supported Chat Completion source."), { code: "unsupported-profile" });
         }
         if (source === "custom") {
-            throw Object.assign(new Error("Custom profiles are not supported for Memory generation: SillyTavern rebuilds Custom request settings from the active chat settings, so independent sampler isolation cannot be guaranteed. This also rejects legacy Custom profiles that may fall back to active credentials."), { code: "unsupported-profile" });
+            const snapshot = profile["custom-connection"];
+            const credentialMode = snapshot?.credential?.mode;
+            if (profile.api !== "custom" || !snapshot || snapshot.version !== 1 || snapshot.excluded === true ||
+                !snapshot.settings || typeof snapshot.settings !== "object" ||
+                typeof snapshot.settings.custom_url !== "string" || !snapshot.settings.custom_url.trim() ||
+                typeof snapshot.settings.custom_model !== "string" || !snapshot.settings.custom_model.trim() ||
+                !snapshot.credential || !["none", "reference", "legacy-custom"].includes(credentialMode)) {
+                throw Object.assign(new Error("Custom Memory profiles require a complete SillyTavern v1 Custom connection snapshot with an explicitly bound credential. Legacy or excluded Custom profiles are not isolated and cannot be used."), { code: "unsupported-profile" });
+            }
+            return { family: "chat-completion", source, allowed: ["temperature", "top_p", "frequency_penalty", "presence_penalty"] };
         }
         const allowed = CHAT_COMPLETION_SAMPLERS[source];
         if (!allowed) throw Object.assign(new Error("This Chat Completion provider has no verified Memory sampler compatibility map."), { code: "unsupported-profile" });
@@ -125,6 +140,21 @@ function buildSamplerPayload(family, settings, profile = undefined) {
         presence_penalty: settings.presencePenalty
     };
     for (const key of keys) payload[key] = values[key];
+    if (family.family === "chat-completion") {
+        // Match Mnemos' isolated Connection Profile controls. Auto is represented
+        // by an empty reasoning_effort so no reasoning mode is forced.
+        payload.reasoning_effort = settings.reasoningMode === "auto" ? "" : settings.reasoningMode;
+        if (["makersuite", "vertexai"].includes(family.provider) &&
+            ["block-none", "off"].includes(settings.geminiSafetyMode)) {
+            const threshold = settings.geminiSafetyMode === "block-none" ? "BLOCK_NONE" : "OFF";
+            payload.safetySettings = [
+                { category: "HARM_CATEGORY_HARASSMENT", threshold },
+                { category: "HARM_CATEGORY_HATE_SPEECH", threshold },
+                { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold },
+                { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold }
+            ];
+        }
+    }
     // Profile-saved additional parameters and prompt post-processing are merged
     // by the host after profile lookup. Explicit empty overrides clear both.
     if (family.family === "chat-completion") {
@@ -448,6 +478,9 @@ export function createMemoryProfileAdapter({
             model: String(profile.model || ""),
             family: family.family,
             provider: family.source,
+            providerLabel: family.source === "custom"
+                ? String(profile["custom-connection"]?.provider?.label || "Custom provider")
+                : family.source,
             allowed: family.allowed,
             allowedSamplers: [...family.allowed]
         };
