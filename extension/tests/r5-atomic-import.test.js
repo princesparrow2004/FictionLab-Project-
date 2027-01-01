@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
-import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, detachScenarioFromChat, createBlueprintStorage } from "../runtime-contract.js";
+import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, detachScenarioFromChat, createBlueprintStorage, sha256Hex } from "../runtime-contract.js";
 import { parseAndPreserveFictionLabExport } from "../scenario-compatibility.js";
 import fakeIDB from "fake-indexeddb";
 
@@ -186,4 +186,78 @@ test("detachment releases scenario ownership only after metadata persistence suc
     await detachScenarioFromChat(owner, null, { volatileStorage: true, volatileKey: storage });
     const result = await importScenarioAtomically(contender, source, storage, { stateStore });
     assert.ok(result.binding);
+});
+
+
+test("r5.atomic failed import removes only newly-created blueprint and derived records", async () => {
+    const source = structuredClone(await makeSource());
+    source.id = "scenario-rollback-new";
+    const rawSourceText = JSON.stringify(source);
+    const contentHash = await sha256Hex(JSON.stringify(source));
+    const rawSourceHash = await sha256Hex(rawSourceText);
+    const baseKey = "functionlab.blueprints.v2:" + encodeURIComponent(source.id) + ":" + contentHash;
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const failingStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write() { throw new Error("deliberate state failure after blueprint bind"); },
+        resolveIdentity: resolvePlaythroughIdentity
+    };
+    await assert.rejects(
+        () => importScenarioAtomically(makeContext(), source, storage, { stateStore: failingStore, rawSourceText }),
+        /deliberate state failure/
+    );
+    for (const key of [
+        baseKey,
+        baseKey + ":raw-source:" + rawSourceHash,
+        baseKey + ":normalized-index:v1",
+        baseKey + ":resolved-images:v1"
+    ]) {
+        assert.equal(await storage.getItem(key), null, "newly-created import record is removed: " + key);
+    }
+});
+
+test("r5.atomic failed re-import restores pre-existing blueprint and derived records", async () => {
+    const source = structuredClone(await makeSource());
+    source.id = "scenario-rollback-existing";
+    const rawSourceText = JSON.stringify(source);
+    const contentHash = await sha256Hex(JSON.stringify(source));
+    const rawSourceHash = await sha256Hex(rawSourceText);
+    const baseKey = "functionlab.blueprints.v2:" + encodeURIComponent(source.id) + ":" + contentHash;
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const previousBlueprint = JSON.stringify({ ...source, preservedMarker: "old-blueprint" });
+    const previousRaw = "previous raw export";
+    const previousIndex = JSON.stringify({ schemaVersion: 1, preservedMarker: "old-index" });
+    await storage.setItem(baseKey, previousBlueprint);
+    await storage.setItem(baseKey + ":raw-source:" + rawSourceHash, previousRaw);
+    await storage.setItem(baseKey + ":normalized-index:v1", previousIndex);
+    const failingStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write() { throw new Error("deliberate state failure after blueprint bind"); },
+        resolveIdentity: resolvePlaythroughIdentity
+    };
+    await assert.rejects(
+        () => importScenarioAtomically(makeContext(), source, storage, { stateStore: failingStore, rawSourceText }),
+        /deliberate state failure/
+    );
+    assert.equal(await storage.getItem(baseKey), previousBlueprint);
+    assert.equal(await storage.getItem(baseKey + ":raw-source:" + rawSourceHash), previousRaw);
+    assert.equal(await storage.getItem(baseKey + ":normalized-index:v1"), previousIndex);
+});
+
+test("r5.atomic legacy atomic bind restores newly-created records when metadata save fails", async () => {
+    const source = structuredClone(await makeSource());
+    source.id = "scenario-legacy-atomic-rollback";
+    const rawSourceText = JSON.stringify(source);
+    const contentHash = await sha256Hex(JSON.stringify(source));
+    const rawSourceHash = await sha256Hex(rawSourceText);
+    const baseKey = "functionlab.blueprints.v2:" + encodeURIComponent(source.id) + ":" + contentHash;
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const context = makeContext({ async saveMetadata() { throw new Error("metadata persistence failed"); } });
+    await assert.rejects(
+        () => bindScenarioBlueprintAtomically(context, source, storage, { initializeState: false, rawSourceText }),
+        /metadata persistence failed/
+    );
+    assert.equal(await storage.getItem(baseKey), null);
+    assert.equal(await storage.getItem(baseKey + ":raw-source:" + rawSourceHash), null);
+    assert.equal(await storage.getItem(baseKey + ":normalized-index:v1"), null);
 });
