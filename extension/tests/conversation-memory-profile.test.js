@@ -1028,7 +1028,7 @@ test("Memory response parser extracts fenced JSON from raw Google AI Studio Gemi
     const h = harness({ sendRequest: () => Promise.resolve({
         candidates: [{
             content: { role: "model", parts: [{
-                text: "```json\\n" + json + "\\n```",
+                text: "```json\n" + json + "\n```",
                 thoughtSignature: "opaque-provider-metadata-that-is-not-text"
             }] },
             finishReason: "STOP",
@@ -1058,7 +1058,7 @@ test("Memory response parser recognizes Gemini candidate finishReason truncation
     const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
         sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
     assert.equal(result.status, "invalid-response");
-    assert.match(result.error, /JSON syntax error|truncated/i);
+    assert.match(result.error, /truncated.*finish_reason=MAX_TOKENS/i);
 });
 
 test("Memory response parser reports token-limit truncation distinctly", async () => {
