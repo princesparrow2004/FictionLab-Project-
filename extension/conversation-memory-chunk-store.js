@@ -169,39 +169,17 @@ function allPersistedCharacters(sourceTexts) {
     return [...registry.values()];
 }
 function resolvePersistedCharacter(candidate, groups, sourceTexts, requireReported = false, claimText = null) {
-    // Groups are alternatives (OR). References inside one group are conjunctive
-    // (AND): every reference must independently establish this identity and role.
-    const results = [];
-    for (const group of Array.isArray(groups) ? groups : []) {
-        if (!Array.isArray(group) || group.length === 0) {
-            results.push({ id: null, name: null, status: "role-not-established", evidence: [] });
-            continue;
-        }
-        const sourceMap = new Map();
-        for (const ref of group) {
-            const supplied = sourceTexts instanceof Map ? sourceTexts.get(ref?.messageId) : sourceTexts?.[ref?.messageId];
-            if (supplied && typeof ref?.messageId === "string") {
-                sourceMap.set(ref.messageId, { ...supplied, messageId: ref.messageId });
-            }
-        }
-        const perReference = group.map(ref => resolveCharacterRole(candidate, [ref], sourceMap,
+    // Use the same group-level resolver as extraction. This independently
+    // re-derives attribution from persisted source records while avoiding a
+    // second, subtly different interpretation of AND-groups.
+    const sourceEntries = sourceTexts instanceof Map ? [...sourceTexts.entries()] : Object.entries(sourceTexts || {});
+    const sourceMap = new Map(sourceEntries.map(([messageId, supplied]) =>
+        [messageId, { ...supplied, messageId }]));
+    const results = (Array.isArray(groups) ? groups : []).map(group =>
+        resolveCharacterRole(candidate, group, sourceMap,
             requireReported ? "reported-speaker" : "subject", claimText));
-        const failed = perReference.find(item => !item.id);
-        if (failed) {
-            results.push(failed);
-            continue;
-        }
-        const ids = new Set(perReference.map(item => item.id));
-        if (ids.size !== 1) {
-            results.push({ id: null, name: null, status: "ambiguous", evidence: [] });
-            continue;
-        }
-        results.push({ ...perReference[0], evidence: perReference.flatMap(item => item.evidence) });
-    }
     const resolved = results.filter(item => item.id);
     if (!resolved.length) {
-        // Match resolveAcrossSupportGroups() so legitimate unresolved roles do
-        // not change status between extraction and durable persistence.
         const statuses = results.map(item => item.status);
         const mentioned = (Array.isArray(groups) ? groups : []).flat().some(ref =>
             hasCharacterMention(ref.evidenceQuote, candidate));
