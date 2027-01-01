@@ -252,9 +252,9 @@
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | Fixes are in `678104d808480b0bdfa10250eaa0d74fe7ff81be`; state-engine regression coverage is included in the complete suite; run #435 verifies current HEAD. |
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified; live-host verification deferred | PR #2 merged at `8d907b4fdf4ef3af64217237e23415a1f3765fa6`; direct-to-main concurrency repair `e9b3310d984c91f0ed268cae6daae3015ec05637`; exact-SHA run #455 passed focused R3 16/16, focused R4 79/79, full suite 322/322 and syntax checks. Live SillyTavern/Android verification remains deferred. |
 | R4B | Implementation present; additive injection acceptance caveat open | Exact baseline `9aa70ee4c923be141e2346951098ab989cb81550`; GitHub Actions run #1301 verified exact checkout SHA, 697/697 full-suite tests, all focused suites and configured syntax checks, with zero failures/cancellations/skips/todos. Includes dialogue preservation/reconciliation, narrative fidelity, structured extraction, summaries/hierarchy, atomic publication, world-only retrieval/prompt integration and lifecycle/erasure/concurrency safeguards. Trusted `knows` acquisition is explicitly excluded, remains fail-closed, and is a separate post-R4C stage requiring its own design and acceptance. |
-| R5 | **Implemented and repaired** | Nemotron 3.5 Super via OpenCode; R5A FictionLab UI parity and scenario presentation/loading, R5B explicit asset/portrait mapping, plus P0/P1/P2 audit repairs (stable identity, atomic import, epoch fencing, listener lifecycle, tabsData rendering, UI parity, production-path tests, documentation, diagnostics). No R5C and no ICA. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md`. |
-| R5 Scenario View CRUD | **Implemented** | Complete entry-management (add/edit/delete/pin/hide/smart-activation/triggers/weight/linked-pieces) for Lore and Settings tabs; mutable per-chat scenarioEdits state (overrides, added, deleted, metadata) in IndexedDB playthrough store; effective scenario (blueprint + edits) fed to evaluateScenario, prompt assembly, and character bridge; expanded image resolution (resolvedImages, avatarURL, image, avatar, imageUrl) via validated asset mapping; compact headers with expand/collapse; mobile layout and scrolling fixes; {{user}} macro substitution; Settings export/reset; full regression test coverage. |
-| R6 | Implemented | Conversation Memory generation UI completion: automatic generation connected, manual Generate Memories button, persistent automatic-generation toggle (default on), live execution status, provider compatibility contract tests for all declared mappings, concurrency/erasure regression coverage. Files changed: extension/conversation-memory-ui.js, extension/conversation-memory-profile-ui.js, extension/conversation-memory-runtime.js, extension/conversation-memory-worker.js, extension/conversation-memory-chunk-worker.js, extension/conversation-memory-jobs.js, extension/index.js, extension/tests/conversation-memory-profile.test.js, extension/tests/conversation-memory-runtime.test.js, extension/tests/conversation-memory-worker.test.js. Local suite: 1017/1017 passing, syntax checks passed. Exact-SHA GitHub Actions verification pending push. |
+| R5 | **Automated implementation present; full acceptance pending** | Scenario compatibility, asset handling, CRUD, identity, import and lifecycle regressions are implemented. Full 1:1 website visual parity and target SillyTavern/Android host acceptance remain unverified; do not claim them without live evidence. Exclusive scenario ownership is enforced by scenario ID across chats. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md`. |
+| R5 Scenario View CRUD | **Automated implementation present** | Entry-management and per-chat edits are covered by Node regressions. Live host interaction, mobile viewport, accessibility and screenshot parity remain unverified. |
+| R6 | **Automated implementation present; exact-SHA CI evidence recorded** | Manual and automatic generation, live status, configurable worker settings, provider contract tests and erasure/concurrency safeguards are implemented. Run #1742 verified exact SHA `365f40af8e185aeef5ebd5f16563081f1a221f70`: 1,076/1,076 tests passed. Final audit corrections below require a new exact-SHA run. Live provider/SillyTavern/Android validation remains deferred. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete, as specified in the build plan. |
 
 ## R4B manual Conversation Memory UI increment — 2026-12-29
@@ -1357,7 +1357,7 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - `extension/tests/r5-import-isolation.test.js` — rewrite isolation test for exclusive ownership
 - `docs/PROJECT_CHECKPOINT.md` — this entry
 
-**Next task:** R5 implementation remains unblocked; this audit closes the scenario-ownership lock-leak and test-suite crash issues that were blocking full verification.
+**Superseded status note:** the older R5-unimplemented/R6-deferred table below is historical and is reconciled in the current audit record appended after this table.
 
 ## Phase / stage status
 
@@ -1370,6 +1370,38 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 | R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | |
 | R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified | PR #2 merged; concurrency repair direct-to-main |
 | R4B | Implementation present; additive injection acceptance caveat open | Exact baseline verified; trusted `knows` acquisition explicitly deferred |
-| R5 | Unblocked; not yet implemented | Scenario ownership lock-leak and test-suite crash resolved by this audit |
-| R6 | Deferred | Follows R5 |
+| R5 | **Automated implementation present; full acceptance pending** | Node-level implementation is present; full website visual parity and live host/device acceptance are unverified. |
+| R6 | **Automated implementation present** | Exact-SHA CI run #1742 passed 1,076/1,076 at `365f40af8e185aeef5ebd5f16563081f1a221f70`; final audit corrections require re-verification. |
 | Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete |
+
+
+---
+
+## Full scenario-runtime audit and corrective work — 2027-01-01
+
+**Audit baseline:** `main` at `365f40af8e185aeef5ebd5f16563081f1a221f70`. The audit inspected the latest scenario-ownership commit sequence, production startup/import/restore/detach paths, IndexedDB lock/schema code, focused tests, R5 assignment/audit records, project plans, and exact-SHA Actions evidence.
+
+### Confirmed defects and corrections
+
+1. **Startup restoration epoch race (high):** startup checked the chat epoch after scenario resolution but not after asynchronous playthrough-state loading. A delayed Chat A state load could publish Chat A's blueprint after Chat B became active, and could assign the new active chat key to the stale blueprint. Added a second identity/epoch fence immediately after state loading and a stale-error fence in the catch path. Added a regression asserting the fence precedes publication.
+2. **Atomic import storage rollback (high):** `importScenarioAtomically()` queried whether the blueprint existed after `bindScenarioBlueprint()` had already written it, so new records could be misclassified as pre-existing. Rollback also omitted raw-source records. Added pre-write snapshots of the blueprint, raw-source, normalized-index and resolved-image records; rollback now restores prior values or removes only newly-created records. Rollback failures are attached to the surfaced error. Applied the same snapshot discipline to the backward-compatible `bindScenarioBlueprintAtomically()` helper.
+3. **Concurrent same-chat imports (high):** overlapping imports could capture the same previous binding, independently claim different scenario IDs, and leave multiple active ownership locks after one binding won. Added a per-validated-chat import queue and a regression asserting the superseded lock is released and the committed lock remains exclusive.
+4. **Detach metadata persistence (medium):** if metadata save succeeded but lock cleanup failed, detach restored only the in-memory metadata, leaving durable chat metadata marked detached. The catch path now attempts to persist the restored metadata and surfaces a distinct rollback-persistence failure if that second save also fails. Added failure-injection coverage.
+5. **Blocked IndexedDB open lifecycle (medium):** a lock database open rejected on `blocked` could later receive `onsuccess` and leave an unobserved database connection open. Late success now closes the connection.
+6. **Restore cleanup ordering (medium):** failure to release a superseded lock after a successful backup restore previously entered rollback after the new playthrough state had already been replaced. Superseded-lock cleanup is now non-fatal after the restore commit, matching the import path's commit/cleanup separation.
+
+### Architectural and documentation reconciliation
+
+- Updated R5 status language: automated implementation is present, but full 1:1 website visual parity and target SillyTavern/Android acceptance are not established.
+- Reconciled the R5 test requirements with the later exclusive scenario-ownership decision: the same scenario cannot be concurrently bound by two chats; distinct scenarios retain independent per-chat state.
+- Updated README, runtime plan, build plan, R5 assignment and audit assignment to stop describing the old shared-scenario test expectation as current policy.
+- Corrected the conflicting stage-status tables above. R6 is not deferred; its automated implementation and prior exact-SHA verification are recorded. Final live provider/host/device verification remains deferred.
+
+### Verification boundary
+
+- Baseline exact-SHA Actions run #1742 checked out `365f40af8e185aeef5ebd5f16563081f1a221f70` and passed **1,076/1,076** tests with zero failures; the raw job log showed the exact checkout SHA and full-suite totals.
+- The corrective commits after that baseline require a new Actions run against the final resulting `main` SHA. Do not transfer the earlier green result to later commits.
+- No live SillyTavern, provider-wire, browser screenshot, or Android validation was performed during this audit. R5 full visual parity and end-user host acceptance remain open.
+- The per-chat import queue is in-process. Cross-tab concurrent mutations for the same chat are not serialized by that queue and remain a residual concurrency boundary requiring a durable operation-lease design if multi-tab same-chat editing is supported.
+
+**Current disposition:** R5 remains **NOT ACCEPTED for full host/visual acceptance**. Automated scenario-runtime corrections are implemented; final exact-SHA CI is pending.
