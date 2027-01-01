@@ -51,6 +51,8 @@ function validJob(job, identity) {
         Number.isSafeInteger(job.maxAttempts) && job.maxAttempts >= 1 &&
         typeof job.createdAt === "string" && Number.isFinite(Date.parse(job.createdAt)) &&
         typeof job.updatedAt === "string" && Number.isFinite(Date.parse(job.updatedAt)) &&
+        (job.lastErrorMessage === undefined || job.lastErrorMessage === null ||
+            (typeof job.lastErrorMessage === "string" && job.lastErrorMessage.length <= 220)) &&
         (job.status !== "retry_wait" || Number.isFinite(Date.parse(job.nextRunAt))) &&
         (job.status !== "running" || (typeof job.leaseToken === "string" && typeof job.leaseUntil === "string" &&
             Number.isFinite(Date.parse(job.leaseUntil)) && typeof job.leaseOwner === "string")));
@@ -76,14 +78,28 @@ function normalizeErrorCode(value) {
     return ERROR_CODES.has(code) ? code : "unknown";
 }
 
+function sanitizeDiagnosticMessage(value) {
+    if (typeof value !== "string") return null;
+    let message = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+    message = message.replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+        .replace(/Authorization\s*:\s*\S+/gi, "Authorization: [redacted]")
+        .replace(/(?:sk-or-v1-|gsk-|sk-)[A-Za-z0-9_-]{16,}/g, "[redacted]")
+        .replace(/AIza[A-Za-z0-9_-]{20,}/g, "[redacted]")
+        .replace(/\b(api[_-]?key|apikey|access[_-]?token|secret|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+        .replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&\s]+/gi, "$1=[redacted]")
+        .trim();
+    if (!message) return null;
+    return message.length > 220 ? message.slice(0, 220).replace(/\s+$/, "") + "…" : message;
+}
+
 function jobKey(identity, kind, sourceFingerprint, pipelineVersion) {
     return JSON.stringify([identity.storageKey, kind, pipelineVersion, sourceFingerprint]);
 }
 
 /**
  * Durable, privacy-minimal generation queue. Job records contain identifiers,
- * source fingerprints and state only: never prompts, chat text, provider output,
- * credentials, endpoint URLs or raw provider error messages.
+ * source fingerprints, state and a bounded sanitized diagnostic message only:
+ * never prompts, chat text, raw provider output, credentials or endpoint URLs.
  *
  * Claims use IndexedDB readwrite transactions and lease tokens so two tabs
  * cannot own the same job concurrently and an expired worker cannot publish
@@ -176,7 +192,7 @@ export function createConversationMemoryJobStore(options = {}) {
             const job = {
                 ...identityFields(identity), jobId, kind, sourceFingerprint, pipelineVersion,
                 status: "pending", attempts: 0, maxAttempts, nextRunAt: timestamp,
-                leaseToken: null, leaseUntil: null, lastErrorCode: null,
+                leaseToken: null, leaseUntil: null, lastErrorCode: null, lastErrorMessage: null,
                 createdAt: timestamp, updatedAt: timestamp, completedAt: null
             };
             store.put(job);
@@ -284,12 +300,13 @@ export function createConversationMemoryJobStore(options = {}) {
     async function complete(identity, jobId, leaseToken) {
         return updateOwned(identity, jobId, leaseToken, job => ({
             ...job, status: "completed", leaseToken: null, leaseUntil: null, leaseOwner: null,
-            lastErrorCode: null, completedAt: now(), updatedAt: now()
+            lastErrorCode: null, lastErrorMessage: null, completedAt: now(), updatedAt: now()
         }));
     }
 
     async function fail(identity, jobId, leaseToken, errorCode, {
-        retryable = true, baseDelayMs = 5000, maxDelayMs = 300000, jitterRatio = 0.2
+        retryable = true, baseDelayMs = 5000, maxDelayMs = 300000, jitterRatio = 0.2,
+        diagnosticMessage = null
     } = {}) {
         if (!Number.isFinite(baseDelayMs) || baseDelayMs < 0 || !Number.isFinite(maxDelayMs) ||
             maxDelayMs < baseDelayMs || !Number.isFinite(jitterRatio) || jitterRatio < 0 || jitterRatio > 0.5) {
@@ -304,7 +321,8 @@ export function createConversationMemoryJobStore(options = {}) {
                 ...job, status: shouldRetry ? "retry_wait" : "failed",
                 nextRunAt: shouldRetry ? new Date(Date.parse(timestamp) + delay).toISOString() : job.nextRunAt,
                 leaseToken: null, leaseUntil: null, leaseOwner: null,
-                lastErrorCode: code, updatedAt: timestamp
+                lastErrorCode: code, lastErrorMessage: sanitizeDiagnosticMessage(diagnosticMessage),
+                updatedAt: timestamp
             };
         });
     }
@@ -431,7 +449,7 @@ export function createConversationMemoryJobStore(options = {}) {
                 return;
             }
             const next = { ...current, status: "pending", attempts: 0, nextRunAt: now(),
-                leaseToken: null, leaseUntil: null, leaseOwner: null, lastErrorCode: null,
+                leaseToken: null, leaseUntil: null, leaseOwner: null, lastErrorCode: null, lastErrorMessage: null,
                 completedAt: null, updatedAt: now() };
             store.put(next);
             result = { status: "requeued", job: structuredClone(next) };
