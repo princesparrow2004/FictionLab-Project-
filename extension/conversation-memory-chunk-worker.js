@@ -416,7 +416,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (controller.signal.aborted || session.lost) return;
             const serverAbort = !controller.signal.aborted && !session.lost &&
                 (error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
-                    /generation failed\\s*[:：-]?\\s*(?:the )?operation was aborted/i.test(String(error?.message || "")));
+                    /generation failed\s*[:：-]?\s*(?:the )?operation was aborted/i.test(String(error?.message || "")));
             const code = serverAbort ? "invalid-response" : safeCode(error?.code || "provider-error");
             const retryable = !serverAbort && RETRYABLE.has(code);
             try {
