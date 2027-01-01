@@ -5,7 +5,7 @@ export const KNOWLEDGE_PLANE_SCHEMA_VERSION = 1;
 export const KNOWLEDGE_LIMITS = Object.freeze({
     maxObservations: 2000, maxDisclosures: 2000, maxTransitions: 4000,
     maxSupportGroups: 40, maxRefsPerGroup: 40, maxRecipients: 40,
-    maxScopeLength: 1200, maxLimitationLength: 320, maxStringLength: 240, maxEvidenceQuoteLength: 2000, maxGenerationBytes: 8_000_000
+    maxScopeLength: 1200, maxLimitationLength: 320, maxStringLength: 240, maxEvidenceQuoteLength: 12000, maxGenerationBytes: 8_000_000
 });
 
 const OBSERVATION_MODES = new Set(["saw", "heard", "overheard", "read", "participated", "explicitly-narrated"]);
