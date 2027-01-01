@@ -240,13 +240,14 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
             }
         }
         if (previousBinding?.blueprintId && previousBinding.blueprintId !== binding.blueprintId) {
-            await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, previousBinding.blueprintId);
+            try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, previousBinding.blueprintId); }
+            catch (error) { console.warn("[FictionLab] Superseded scenario lock cleanup failed:", error); }
         }
         return binding;
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
         if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
-            try { await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
+            try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
         }
         // Roll back the blueprint storage write if we created a brand-new record
         // that did not exist before this import attempt.
@@ -322,7 +323,7 @@ export async function importScenarioAtomically(context, source, storage, options
             throw new Error("Per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
         }
         if (previousBinding?.blueprintId && previousBinding.blueprintId !== binding.blueprintId) {
-            await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, previousBinding.blueprintId);
+            await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, previousBinding.blueprintId);
         }
         return { binding, state: stateLoad.state, status: stateLoad.status };
     } catch (error) {
@@ -396,7 +397,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     const previousDetached = metadata.functionlabScenarioDetached;
     let wroteBlueprint = false, wroteRaw = false, previousRaw = null, lockClaim = null;
     try {
-        lockClaim = await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).claim(context, nextBinding.blueprintId, nextBinding.contentHash);
+        lockClaim = await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).claim(context, nextBinding.blueprintId, nextBinding.contentHash);
         const existing = await storage.getItem(key);
         if (existing && await sha256Hex(typeof existing === "string" ? existing : JSON.stringify(existing)) !== nextBinding.contentHash) throw new Error("An existing blueprint version conflicts with the backup.");
         if (!existing) { await storage.setItem(key, JSON.stringify(source)); wroteBlueprint = true; }
@@ -407,12 +408,12 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         metadata.functionlabPlaythroughState = nextState;
         await replaceChatState(context, source, nextState, { store: options.stateStore, rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
         if (previousBinding?.blueprintId && previousBinding.blueprintId !== nextBinding.blueprintId) {
-            await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, previousBinding.blueprintId);
+            await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, previousBinding.blueprintId);
         }
         return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
     } catch (error) {
         if (lockClaim?.created && previousBinding?.blueprintId !== nextBinding.blueprintId) {
-            try { await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, nextBinding.blueprintId); } catch {}
+            try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, nextBinding.blueprintId); } catch {}
         }
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
@@ -451,7 +452,7 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
     if (migrated && typeof context.saveMetadata === "function") await context.saveMetadata();
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
     try {
-        const lock = await getScenarioLockStore({ volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).claim(context, binding.blueprintId, binding.contentHash);
+        const lock = await getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage }).claim(context, binding.blueprintId, binding.contentHash);
         if (lock?.lock?.ownerKey && lock.lock.chatId !== getChatKey(context)) {
             return { source: null, error: "This scenario is locked to another chat. Open its owning chat or detach the scenario there first." };
         }
