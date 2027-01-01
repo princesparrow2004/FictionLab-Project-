@@ -209,7 +209,7 @@ export function renderConversationMemoryMarkup(state) {
                 '<div class="fl-memory-claim-head"><strong>' + escapeHtml(claim.text) + '</strong>' +
                 '<span class="fl-memory-status ' + statusClass + '">' + claim.groundingLabel + '</span>' +
                 '<small>' + escapeHtml(claim.sourceLabel) + '</small></div>' +
-                '<details><summary>Source provenance and evidence (' + claim.sourceStates.length + ')</summary><ul>' + provenance + '</ul></details>' +
+                '<details><summary>Source provenance and source excerpt (' + claim.sourceStates.length + ')</summary><ul>' + provenance + '</ul></details>' +
                 '<label>Claim text<textarea data-memory-text="' + escapeHtml(claim.id) + '">' + escapeHtml(claim.text) + '</textarea></label>' +
                 '<label>Claim category<select data-memory-kind="' + escapeHtml(claim.id) + '">' +
                 CLAIM_KINDS.map(value => '<option value="' + value + '"' + (claim.kind === value ? " selected" : "") + '>' + escapeHtml(KIND_LABELS[value]) + '</option>').join("") +
@@ -227,7 +227,7 @@ export function renderConversationMemoryMarkup(state) {
         html += "</details>";
     }
     html += '<section class="fl-memory-summaries"><h4>Story hierarchy summaries</h4>';
-    if (!view.summaries.length) html += '<p class="fl-memory-empty">No scene or chapter summaries saved.</p>';
+    if (!view.summaries.length) html += '<p class="fl-memory-empty">No story hierarchy summaries saved.</p>';
     for (const summary of view.summaries) html += '<article><strong>' + escapeHtml(summary.displayTitle) +
         '</strong><p>' + escapeHtml(summary.text || "No current source-linked or manually reviewed claims in this summary.") + '</p></article>';
     html += '<button type="button" data-memory-action="rebuild">Rebuild summaries from current source-linked claims</button></section>';
