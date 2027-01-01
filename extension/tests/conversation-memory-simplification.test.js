@@ -407,7 +407,7 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
                 const ordinals = input.sourceRanges.map(range => range.sourceOrdinal);
                 const attributionFor = label => {
                     const sourceRange = input.sourceRanges.find(range =>
-                        range.sourceSpeaker === label && range.sourceSpeakerStatus === "known");
+                        range.sourceSpeaker === label && ["host-message-id", "unique-host-name", "host-active-character"].includes(range.sourceSpeakerStatus));
                     if (!sourceRange) return null;
                     const claim = input.claims.find(candidate =>
                         (candidate.supportGroups || []).flat().some(ref =>
@@ -520,7 +520,7 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
     assert.deepEqual(new Set(narrativeHierarchy.speakerAttribution.map(item => item.speakerLabel)),
         new Set(["Celeste", "Ama"]));
     assert.ok(narrativeHierarchy.speakerAttribution.every(item =>
-        item.speakerId && item.sourceRange && item.sourceRange.sourceSpeakerStatus === "known"));
+        item.speakerId && item.sourceRange && ["host-message-id", "unique-host-name", "host-active-character"].includes(item.sourceRange.sourceSpeakerStatus)));
     assert.ok(narrativeHierarchy.speakerAttribution.every(item => item.speakerLabel !== "Attendant"));
     const c4 = record.memory.claims.find(claim => claim.text === "A tray is carried into the room.");
     assert.ok(c4, "c4 must not be dropped because its subject is a generic background role");
