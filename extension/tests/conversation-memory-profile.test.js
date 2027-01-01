@@ -1023,6 +1023,44 @@ test("Memory response parser ignores reasoning blocks and extracts fenced JSON a
     assert.equal(result.status, "success");
 });
 
+test("Memory response parser extracts fenced JSON from raw Google AI Studio Gemini candidates and ignores thought signatures", async () => {
+    const json = JSON.stringify({ claims: [], observations: [], disclosures: [], knowledgeTransitions: [] });
+    const h = harness({ sendRequest: () => Promise.resolve({
+        candidates: [{
+            content: { role: "model", parts: [{
+                text: "```json\\n" + json + "\\n```",
+                thoughtSignature: "opaque-provider-metadata-that-is-not-text"
+            }] },
+            finishReason: "STOP",
+            index: 0
+        }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40, totalTokenCount: 140 },
+        modelVersion: "gemini-3.5-flash-lite",
+        responseId: "gemini-response-test"
+    }) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success", JSON.stringify(result.error));
+    assert.deepEqual(result.claims, []);
+});
+
+test("Memory response parser recognizes Gemini candidate finishReason truncation", async () => {
+    const h = harness({ sendRequest: () => Promise.resolve({
+        candidates: [{
+            content: { parts: [{ text: '{"claims":[' }] },
+            finishReason: "MAX_TOKENS"
+        }]
+    }) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "invalid-response");
+    assert.match(result.error, /JSON syntax error|truncated/i);
+});
+
 test("Memory response parser reports token-limit truncation distinctly", async () => {
     const h = harness({ sendRequest: () => Promise.resolve({ choices: [{ finish_reason: "length",
         message: { content: '{"claims":[' } }] }) });
