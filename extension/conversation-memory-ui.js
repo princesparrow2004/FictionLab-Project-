@@ -168,7 +168,7 @@ export function renderConversationMemoryMarkup(state) {
     const canGenerate = state.identity?.valid && Boolean(state.profileSupported);
     const busy = state.status === "loading" || state.busy === true;
 
-    let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' claims · ' +
+    let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' memory entries · ' +
         state.memory.summaries.length + ' summaries</span>';
     html += renderExecutionStatus(execution, state.memory);
     html += renderAutomaticToggle(automaticEnabled, state.onAutomaticGenerationChange);
@@ -394,18 +394,18 @@ export function createConversationMemoryController({ getContext, store, onStatus
     }
     async function editClaim(claimId, text, kind) {
         const replacement = String(text ?? "").trim();
-        if (!replacement) throw new Error("Claim text cannot be empty.");
-        if (!CLAIM_KINDS.includes(kind)) throw new Error("Unsupported claim category.");
+        if (!replacement) throw new Error("Memory entry cannot be empty.");
+        if (!CLAIM_KINDS.includes(kind)) throw new Error("Unsupported memory entry type.");
         return mutate((memory, identity, sources) => {
             const claim = memory.claims.find(item => item.id === claimId);
-            if (!claim) throw new Error("Claim no longer exists in this chat.");
+            if (!claim) throw new Error("Memory entry no longer exists in this chat.");
             const sourceMap = new Map(sources.map(source => [source.messageId, source]));
             for (const ref of claim.supportGroups.flat()) {
                 if (ref.chatId !== identity.chatId || ref.branchId !== identity.branchId) throw new Error("Foreign-chat or foreign-branch provenance rejected.");
                 const source = sourceMap.get(ref.messageId);
-                if (!source && !claim.preserved) throw new Error("A source message was deleted. Review provenance before editing this claim.");
+                if (!source && !claim.preserved) throw new Error("A source message was deleted. This entry cannot be edited without its source.");
                 if (source && (source.sourceHash !== ref.sourceHash || (ref.evidenceQuote && !source.text.includes(ref.evidenceQuote)))) {
-                    throw new Error("Source message was edited; original evidence is stale. The claim was not changed.");
+                    throw new Error("Source message was edited; original evidence is stale. The memory entry was not changed.");
                 }
             }
             const changed = replacement !== claim.text || kind !== claim.kind;
@@ -420,14 +420,14 @@ export function createConversationMemoryController({ getContext, store, onStatus
         return mutate(memory => {
             const count = memory.claims.length;
             memory.claims = memory.claims.filter(item => item.id !== claimId);
-            if (count === memory.claims.length) throw new Error("Claim no longer exists in this chat.");
+            if (count === memory.claims.length) throw new Error("Memory entry no longer exists in this chat.");
             const ids = new Set(memory.claims.map(item => item.id));
             memory.summaries = memory.summaries.map(summary => {
                 const claimIds = summary.claimIds.filter(id => ids.has(id));
                 return { ...summary, claimIds,
                     ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
             }).filter(summary => summary.claimIds.length);
-        }, "Claim deleted from current memory. This was not permanent erasure.");
+        }, "Memory entry deleted from current memory. This was not permanent erasure.");
     }
     async function eraseClaim(claimId, confirmed) {
         if (confirmed !== true) throw new Error("Permanent erasure requires explicit confirmation.");
@@ -438,7 +438,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
             if (!identity.valid) throw new Error(identity.error);
             const current = await readCurrent(identity);
             if (current.status !== "valid") throw new Error(current.error || "Memory cannot be safely erased.");
-            if (!current.memory.claims.some(claim => claim.id === claimId)) throw new Error("Claim no longer exists in this chat.");
+            if (!current.memory.claims.some(claim => claim.id === claimId)) throw new Error("Memory entry no longer exists in this chat.");
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
             const result = await store.eraseClaims(identity, [claimId]);
             if (!isCurrent(identity) || epoch !== operationEpoch) return { status: "stale-chat" };
@@ -576,9 +576,9 @@ export function createConversationMemoryController({ getContext, store, onStatus
                     const kind = root.querySelector('[data-memory-kind="' + CSS.escape(id) + '"]')?.value;
                     await editClaim(id, text, kind);
                 } else if (action === "delete") {
-                    if (globalThis.confirm("Delete this claim from current memory and update summaries? This does not create a permanent erasure tombstone.")) await deleteClaim(id);
+                    if (globalThis.confirm("Delete this memory entry from current memory and update summaries? This does not create a permanent erasure tombstone.")) await deleteClaim(id);
                 } else if (action === "erase") {
-                    if (globalThis.confirm("PERMANENTLY ERASE this claim? The persistent erasure ledger will be updated and extension-managed backups scrubbed. This cannot be undone by restore.")) await eraseClaim(id, true);
+                    if (globalThis.confirm("PERMANENTLY ERASE this memory entry? The persistent erasure ledger will be updated and extension-managed backups scrubbed. This cannot be undone by restore.")) await eraseClaim(id, true);
                 } else if (action === "rebuild") await rebuildSummaries();
             } catch (error) {
                 if (state.status === "ready" && state.identity?.valid && isCurrent(state.identity)) publish({ ...state, busy: false, error: error?.message || String(error), notice: "" });
