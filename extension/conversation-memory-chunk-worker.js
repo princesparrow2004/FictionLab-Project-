@@ -3,10 +3,10 @@ import { planConversationMemoryChunks } from "./conversation-memory-chunk-planne
 import { buildModelGeneratedHierarchy } from "./conversation-memory-hierarchy.js";
 import { mergeStructuredChunkClaims } from "./conversation-memory-structured.js";
 
-export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-3";
+export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-4";
 
 const DEFAULT_RUNTIME_SETTINGS = Object.freeze({ concurrency: 2, leaseMs: 240000, timeoutMs: 180000, maxPromptCharacters: 60000 });
-const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api"]);
+const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api", "provider-aborted"]);
 const RETRYABLE = new Set(["timeout", "network-error", "rate-limited", "provider-server-error", "provider-error", "storage-error"]);
 const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model", "provider-aborted"]);
 const INVALID_RESULTS = new Set(["invalid-response", "invalid-chunk-result", "evidence-source-integrity",
