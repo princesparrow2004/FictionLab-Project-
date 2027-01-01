@@ -1672,7 +1672,7 @@ if (typeof globalThis.jQuery === "function") {
         conversationMemoryProfileAdapter = profileAdapter;
         const memoryWorker = createConversationMemoryWorker({
             getContext, store: memoryStore, jobs: memoryJobs, chunkStore: memoryChunks, profileAdapter,
-            concurrency: 2, leaseMs: 240000, timeoutMs: 180000,
+            getRuntimeSettings: () => profileAdapter.getRuntimeSettings(),
             onError: (_error, detail) => console.warn("[FictionLab] Memory extraction worker:", detail?.code || "worker-error")
         });
         const memoryRuntime = createConversationMemoryRuntime({
