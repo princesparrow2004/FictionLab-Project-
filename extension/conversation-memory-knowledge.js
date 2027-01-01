@@ -564,12 +564,11 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
-        // The cited evidenceQuote has already been verified against the exact
-        // source message (validateSupportGroups). A perceived scope is a
-        // model summary of that evidence, not a verbatim quote, so it must not
-        // be rejected merely for not being character-for-character present in
-        // the evidenceQuote. Fabricated/unsupported scopes are already excluded
-        // because they cannot cite verified evidence.
+        // The canonical support range has been verified against the exact
+        // source message (validateSupportGroups). When the provider supplies only
+        // a messageId, that range is derived from the chunk-owned source span.
+        // A perceived scope is a model summary, not a verbatim quote, so it must
+        // not be rejected merely because it is not text-identical to the range.
         if ((item.limitations || []).some(value => !checked.groups.flat().some(ref => ref.evidenceQuote.includes(value)))) {
             reject("observation", index, "limitation-not-exactly-source-supported"); continue;
         }
