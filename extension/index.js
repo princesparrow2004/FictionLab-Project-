@@ -1700,7 +1700,10 @@ if (typeof globalThis.jQuery === "function") {
             });
         }
         try {
+            const startupEpoch = chatEpoch;
+            const startupChatKey = activeChatKey;
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
+            if (startupEpoch !== chatEpoch || startupChatKey !== getChatKey(getContext())) return;
             activeRawSourceHash = resolution.source ? (context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null) : null;
             const stateLoad = resolution.source ? await loadChatState(context, resolution.source) : null;
             blueprint = resolution.source && stateLoad?.state ? deepFreeze(resolution.source) : null;
