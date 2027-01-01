@@ -44,11 +44,11 @@ test("identical ordered inputs produce deterministic manifests and valid chunk I
 
 test("manifest hash changes for order, source hash, planner version and limits", async () => {
     const sources = [source("m1", "one"), source("m2", "two")];
-    const base = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 1200 });
-    const reversed = await planConversationMemoryChunks([...sources].reverse(), identity, "fp", { maxPromptCharacters: 1200 });
-    const changed = await planConversationMemoryChunks([source("m1", "one", "changed"), sources[1]], identity, "fp", { maxPromptCharacters: 1200 });
-    const version = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 1200, plannerVersion: "next" });
-    const limit = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 501 });
+    const base = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 1600 });
+    const reversed = await planConversationMemoryChunks([...sources].reverse(), identity, "fp", { maxPromptCharacters: 1600 });
+    const changed = await planConversationMemoryChunks([source("m1", "one", "changed"), sources[1]], identity, "fp", { maxPromptCharacters: 1600 });
+    const version = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 1600, plannerVersion: "next" });
+    const limit = await planConversationMemoryChunks(sources, identity, "fp", { maxPromptCharacters: 1601 });
     for (const other of [reversed, changed, version, limit]) assert.notEqual(other.manifest.manifestHash, base.manifest.manifestHash);
 });
 
@@ -117,7 +117,7 @@ test("reused extraction coverage excludes unchanged source ranges from provider 
         source("unchanged", "Mira enters the archive."),
         source("edited", "Mira finds the silver key.")
     ];
-    const first = await planConversationMemoryChunks(oldSources, identity, "old-fingerprint", { maxPromptCharacters: 800 });
+    const first = await planConversationMemoryChunks(oldSources, identity, "old-fingerprint", { maxPromptCharacters: 1200 });
     const reusable = first.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
         ...range, schemaHash: first.manifest.schemaHash, plannerVersion: first.manifest.plannerVersion
     }));
@@ -126,7 +126,7 @@ test("reused extraction coverage excludes unchanged source ranges from provider 
         source("edited", "Mira loses the silver key.", "new-edited-source-hash")
     ];
     const incremental = await planConversationMemoryChunks(currentSources, identity, "new-fingerprint", {
-        maxPromptCharacters: 800, reusedRanges: reusable
+        maxPromptCharacters: 1200, reusedRanges: reusable
     });
     assert.equal(await validateConversationMemoryManifest(incremental.manifest), true);
     assert.deepEqual(incremental.manifest.reusedRanges.map(range => range.messageId), ["unchanged"]);
@@ -197,7 +197,7 @@ test("rehash cannot legitimize swapped chunks that preserve complete per-message
 
 test("rehash cannot legitimize ranges reordered across source messages", async () => {
     const planned = await planConversationMemoryChunks([source("m1", "first"), source("m2", "second")],
-        identity, "fp", { maxPromptCharacters: 1000 });
+        identity, "fp", { maxPromptCharacters: 1200 });
     assert.equal(planned.manifest.chunks.length, 1);
     assert.equal(planned.manifest.chunks[0].ownedRanges.length, 2);
     const malformed = structuredClone(planned.manifest);
