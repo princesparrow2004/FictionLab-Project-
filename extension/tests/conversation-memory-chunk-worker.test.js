@@ -1104,10 +1104,11 @@ test("R6G-6: invalid-response and authentication-failed remain non-retryable reg
 
 
 test("durable chunk validation message survives worker terminal-state persistence", async t => {
-    const detail = "Structured claim attribution mismatch: subjectStatus-not-named-in-claim-role-not-established.";
+    const rawDetail = "Structured claim attribution mismatch: subjectStatus-not-named-in-claim-role-not-established. Bearer private-test-token";
+    const detail = "Structured claim attribution mismatch: subjectStatus-not-named-in-claim-role-not-established. Bearer [redacted]";
     const h = makeHarness({
         messageCount: 1, messageLength: 40,
-        writeError: Object.assign(new Error(detail), { code: "invalid-chunk-result" })
+        writeError: Object.assign(new Error(rawDetail), { code: "invalid-chunk-result" })
     });
     t.after(() => h.worker.stop());
     await h.worker.wake(h.identity);
@@ -1117,6 +1118,7 @@ test("durable chunk validation message survives worker terminal-state persistenc
     assert.equal(status.error, detail);
     assert.equal(status.statusError, detail);
     assert.equal(status.diagnostic.message, detail);
+    assert.doesNotMatch(status.error, /private-test-token/);
     const persisted = await h.jobs.list(h.identity);
     assert.equal(persisted.jobs[0].lastErrorMessage, detail);
 });
