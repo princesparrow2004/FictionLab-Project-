@@ -107,6 +107,19 @@ test("evidence resolver normalizes outer quotes, smart quotes and whitespace wit
     assert.equal(src.text.slice(ref.start, ref.end), ref.evidenceQuote);
     assert.equal(ref.evidenceQuote, "Two bits the head,\none bit a trunk.  Scholarship letters ride same as anyone else.");
 });
+test("evidence validator reports the exact missing messageId and sourceHash mismatch", async () => {
+    const src = source("canonical-message-id", "Julian holds the silver key.", 0);
+    const missing = proposal(src, { quote: "Julian holds the silver key." });
+    missing.supportGroups[0][0].messageId = "not-in-canonical-snapshot";
+    const missingResult = await validateStructuredMemoryClaims([missing], [src], identity, [owned(src)]);
+    assert.match(missingResult.rejected[0].errors.join(" "), /messageId 'not-in-canonical-snapshot'.*not present/i);
+
+    const stale = proposal(src, { quote: "Julian holds the silver key." });
+    stale.supportGroups[0][0].sourceHash = "f".repeat(64);
+    const staleResult = await validateStructuredMemoryClaims([stale], [src], identity, [owned(src)]);
+    assert.match(staleResult.rejected[0].errors.join(" "), /sourceHash does not match/i);
+});
+
 test("evidence resolver preserves a literal leading dialogue quote instead of stripping it as a wrapper", async () => {
     const exact = '"How much?" Julian asked, while pulling out his papers and handed it to the attendant.';
     const src = source("ddf1a951-6c3f-4294-83a7-41e206b0cbc2", exact, 0);
