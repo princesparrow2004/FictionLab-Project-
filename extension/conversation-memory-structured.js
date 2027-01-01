@@ -582,23 +582,7 @@ export function buildIncrementalMemorySummaries(previousSummaries, claims, optio
 
     function emitParts(kind, key, items, limit, parentId = null, metadata = {}, parentByClaim = null) {
         const parts = []; let part = [], length = 0;
-        const renderLine = claim => {
-            const speakers = claim.attribution?.sourceSpeakers || [];
-            const attribution = speakers.length ? "[" + speakers.join(", ") + "] " : "";
-            const qualifier = claim.certainty === "uncertain" || claim.certainty === "inferred"
-                ? "[" + claim.certainty + "] " : claim.certainty === "reported" ? "[reported] " : "";
-            const relation = claim.relation?.type && claim.relation.type !== "none"
-                ? "[" + claim.relation.type + "] " : "";
-            const visibility = claim.visibility === "public" ? "[public] " : claim.visibility === "private"
-                ? "[private" + (claim.visibilityLocation ? " | location: " + claim.visibilityLocation : "") + "] "
-                : claim.visibility === "rumor" ? "[rumor" + (claim.circulationOrigin ? " | origin: " + claim.circulationOrigin : "") + "] " : "";
-            const epistemic = claim.sourceContentStatus === "source-attested-truth-not-established"
-                ? "[source-attested; truth unverified] " : "";
-            const polarity = claim.polarity && claim.polarity !== "affirmative" ? "[" + claim.polarity + "] " : "";
-            const temporal = claim.eventTime || claim.temporalQualifier
-                ? "[" + (claim.eventTime || claim.temporalQualifier) + "] " : "";
-            return visibility + attribution + epistemic + qualifier + temporal + polarity + relation + claim.text;
-        };
+        const renderLine = claim => claim.text;
         const flush = () => {
             if (!part.length) return;
             const partIndex = parts.length;
