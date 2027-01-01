@@ -391,7 +391,9 @@ test("summary rebuild keeps current source-attested claims without marking them 
         extra: { fictionlabMemorySourceId: "source-2" }
     }]);
     const identity = resolveConversationMemoryIdentity(context);
-    const collected = await collectConversationSources(context.chat, identity, context);
+    // Match the controller's read-only source collection, which deliberately
+    // does not inject the live character registry into provenance hashing.
+    const collected = await collectConversationSources(context.chat, identity);
     const source = collected.sources[0];
     let persisted = createEmptyConversationMemory(identity);
     persisted.claims.push({
