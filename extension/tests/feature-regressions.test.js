@@ -710,8 +710,10 @@ test("backup preserves raw source exactly, warns about homepage packet, and rest
  const backup=await createScenarioBackup(raw,binding,state);
  await detachScenarioFromChat(origin, null, { volatileStorage: true, volatileKey: storage });
  assert.equal(backup.rawSourceText,raw);assert.match(backup.warnings.join(" "),/homepage packets/i);
- const target={chatId:"new-device-chat",characterId:0,characters:[{avatar:"a.png"}],chatMetadata:{functionlabPlaythroughState:{schemaVersion:1,chatId:"new-device-chat",discoveredIds:["existing"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}}};
+ let metadataSaves=0;
+ const target={chatId:"new-device-chat",characterId:0,characters:[{avatar:"a.png"}],chatMetadata:{functionlabPlaythroughState:{schemaVersion:1,chatId:"new-device-chat",discoveredIds:["existing"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}},async saveMetadata(){metadataSaves++;}};
  const restored=await restoreScenarioBackup(target,backup,storage,{confirmed:true,stateStore:createMemoryPlaythroughStateStore()});
+ assert.equal(metadataSaves,1,"successful backup restore durably saves the new scenario binding");
  assert.equal(restored.binding.chatId,"new-device-chat");assert.equal(target.chatMetadata.functionlabPlaythroughState.chatId,"new-device-chat");
  assert.deepEqual(target.chatMetadata.functionlabPlaythroughState.discoveredIds,["secret-one"]);
  assert.equal(target.chatMetadata.functionlabScenarioBinding.rawSourceHash,backup.rawSourceHash);
