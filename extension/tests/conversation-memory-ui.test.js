@@ -195,6 +195,19 @@ test("completed generation with no claims is not presented as successful memory 
 });
 
 
+test("execution status labels knowledge-plane rejection details", () => {
+    const context = makeContext("ui-knowledge-rejection", [{ mes: "Source.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, memory: createEmptyConversationMemory(identity), sources: [],
+        execution: { state: "failed", error: "Memory knowledge-plane validation rejected one record.",
+            diagnostic: { message: "Memory knowledge-plane validation rejected one record.",
+                details: { validation: "knowledge-plane", rejected: [{ index: 0, kind: "observation",
+                    errors: ["observation-character-identity-unresolved"] }] } } }
+    });
+    assert.match(markup, /observation\\[0\\]: observation-character-identity-unresolved/);
+});
+
 test("execution status renders a single Failed prefix and safely escapes diagnostic text", () => {
     const context = makeContext("ui-failed-prefix", [{ mes: "Source.", is_user: true }]);
     const identity = resolveConversationMemoryIdentity(context);
