@@ -398,8 +398,8 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
         sendRequest: async (_profileId, prompt) => {
             if (prompt.startsWith("Generate one grounded ")) {
                 hierarchyCalls++;
-                const match = prompt.match(/^Generate one grounded (scene|chapter|arc|volume) summary\\./);
-                const input = JSON.parse(prompt.slice(prompt.indexOf("\\n") + 1));
+                const match = prompt.match(/^Generate one grounded (scene|chapter|arc|volume) summary\./);
+                const input = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
                 const ordinals = input.sourceRanges.map(range => range.sourceOrdinal);
                 return geminiResponse({
                     summary: (match?.[1] || "hierarchy") + " summary covering " + input.expectedClaimIds.length + " claims.",
