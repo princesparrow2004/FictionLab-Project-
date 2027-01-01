@@ -234,6 +234,9 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
                 throw new Error("Per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
             }
         }
+        if (previousBinding?.blueprintId && previousBinding.blueprintId !== binding.blueprintId) {
+            await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, previousBinding.blueprintId);
+        }
         return binding;
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
@@ -312,6 +315,9 @@ export async function importScenarioAtomically(context, source, storage, options
         const stateLoad = await loadChatState(context, source, { allowBlueprintReplacement: true, store: options.stateStore });
         if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") {
             throw new Error("Per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
+        }
+        if (previousBinding?.blueprintId && previousBinding.blueprintId !== binding.blueprintId) {
+            await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, previousBinding.blueprintId);
         }
         return { binding, state: stateLoad.state, status: stateLoad.status };
     } catch (error) {
@@ -395,6 +401,9 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         delete metadata.functionlabScenarioDetached;
         metadata.functionlabPlaythroughState = nextState;
         await replaceChatState(context, source, nextState, { store: options.stateStore, rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
+        if (previousBinding?.blueprintId && previousBinding.blueprintId !== nextBinding.blueprintId) {
+            await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, previousBinding.blueprintId);
+        }
         return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
     } catch (error) {
         if (lockClaim?.created && previousBinding?.blueprintId !== nextBinding.blueprintId) {
