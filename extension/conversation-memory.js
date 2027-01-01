@@ -166,6 +166,41 @@ function resolveHostSpeaker(message, role, identity, registry, options) {
     return { id: null, status: label && matches.length > 1 ? "ambiguous-host-name" : "unresolved-host-identity", label };
 }
 
+function stripNonNarrativeMarkup(value) {
+    let text = String(value ?? "").replace(/<!--[\\s\\S]*?-->/gu, "");
+    // Match semantic control/reasoning element names, not individual preset tags.
+    // This intentionally removes the entire block, including nested payloads.
+    const nonNarrativeName = /(?:think|thought|reason|analysis|scratch|internal|tracker|status|metadata|meta|tool|function|easel|engine|render|ui|state|json)/iu;
+    const pairedElement = /<([A-Za-z][A-Za-z0-9:._-]*)(?:\\s[^<>]*?)?>([\\s\\S]*?)<\\/\\1\\s*>/giu;
+    for (let pass = 0; pass < 8; pass++) {
+        const next = text.replace(pairedElement, (whole, name) => nonNarrativeName.test(name) ? "" : whole);
+        if (next === text) break;
+        text = next;
+    }
+    // Strip remaining markup wrappers while retaining their narrative text.
+    return text.replace(/<\\/?[A-Za-z][A-Za-z0-9:._-]*(?:\\s[^<>]*?)?\\s*\\/?>/gu, "");
+}
+
+function canonicalMemoryMessageText(message, role, index, chat, options) {
+    let text = typeof message.mes === "string" ? message.mes : "";
+    const regexer = options.getRegexedString || globalThis.getRegexedString;
+    if (typeof regexer === "function" && role !== "system") {
+        const usable = (chat || []).map((item, sourceIndex) => ({ item, sourceIndex }))
+            .filter(entry => entry.item && typeof entry.item === "object" && !entry.item.is_system);
+        const position = usable.findIndex(entry => entry.sourceIndex === index);
+        const depth = position < 0 ? undefined : usable.length - position - 1;
+        try {
+            const transformed = regexer(text, role === "user" ? 1 : 2, {
+                isPrompt: true, depth, characterOverride: typeof message.name === "string" ? message.name : ""
+            });
+            if (typeof transformed === "string") text = transformed;
+        } catch (error) {
+            console.warn("[FictionLab] SillyTavern Regex cleaning was unavailable for a Memory source; applying non-narrative markup cleanup only.", error);
+        }
+    }
+    return stripNonNarrativeMarkup(text);
+}
+
 export async function collectConversationSources(chat, identity, options = {}) {
     if (!identity?.valid) throw new Error(identity?.error || "Conversation memory identity unavailable.");
     const provenance = ensureMessageProvenance(chat, options);
@@ -178,7 +213,7 @@ export async function collectConversationSources(chat, identity, options = {}) {
         const id = message.extra?.[MEMORY_SOURCE_ID_FIELD];
         if (typeof id !== "string" || !id) continue;
         const role = message.is_user ? "user" : message.is_system ? "system" : "assistant";
-        const text = typeof message.mes === "string" ? message.mes : "";
+        const text = canonicalMemoryMessageText(message, role, index, chat, options);
         const speaker = typeof message.name === "string" ? message.name : "";
         const hostSpeaker = resolveHostSpeaker(message, role, identity, characterRegistry, options);
         const recipient = message?.extra?.recipient_character_id ?? message?.extra?.recipientCharacterId ??
