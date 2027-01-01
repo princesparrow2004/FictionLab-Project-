@@ -617,7 +617,7 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         owner: "cross-chunk-test", leaseMs: 12000, kind: "extract", pipelineVersion: "r4b-chunk-2"
     });
     const planned = await planConversationMemoryChunks(captured.sources, resolved, captured.sourceFingerprint,
-        { maxPromptCharacters: 1500 });
+        { maxPromptCharacters: 2400 });
     assert.equal(planned.chunks.length, 2);
     const generation = await chunks.createGeneration(resolved, parent.job, planned.manifest, {
         baseMemoryRevision: initialMemory.record.revision,
