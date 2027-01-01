@@ -15,7 +15,7 @@ function done(tx) {
     return new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
 }
 
-test("v4 to v6 migration is additive and preserves populated stores, indexes, jobs and tombstones", async () => {
+test("v4 to v7 migration is additive and preserves populated stores, indexes, jobs and tombstones", async () => {
     const indexedDB = new IDBFactory();
     const db4 = await openAt(indexedDB, 4, db => {
         db.createObjectStore("blueprints");
@@ -43,7 +43,7 @@ test("v4 to v6 migration is additive and preserves populated stores, indexes, jo
     await done(tx); db4.close();
 
     const db5 = await openAt(indexedDB, FICTIONLAB_DATABASE_VERSION, ensureFictionLabDatabaseSchema);
-    assert.equal(db5.version, 6);
+    assert.equal(db5.version, 7);
     for (const name of ["blueprints","playthroughStates","conversationMemories","memoryErasureLedger","conversationMemoryBackups","conversationMemoryJobs","conversationMemoryGenerations","conversationMemoryChunks"]) {
         assert.equal(db5.objectStoreNames.contains(name), true, name);
     }
@@ -65,7 +65,7 @@ test("v4 to v6 migration is additive and preserves populated stores, indexes, jo
     reopened.close();
 });
 
-test("schema upgrader creates missing v6 stores and indexes without replacing existing stores", async () => {
+test("schema upgrader creates missing v7 stores and indexes without replacing existing stores", async () => {
     const indexedDB = new IDBFactory();
     const db = await openAt(indexedDB, FICTIONLAB_DATABASE_VERSION, ensureFictionLabDatabaseSchema);
     assert.equal(db.transaction("conversationMemoryGenerations").objectStore("conversationMemoryGenerations").keyPath, "generationId");
