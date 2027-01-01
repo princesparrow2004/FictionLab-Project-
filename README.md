@@ -71,4 +71,4 @@ Local tests and syntax checks are required during development; exact-SHA GitHub 
 See the runtime and exporter plans for detailed acceptance criteria.
 
 
-**Conversation Memory worker audit:** the chunk worker now restarts its pump when work remains after pump finalization, preventing a completed chunk's enqueue from being stranded behind an already-active pump promise. The new concurrency regression and exact-SHA verification are recorded in the build plan and project checkpoint.
+**Conversation Memory worker audit:** the chunk worker restarts its pump when work remains after pump finalization and reports `planning-extraction` while a dequeued job is still preparing, rather than falsely showing `idle`. Concurrency/status regressions and exact-SHA verification are recorded in the build plan and project checkpoint.
