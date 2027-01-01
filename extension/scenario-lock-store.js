@@ -1,0 +1,93 @@
+import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
+import { resolvePlaythroughIdentity } from "./playthrough-store.js";
+
+function ownerFor(context) {
+    const identity = resolvePlaythroughIdentity(context);
+    if (!identity.valid) throw Object.assign(new Error(identity.error), { code: "identity-unavailable" });
+    return {
+        ownerKey: JSON.stringify([identity.scopeKind, identity.scopeId, identity.chatId]),
+        scopeKind: identity.scopeKind, scopeId: identity.scopeId, chatId: identity.chatId
+    };
+}
+
+export function createScenarioLockStore(options = {}) {
+    const indexedDB = Object.hasOwn(options, "indexedDB") ? options.indexedDB : globalThis.indexedDB;
+    const now = options.now || (() => new Date().toISOString());
+    if (!indexedDB) throw Object.assign(new Error("Persistent scenario locking requires IndexedDB; refusing an unsafe in-memory fallback."), { code: "unavailable" });
+    let databasePromise;
+    function open() {
+        if (!databasePromise) databasePromise = new Promise((resolve, reject) => {
+            const request = indexedDB.open(FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION);
+            request.onupgradeneeded = () => ensureFictionLabDatabaseSchema(request.result, request.transaction);
+            request.onerror = () => reject(request.error || new Error("Could not open scenario lock storage."));
+            request.onblocked = () => reject(Object.assign(new Error("Scenario lock database upgrade is blocked."), { code: "blocked" }));
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onversionchange = () => { db.close(); databasePromise = null; };
+                resolve(db);
+            };
+        }).catch(error => { databasePromise = null; throw error; });
+        return databasePromise;
+    }
+    async function claim(context, scenarioId, contentHash) {
+        if (!scenarioId) throw new Error("A stable scenario ID is required for locking.");
+        const owner = ownerFor(context), db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("scenarioLocks", "readwrite");
+            const store = tx.objectStore("scenarioLocks");
+            let result, failure;
+            const request = store.get(String(scenarioId));
+            request.onsuccess = () => {
+                const current = request.result;
+                if (current && current.ownerKey !== owner.ownerKey) {
+                    failure = Object.assign(new Error("Scenario is locked to another SillyTavern chat. Detach it from its owning chat before importing or opening it here."), { code: "scenario-locked", lock: current });
+                    tx.abort(); return;
+                }
+                const created = !current;
+                result = { scenarioId: String(scenarioId), ...owner, contentHash: String(contentHash || ""), acquiredAt: current?.acquiredAt || now(), updatedAt: now(), schemaVersion: 1 };
+                store.put(result);
+                result = { lock: result, created };
+            };
+            request.onerror = () => { failure = request.error; };
+            tx.oncomplete = () => resolve(result);
+            tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario lock transaction failed."));
+        });
+    }
+    async function release(context, scenarioId) {
+        const owner = ownerFor(context), db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("scenarioLocks", "readwrite");
+            const store = tx.objectStore("scenarioLocks");
+            let released = false, failure;
+            const request = store.get(String(scenarioId));
+            request.onsuccess = () => {
+                const current = request.result;
+                if (current?.ownerKey === owner.ownerKey) { store.delete(String(scenarioId)); released = true; }
+            };
+            request.onerror = () => { failure = request.error; };
+            tx.oncomplete = () => resolve(released);
+            tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario unlock transaction failed."));
+        });
+    }
+    async function verify(context, scenarioId, contentHash) {
+        const owner = ownerFor(context), db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("scenarioLocks", "readonly");
+            const request = tx.objectStore("scenarioLocks").get(String(scenarioId));
+            request.onsuccess = () => {
+                const lock = request.result || null;
+                if (lock && lock.ownerKey !== owner.ownerKey) resolve({ ok: false, lock });
+                else resolve({ ok: true, lock });
+            };
+            request.onerror = () => reject(request.error || new Error("Could not verify scenario lock."));
+        });
+    }
+    return Object.freeze({ claim, release, verify });
+}
+
+let defaultStore;
+export function getScenarioLockStore(options = {}) {
+    if (options.lockStore) return options.lockStore;
+    defaultStore ||= createScenarioLockStore(options);
+    return defaultStore;
+}
