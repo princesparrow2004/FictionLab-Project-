@@ -8,7 +8,7 @@ import { createConversationMemoryChunkStore } from "../conversation-memory-chunk
 import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 
-function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000, readGate, onReadStarted, memoryRecordFactory } = {}) {
+function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000, readGate, onReadStarted, memoryRecordFactory, writeError } = {}) {
     const contexts = new Map();
     const context = {
         chatId: "chunk-worker-chat", characterId: 0, characters: [{ avatar: "chunk-worker.png" }],
@@ -56,6 +56,7 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
             if (!job || job.jobId !== jobId || job.leaseToken !== token) return { status: "stale" };
             job.status = policy?.retryable ? "retry_wait" : "failed";
             job.lastErrorCode = code;
+            job.lastErrorMessage = policy?.diagnosticMessage || null;
             return { status: "updated" };
         },
         async cancel(id, jobId) {
@@ -91,6 +92,7 @@ function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLengt
             return { status: "claimed", chunk: { ...chunk } };
         },
         async writeChunkResult(id, job, generationId, chunkId, token) {
+            if (writeError) throw writeError;
             const set = chunkSets.get(id.storageKey);
             const chunk = set.chunks.find(item => item.chunkId === chunkId);
             if (chunk.status !== "running" || chunk.leaseToken !== token) return { status: "missing-or-stale" };
@@ -1098,4 +1100,23 @@ test("R6G-6: invalid-response and authentication-failed remain non-retryable reg
     assert.equal(status.state, "failed");
     assert.equal(status.errorCode, "invalid-response");
     assert.equal(status.diagnostic.code, "invalid-response");
+});
+
+
+test("durable chunk validation message survives worker terminal-state persistence", async t => {
+    const detail = "Structured claim attribution mismatch: subjectStatus-not-named-in-claim-role-not-established.";
+    const h = makeHarness({
+        messageCount: 1, messageLength: 40,
+        writeError: Object.assign(new Error(detail), { code: "invalid-chunk-result" })
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    const status = await waitForTerminal(h.worker, h.identity, "failed");
+    assert.equal(status.errorCode, "invalid-response");
+    assert.equal(status.error, detail);
+    assert.equal(status.statusError, detail);
+    assert.equal(status.diagnostic.message, detail);
+    const persisted = await h.jobs.list(h.identity);
+    assert.equal(persisted.jobs[0].lastErrorMessage, detail);
 });
