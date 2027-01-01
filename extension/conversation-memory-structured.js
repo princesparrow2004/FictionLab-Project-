@@ -292,7 +292,8 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         }
         if (proposal.temporalQualifier !== null && proposal.temporalQualifier !== undefined &&
             !boundedString(proposal.temporalQualifier, 120, true)) errors.push("Claim temporal qualifier is malformed.");
-        const relation = proposal.relation == null
+        const relation = proposal.relation == null ||
+            (typeof proposal.relation === "string" && !proposal.relation.trim())
             ? { type: "none", targetClaimId: null }
             : (typeof proposal.relation === "string"
                 ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
