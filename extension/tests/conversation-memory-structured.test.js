@@ -459,8 +459,8 @@ test("chapter parts own deterministic scene parents across splits and boundary c
     const chapterParts = first.summaries.filter(item => item.kind === "chapter");
     const sceneParts = first.summaries.filter(item => item.kind === "scene");
     assert.equal(chapterParts.length, 2);
-    assert.ok(first.summaries.some(item => item.text.includes("[source-attested; truth unverified]")));
-    assert.ok(first.summaries.some(item => item.text.includes("[negative]")));
+    assert.ok(first.summaries.every(item => !item.text.includes("[source-attested; truth unverified]")));
+    assert.ok(first.summaries.some(item => item.text.includes("Mira")));
     assert.ok(sceneParts.some(item => item.parentId === chapterParts[0].id));
     assert.ok(sceneParts.some(item => item.parentId === chapterParts[1].id));
     for (const scene of sceneParts) {

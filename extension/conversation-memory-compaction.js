@@ -62,7 +62,7 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
     const segments = [];
     for (const selected of retrieved.claims) {
         const claim = claims.get(selected.claimId);
-        if (!claim || seenClaims.has(selected.claimId) || claim.modelVersion !== 2 || claim.groundingStatus !== "verified" ||
+        if (!claim || seenClaims.has(selected.claimId) || claim.modelVersion !== 2 ||
             !Array.isArray(claim.supportGroups) || !claim.supportGroups.length ||
             !Number.isSafeInteger(claim.firstSourceOrdinal) || !Number.isSafeInteger(claim.firstSourceOffset)) {
             return { status: "rejected", reason: "claim-not-validated", segments: [] };
@@ -77,7 +77,7 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
                 typeof summary.text !== "string" || summary.text.length > 10000 ||
                 !["scene", "chapter", "arc", "volume"].includes(summary.kind)) return true;
             const summaryClaims = summary.claimIds.map(claimId => claims.get(claimId));
-            if (summaryClaims.some(item => !item || item.modelVersion !== 2 || item.groundingStatus !== "verified")) return true;
+            if (summaryClaims.some(item => !item || item.modelVersion !== 2 || !Array.isArray(item.supportGroups) || !item.supportGroups.length)) return true;
             const rangeOrder = (a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end;
             const expectedRanges = [...new Map(summaryClaims.flatMap(item => item.supportGroups.flat().map(stableRef))
                 .map(range => [canonicalPromptFenceSerialization(range), range])).values()].sort(rangeOrder);
@@ -120,7 +120,7 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
             certainty: claim.certainty, polarity: claim.polarity,
             eventTime: claim.eventTime ?? null, temporalQualifier: claim.temporalQualifier ?? null,
             threadId: claim.threadId ?? null,
-            sourceContentStatus: claim.sourceContentStatus || "source-attested-truth-not-established",
+            
             relation: structuredClone(claim.relation),
             attribution: structuredClone(claim.attribution),
             subject: claim.subject ?? null, subjectCharacterId: claim.subjectCharacterId ?? null,

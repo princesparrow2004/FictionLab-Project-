@@ -127,13 +127,13 @@ async function buildMemoryPromptFenceDependencies({ identity, memory, retrieved,
     const visibility = [];
     for (const selected of retrieved.claims) {
         const claim = claimsById.get(selected.claimId);
-        if (!claim || !["verified", "manual"].includes(claim.groundingStatus) ||
+        if (!claim ||
             !Array.isArray(claim.supportGroups) || !claim.supportGroups.length) return null;
         const content = {
             id: claim.id, kind: claim.kind, text: claim.text, certainty: claim.certainty,
             polarity: claim.polarity, eventTime: claim.eventTime ?? null,
             temporalQualifier: claim.temporalQualifier ?? null, threadId: claim.threadId ?? null,
-            sourceContentStatus: claim.sourceContentStatus ?? null, relation: claim.relation,
+            relation: claim.relation,
             subject: claim.subject ?? null, subjectCharacterId: claim.subjectCharacterId ?? null,
             subjectAttributionStatus: claim.subjectAttributionStatus ?? null,
             reportedSpeakerCandidate: claim.reportedSpeakerCandidate ?? null,

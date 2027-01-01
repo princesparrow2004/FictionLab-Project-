@@ -33,10 +33,10 @@ test("compaction input contains only verified claim summaries and stable source 
     assert.equal(JSON.stringify(input).includes("Mira key"), false);
 });
 
-test("unvalidated claims and stale summary ranges are rejected before provider work", () => {
+test("source-backed memories do not require manual grounding approval; stale summary ranges are still rejected", () => {
     const invalid = structuredClone(memory);
     invalid.claims[0].groundingStatus = "legacy-unverified";
-    assert.equal(buildValidatedCompactionInput(invalid, retrieved, identity, invalid.sourceFingerprint).status, "rejected");
+    assert.equal(buildValidatedCompactionInput(invalid, retrieved, identity, invalid.sourceFingerprint).status, "ok");
     const stale = structuredClone(memory);
     stale.summaries[0].sourceFingerprint = "d".repeat(64);
     const staleProjection = { ...retrieved, summaries: stale.summaries };

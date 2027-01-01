@@ -252,7 +252,7 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     if (!checked.valid) return empty("invalid-snapshot", "memory-validation-failed");
 
     const claims = (snapshot.claims || []).filter(claim => claim?.modelVersion === MEMORY_MODEL_VERSION &&
-        ["verified", "manual"].includes(claim.groundingStatus));
+        Array.isArray(claim.supportGroups) && claim.supportGroups.length > 0);
     const explicitClaims = new Set([...(query.claimIds || []), ...(query.references?.claimIds || [])]);
     const explicitThreads = new Set([...(query.threadIds || []), ...(query.references?.threadIds || [])]);
     const explicitEntities = new Set([...(query.entityIds || []), ...(query.activeEntityIds || []),
