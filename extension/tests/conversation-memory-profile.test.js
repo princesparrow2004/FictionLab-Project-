@@ -71,19 +71,13 @@ test("Memory generation settings survive adapter recreation after explicit Save"
     const context = {
         extensionSettings: {
             connectionManager: { selectedProfile: "active-chat-profile", profiles: [makeProfile()] },
-            fictionlab: {}
+            fictionlab: { memoryProfileId: "memory-profile" }
         },
         saveSettingsDebounced() {
             persistedSettings = structuredClone(this.extensionSettings);
         }
     };
-    const loadService = async () => ({ ConnectionManagerRequestService: {
-        getSupportedProfiles: () => context.extensionSettings.connectionManager.profiles,
-        getProfile: id => context.extensionSettings.connectionManager.profiles.find(profile => profile.id === id),
-        validateProfile: profile => profile.apiMap
-    } });
-    const first = createMemoryProfileAdapter({ getContext: () => context, loadService });
-    await first.selectProfile("memory-profile");
+    const first = createMemoryProfileAdapter({ getContext: () => context });
     first.updateGenerationSettings({ temperature: 0.45, maxTokens: 2048, reasoningMode: "none", geminiSafetyMode: "off" });
     const expected = first.saveGenerationSettings();
     assert.ok(persistedSettings, "Save must invoke SillyTavern's persistence hook");
@@ -93,14 +87,7 @@ test("Memory generation settings survive adapter recreation after explicit Save"
     // Simulate a full SillyTavern restart: construct a new adapter against the
     // settings snapshot written by the host persistence hook.
     const restartedContext = { extensionSettings: structuredClone(persistedSettings), saveSettingsDebounced() {} };
-    const restarted = createMemoryProfileAdapter({
-        getContext: () => restartedContext,
-        loadService: async () => ({ ConnectionManagerRequestService: {
-            getSupportedProfiles: () => restartedContext.extensionSettings.connectionManager.profiles,
-            getProfile: id => restartedContext.extensionSettings.connectionManager.profiles.find(profile => profile.id === id),
-            validateProfile: profile => profile.apiMap
-        } })
-    });
+    const restarted = createMemoryProfileAdapter({ getContext: () => restartedContext });
     assert.equal(restarted.getSelection(), "memory-profile");
     assert.deepEqual(restarted.getGenerationSettings(), expected);
 });
