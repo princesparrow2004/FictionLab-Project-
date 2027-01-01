@@ -827,7 +827,7 @@ export function createMemoryProfileAdapter({
                     service.sendRequest(profileId, structured ? String(prompt || "") + "\n\n" + KNOWLEDGE_RESPONSE_INSTRUCTIONS : prompt, generation.maxTokens, {
                         stream: false,
                         signal: controller.signal,
-                        extractData: true,
+                        extractData: false,
                         includePreset: false,
                         includeInstruct: false,
                         instructSettings: {}
@@ -959,9 +959,9 @@ export function createMemoryProfileAdapter({
             // still forwards cancellation; racing a second timer here can expire
             // a healthy provider request while the host is serializing its prompt.
             const response=await service.sendRequest(profileId,prompt,settings.maxTokens,
-                {stream:false,signal:controller.signal,extractData:true,includePreset:false,includeInstruct:false,instructSettings:{}},
+                {stream:false,signal:controller.signal,extractData: false,includePreset:false,includeInstruct:false,instructSettings:{}},
                 buildSamplerPayload(family,settings,service.getProfile(profileId)));
-            const raw=typeof response==="string"?response:response?.content;if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
+            const raw=responseText(response);if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
             let record;try{record=JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i,"").replace(/\s*\u0060{3}$/i,""));}catch{return{status:"invalid-response"};}
             return{status:"success",record};
           }catch(error){const diagnostic=buildDiagnostic(error,false,signal,"transport",family?.provider);return{status:diagnostic.code,error:diagnostic.message,code:diagnostic.code,diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,httpStatusText:diagnostic.httpStatusText,phase:diagnostic.phase,provider:diagnostic.provider,message:diagnostic.message,retryable:diagnostic.retryable}};}finally{signal?.removeEventListener?.("abort",abort);}
@@ -1020,7 +1020,7 @@ export function createMemoryProfileAdapter({
                     JSON.stringify(input)
                 ].join("\n");
                 const response = await service.sendRequest(profileId, prompt, settings.maxTokens,
-                    { stream: false, signal: controller.signal, extractData: true,
+                    { stream: false, signal: controller.signal, extractData: false,
                         includePreset: false, includeInstruct: false, instructSettings: {} },
                     buildSamplerPayload(family, settings, service.getProfile(profileId)));
                 const raw = responseText(response);

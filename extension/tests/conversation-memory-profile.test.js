@@ -166,7 +166,7 @@ test("Memory request uses explicit isolated sampler values and disables preset/i
     assert.equal(custom.includePreset, false);
     assert.equal(custom.includeInstruct, false);
     assert.equal(custom.stream, false);
-    assert.equal(custom.extractData, true);
+    assert.equal(custom.extractData, false);
     assert.equal(payload.temperature, 0.35);
     assert.equal(payload.top_p, 0.82);
     assert.equal(payload.frequency_penalty, 0.15);
