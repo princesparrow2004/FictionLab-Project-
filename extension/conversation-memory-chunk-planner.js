@@ -11,12 +11,12 @@ function fail(code, message) { throw Object.assign(new Error(message), { code })
 // Evidence is still validated against the immutable original source snapshot.
 function sanitizePromptSourceText(value) {
     const patterns = [
-        /<(sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/giu,
-        /<!--[\\s\\S]*?-->/gu
+        /<(sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\b[^>]*>[\s\S]*?<\\/\1\s*>/giu,
+        /<!--[\s\S]*?-->/gu
     ];
     let text = String(value ?? "");
     for (const pattern of patterns) {
-        text = text.replace(pattern, block => block.replace(/[^\\r\\n]/gu, " "));
+        text = text.replace(pattern, block => block.replace(/[^\r\n]/gu, " "));
     }
     return text;
 }
