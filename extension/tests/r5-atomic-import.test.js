@@ -133,3 +133,34 @@ test("r5.atomic identity diagnostic distinguishes chat ID from scope failures", 
     assert.ok(noAvatar.missing.includes("characterAvatar"));
     assert.ok(!noAvatar.missing.includes("chatId"));
 });
+
+
+test("scenario ownership prevents a second chat from importing the same scenario", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const owner = makeContext({ chatId: "scenario-owner" });
+    const contender = makeContext({ chatId: "scenario-contender" });
+    await importScenarioAtomically(owner, source, storage, { stateStore });
+    await assert.rejects(
+        () => importScenarioAtomically(contender, structuredClone(source), storage, { stateStore }),
+        error => /locked to another/i.test(error.message)
+    );
+    assert.equal(contender.chatMetadata.functionlabScenarioBinding, undefined);
+});
+
+test("failed import releases only its newly acquired scenario lock", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write() { throw new Error("state persistence deliberately failed"); },
+        resolveIdentity: resolvePlaythroughIdentity
+    };
+    const failedOwner = makeContext({ chatId: "failed-owner" });
+    await assert.rejects(() => importScenarioAtomically(failedOwner, source, storage, { stateStore }), /state persistence deliberately failed/);
+    const nextOwner = makeContext({ chatId: "next-owner" });
+    const workingStore = makeStateStore();
+    const result = await importScenarioAtomically(nextOwner, source, storage, { stateStore: workingStore });
+    assert.ok(result.binding);
+});
