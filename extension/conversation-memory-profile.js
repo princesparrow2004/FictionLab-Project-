@@ -284,8 +284,8 @@ function extractJsonObject(raw) {
 
 function parseStructuredResponse(result) {
     const finishReason = responseFinishReason(result);
-    if (finishReason?.toLowerCase() === "length") {
-        throw Object.assign(new Error("Memory response was truncated: provider finish_reason=length (completion-token limit reached)."), { code: "invalid-response" });
+    if (["length", "max_tokens", "max-tokens", "maxtokens"].includes(finishReason?.toLowerCase())) {
+        throw Object.assign(new Error("Memory response was truncated: provider finish_reason=" + finishReason + " (completion-token limit reached)."), { code: "invalid-response" });
     }
     const raw = responseText(result);
     if (typeof raw !== "string" || !raw.trim() || raw.length > 4_000_000) {
