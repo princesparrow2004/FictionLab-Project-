@@ -1297,3 +1297,22 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - **Outstanding verification:** the original full Gemini response object was not included in the reported logs, so the exact non-quote schema defect in that historical response cannot be identified retrospectively. The exact supplied evidence slice is now a passing regression, optional fields are normalized, and any remaining schema/source rejection will surface its exact field/index/reason in the UI.
 - **Deferred testing:** no live Termux/SillyTavern/provider test was performed against this implementation SHA. Re-run the Gemini and Sarvam cases during the project's final live-host/device testing stage, after the remaining implementation phases and final automated integration audit.
 
+
+
+---
+
+## 2027-01-01 — Scenario-to-chat ownership and automatic restoration
+
+**Implementation checkpoint (automated verification still pending):** `main` at `557a238142886fd3913e66c20271ccb3d9e5944c`.
+
+- Added additive IndexedDB schema v7 store `scenarioLocks`, keyed by scenario ID and indexed by owner/update time. Existing v6 data and stores are preserved.
+- Added persistent atomic lock acquisition/release using IndexedDB readwrite transactions. A scenario ID is exclusive across chats regardless of content hash; its owning chat may re-import/update it.
+- Scenario bind, confirmed backup restore, and chat restoration now claim/validate ownership. Legacy bindings claim ownership on first load; conflicting legacy/card bindings fail closed with a visible load error.
+- Explicit chat detachment releases every lock owned by that chat only after metadata persistence succeeds. Failed import/restore paths release newly acquired locks; replacing a scenario releases the superseded lock after the replacement is committed.
+- Chat-switch and startup restoration retain the existing chat-epoch fence. Raw-source metadata publication is now fenced behind the epoch check so a late completion cannot overwrite the active chat's value.
+- Added lock-store tests for cross-chat exclusion, re-import by the same owner, persistence across store instances, concurrent claims, owner-only release, bulk release, and fail-closed persistent-storage availability. Added import/detach/rollback and stale-chat-completion regressions; updated prior tests that assumed cross-chat sharing.
+- Schema/version assertions and CI workflow checks were updated for v7 and the new lock suite.
+
+**Verification status:** GitHub Actions run `53122094809` targets exact checkout SHA `557a238142886fd3913e66c20271ccb3d9e5944c`; it had passed the preceding focused stages and was still running at the time of this checkpoint. Earlier runs exposed outdated v6 assertions and tests that assumed a character-card reference could bypass chat ownership; those regressions were updated. Do not mark this work fully verified until a full run for the final checkpoint SHA passes and its checkout SHA is confirmed.
+
+**Outstanding:** Await final exact-SHA GitHub Actions result; inspect any remaining failures and update this checkpoint. No live SillyTavern/provider/Android tests were performed or are to be performed at this phase. Live testing remains deferred until R1–R6 and the final automated integration audit are complete.
