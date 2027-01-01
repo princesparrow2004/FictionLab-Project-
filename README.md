@@ -51,7 +51,7 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 
 ## Current status
 
-**Current main baseline before the R5 implementation:** `39d17bb7eeeabce23c676a7458876e9ed37d684f`.
+**Current main:** use the live `main` branch head and the latest exact-SHA verification recorded in `docs/PROJECT_CHECKPOINT.md`.
 
 **Phase R5 — automated implementation and repair work present; full acceptance pending.** Scenario presentation, CRUD, compatibility handling and explicit asset/portrait mapping are implemented and covered by Node regressions. However, full 1:1 website visual parity and target SillyTavern/Android host acceptance have not been demonstrated; do not treat responsive CSS or string-level tests as screenshot evidence. Scenario ownership is exclusive by scenario ID across chats; a second chat must detach the scenario from its current owner before importing it. ICA is not required or in scope. See [R5 Post-Implementation Audit and Repair Assignment](docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md).
 
@@ -62,10 +62,13 @@ See [Canonical Package Format](docs/CANONICAL_PACKAGE_FORMAT.md) and [canonical-
 - `extension/playthrough-store.js` — centralized stable chat-identity resolution (`resolvePlaythroughIdentity`) with fail-closed validation and actionable diagnostics.
 - `extension/runtime-contract.js` — atomic scenario import (`importScenarioAtomically`) with rollback, plus `getChatKey` delegation to centralized identity.
 - `extension/playthrough-runtime.js` — `chatIdOf` delegates to centralized identity resolver.
-- Tests: `tests/r5-compatibility.test.js`, `tests/r5-assets.test.js`, `tests/r5-ui.test.js`, `tests/r5-isolation.test.js`, `tests/r5-identity.test.js`, `tests/r5-atomic-import.test.js`, `tests/r5-import-isolation.test.js`, `tests/r5-ui-lifecycle.test.js`, `tests/r5-tabsdata.test.js` (51 new R5 regression tests; complete suite 871/871).
+- Tests: `tests/r5-compatibility.test.js`, `tests/r5-assets.test.js`, `tests/r5-ui.test.js`, `tests/r5-isolation.test.js`, `tests/r5-identity.test.js`, `tests/r5-atomic-import.test.js`, `tests/r5-import-isolation.test.js`, `tests/r5-ui-lifecycle.test.js`, `tests/r5-tabsdata.test.js`, plus the later scenario ownership/rollback regressions. Current exact-SHA suite totals are recorded in the checkpoint.
 
 **Boundaries:** R4C raw-turn replacement remains deferred/fail-closed. Trusted character `knows` acquisition remains fail-closed. R5 does not depend on either capability or on R4B memory prompt injection. No ICA scope, no SillyTavern core modification. Live browser/visual-regression verification requires a live SillyTavern/Android host and is deferred to the post-R6 integration milestone; Node tests cover structure, labels, responsive classes, and safe rendering.
 
 Local tests and syntax checks are required during development; exact-SHA GitHub Actions is the authoritative acceptance gate. Live SillyTavern/provider/Android validation remains a later integration milestone.
 
 See the runtime and exporter plans for detailed acceptance criteria.
+
+
+**Conversation Memory worker audit:** the chunk worker now restarts its pump when work remains after pump finalization, preventing a completed chunk's enqueue from being stranded behind an already-active pump promise. The new concurrency regression and exact-SHA verification are recorded in the build plan and project checkpoint.
