@@ -88,6 +88,7 @@ export function createScenarioLockStore(options = {}) {
 let defaultStore;
 export function getScenarioLockStore(options = {}) {
     if (options.lockStore) return options.lockStore;
+    if (options.stateStore?.indexedDB) return createScenarioLockStore({ ...options, indexedDB: options.stateStore.indexedDB });
     defaultStore ||= createScenarioLockStore(options);
     return defaultStore;
 }
