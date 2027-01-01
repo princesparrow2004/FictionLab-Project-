@@ -411,7 +411,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
             const changed = replacement !== claim.text || kind !== claim.kind;
             claim.text = replacement; claim.kind = kind;
             if (changed) {
-                claim.groundingStatus = "legacy-unverified";
+                delete claim.groundingStatus;
                 delete claim.reviewedAt;
             }
         }, "Changes saved to this chat's memory.");
