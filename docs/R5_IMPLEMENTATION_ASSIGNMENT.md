@@ -60,7 +60,7 @@ Add focused `node:test` files using repository conventions, e.g. `extension/test
 
 **Scenario compatibility/data integrity:** use multiple real authorized scenario fixtures of differing complexity; account for every source field, record and declared asset as rendered, preserved-but-unsupported, or explicitly rejected with a reason; cover no blueprint, malformed blueprint, missing optional/null fields, unknown future fields, empty/large collections, duplicate IDs, deterministic ordering, search/filter boundaries, no-result/error states, source checksum preservation and no mutation of blueprint/unknown fields.
 
-**State/isolation/concurrency:** two chats sharing one blueprint; branch/duplicate clean-start semantics; delayed reads/writes after chat switch; stale revision/CAS conflicts; reset/restore; invalid values; no cross-chat or blueprint mutation.
+**State/isolation/concurrency:** two chats attempting the same scenario (the second must fail closed until the owner detaches); two chats using distinct scenarios with independent state; branch/duplicate clean-start semantics; delayed reads/writes after chat switch; stale revision/CAS conflicts; reset/restore; invalid values; no cross-chat or blueprint mutation.
 
 **Lifecycle:** repeated mount/unmount/reopen; missing host elements; duplicate listeners; delayed async work after switch; disposal while work is pending.
 
