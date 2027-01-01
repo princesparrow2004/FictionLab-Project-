@@ -94,7 +94,7 @@ function renderExecutionStatus(status, memory) {
     }
     return `<section class="fl-memory-execution" aria-label="Memory generation execution status">
         <strong>Generation status:</strong>
-        <div class="fl-memory-status-line"><span class="fl-memory-state fl-memory-state-${state}" role="status">${escapeHtml(STATE_LABELS[state])}</span>${progressHtml}${errorHtml}</div>
+        <div class="fl-memory-status-line"><span class="fl-memory-state fl-memory-state-${state}" role="status">${escapeHtml(stateLabel)}</span>${progressHtml}${errorHtml}</div>
     </section>`;
 }
 
