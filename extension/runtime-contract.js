@@ -381,9 +381,15 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         // Restore every blueprint record touched by the attempted bind, including
         // raw-source and derived records, without deleting pre-existing data.
         const rollbackFailures = await restoreBlueprintStorageSnapshot(storage, storageSnapshot);
-        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+        const detachedDuringImport = context.chatMetadata?.functionlabScenarioDetached === true;
+        if (detachedDuringImport) {
+            delete metadata.functionlabScenarioBinding;
+            metadata.functionlabScenarioDetached = true;
+        } else {
+            if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+            if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
+        }
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
-        if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
         let metadataRollbackError = null;
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
