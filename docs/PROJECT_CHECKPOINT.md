@@ -1,3 +1,32 @@
+## R6 follow-up — provider support-group contract, durable attribution parity and visible diagnostics (2027-01-02)
+
+**Status:** implementation prepared against cc9b036e1213ca986750382aa3f6ec1cd8be7d96; exact-SHA CI verification is required before acceptance.
+
+**Audit findings:**
+- The provider instructions emitted supportGroups as a flat array of {messageId} references, while validateStructuredMemoryClaims() only accepted nested OR-of-AND arrays. Valid provider references were silently discarded and claims fell back to the chunk's primary source.
+- The same prompt omitted evidenceQuote for knowledge proposals, but validateSupportGroups() still required it. Message-ID-only observations were therefore rejected instead of receiving canonical chunk-owned provenance.
+- Extraction and durable attribution validation used different unresolved-status precedence. A generic role such as Attendant could be normalized as not-named-in-claim or not-mentioned-in-evidence, then recomputed as role-not-established at persistence, rejecting the entire chunk.
+- processChunk() discarded ordinary Error.message values when error.diagnostic was absent. The UI then received only the machine error code.
+- Parent job records retained only lastErrorCode, so diagnostic detail disappeared after worker restart.
+
+**Corrections:**
+- Normalize provider flat support-reference arrays as one conjunctive AND-group while retaining legacy nested OR-of-AND groups.
+- For message-ID-only knowledge references, derive canonical evidence from the exact chunk-owned range. This is provenance only: observations remain source-grounded-review-required; it does not establish knows or authorize transitions.
+- Align durable unresolved attribution status precedence with extraction, including the distinction between ambiguous, not mentioned in evidence, not named in claim and role not established.
+- Preserve bounded, credential-redacted worker diagnostics; persist only a bounded sanitized lastErrorMessage alongside the job error code. Raw provider output, credentials, prompts and chat text remain excluded.
+- Pass statusError and diagnostic.detail through runtime/UI rendering.
+
+**Regression coverage added:**
+- Exact Gemini-shaped response with finishReason STOP, five claims c1-c5, c4 subject Attendant, c3 messageId-only observation; runs through the real profile adapter, chunk worker and IndexedDB job/chunk publication stores.
+- Assert all five claims, c3 observation and deterministic summaries publish; Attendant remains unresolved; no invalid-response.
+- Worker regression asserts durable validation messages survive terminal-state persistence.
+- UI regression asserts diagnostic.detail renders when message is absent.
+
+**Security invariants:** persisted knowledge still requires canonical source-owned references; observation admission remains review-required; transition acquisition rules and the prohibition on model-proposed knows remain unchanged; durable generation publication remains atomic and revision/erasure fenced. Diagnostic persistence is bounded and credential-redacted.
+
+**Verification:** pending full extension suite, syntax checks, pushed-SHA GitHub Actions and raw job-log inspection. Do not treat the baseline cc9b036 CI run as verification of this follow-up.
+
+
 # FictionLab Project Checkpoint
 
 ## R6G correction: preserve `post-response-validation-error` & race-safe terminal coordination — 2027-01-01
