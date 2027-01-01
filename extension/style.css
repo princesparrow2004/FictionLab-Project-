@@ -795,36 +795,69 @@ textarea.fl-field { min-height: 5rem; resize: vertical; }
 #fl-runtime-panel input[type="checkbox"],
 .fl-memory-panel input[type="checkbox"],
 #fl-memory-content input[type="checkbox"] {
-    width: auto;
-    height: auto;
-    min-width: auto;
-    min-height: auto;
-    flex: 0 0 auto;
+    appearance: none;
+    -webkit-appearance: none;
+    width: 1.05rem;
+    height: 1.05rem;
+    min-width: 1.05rem;
+    min-height: 1.05rem;
+    max-width: 1.05rem;
+    max-height: 1.05rem;
+    flex: 0 0 1.05rem;
     box-sizing: border-box;
-    background: transparent;
-    border: 1px solid #2a2d36;
+    margin: 0 0.35rem 0 0;
+    padding: 0;
+    background: #141519;
+    border: 1px solid #777d88;
+    border-radius: 0.2rem;
     color: #eee;
     vertical-align: middle;
     display: inline-grid;
     place-content: center;
+}
+#fl-runtime-panel input[type="checkbox"]:checked,
+.fl-memory-panel input[type="checkbox"]:checked,
+#fl-memory-content input[type="checkbox"]:checked {
+    background: #3977bd;
+    border-color: #6da5e8;
+}
+#fl-runtime-panel input[type="checkbox"]:checked::before,
+.fl-memory-panel input[type="checkbox"]:checked::before,
+#fl-memory-content input[type="checkbox"]:checked::before {
+    content: "";
+    width: 0.28rem;
+    height: 0.55rem;
+    border: solid #fff;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg) translate(-1px, -1px);
+}
+#fl-runtime-panel input[type="checkbox"]:focus-visible,
+.fl-memory-panel input[type="checkbox"]:focus-visible,
+#fl-memory-content input[type="checkbox"]:focus-visible {
+    outline: 2px solid #6da5e8;
+    outline-offset: 2px;
 }
 
 /* Text/number inputs, selects and textareas: dark background, visible border,
    high-contrast light text instead of light-gray text on white. */
 #fl-runtime-panel input[type="text"],
 #fl-runtime-panel input[type="number"],
+#fl-runtime-panel input[type="date"],
 #fl-runtime-panel select,
 .fl-memory-panel input[type="text"],
 .fl-memory-panel input[type="number"],
+.fl-memory-panel input[type="date"],
 .fl-memory-panel select,
 .fl-memory-panel textarea,
 #fl-memory-content input[type="text"],
 #fl-memory-content input[type="number"],
+#fl-memory-content input[type="date"],
 #fl-memory-content select,
 #fl-memory-content textarea {
     background: #141519;
     border: 1px solid #2a2d36;
     color: #eee;
+    color-scheme: dark;
     box-sizing: border-box;
 }
 

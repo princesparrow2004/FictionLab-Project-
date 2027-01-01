@@ -6,7 +6,7 @@ import { mergeStructuredChunkClaims } from "./conversation-memory-structured.js"
 export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-3";
 
 const DEFAULT_LEASE_MS = 90000;
-const DEFAULT_TIMEOUT_MS = 60000;
+const DEFAULT_TIMEOUT_MS = 180000;
 const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api"]);
 const RETRYABLE = new Set(["timeout", "network-error", "rate-limited", "provider-server-error", "provider-error", "storage-error"]);
 const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model"]);

@@ -337,6 +337,25 @@ test("before-dispatch failures report the before-dispatch phase", async () => {
     assert.equal(result.diagnostic.code, "missing-profile");
 });
 
+test("host-originated operation-aborted errors are classified as cancellation, not invalid response", async () => {
+    const h = harness({ sendRequest: () => Promise.reject(new Error("The operation was aborted.")) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "cancelled");
+    assert.equal(result.diagnostic.code, "cancelled");
+});
+
+test("worker-supplied provider timeout overrides the adapter default", async () => {
+    const h = harness({ sendRequest: () => new Promise(() => {}), timeoutMs: 30000 });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint, timeoutMs: 1000 });
+    assert.equal(result.status, "timeout");
+});
+
 test("caller cancellation settles even when the host provider ignores its abort signal", async () => {
     const h = harness({ sendRequest: () => new Promise(() => {}), timeoutMs: 1000 });
     await h.adapter.selectProfile("memory-profile");

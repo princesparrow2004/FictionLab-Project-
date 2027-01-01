@@ -184,7 +184,7 @@ test("validator rejects duplicate or inconsistent chunk identities and uncovered
 
 
 test("rehash cannot legitimize swapped chunks that preserve complete per-message coverage", async () => {
-    const planned = await planConversationMemoryChunks([source("m1", "0123456789".repeat(120))],
+    const planned = await planConversationMemoryChunks([source("m1", "0123456789".repeat(600))],
         identity, "fp", { maxPromptCharacters: 3000 });
     assert.ok(planned.manifest.chunks.length > 2);
     const malformed = structuredClone(planned.manifest);

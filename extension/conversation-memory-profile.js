@@ -455,7 +455,8 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         return { code: "timeout", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: diagnosticMessage("timeout", null, provider), retryable: true };
     }
-    if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR" || error?.code === "cancelled") {
+    if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR" || error?.code === "cancelled" ||
+        /(?:the )?operation was aborted|request was aborted|abort(?:ed)?error/i.test(String(error?.message || ""))) {
         return { code: "cancelled", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: diagnosticMessage("cancelled", null, provider), retryable: false };
     }
@@ -515,7 +516,7 @@ function errorStatus(error, timedOut, externalSignal) {
 export function createMemoryProfileAdapter({
     getContext = () => globalThis.SillyTavern?.getContext?.() || {},
     loadService = () => import("../../../shared.js"),
-    timeoutMs = 60000,
+    timeoutMs = 180000,
     setTimer = setTimeout,
     clearTimer = clearTimeout,
     onSelectionChanged = () => {}
@@ -630,7 +631,7 @@ export function createMemoryProfileAdapter({
         return getGenerationSettings();
     }
 
-    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkLeaseToken, structured = false, ownedRanges = [], priorClaims = [] } = {}) {
+    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkLeaseToken, timeoutMs: requestTimeoutMs, structured = false, ownedRanges = [], priorClaims = [] } = {}) {
         if (!identity?.valid || typeof identity.chatId !== "string" || typeof sourceFingerprint !== "string" || !Array.isArray(sources)) {
             return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
         }
@@ -641,6 +642,8 @@ export function createMemoryProfileAdapter({
         const key = identity.storageKey + ":" + sourceFingerprint + ":" + requestScope;
         if (inFlight.has(key)) return inFlight.get(key);
 
+        const effectiveTimeoutMs = Number.isSafeInteger(requestTimeoutMs) && requestTimeoutMs > 0
+            ? Math.min(300000, Math.max(1000, requestTimeoutMs)) : timeoutMs;
         const task = (async () => {
             let timer = null, timedOut = false;
             const controller = new AbortController();
@@ -659,7 +662,7 @@ export function createMemoryProfileAdapter({
                     timedOut = true;
                     controller.abort("memory-timeout");
                     reject(Object.assign(new Error("Memory provider request timed out."), { code: "memory-timeout" }));
-                }, timeoutMs);
+                }, effectiveTimeoutMs);
             });
             // The service module may still be loading when cancellation/timeout fires.
             // Attach handlers now so an early rejection is never unhandled.
