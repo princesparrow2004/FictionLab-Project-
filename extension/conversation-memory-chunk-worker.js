@@ -127,7 +127,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             queued.add(identity.storageKey);
             queue.push(identity);
         }
-        void pump();
+        void pump().catch(error => report(error?.code || "storage-error", identity));
     }
 
     async function prepareSession(identity) {
@@ -626,7 +626,19 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 }
                 await inspectSession(session);
             }
-        })().finally(() => { pumpTask = null; });
+        })().finally(() => {
+            pumpTask = null;
+            // A chunk can finish and enqueue more work while this pump is still
+            // marked active. If that enqueue observed the old pumpTask, it did
+            // not start another pump. Drain any work left in the queue now.
+            if (!stopped && queue.length && active.size < readRuntimeSettings().concurrency) {
+                queueMicrotask(() => {
+                    if (!stopped && queue.length && active.size < readRuntimeSettings().concurrency) {
+                        void pump().catch(error => report(error?.code || "storage-error", queue[0]));
+                    }
+                });
+            }
+        });
         return pumpTask;
     }
 
