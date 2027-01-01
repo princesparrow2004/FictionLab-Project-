@@ -79,9 +79,11 @@ test("Memory generation settings survive adapter recreation after explicit Save"
     };
     const first = createMemoryProfileAdapter({ getContext: () => context });
     first.updateGenerationSettings({ temperature: 0.45, maxTokens: 2048, reasoningMode: "none", geminiSafetyMode: "off" });
+    first.updateGenerationSettings({ maxTokens: 64000 });
     const expected = first.saveGenerationSettings();
     assert.ok(persistedSettings, "Save must invoke SillyTavern's persistence hook");
     assert.deepEqual(persistedSettings.fictionlab.memoryGeneration, expected);
+    assert.equal(expected.maxTokens, 64000, "explicit Save must preserve values above the former 8192 cap");
     assert.equal(persistedSettings.fictionlab.memoryProfileId, "memory-profile");
 
     // Simulate a full SillyTavern restart: construct a new adapter against the
@@ -90,6 +92,7 @@ test("Memory generation settings survive adapter recreation after explicit Save"
     const restarted = createMemoryProfileAdapter({ getContext: () => restartedContext });
     assert.equal(restarted.getSelection(), "memory-profile");
     assert.deepEqual(restarted.getGenerationSettings(), expected);
+    assert.equal(restarted.getGenerationSettings().maxTokens, 64000);
 });
 
 test("explicit Memory settings Save reports a missing SillyTavern persistence hook", () => {
