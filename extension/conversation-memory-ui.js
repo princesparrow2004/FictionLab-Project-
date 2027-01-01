@@ -1,6 +1,6 @@
 import {
     collectConversationSources, createEmptyConversationMemory,
-    markMemoryClaimManuallyReviewed, resolveConversationMemoryIdentity, validateConversationMemory
+    resolveConversationMemoryIdentity, validateConversationMemory
 } from "./conversation-memory.js";
 
 const CLAIM_KINDS = ["fact", "event", "promise", "decision", "relationship"];
@@ -44,14 +44,12 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         }));
         const sourceStates = sourceStatesByGroup.flat();
         const hasCurrentSupportGroup = sourceStatesByGroup.some(group => group.every(item => item.status === "current"));
-        const effectiveGrounding = claim.groundingStatus === "manual" ? "manual" :
-            claim.groundingStatus === "verified" && claim.sourceContentStatus === "source-attested-truth-not-established" && hasCurrentSupportGroup ? "source-attested" :
-            claim.groundingStatus === "verified" && hasCurrentSupportGroup ? "verified" : "legacy-unverified";
+        const effectiveGrounding = hasCurrentSupportGroup ? "source-linked" : "source-unavailable";
         return {
             ...claim, sourceStates, effectiveGrounding, hasCurrentSupportGroup,
             groundingLabel: hasCurrentSupportGroup ? "Source linked" : "Source evidence unavailable",
-            sourceLabel: sourceStates.some(x => x.status === "edited") ? "Source edited — evidence stale" :
-                sourceStates.some(x => x.status === "deleted") ? "Source deleted — claim no longer grounded" :
+            sourceLabel: sourceStates.some(x => x.status === "edited") ? "Source edited — memory entry needs refreshed source links" :
+                sourceStates.some(x => x.status === "deleted") ? "Source deleted — memory entry no longer linked" :
                 sourceStates.some(x => x.status === "deleted-preserved") ? "Source deleted — preserved by policy" :
                 "Source messages currently match"
         };
@@ -202,14 +200,14 @@ export function renderConversationMemoryMarkup(state) {
                 '<span class="fl-memory-status ' + statusClass + '">' + claim.groundingLabel + '</span>' +
                 '<small>' + escapeHtml(claim.sourceLabel) + '</small></div>' +
                 '<details><summary>Source provenance and source excerpt (' + claim.sourceStates.length + ')</summary><ul>' + provenance + '</ul></details>' +
-                '<label>Claim text<textarea data-memory-text="' + escapeHtml(claim.id) + '">' + escapeHtml(claim.text) + '</textarea></label>' +
-                '<label>Claim category<select data-memory-kind="' + escapeHtml(claim.id) + '">' +
+                '<label>Memory entry<textarea data-memory-text="' + escapeHtml(claim.id) + '">' + escapeHtml(claim.text) + '</textarea></label>' +
+                '<label>Entry type<select data-memory-kind="' + escapeHtml(claim.id) + '">' +
                 CLAIM_KINDS.map(value => '<option value="' + value + '"' + (claim.kind === value ? " selected" : "") + '>' + escapeHtml(KIND_LABELS[value]) + '</option>').join("") +
                 '</select></label><div class="fl-memory-actions">' +
                 '<button type="button" data-memory-action="save" data-claim-id="' + escapeHtml(claim.id) + '">Save changes</button>' +
                 "" +
-                '<button type="button" data-memory-action="delete" data-claim-id="' + escapeHtml(claim.id) + '">Delete claim</button>' +
-                '<button type="button" class="danger" data-memory-action="erase" data-claim-id="' + escapeHtml(claim.id) + '">Erase claim permanently</button></div></article>';
+                '<button type="button" data-memory-action="delete" data-claim-id="' + escapeHtml(claim.id) + '">Delete entry</button>' +
+                '<button type="button" class="danger" data-memory-action="erase" data-claim-id="' + escapeHtml(claim.id) + '">Erase entry permanently</button></div></article>';
         }
         html += "</section>";
     }
@@ -222,7 +220,7 @@ export function renderConversationMemoryMarkup(state) {
     if (!view.summaries.length) html += '<p class="fl-memory-empty">No story hierarchy summaries saved.</p>';
     for (const summary of view.summaries) html += '<article><strong>' + escapeHtml(summary.displayTitle) +
         '</strong><p>' + escapeHtml(summary.text || "No narrative summary is available for the current source messages.") + '</p></article>';
-    html += '<button type="button" data-memory-action="rebuild">Rebuild summaries from current source-linked claims</button></section>';
+    html += '<button type="button" data-memory-action="rebuild">Rebuild summaries from current source-linked entries</button></section>';
     html += '<p class="fl-memory-error" role="alert" data-memory-error>' + escapeHtml(state.error || "") + '</p>';
     return html;
 }
@@ -418,13 +416,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
             }
         }, "Changes saved to this chat's memory.");
     }
-    async function reviewClaim(claimId) {
-        return mutate(memory => {
-            const index = memory.claims.findIndex(item => item.id === claimId);
-            if (index < 0) throw new Error("Claim no longer exists in this chat.");
-            memory.claims[index] = markMemoryClaimManuallyReviewed(memory.claims[index]);
-        }, "Claim marked as manually reviewed.");
-    }
     async function deleteClaim(claimId) {
         return mutate(memory => {
             const count = memory.claims.length;
@@ -484,7 +475,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
         return mutate((memory, identity, sources, collected) => {
             memory.summaries = filterProjection(memory, identity, sources);
             memory.sourceFingerprint = collected.sourceFingerprint;
-        }, "Summary projections rebuilt from currently eligible claims. No model generation was performed.",
+        }, "Summary projections rebuilt from current source-linked memory entries. No model generation was performed.",
         async (identity, firstCommit) => {
             for (let attempt = 0; attempt < 8; attempt++) {
                 if (!isCurrent(identity)) return firstCommit.revision;
@@ -584,8 +575,6 @@ export function createConversationMemoryController({ getContext, store, onStatus
                     const text = root.querySelector('[data-memory-text="' + CSS.escape(id) + '"]')?.value;
                     const kind = root.querySelector('[data-memory-kind="' + CSS.escape(id) + '"]')?.value;
                     await editClaim(id, text, kind);
-                } else if (action === "review") {
-                    if (globalThis.confirm("Manually approve this claim based on your own review? This is not automatic evidence validation.")) await reviewClaim(id);
                 } else if (action === "delete") {
                     if (globalThis.confirm("Delete this claim from current memory and update summaries? This does not create a permanent erasure tombstone.")) await deleteClaim(id);
                 } else if (action === "erase") {
@@ -602,7 +591,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
         });
     }
     return Object.freeze({
-        bind, load, editClaim, reviewClaim, deleteClaim, eraseClaim, rebuildSummaries, forceGenerateMemories,
+        bind, load, editClaim, deleteClaim, eraseClaim, rebuildSummaries, forceGenerateMemories,
         setAutomaticGeneration, getState: () => state, onProfileSelectionChanged,
         onChatChange: () => { refreshEpoch++; operationEpoch++; void load(); }
     });

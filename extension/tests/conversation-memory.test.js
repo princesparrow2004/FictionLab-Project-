@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
     resolveConversationMemoryIdentity, ensureMessageProvenance, collectConversationSources,
     createEmptyConversationMemory, validateConversationMemory, reconcileConversationMemory,
-    eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims, markMemoryClaimManuallyReviewed
+    eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims
 } from "../conversation-memory.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
@@ -299,7 +299,7 @@ test("evidence-span tombstones suppress paraphrased claims that reuse erased sou
     assert.deepEqual(filtered.claims, []);
 });
 
-test("summary projection excludes unverified legacy claims until evidence validation or manual review", () => {
+test("summary projection includes source-backed legacy entries without manual approval", () => {
     const identity = resolveConversationMemoryIdentity(context("review-status"));
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push(
@@ -307,10 +307,7 @@ test("summary projection excludes unverified legacy claims until evidence valida
         { id: "manual", kind: "fact", text: "Reviewed manually.", groundingStatus: "manual", supportGroups: [[sourceRef("m2", "h2", identity)]] }
     );
     memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["legacy", "manual"] });
-    assert.equal(buildMemorySummaryText(memory, "scene"), "Reviewed manually.");
-    const reviewed = markMemoryClaimManuallyReviewed(memory.claims[0], { now: () => "reviewed-at" });
-    assert.equal(reviewed.groundingStatus, "manual");
-    assert.equal(reviewed.reviewedAt, "reviewed-at");
+    assert.equal(buildMemorySummaryText(memory, "scene"), "Unverified legacy text.\nReviewed manually.");
 });
 
 test("verified claims must retain an exact evidence span in the current source revision", async () => {
@@ -564,10 +561,10 @@ test("summary rebuilding includes only current source-backed entries without man
     assert.equal(persistedClaims.get("conjunctive").groundingStatus, "verified");
     const displayed = buildConversationMemoryView(persisted.record.memory, identity, collected.sources);
     assert.deepEqual(displayed.summaries[0].claimIds, ["current", "alternative"]);
-    assert.equal(displayed.claims.find(claim => claim.id === "manual").effectiveGrounding, "manual");
+    assert.equal(displayed.claims.find(claim => claim.id === "manual").effectiveGrounding, "source-unavailable");
     assert.equal(displayed.claims.find(claim => claim.id === "manual").sourceLabel, "Source deleted — claim no longer grounded");
-    assert.equal(displayed.claims.find(claim => claim.id === "edited").effectiveGrounding, "legacy-unverified");
-    assert.equal(displayed.claims.find(claim => claim.id === "deleted").effectiveGrounding, "legacy-unverified");
+    assert.equal(displayed.claims.find(claim => claim.id === "edited").effectiveGrounding, "source-unavailable");
+    assert.equal(displayed.claims.find(claim => claim.id === "deleted").effectiveGrounding, "source-unavailable");
     assert.equal((await store.readLedger(identity)).record.tombstones.length, 0);
     assert.deepEqual((await store.read(otherIdentity)).record.memory.summaries[0].claimIds, ["other-chat-claim"]);
     assert.deepEqual((await store.read(otherBranchIdentity)).record.memory.summaries[0].claimIds, ["other-branch-claim"]);
