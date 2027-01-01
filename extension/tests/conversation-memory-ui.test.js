@@ -217,7 +217,7 @@ test("execution status renders a single Failed prefix and safely escapes diagnos
             diagnostic: { message: "Failed Failed: <provider> rejected the request.",
                 details: { validation: "claim-source-evidence", rejected: [{ index: 0, errors: ["Evidence evidenceQuote has no unique exact match."] }] } } }
     });
-    assert.equal((markup.match(/fl-memory-state[^>]*>Failed<\\/span>/g) || []).length, 1);
+    assert.equal((markup.match(/fl-memory-state[^>]*>Failed<\/span>/g) || []).length, 1);
     assert.match(markup, /fl-memory-error-detail">: &lt;provider&gt;/);
     assert.doesNotMatch(markup, /Failed Failed:/);
     assert.doesNotMatch(markup, /<provider>/);
