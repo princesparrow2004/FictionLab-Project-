@@ -326,17 +326,29 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 }
                 const source = sourceMap.get(ref.messageId);
                 const sourceRanges = rangesBySource.get(ref.messageId) || [];
-                if (!source || source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
+                const messageLabel = String(ref.messageId ?? "(missing)").slice(0, 120);
+                if (!source) {
+                    groupErrors.push("Evidence messageId '" + messageLabel + "' is not present in the canonical source snapshot.");
+                    continue;
+                }
+                if (source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
                     (ref.chatId !== undefined && ref.chatId !== identity.chatId) ||
-                    (ref.branchId !== undefined && ref.branchId !== identity.branchId) ||
-                    (ref.sourceHash !== undefined && ref.sourceHash !== source.sourceHash) ||
-                    !boundedString(ref.evidenceQuote, 12000)) {
-                    groupErrors.push("Evidence must identify an exact quote in the current canonical source revision.");
+                    (ref.branchId !== undefined && ref.branchId !== identity.branchId)) {
+                    groupErrors.push("Evidence messageId '" + messageLabel + "' belongs to a different chat or branch.");
+                    continue;
+                }
+                if (ref.sourceHash !== undefined && ref.sourceHash !== source.sourceHash) {
+                    groupErrors.push("Evidence sourceHash does not match the current canonical revision for messageId '" + messageLabel + "'.");
+                    continue;
+                }
+                if (!boundedString(ref.evidenceQuote, 12000)) {
+                    groupErrors.push("Evidence evidenceQuote must be a non-empty string within the 12,000-character bound.");
                     continue;
                 }
                 const located = resolveProviderEvidenceRange(source, ref.evidenceQuote, sourceRanges);
                 if (!located) {
-                    groupErrors.push("Evidence quote is missing or ambiguous inside chunk-owned source ranges.");
+                    groupErrors.push("Evidence evidenceQuote for messageId '" + messageLabel +
+                        "' has no unique exact or normalized match inside this chunk's owned ranges (missing or ambiguous).");
                     continue;
                 }
                 const { start, end, evidenceQuote } = located;
