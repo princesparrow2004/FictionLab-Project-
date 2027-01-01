@@ -235,6 +235,10 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         }
         return binding;
     } catch (error) {
+        const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
+        if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
+            try { await getScenarioLockStore(options).release(context, attemptedScenarioId); } catch {}
+        }
         // Roll back the blueprint storage write if we created a brand-new record
         // that did not exist before this import attempt.
         try {
@@ -310,6 +314,10 @@ export async function importScenarioAtomically(context, source, storage, options
         }
         return { binding, state: stateLoad.state, status: stateLoad.status };
     } catch (error) {
+        const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
+        if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
+            try { await getScenarioLockStore(options).release(context, attemptedScenarioId); } catch {}
+        }
         // Roll back storage writes made by this import attempt.
         try {
             if (wroteNewBlueprint) {
