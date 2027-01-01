@@ -341,16 +341,20 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
     };
     const context = {
         chatId: "r6-live-gemini-chat", characterId: 0,
-        characters: [{ avatar: "r6-live-mira.png", name: "Mira" }],
+        characters: [
+            { avatar: "r6-live-mira.png", name: "Mira" },
+            { avatar: "r6-live-celeste.png", name: "Celeste" },
+            { avatar: "r6-live-ama.png", name: "Ama" }
+        ],
         chatMetadata: { integrity: "r6-live-gemini-branch" },
         extensionSettings: {
             connectionManager: { selectedProfile: "active-chat-profile", profiles: [profile] },
             fictionlab: {}
         },
         chat: [
-            { mes: "Mira keeps the brass key in her coat.", is_user: false, name: "Mira",
+            { mes: "Mira keeps the brass key in her coat.", is_user: false, name: "Celeste",
                 extra: { fictionlabMemorySourceId: "r6-live-m1" } },
-            { mes: "Mira promises to return the key before dawn.", is_user: false, name: "Mira",
+            { mes: "Mira promises to return the key before dawn.", is_user: false, name: "Ama",
                 extra: { fictionlabMemorySourceId: "r6-live-m2" } },
             { mes: "Mira tells the guard that the key is hidden in the garden. " + "The guard nods. ".repeat(180), is_user: false, name: "Mira",
                 extra: { fictionlabMemorySourceId: "r6-live-m3" } },
@@ -401,14 +405,40 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
                 const match = prompt.match(/^Generate one grounded (scene|chapter|arc|volume) summary\./);
                 const input = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
                 const ordinals = input.sourceRanges.map(range => range.sourceOrdinal);
+                const attributionFor = label => {
+                    const sourceRange = input.sourceRanges.find(range =>
+                        range.sourceSpeaker === label && range.sourceSpeakerStatus === "known");
+                    if (!sourceRange) return null;
+                    const claim = input.claims.find(candidate =>
+                        (candidate.supportGroups || []).flat().some(ref =>
+                            ref.messageId === sourceRange.messageId && ref.sourceHash === sourceRange.sourceHash &&
+                            ref.chatId === sourceRange.chatId && ref.branchId === sourceRange.branchId &&
+                            ref.start === sourceRange.start && ref.end === sourceRange.end));
+                    return claim ? { claimId: claim.id, speakerId: sourceRange.sourceSpeakerId,
+                        speakerLabel: sourceRange.sourceSpeaker, sourceRange } : null;
+                };
+                const dialogueClaim = input.claims.find(candidate =>
+                    (candidate.supportGroups || []).flat().some(ref => typeof ref.evidenceQuote === "string" && ref.evidenceQuote));
+                const dialogueRef = dialogueClaim?.supportGroups?.flat().find(ref =>
+                    typeof ref.evidenceQuote === "string" && ref.evidenceQuote);
+                const speakerAttribution = [attributionFor("Celeste"), attributionFor("Ama")].filter(Boolean);
+                speakerAttribution.push({ speaker: "Attendant", target: "the attendant carrying the tray" });
                 return geminiResponse({
-                    summary: (match?.[1] || "hierarchy") + " summary covering " + input.expectedClaimIds.length + " claims.",
+                    summary: "Celeste crosses the platform. Ama notices her arrival. The attendant blocks the way while a porter moves a trunk and the conductor rings a handbell.",
                     claimIds: input.expectedClaimIds,
                     childIds: input.expectedChildIds,
                     sourceRanges: input.sourceRanges,
                     chronology: { startOrdinal: Math.min(...ordinals), endOrdinal: Math.max(...ordinals) },
-                    unresolvedThreads: [], uncertainty: [], speakerAttribution: [],
-                    contradictions: [], dialogueReferences: []
+                    unresolvedThreads: ["The key's final destination remains unresolved."],
+                    uncertainty: ["The attendant's identity is not established."],
+                    speakerAttribution,
+                    contradictions: [],
+                    dialogueReferences: dialogueClaim && dialogueRef ? [{
+                        claimId: dialogueClaim.id, quote: dialogueRef.evidenceQuote,
+                        sourceRange: input.sourceRanges.find(range =>
+                            range.messageId === dialogueRef.messageId && range.sourceHash === dialogueRef.sourceHash &&
+                            range.start === dialogueRef.start && range.end === dialogueRef.end)
+                    }] : []
                 });
             }
             memoryCalls++;
@@ -478,6 +508,20 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
     assert.ok(record?.memory, "the worker must publish a durable memory envelope");
     assert.equal(record.memory.claims.length, 5, "all five usable claims must publish");
     assert.ok(record.memory.summaries.length > 0, "deterministic summaries must publish with the claims");
+    const narrativeHierarchy = record.memory.summaries.find(item =>
+        item.modelVersion === MEMORY_MODEL_VERSION && item.summary.includes("porter") &&
+        item.summary.includes("conductor"));
+    assert.ok(narrativeHierarchy, "the narrative hierarchy must publish without the unsupported Attendant attribution");
+    assert.match(narrativeHierarchy.summary, /attendant/i);
+    assert.match(narrativeHierarchy.summary, /porter/i);
+    assert.match(narrativeHierarchy.summary, /conductor/i);
+    assert.ok(narrativeHierarchy.unresolvedThreads.includes("The key's final destination remains unresolved."));
+    assert.ok(narrativeHierarchy.dialogueReferences.length > 0);
+    assert.deepEqual(new Set(narrativeHierarchy.speakerAttribution.map(item => item.speakerLabel)),
+        new Set(["Celeste", "Ama"]));
+    assert.ok(narrativeHierarchy.speakerAttribution.every(item =>
+        item.speakerId && item.sourceRange && item.sourceRange.sourceSpeakerStatus === "known"));
+    assert.ok(narrativeHierarchy.speakerAttribution.every(item => item.speakerLabel !== "Attendant"));
     const c4 = record.memory.claims.find(claim => claim.text === "A tray is carried into the room.");
     assert.ok(c4, "c4 must not be dropped because its subject is a generic background role");
     assert.equal(c4.subjectCandidate, "Attendant");
