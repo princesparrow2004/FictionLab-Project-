@@ -323,7 +323,8 @@ export async function importScenarioAtomically(context, source, storage, options
             throw new Error("Per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
         }
         if (previousBinding?.blueprintId && previousBinding.blueprintId !== binding.blueprintId) {
-            await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, previousBinding.blueprintId);
+            try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, previousBinding.blueprintId); }
+            catch (error) { console.warn("[FictionLab] Superseded scenario lock cleanup failed:", error); }
         }
         return { binding, state: stateLoad.state, status: stateLoad.status };
     } catch (error) {
