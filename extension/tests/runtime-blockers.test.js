@@ -249,7 +249,8 @@ test("a Host Character Card binding resolves a branch without copying foreign pl
     const branch = { chatId: "after", chatMetadata: { functionlabPlaythroughState: foreignState },
         characterId: 0, characters: original.characters };
     const resolved = await resolveScenarioBlueprint(branch, storage);
-    assert.equal(resolved.source.id, "scenario-card");
+    assert.equal(resolved.source, null, "a character-card reference cannot bypass the original chat's exclusive scenario lock");
+    assert.match(resolved.error, /locked to another/i);
     assert.equal(branch.chatMetadata.functionlabPlaythroughState.chatId, "before");
     assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.discoveredIds, ["d1"]);
     assert.deepEqual(branch.chatMetadata.functionlabPlaythroughState.stateOverlay.values, { flag: true });
@@ -273,11 +274,11 @@ test("raw source storage is content-hash keyed and preserves earlier exports", a
     const storage = { setItem: async (key, value) => values.set(key, value), getItem: async key => values.get(key) ?? null };
     const source = { id: "same-scenario", lorePieces: [{ id: "one", type: "lore" }] };
     const firstText = '{"export":1}', secondText = '{"export":2}';
-    const first = { chatId: "raw-a", chatMetadata: {} }, second = { chatId: "raw-b", chatMetadata: {} };
+    const first = { chatId: "raw-a", chatMetadata: {} };
     await bindScenarioBlueprint(first, source, storage, { rawSourceText: firstText });
-    await bindScenarioBlueprint(second, source, storage, { rawSourceText: secondText });
-    const firstBinding = first.chatMetadata.functionlabScenarioBinding;
-    const secondBinding = second.chatMetadata.functionlabScenarioBinding;
+    const firstBinding = { ...first.chatMetadata.functionlabScenarioBinding };
+    await bindScenarioBlueprint(first, source, storage, { rawSourceText: secondText });
+    const secondBinding = first.chatMetadata.functionlabScenarioBinding;
     assert.equal(firstBinding.rawSourceHash, await sha256Hex(firstText));
     assert.equal(secondBinding.rawSourceHash, await sha256Hex(secondText));
     const prefix = "functionlab.blueprints.v2:" + encodeURIComponent("same-scenario") + ":" + firstBinding.contentHash + ":raw-source:";
