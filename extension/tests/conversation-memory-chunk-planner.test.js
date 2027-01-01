@@ -209,7 +209,7 @@ test("rehash cannot legitimize ranges reordered across source messages", async (
 
 test("bounded sizing never serializes an oversized candidate source slice", async () => {
     const text = "😀".repeat(600000);
-    const maxPromptCharacters = 1200;
+    const maxPromptCharacters = 3500;
     const originalStringify = JSON.stringify;
     let largestSerializedSource = 0;
     JSON.stringify = function (value, ...args) {
