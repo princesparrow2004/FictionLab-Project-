@@ -534,7 +534,13 @@ export function createMemoryProfileAdapter({
     function saveSettings() {
         const context = getContext() || {};
         const save = context.saveSettingsDebounced || globalThis.saveSettingsDebounced;
-        if (typeof save === "function") save.call(context);
+        if (typeof save !== "function") {
+            throw Object.assign(new Error("SillyTavern settings persistence is unavailable; Memory settings remain in memory only."), {
+                code: "settings-save-unavailable"
+            });
+        }
+        save.call(context);
+        return true;
     }
 
     async function getService() {
@@ -629,6 +635,20 @@ export function createMemoryProfileAdapter({
         settingsRoot().memoryGeneration = normalizeGenerationSettings({ ...getGenerationSettings(), ...values });
         saveSettings();
         return getGenerationSettings();
+    }
+
+    // Explicit Save action: re-write the complete normalized settings snapshot
+    // before asking SillyTavern to persist extensionSettings. This also catches
+    // hosts where the debounced save hook is unavailable instead of reporting a
+    // misleading "saved" status.
+    function saveGenerationSettings(values = undefined) {
+        const settings = normalizeGenerationSettings({
+            ...getGenerationSettings(),
+            ...(values && typeof values === "object" ? values : {})
+        });
+        settingsRoot().memoryGeneration = settings;
+        saveSettings();
+        return settings;
     }
 
     async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkLeaseToken, timeoutMs: requestTimeoutMs, structured = false, ownedRanges = [], priorClaims = [] } = {}) {
@@ -862,6 +882,6 @@ export function createMemoryProfileAdapter({
 
     return Object.freeze({
         listProfiles, selectProfile, getSelection, getGenerationSettings,
-        updateGenerationSettings, requestMemory, requestHierarchy, requestCompaction, getCompactionProfileIdentity
+        updateGenerationSettings, saveGenerationSettings, requestMemory, requestHierarchy, requestCompaction, getCompactionProfileIdentity
     });
 }
