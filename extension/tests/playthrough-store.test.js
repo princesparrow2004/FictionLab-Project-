@@ -156,7 +156,7 @@ test("database v1 to v6 upgrade preserves existing stores and creates memory sto
     const indexedDB = new FakeIndexedDB(db);
     const store = createPlaythroughStateStore({ indexedDB });
     await store.openDatabase();
-    assert.equal(db.version, 6);
+    assert.equal(db.version, 7);
     assert.equal(db.objectStoreNames.contains("blueprints"), true);
     assert.equal(db.objectStoreNames.contains("playthroughStates"), true);
     assert.equal(db.stores.get("blueprints").values.get("scenario-key"), "original-blueprint");
@@ -379,7 +379,7 @@ test("blueprint adapter opens the upgraded schema without omitting the playthrou
     const indexedDB = new FakeIndexedDB(db);
     const blueprints = createBlueprintStorage({ indexedDB });
     await blueprints.setItem("existing-blueprint", "preserve-me");
-    assert.equal(db.version, 6);
+    assert.equal(db.version, 7);
     assert.equal(db.stores.get("blueprints").values.get("existing-blueprint"), "preserve-me");
     assert.equal(db.objectStoreNames.contains("playthroughStates"), true);
     assert.equal(db.stores.get("playthroughStates").indexNames.contains("byScope"), true);
