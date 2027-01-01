@@ -90,7 +90,7 @@ function renderExecutionStatus(status, memory) {
         // otherwise fall back to the stored error code text. Never show both raw
         // code fragments concatenated together.
         const rawMessage = diagnostic && diagnostic.message ? diagnostic.message : String(error);
-        const humanMessage = escapeHtml(String(rawMessage).replace(/^(?:\\s*Failed\\s*:\\s*)+/i, "").trim());
+        const humanMessage = escapeHtml(String(rawMessage).replace(/^(?:\s*Failed\s*:\s*)+/i, "").trim());
         errorHtml = `<span class="fl-memory-error" role="alert"><span class="fl-memory-error-label">${escapeHtml(STATE_LABELS.failed)}:</span><span class="fl-memory-error-detail">${humanMessage}</span></span>`;
     }
     return `<section class="fl-memory-execution" aria-label="Memory generation execution status">
