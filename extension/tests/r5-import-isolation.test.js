@@ -186,3 +186,22 @@ test("r5.isolation invalid identity storageKey is never used for writes", async 
     assert.equal(writes.length, 0, "no storage writes for invalid identity");
     assert.equal(noIdentityCtx.chatMetadata.functionlabScenarioBinding, undefined, "no binding published");
 });
+
+
+test("startup restoration rechecks chat epoch after asynchronous state loading", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const startup = source.indexOf("const startupStillCurrent = () =>");
+    const resolution = source.indexOf("const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());", startup);
+    const stateLoad = source.indexOf("const stateLoad = resolution.source ? await loadChatState(context, resolution.source) : null;", resolution);
+    const postLoadFence = source.indexOf("if (!startupStillCurrent()) return;", stateLoad);
+    const publication = source.indexOf("blueprint = resolution.source && stateLoad?.state ? deepFreeze(resolution.source) : null;", stateLoad);
+    assert.ok(startup >= 0 && resolution > startup && stateLoad > resolution,
+        "startup restoration must capture an epoch before asynchronous resolution and state loading");
+    assert.ok(postLoadFence > stateLoad && postLoadFence < publication,
+        "the captured epoch/chat identity must be revalidated after state loading and before publishing the blueprint");
+    const catchStart = source.indexOf("} catch (error) {", publication);
+    const catchFence = source.indexOf("if (!startupStillCurrent()) return;", catchStart);
+    const catchPublication = source.indexOf("blueprintLoadError = error?.message || String(error);", catchStart);
+    assert.ok(catchFence > catchStart && catchFence < catchPublication,
+        "a stale startup failure must not publish an error into the newly active chat");
+});
