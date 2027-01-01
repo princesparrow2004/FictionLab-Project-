@@ -1134,7 +1134,7 @@ The smallest robust host change is an invocation-scoped generation context share
 
 A full production-path audit of `extension/conversation-memory-chunk-worker.js` found that a chunk could finish and enqueue follow-up work while the current pump was still marked active. That enqueue would observe the existing `pumpTask`; the pump's finalizer then cleared `pumpTask` without restarting when `queue` still contained work. This could leave a durable job displayed as queued with no active provider request until another wakeup.
 
-**Correction:** the pump finalizer now checks the remaining queue and available concurrency after clearing `pumpTask`, then schedules a fresh pump. Internal enqueue-triggered pump rejections are explicitly reported rather than becoming unhandled promise rejections.
+**Correction:** the pump finalizer now checks the remaining queue and available concurrency after clearing `pumpTask`, then schedules a fresh pump. Internal enqueue-triggered pump rejections are explicitly reported rather than becoming unhandled promise rejections. The worker also tracks identities currently in preflight so status polling reports `planning-extraction` instead of incorrectly showing `idle` after a job is dequeued but before its session is created.
 
 **Regression:** `extension/tests/conversation-memory-chunk-worker.test.js` adds a multi-chunk, concurrency-one test with immediately completing provider calls and asserts every chunk reaches completed despite enqueue/finalizer overlap.
 
