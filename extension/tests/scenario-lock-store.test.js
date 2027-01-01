@@ -64,3 +64,20 @@ test("owner-scoped bulk release clears superseded locks without touching another
     assert.equal((await locks.claim(other, "scenario-one", "hash-1")).created, true);
     await assert.rejects(locks.claim(owner, "scenario-three", "hash-3"), { code: "scenario-locked" });
 });
+
+
+test("same chat ID in a different character scope is not the same lock owner", async () => {
+    const indexedDB = new IDBFactory();
+    const locks = createScenarioLockStore({ indexedDB });
+    const characterA = context("shared-chat-id", "character-a.webp");
+    const characterB = context("shared-chat-id", "character-b.webp");
+    await locks.claim(characterA, "scenario-scope-collision", "hash");
+    await assert.rejects(
+        locks.claim(characterB, "scenario-scope-collision", "hash"),
+        { code: "scenario-locked" }
+    );
+    assert.equal((await locks.verify(characterB, "scenario-scope-collision")).ok, false);
+    assert.equal(await locks.release(characterB, "scenario-scope-collision"), false);
+    assert.equal(await locks.releaseAll(characterB), 0);
+    assert.equal((await locks.verify(characterA, "scenario-scope-collision")).ok, true);
+});
