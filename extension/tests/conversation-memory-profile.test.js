@@ -781,7 +781,7 @@ test("Memory response parser reports token-limit truncation distinctly", async (
     const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
         sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
     assert.equal(result.status, "invalid-response");
-    assert.match(result.message, /truncated.*finish_reason=length/i);
+    assert.match(result.error, /truncated.*finish_reason=length/i);
 });
 
 test("provider errors carry safe classifications without raw provider payloads or credentials", async () => {
