@@ -145,7 +145,7 @@ function resolveProviderEvidenceRange(source, quote, ranges) {
         }
         if (allMatches.size === 1) return [...allMatches.values()][0];
     }
-    return null;;
+    return null;
 }
 function summaryId(kind, key, part, parentId = null) {
     const base = "memory-summary:" + kind + ":" + encodeURIComponent(key) + ":";
