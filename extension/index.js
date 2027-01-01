@@ -1699,13 +1699,17 @@ if (typeof globalThis.jQuery === "function") {
                 }
             });
         }
+        const startupEpoch = chatEpoch;
+        const startupChatKey = activeChatKey;
+        const startupStillCurrent = () => startupEpoch === chatEpoch && startupChatKey === getChatKey(getContext());
         try {
-            const startupEpoch = chatEpoch;
-            const startupChatKey = activeChatKey;
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
-            if (startupEpoch !== chatEpoch || startupChatKey !== getChatKey(getContext())) return;
+            if (!startupStillCurrent()) return;
             activeRawSourceHash = resolution.source ? (context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null) : null;
             const stateLoad = resolution.source ? await loadChatState(context, resolution.source) : null;
+            // State loading is asynchronous too. A chat switch while it is pending
+            // must not publish the old chat's blueprint into the new active runtime.
+            if (!startupStillCurrent()) return;
             blueprint = resolution.source && stateLoad?.state ? deepFreeze(resolution.source) : null;
             blueprintLoadError = resolution.error || (resolution.source && !stateLoad?.state
                 ? "Playthrough state unavailable: " + (stateLoad.error || stateLoad.status) : "");
@@ -1726,6 +1730,7 @@ if (typeof globalThis.jQuery === "function") {
             renderBlueprintViewer();
             renderPlaythroughSnapshots();
         } catch (error) {
+            if (!startupStillCurrent()) return;
             blueprintLoadError = error?.message || String(error);
             console.error("[FictionLab] Scenario storage/load failed:", error);
             renderStatus();
