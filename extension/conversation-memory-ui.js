@@ -193,7 +193,7 @@ export function renderConversationMemoryMarkup(state) {
         for (const claim of group) {
             const statusClass = claim.effectiveGrounding === "verified" ? "verified" :
                 claim.effectiveGrounding === "manual" ? "manual" :
-                claim.effectiveGrounding === "source-attested" ? "source-attested" : "unverified";
+                claim.effectiveGrounding === "source-attested" ? "unverified" : "unverified";
             const provenance = claim.sourceStates.map(item => {
                 const ref = item.ref;
                 const excerpt = typeof ref.evidenceQuote === "string" ? ref.evidenceQuote : "";
