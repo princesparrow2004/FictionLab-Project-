@@ -665,9 +665,11 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         const rebuilt = buildIncrementalMemorySummaries(memory.summaries, nextClaims, {
             sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, now: options.now
         });
-        const retainedLegacy = legacySummaries.map(summary => ({
-            ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id))
-        })).filter(summary => summary.claimIds.length);
+        const retainedLegacy = legacySummaries.map(summary => {
+            const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
+            return { ...summary, claimIds,
+                ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+        }).filter(summary => summary.claimIds.length);
         summaries = [...retainedLegacy, ...rebuilt.summaries];
         summariesToRegenerate.push(...new Set([...rebuilt.changedIds, ...rebuilt.removedIds]));
     }
@@ -821,13 +823,21 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
         ? [
             ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
-                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id)) }))
+                .map(summary => {
+                    const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
+                    return { ...summary, claimIds,
+                        ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+                })
                 .filter(summary => summary.claimIds.length),
             ...buildIncrementalMemorySummaries(memory.summaries, retained, {
                 sourceFingerprint: memory.sourceFingerprint, now: options.now
             }).summaries
         ]
-        : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => survivingIds.has(id)) })).filter(summary => summary.claimIds.length);
+        : memory.summaries.map(summary => {
+            const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
+            return { ...summary, claimIds,
+                ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+        }).filter(summary => summary.claimIds.length);
     return {
         memory: {
             ...memory, claims: retained, summaries,
@@ -853,13 +863,21 @@ export async function applyMemoryErasureLedger(memory, ledger) {
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
         ? [
             ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
-                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) }))
+                .map(summary => {
+                    const claimIds = summary.claimIds.filter(id => ids.has(id));
+                    return { ...summary, claimIds,
+                        ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+                })
                 .filter(summary => summary.claimIds.length),
             ...buildIncrementalMemorySummaries(memory.summaries, retained, {
                 sourceFingerprint: memory.sourceFingerprint
             }).summaries
         ]
-        : memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
+        : memory.summaries.map(summary => {
+            const claimIds = summary.claimIds.filter(id => ids.has(id));
+            return { ...summary, claimIds,
+                ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+        }).filter(summary => summary.claimIds.length);
     let knowledgePlane = memory.knowledgePlane
         ? await filterKnowledgePlaneByErasureLedger(memory.knowledgePlane, ledger) : undefined;
     if (knowledgePlane) {
