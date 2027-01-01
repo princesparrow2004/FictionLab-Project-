@@ -83,8 +83,8 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
 }
 
 export function createBlueprintStorage(options = {}) {
-    if (options.adapter) return options.adapter;
-    if (options.memoryOnly) return createMemoryAdapter();
+    if (options.adapter) { options.adapter.volatileStorage = true; return options.adapter; }
+    if (options.memoryOnly) { const adapter = createMemoryAdapter(); adapter.volatileStorage = true; return adapter; }
     const localforage = options.localforage;
     if (localforage) {
         const store = typeof localforage.createInstance === "function"
@@ -154,7 +154,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
     const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : (typeof options.rawSourceHash === "string" ? options.rawSourceHash : null);
-    const lockStore = getScenarioLockStore(options);
+    const lockStore = getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true });
     await lockStore.claim(context, scenarioId, contentHash);
     try {
         const existing = await storage.getItem(key);
@@ -202,7 +202,7 @@ export async function detachScenarioFromChat(context, clearPrompts) {
     if (typeof clearPrompts === "function") clearPrompts(context);
     try {
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
-        if (previousBinding?.blueprintId) await getScenarioLockStore().release(context, previousBinding.blueprintId);
+        if (previousBinding?.blueprintId) await getScenarioLockStore({ volatileStorage: metadata.functionlabScenarioBinding?.volatileStorage === true }).release(context, previousBinding.blueprintId);
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
@@ -237,7 +237,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
         if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
-            try { await getScenarioLockStore(options).release(context, attemptedScenarioId); } catch {}
+            try { await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true }).release(context, attemptedScenarioId); } catch {}
         }
         // Roll back the blueprint storage write if we created a brand-new record
         // that did not exist before this import attempt.
@@ -432,7 +432,7 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
     if (migrated && typeof context.saveMetadata === "function") await context.saveMetadata();
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
     try {
-        const lock = await getScenarioLockStore().claim(context, binding.blueprintId, binding.contentHash);
+        const lock = await getScenarioLockStore({ volatileStorage: storage?.volatileStorage === true }).claim(context, binding.blueprintId, binding.contentHash);
         if (lock?.lock?.ownerKey && lock.lock.chatId !== getChatKey(context)) {
             return { source: null, error: "This scenario is locked to another chat. Open its owning chat or detach the scenario there first." };
         }
