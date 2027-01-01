@@ -30,7 +30,7 @@ export function validateGeneratedHierarchyRecord(raw,expected,identity,claims,ch
       typeof item.speakerLabel!=="string"||!item.speakerLabel.trim()||
       !item.sourceRange||typeof item.sourceRange!=="object"||Array.isArray(item.sourceRange))continue;
   const source=permitted.get(rangeKey(item.sourceRange)),claim=claims.get(item.claimId);
-  if(!source||source.sourceSpeakerStatus!=="known"||
+  if(!source||!["host-message-id","unique-host-name","host-active-character"].includes(source.sourceSpeakerStatus)||
       typeof source.sourceSpeakerId!=="string"||!source.sourceSpeakerId||
       typeof source.sourceSpeaker!=="string"||!source.sourceSpeaker||
       item.speakerId!==source.sourceSpeakerId||item.speakerLabel!==source.sourceSpeaker||
