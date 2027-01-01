@@ -1528,3 +1528,14 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 **Branch:** `main`
 **Implementation SHA:** pending push to `main` (baseline `e18dd7199e31524c505c7239e2ca93365da02aa3`)
 **Protected backup:** `backup/pre-r3-prompt-assembler` at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` — verified unchanged, never modified/merged/pushed.
+
+
+## Planned SillyTavern Character Card V2 JSON import — 2027-01-01
+
+- Added the authoritative plan at `docs/SILLYTAVERN_CHARACTER_CARD_V2_IMPORT_PLAN.md` and linked it from the README, runtime plan, and overall build plan.
+- **Status: PLANNED ONLY.** No production importer code or runtime behaviour changed.
+- Architectural decision: add a pure `chara_card_v2` normalizer at the front of the existing `extension/scenario-compatibility.js` compatibility boundary and reuse shared validation, immutable blueprint construction, and atomic import. Do not fork/patch SillyTavern core or create a parallel importer.
+- Preserve raw V2 JSON and unknown fields; normalize character and `data.character_book.entries` only where current runtime semantics are verified. Explicitly account for unsupported World Info behaviour rather than silently approximating it.
+- Initial scope excludes V3, legacy V1, PNG/WebP embedded card metadata, standalone World Info JSON, Chub APIs, and remote asset fetching.
+- Implementation is gated on V2-A schema/fixture and current lore-contract audit. Acceptance requires deterministic IDs, full accounting, non-mutation/round-trip tests, atomic rollback, chat/async isolation, existing FictionLab regressions, full suite, and exact-SHA Actions evidence.
+- Plan document initially added in commit `65f8584cfe36cf9bda1582766ea480d96c1945bf`; README/runtime/build-plan links subsequently committed on `main`. This checkpoint records planning only, not feature completion.
