@@ -307,7 +307,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
         catch (rollbackError) { metadataRollbackError = { message: rollbackError?.message || String(rollbackError) }; }
         const wrappedError = Object.assign(
-            new Error("Scenario re-import failed; the previous chat binding and playthrough state were restored in memory: " + (error?.message || error) +
+            new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved in memory: " + (error?.message || error) +
                 (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
                 (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
@@ -511,7 +511,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
         catch (rollbackError) { metadataRollbackError = { message: rollbackError?.message || String(rollbackError) }; }
         throw Object.assign(
-            new Error("Restore failed atomically; the current chat binding and playthrough state were restored in memory: " + (error?.message || error) +
+            new Error("Restore failed atomically; the current chat binding and playthrough state were preserved in memory: " + (error?.message || error) +
                 (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             metadataRollbackError ? { metadataRollbackError } : {}
         );
