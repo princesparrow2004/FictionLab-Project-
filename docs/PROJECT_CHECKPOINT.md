@@ -1,31 +1,40 @@
-## R6 follow-up — provider support-group contract, durable attribution parity and visible diagnostics (2027-01-02)
+## R6 follow-up — provider evidence contract, durable attribution parity and diagnostics (2027-01-02)
 
-**Status:** implementation committed on main; exact pushed-SHA CI verification is required before acceptance. The literal Termux JSON was not present in the retrieved conversation, so the regression below exercises the reported Gemini response shape and key c1–c5/Attendant/observation details, not a byte-for-byte replay.
+**Status:** implementation committed directly to main through code/test SHA 72140fa54b1b2678a2b4cbe2fef1e3e2d6f0a5fb. Acceptance remains **pending exact-SHA test and CI verification**. The literal Termux JSON was not present in the retrieved conversation; the regression is a reconstructed fixture matching the reported Gemini response shape and key c1–c5 / Attendant / c3-observation details, not a byte-for-byte replay.
 
-**Audit findings:**
-- The provider instructions emitted supportGroups as a flat array of {messageId} references, while validateStructuredMemoryClaims() only accepted nested OR-of-AND arrays. Valid provider references were silently discarded and claims fell back to the chunk's primary source.
-- The same prompt omitted evidenceQuote for knowledge proposals, but validateSupportGroups() still required it. Message-ID-only observations were therefore rejected instead of receiving canonical chunk-owned provenance.
-- Extraction and durable attribution validation used different unresolved-status precedence. A generic role such as Attendant could be normalized as not-named-in-claim or not-mentioned-in-evidence, then recomputed as role-not-established at persistence, rejecting the entire chunk.
-- processChunk() discarded ordinary Error.message values when error.diagnostic was absent. The UI then received only the machine error code.
-- Parent job records retained only lastErrorCode, so diagnostic detail disappeared after worker restart.
+**Confirmed defects:**
+- The provider contract emits flat supportGroups arrays of {messageId}, while structured-claim normalization previously expected nested OR-of-AND groups. Valid references were discarded and claims fell back to the chunk's primary source.
+- The knowledge prompt omitted evidenceQuote, while validateSupportGroups() required it. Message-ID-only observations were skipped.
+- Extraction and durable attribution validation used different unresolved-status semantics. A generic role such as Attendant, or a resolvable character not named in the claim text, could be normalized as unresolved upstream and rejected downstream.
+- Durable revalidation also needed an explicit null-candidate path; otherwise claims with no subject candidate could be reclassified as not-mentioned-in-evidence.
+- Ordinary worker Error.message values were discarded when no diagnostic object existed; only the machine error code reached the UI. Parent job records did not retain a safe human-readable diagnostic across worker restart.
 
-**Corrections:**
-- Normalize provider flat support-reference arrays as one conjunctive AND-group while retaining legacy nested OR-of-AND groups.
-- Message-ID-only knowledge references now inherit the canonical chunk-owned range; the knowledge evidence bound is aligned to the structured-claim evidence bound (12,000 UTF-16 code units) so valid long source messages do not silently lose observations. The chunk-level 2 MB serialized knowledge ceiling remains in force.
-- For message-ID-only knowledge references, derive canonical evidence from the exact chunk-owned range. This is provenance only: observations remain source-grounded-review-required; it does not establish knows or authorize transitions.
-- Align durable unresolved attribution status precedence with extraction, including the distinction between ambiguous, not mentioned in evidence, not named in claim and role not established.
-- Preserve bounded, credential-redacted worker diagnostics; persist only a bounded sanitized lastErrorMessage alongside the job error code. Raw provider output, credentials, prompts and chat text remain excluded.
-- Pass statusError and diagnostic.detail through runtime/UI rendering.
+**Corrections committed:**
+- Normalize flat provider support-reference arrays as one conjunctive AND-group while retaining legacy nested OR-of-AND groups.
+- For message-ID-only knowledge references, derive canonical provenance from the exact chunk-owned range. Align the knowledge evidence bound to the claim evidence bound (12,000 code units); regression source for c3 exceeds 2,000 characters. The 2 MB per-chunk serialized knowledge bound remains enforced.
+- Reuse group-level attribution resolution and matching unresolved-status precedence at the durable boundary; preserve null candidates as unresolved and prevent a resolved character absent from claim text from being promoted to subject.
+- Preserve bounded, credential-redacted diagnostics through worker terminal state, job persistence, runtime and UI. Successful publication clears any previous job diagnostic.
+- Keep durable evidence, chat/branch, chronology, erasure-ledger and generation fencing checks intact. Invalid/forged durable records still fail closed; this fix does not disable the independent persistence validator.
 
-**Regression coverage added:**
-- Reconstructed Gemini-shaped response fixture with finishReason STOP, five claims c1-c5, c4 subject Attendant and a c3 messageId-only observation; runs through the real profile adapter, chunk worker and IndexedDB job/chunk publication stores. The exact prior Termux JSON remains required for a literal payload replay.
-- Assert all five claims, c3 observation and deterministic summaries publish; Attendant remains unresolved; no invalid-response.
-- Worker regression asserts durable validation messages survive terminal-state persistence.
-- UI regression asserts diagnostic.detail renders when message is absent.
+**Regression coverage committed:**
+- Reconstructed Gemini-shaped STOP response with five claims c1–c5, c4 subject Attendant and a c3 message-ID-only observation. Exercises the real profile adapter's requestMemory and requestHierarchy paths, the chunk worker, durable chunk store and IndexedDB job store.
+- Asserts five claims, the c3 observation with a long canonical evidence range, generated scene/chapter summaries, unresolved Attendant attribution, a null subject, and a resolved-but-unnamed subject.
+- Worker/UI diagnostic tests cover human-readable detail and credential redaction.
+- Job-store test covers bounded diagnostic persistence and schema validity.
 
-**Security invariants:** persisted knowledge still requires canonical source-owned references; observation admission remains review-required; transition acquisition rules and the prohibition on model-proposed knows remain unchanged; durable generation publication remains atomic and revision/erasure fenced. Diagnostic persistence is bounded and credential-redacted.
+**Remaining audit findings:**
+- The profile adapter returns extractionPartial/extractionSkipped and logs skipped records to the console, but the worker/UI do not surface a partial-extraction summary. This is a visibility follow-up; it does not affect the successful fixture above.
+- The literal Termux response must still be supplied or recovered before claiming an exact payload replay.
+- The chunk store intentionally retains its strict 2 MB knowledge-result bound and fail-closed durable validation. Do not remove those safeguards to make malformed or oversized records pass.
 
-**Verification:** pending full extension suite, syntax checks, pushed-SHA GitHub Actions and raw job-log inspection. Do not treat the baseline cc9b036 CI run as verification of this follow-up.
+**Verification status:**
+- Current code/test SHA before this checkpoint-only update: 72140fa54b1b2678a2b4cbe2fef1e3e2d6f0a5fb.
+- No GitHub Actions run or commit status is attached to that SHA. The repository workflow exposes workflow_dispatch with target_sha, but the available GitHub connector exposes Actions read operations only; it provides no dispatch action. API-created commits did not trigger a push run.
+- The previous successful baseline run 53180864147 (run 1807) checked out cc9b036; it does not verify these changes.
+- The complete extension test suite and syntax checks have **not** been executed in this environment. Do not mark this follow-up accepted or claim 100% pass until workflow_dispatch runs against the final pushed SHA and raw logs are inspected.
+- Work remained on main; the protected backup/pre-r3-prompt-assembler branch remains present. No feature branches were created.
+
+**Security invariants:** knowledge observations remain source-grounded and review-required; they do not grant trusted knows. Knowledge transitions remain subject to the existing acquisition rules. Raw provider output, prompts, credentials and chat text are not persisted in job diagnostics.
 
 
 # FictionLab Project Checkpoint
