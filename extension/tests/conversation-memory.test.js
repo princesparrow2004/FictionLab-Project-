@@ -490,16 +490,16 @@ test("manual memory UI renders empty/populated states, grounding labels, summari
     );
     memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["verified", "manual", "unknown"] });
     const html = renderConversationMemoryMarkup({ status: "ready", identity, memory, sources: [] });
-    assert.doesNotMatch(html, /Verified evidence span/); assert.match(html, /Manually reviewed/); assert.match(html, /Unverified/);
+    assert.doesNotMatch(html, /Verified evidence span|Manually reviewed|Unverified/); assert.match(html, /Source evidence unavailable/);
     assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /Scene 1/); assert.doesNotMatch(html, /Scene · scene/);
     assert.match(html, /public but undocumented ConnectionManagerRequestService/);
     const view = buildConversationMemoryView(memory, identity, []);
     assert.equal(view.groups.fact[0].sourceLabel, "Source deleted — claim no longer grounded");
-    assert.equal(view.summaries[0].text, "Manually checked.");
+    assert.equal(view.summaries[0].text, "");
 });
 
 
-test("summary rebuilding persists only effectively grounded claims and preserves manual review policy", async () => {
+test("summary rebuilding includes only current source-backed entries without manual-review exceptions", async () => {
     const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
     const ctx = { ...context("rebuild-grounding"), chat: [
         { mes: "Current evidence.", is_user: true, extra: { fictionlabMemorySourceId: "m-current" } },
@@ -554,7 +554,7 @@ test("summary rebuilding persists only effectively grounded claims and preserves
 
     const persisted = await store.read(identity);
     assert.equal(persisted.status, "valid");
-    assert.deepEqual(persisted.record.memory.summaries[0].claimIds, ["current", "manual", "alternative"]);
+    assert.deepEqual(persisted.record.memory.summaries[0].claimIds, ["current", "alternative"]);
     const persistedClaims = new Map(persisted.record.memory.claims.map(claim => [claim.id, claim]));
     assert.equal(persistedClaims.get("current").groundingStatus, "verified");
     assert.equal(persistedClaims.get("edited").text, "Edited-source claim.", "unrelated claim records are retained");
@@ -563,7 +563,7 @@ test("summary rebuilding persists only effectively grounded claims and preserves
     assert.equal(persistedClaims.get("alternative").groundingStatus, "verified");
     assert.equal(persistedClaims.get("conjunctive").groundingStatus, "verified");
     const displayed = buildConversationMemoryView(persisted.record.memory, identity, collected.sources);
-    assert.deepEqual(displayed.summaries[0].claimIds, ["current", "manual", "alternative"]);
+    assert.deepEqual(displayed.summaries[0].claimIds, ["current", "alternative"]);
     assert.equal(displayed.claims.find(claim => claim.id === "manual").effectiveGrounding, "manual");
     assert.equal(displayed.claims.find(claim => claim.id === "manual").sourceLabel, "Source deleted — claim no longer grounded");
     assert.equal(displayed.claims.find(claim => claim.id === "edited").effectiveGrounding, "legacy-unverified");
