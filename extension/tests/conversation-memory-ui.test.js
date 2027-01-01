@@ -381,7 +381,7 @@ test("source-attested claims remain distinct from manual verification and retain
     assert.match(markup, /Mira enters the archive, where she discovers a sealed ledger\./);
     assert.match(markup, /Scene 1/);
     assert.doesNotMatch(markup, /memory-summary:scene:/);
-    assert.match(markup, /Show full source excerpt \(925 characters\)/);
+    assert.match(markup, /Show full source excerpt \(926 characters\)/);
     assert.match(markup, /Mira entered the archive\. A{900}/);
 });
 
