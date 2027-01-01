@@ -307,7 +307,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
  * detached marker and metadata are restored, and any newly-created blueprint
  * record is removed where safe.
  */
-export async function importScenarioAtomically(context, source, storage, options = {}) {
+async function importScenarioAtomicallyUnlocked(context, source, storage, options = {}) {
     if (!context || !source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected an active chat context and a FictionLab scenario source with lorePieces.");
     }
@@ -368,6 +368,32 @@ export async function importScenarioAtomically(context, source, storage, options
             rollbackFailures.length ? { rollbackFailures } : {}
         );
         throw wrappedError;
+    }
+}
+
+
+const activeScenarioImports = new Map();
+
+/**
+ * Serialize scenario imports per validated playthrough identity. The scenario
+ * lock prevents cross-chat ownership, while this queue prevents two concurrent
+ * imports from the same chat from leaving multiple locks or mismatched state.
+ */
+export async function importScenarioAtomically(context, source, storage, options = {}) {
+    const identity = resolvePlaythroughIdentity(context);
+    if (!identity.valid) return importScenarioAtomicallyUnlocked(context, source, storage, options);
+    const queueKey = identity.storageKey;
+    const previous = activeScenarioImports.get(queueKey) || Promise.resolve();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const tail = previous.catch(() => {}).then(() => gate);
+    activeScenarioImports.set(queueKey, tail);
+    await previous.catch(() => {});
+    try {
+        return await importScenarioAtomicallyUnlocked(context, source, storage, options);
+    } finally {
+        release();
+        if (activeScenarioImports.get(queueKey) === tail) activeScenarioImports.delete(queueKey);
     }
 }
 
