@@ -203,11 +203,11 @@ test("legacy and excluded Custom profiles are rejected, but complete v1 snapshot
             version: 1, excluded: false, provider: { id: "third-party/sarvam", label: "Sarvam AI" },
             settings: { custom_url: "https://api.sarvam.ai/v1/chat/completions", custom_model: "sarvam-model" },
             auth: { mode: "bearer", required: true },
-            credential: { mode: "none" }, models: { mode: "discover", suggestions: [] }
+            credential: { mode: "legacy-custom", id: "legacy-key-id" }, models: { mode: "discover", suggestions: [] }
         } });
     const h4 = harness({ profiles: [unbound] });
     assert.equal((await h4.adapter.listProfiles())[0].supported, false,
-        "a custom provider requiring authentication must have an explicit saved credential binding");
+        "a custom provider requiring authentication must have an endpoint-bound stored credential; legacy Custom keys are not isolated");
 });
 
 test("disabled Connection Manager is classified without changing active chat settings", async () => {

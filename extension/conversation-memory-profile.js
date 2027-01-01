@@ -81,10 +81,12 @@ function profileFamily(profile, apiMap) {
             const credential = snapshot?.credential;
             const credentialMode = credential?.mode;
             const authRequired = snapshot?.auth?.mode !== "none" && snapshot?.auth?.required === true;
+            // SillyTavern deliberately downgrades legacy-custom credentials to
+            // unbound when the provider requires authentication. Only a stored
+            // endpoint-bound reference is safe for an authenticated profile.
             const hasBoundCredential = credentialMode === "reference" &&
                 typeof credential.endpoint === "string" && credential.endpoint.trim() &&
-                typeof credential.id === "string" && credential.id.trim() ||
-                credentialMode === "legacy-custom" && typeof credential.id === "string" && credential.id.trim();
+                typeof credential.id === "string" && credential.id.trim();
             if (profile.api !== "custom" || !snapshot || snapshot.version !== 1 || snapshot.excluded === true ||
                 !snapshot.settings || typeof snapshot.settings !== "object" ||
                 typeof snapshot.settings.custom_url !== "string" || !snapshot.settings.custom_url.trim() ||
