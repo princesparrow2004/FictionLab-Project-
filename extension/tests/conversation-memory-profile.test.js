@@ -177,6 +177,18 @@ test("Memory request uses explicit isolated sampler values and disables preset/i
     assert.equal(payload.custom_prompt_post_processing, "");
 });
 
+test("invalid optional knowledge field reports its exact field name", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({ claims: [], observations: "not-an-array" }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "return structured claims", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "invalid-response");
+    assert.match(result.diagnostic.message, /field 'observations' must be an array or null/i);
+});
+
 test("null optional knowledge arrays normalize to empty arrays", async () => {
     const h = harness({
         sendRequest: async () => ({ content: JSON.stringify({
