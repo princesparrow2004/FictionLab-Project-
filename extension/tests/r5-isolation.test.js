@@ -58,7 +58,10 @@ test("r5.isolation blueprint identity is stable across chats", async () => {
     const ctxA = { chatId: "chat-a", chatMetadata: {}, saveMetadata() {} };
     const ctxB = { chatId: "chat-b", chatMetadata: {}, saveMetadata() {} };
     const bindingA = await bindScenarioBlueprint(ctxA, result.source, storage, { rawSourceText: await readFile(FIXTURE_URL, "utf8") });
-    const bindingB = await bindScenarioBlueprint(ctxB, result.source, storage, { rawSourceText: await readFile(FIXTURE_URL, "utf8") });
-    assert.equal(bindingA.blueprintId, bindingB.blueprintId, "same blueprint ID for both chats");
-    assert.equal(bindingA.contentHash, bindingB.contentHash, "same content hash for both chats");
+    await assert.rejects(
+        () => bindScenarioBlueprint(ctxB, result.source, storage, { rawSourceText: await readFile(FIXTURE_URL, "utf8") }),
+        error => error.code === "scenario-locked"
+    );
+    assert.equal(bindingA.blueprintId, result.source.id, "the owning chat retains its scenario binding");
+    assert.equal(ctxB.chatMetadata.functionlabScenarioBinding, undefined, "the second chat cannot claim the locked scenario");
 });
