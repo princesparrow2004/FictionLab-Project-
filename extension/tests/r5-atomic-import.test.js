@@ -104,7 +104,7 @@ test("r5.atomic bindScenarioBlueprintAtomically preserves previous binding on fa
     const source = await makeSource();
     const context = makeContext();
     const storage = createBlueprintStorage({ memoryOnly: true });
-    const first = await bindScenarioBlueprintAtomically(context, source, storage, { initializeState: false });
+    const first = await bindScenarioBlueprintAtomically(context, source, storage, { initializeState: false, stateStore: makeStateStore() });
     const previousBinding = { ...context.chatMetadata.functionlabScenarioBinding };
 
     // Blueprint setItem fails -> bindScenarioBlueprint throws -> rollback.
@@ -112,7 +112,7 @@ test("r5.atomic bindScenarioBlueprintAtomically preserves previous binding on fa
     const origSet = failingStorage.setItem.bind(failingStorage);
     failingStorage.setItem = async (key, value) => { if (key.includes("blueprints.v2:")) throw new Error("blueprint save rejected"); return origSet(key, value); };
     const sourceB = { id: "scenario-b", displayName: "Scenario B", lorePieces: [{ id: "b1", type: "lore", content: "x" }] };
-    await assert.rejects(() => bindScenarioBlueprintAtomically(context, sourceB, failingStorage, { initializeState: false }), /blueprint save rejected/);
+    await assert.rejects(() => bindScenarioBlueprintAtomically(context, sourceB, failingStorage, { initializeState: false, stateStore: makeStateStore() }), /blueprint save rejected/);
     assert.equal(context.chatMetadata.functionlabScenarioBinding.blueprintId, previousBinding.blueprintId, "previous binding preserved on rollback");
     assert.equal(context.chatMetadata.functionlabScenarioBinding.contentHash, previousBinding.contentHash, "previous content hash preserved on rollback");
 });
