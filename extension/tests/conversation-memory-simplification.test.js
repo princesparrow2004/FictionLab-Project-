@@ -483,6 +483,8 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
     assert.ok(c3, "c3 must survive normalization");
     const observation = record.memory.knowledgePlane?.observations?.find(item => item.claimId === c3.id);
     assert.ok(observation, "the messageId-only c3 observation must publish");
+    assert.ok(observation.supportGroups[0][0].evidenceQuote.length > 2000,
+        "message-ID-only evidence must retain the complete bounded owned range for long messages");
     assert.equal(observation.admissionStatus, "source-grounded-review-required");
     assert.equal(observation.characterId, "character:r6-live-mira.png");
 });
