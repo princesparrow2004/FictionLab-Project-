@@ -210,7 +210,8 @@ export function createConversationMemoryController({ getContext, store, onStatus
             publish({ ...state, execution: {
                 state: status.state || "idle",
                 progress: status.progress || null,
-                error: status.error || null
+                error: status.error || null,
+                diagnostic: status.diagnostic || null
             }, automaticGeneration: status.automaticGeneration !== false });
         } catch { /* status reads are advisory only */ }
     }
