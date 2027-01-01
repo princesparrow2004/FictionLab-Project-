@@ -95,7 +95,7 @@ test("host resolves inaccurate provider offsets from exact evidence and rejects 
     assert.equal(result.accepted.length, 1);
     assert.equal(result.rejected.length, 2);
     assert.equal(result.accepted[0].supportGroups[0][0].start, 5);
-    assert.equal(result.accepted[0].supportGroups[0][0].end, src.text.length);
+    assert.equal(result.accepted[0].supportGroups[0][0].end, src.text.indexOf("key.") + "key.".length);
     assert.equal(result.accepted[0].supportGroups[0][0].evidenceQuote, "refused the silver key");
 });
 test("evidence resolver normalizes outer quotes, smart quotes and whitespace without changing stored source text", async () => {
