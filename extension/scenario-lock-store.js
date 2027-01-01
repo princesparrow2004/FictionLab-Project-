@@ -1,6 +1,11 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 
+function sameOwner(current, owner) {
+    return Boolean(current && current.ownerKey === owner.ownerKey &&
+        current.scopeKind === owner.scopeKind && current.scopeId === owner.scopeId);
+}
+
 function ownerFor(context) {
     const identity = resolvePlaythroughIdentity(context);
     let chatId = "";
@@ -59,7 +64,7 @@ export function createScenarioLockStore(options = {}) {
             const request = store.get(String(scenarioId));
             request.onsuccess = () => {
                 const current = request.result;
-                if (current && current.ownerKey !== owner.ownerKey) {
+                if (current && !sameOwner(current, owner)) {
                     failure = Object.assign(new Error("Scenario is locked to another SillyTavern chat. Detach it from its owning chat before importing or opening it here."), { code: "scenario-locked", lock: current });
                     tx.abort(); return;
                 }
@@ -82,7 +87,7 @@ export function createScenarioLockStore(options = {}) {
             const request = store.get(String(scenarioId));
             request.onsuccess = () => {
                 const current = request.result;
-                if (current?.ownerKey === owner.ownerKey) { store.delete(String(scenarioId)); released = true; }
+                if (sameOwner(current, owner)) { store.delete(String(scenarioId)); released = true; }
             };
             request.onerror = () => { failure = request.error; };
             tx.oncomplete = () => resolve(released);
@@ -95,9 +100,13 @@ export function createScenarioLockStore(options = {}) {
             const tx = db.transaction("scenarioLocks", "readwrite");
             const store = tx.objectStore("scenarioLocks");
             let released = 0, failure;
-            const request = store.index("byOwner").getAllKeys(owner.ownerKey);
+            const request = store.index("byOwner").getAll(owner.ownerKey);
             request.onsuccess = () => {
-                for (const key of request.result || []) { store.delete(key); released++; }
+                for (const lock of request.result || []) {
+                    if (!sameOwner(lock, owner)) continue;
+                    store.delete(lock.scenarioId);
+                    released++;
+                }
             };
             request.onerror = () => { failure = request.error; };
             tx.oncomplete = () => resolve(released);
@@ -111,7 +120,7 @@ export function createScenarioLockStore(options = {}) {
             const request = tx.objectStore("scenarioLocks").get(String(scenarioId));
             request.onsuccess = () => {
                 const lock = request.result || null;
-                if (lock && lock.ownerKey !== owner.ownerKey) resolve({ ok: false, lock });
+                if (lock && !sameOwner(lock, owner)) resolve({ ok: false, lock });
                 else resolve({ ok: true, lock });
             };
             request.onerror = () => reject(request.error || new Error("Could not verify scenario lock."));
@@ -127,24 +136,24 @@ const volatileLocks = new Map();
 return Object.freeze({
     async claim(context, scenarioId, contentHash) {
         const owner = ownerFor(context), key = String(scenarioId), current = volatileLocks.get(key);
-        if (current && current.ownerKey !== owner.ownerKey) throw Object.assign(new Error("Scenario is locked to another chat."), { code: "scenario-locked", lock: current });
+        if (current && !sameOwner(current, owner)) throw Object.assign(new Error("Scenario is locked to another chat."), { code: "scenario-locked", lock: current });
         const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), updatedAt: new Date().toISOString() };
         volatileLocks.set(key, lock);
         return { lock, created: !current };
     },
     async release(context, scenarioId) {
         const owner = ownerFor(context), current = volatileLocks.get(String(scenarioId));
-        if (current?.ownerKey !== owner.ownerKey) return false;
+        if (!sameOwner(current, owner)) return false;
         volatileLocks.delete(String(scenarioId)); return true;
     },
     async releaseAll(context) {
         const owner = ownerFor(context); let released = 0;
-        for (const [key, lock] of volatileLocks) if (lock.ownerKey === owner.ownerKey) { volatileLocks.delete(key); released++; }
+        for (const [key, lock] of volatileLocks) if (sameOwner(lock, owner)) { volatileLocks.delete(key); released++; }
         return released;
     },
     async verify(context, scenarioId) {
         const owner = ownerFor(context), lock = volatileLocks.get(String(scenarioId)) || null;
-        return { ok: !lock || lock.ownerKey === owner.ownerKey, lock };
+        return { ok: !lock || sameOwner(lock, owner), lock };
     }
 });
 }
