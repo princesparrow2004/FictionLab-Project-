@@ -73,10 +73,10 @@ test("opening an existing version-5 FictionLab database upgrades to the shared v
 
     const store = createPlaythroughStateStore({ indexedDB });
     const upgraded = await store.openDatabase();
-    assert.equal(FICTIONLAB_DATABASE_VERSION, 6);
-    assert.equal(upgraded.version, 6);
+    assert.equal(FICTIONLAB_DATABASE_VERSION, 7);
+    assert.equal(upgraded.version, 7);
     for (const name of ["blueprints", "playthroughStates", "conversationMemories", "memoryErasureLedger",
-        "conversationMemoryBackups", "conversationMemoryJobs", "conversationMemoryGenerations", "conversationMemoryChunks"]) {
+        "conversationMemoryBackups", "conversationMemoryJobs", "conversationMemoryGenerations", "conversationMemoryChunks", "scenarioLocks"]) {
         assert.equal(upgraded.objectStoreNames.contains(name), true, "existing shared store remains available: " + name);
     }
     const readTx = upgraded.transaction("blueprints", "readonly");
