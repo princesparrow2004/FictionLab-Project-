@@ -1,4 +1,4 @@
-const PLANNER_VERSION = "r4b-structured-planner-v5";
+const PLANNER_VERSION = "r4b-structured-planner-v6";
 const DEFAULT_MAX_PROMPT_CHARACTERS = 60000;
 const PROMPT_PREFIX = "Extract durable story-relevant facts, events, decisions, promises, relationship changes, goals and unresolved threads from every supplied source range; include persistent character details, commitments, discoveries, corrections and consequential changes. Skip greetings, filler and routine logistics. Return claims:[] only if no eligible narrative information exists. Preserve uncertainty, reported-vs-established status and contradictions; do not invent facts. Never retain real-world credentials or API keys. Every claim needs an exact contiguous evidenceQuote from the supplied message text. Identify its messageId; do not calculate or return character offsets. Identity, speakers, witnesses and character knowledge are host-derived. Return JSON only.\n";
 const PROMPT_SUFFIX = "\nOnly cite verbatim evidence wholly inside an owned range.";
@@ -6,6 +6,20 @@ const STRUCTURED_SCHEMA = "claims:{id,kind,text,subject,certainty,polarity,event
 const COMPACT_STRUCTURED_SCHEMA = "claims(id,kind,text,subject,certainty,polarity,sceneKey,chapterKey,relation,supportGroups); refs(messageId,sourceHash,evidenceQuote); kinds=fact,event,decision,promise,relationship,goal,unresolved_thread; host derives absolute UTF-16 offsets from exact source evidence.";
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
+
+// Mask non-narrative UI/reasoning payloads without changing UTF-16 offsets.
+// Evidence is still validated against the immutable original source snapshot.
+function sanitizePromptSourceText(value) {
+    const patterns = [
+        /<(sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/giu,
+        /<!--[\\s\\S]*?-->/gu
+    ];
+    let text = String(value ?? "");
+    for (const pattern of patterns) {
+        text = text.replace(pattern, block => block.replace(/[^\\r\\n]/gu, " "));
+    }
+    return text;
+}
 function canonical(value) {
     if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
     if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(k => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}";
@@ -161,7 +175,9 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     const schema = maxPromptCharacters <= 1200 ? COMPACT_STRUCTURED_SCHEMA : STRUCTURED_SCHEMA;
     const schemaHash = await sha256(schema);
     const priorClaimsHash = await sha256(canonical(priorClaims));
-    const sourcesById = new Map(sources.map(source => [source.messageId, source]));
+    const promptSources = sources.map(source => ({ ...source, text: sanitizePromptSourceText(source.text) }));
+    const sourcesById = new Map(promptSources.map(source => [source.messageId, source]));
+    const originalSourcesById = new Map(sources.map(source => [source.messageId, source]));
     const chunks = [];
     let owned = [];
     const fits = ranges => serializedPromptLength(ranges, sourcesById, identity, sourceFingerprint, priorClaimsJson, schema) <= maxPromptCharacters;
@@ -189,6 +205,7 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
         }
     }
     for (const source of sources) {
+        const promptSource = sourcesById.get(source.messageId);
         if (!source.text.length) continue;
         const skip = reusedBySource.get(source.messageId) || [];
         let offset = 0, skipIndex = 0;
