@@ -491,7 +491,7 @@ test("manual memory UI renders empty/populated states, grounding labels, summari
     memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["verified", "manual", "unknown"] });
     const html = renderConversationMemoryMarkup({ status: "ready", identity, memory, sources: [] });
     assert.doesNotMatch(html, /Verified evidence span/); assert.match(html, /Manually reviewed/); assert.match(html, /Unverified/);
-    assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /Scene · scene/);
+    assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /Scene 1/); assert.doesNotMatch(html, /Scene · scene/);
     assert.match(html, /public but undocumented ConnectionManagerRequestService/);
     const view = buildConversationMemoryView(memory, identity, []);
     assert.equal(view.groups.fact[0].sourceLabel, "Source deleted — claim no longer grounded");
