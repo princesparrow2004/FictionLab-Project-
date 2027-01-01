@@ -487,3 +487,28 @@ test("execution UI renders sanitized statusError and diagnostic.detail when mess
     });
     assert.match(html, /Structured claim attribution mismatch: subjectStatus/);
 });
+
+
+test("job store persists only bounded, credential-redacted diagnostic messages", async () => {
+    const indexedDB = new IDBFactory();
+    const jobs = createConversationMemoryJobStore({ indexedDB });
+    const sourceFingerprint = "diagnostic-regression-fingerprint";
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint, pipelineVersion: "diagnostic-regression"
+    });
+    const claimed = await jobs.claimNext(identity, {
+        owner: "diagnostic-regression", leaseMs: 60000,
+        kind: "extract", pipelineVersion: "diagnostic-regression"
+    });
+    assert.equal(claimed.status, "claimed");
+    const raw = "Durable validation failure. Bearer very-secret-token. " + "detail ".repeat(60);
+    await jobs.fail(identity, claimed.job.jobId, claimed.job.leaseToken, "invalid-response", {
+        retryable: false, diagnosticMessage: raw
+    });
+    const listed = await jobs.list(identity);
+    assert.equal(listed.status, "valid", "the persisted diagnostic must satisfy the job schema");
+    const message = listed.jobs[0].lastErrorMessage;
+    assert.match(message, /Bearer \[redacted\]/);
+    assert.doesNotMatch(message, /very-secret-token/);
+    assert.ok(message.length <= 220);
+});
