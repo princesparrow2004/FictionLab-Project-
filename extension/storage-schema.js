@@ -1,5 +1,5 @@
 export const FICTIONLAB_DATABASE_NAME = "FictionLabBlueprints";
-export const FICTIONLAB_DATABASE_VERSION = 6;
+export const FICTIONLAB_DATABASE_VERSION = 7;
 
 function ensureIndex(store, name, keyPath) {
     if (!store.indexNames.contains(name)) store.createIndex(name, keyPath, { unique: false });
@@ -16,6 +16,9 @@ function ensureStore(db, transaction, name, options, indexes = []) {
 /** Shared additive schema upgrade. Never delete or rewrite existing records. */
 export function ensureFictionLabDatabaseSchema(db, transaction) {
     if (!db.objectStoreNames.contains("blueprints")) db.createObjectStore("blueprints");
+    ensureStore(db, transaction, "scenarioLocks", { keyPath: "scenarioId" }, [
+        ["byOwner", "ownerKey"], ["byUpdatedAt", "updatedAt"]
+    ]);
     ensureStore(db, transaction, "playthroughStates", { keyPath: "storageKey" }, [
         ["byScope", "scopeKey"], ["byBlueprint", "blueprintId"], ["byUpdatedAt", "updatedAt"]
     ]);
