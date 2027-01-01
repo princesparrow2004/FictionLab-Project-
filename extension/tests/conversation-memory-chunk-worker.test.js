@@ -463,6 +463,21 @@ test("provider timeout retries once then completes all chunks", async t => {
     h.worker.stop();
 });
 
+test("server-side AbortError fails the extraction session and preserves its diagnostic", async t => {
+    const h = makeHarness({
+        messageCount: 1, messageLength: 40,
+        provider: async () => { throw Object.assign(new Error("Generation failed: The operation was aborted."), { name: "AbortError" }); }
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    const status = await waitForTerminal(h.worker, h.identity, "failed");
+    assert.equal(status.state, "failed");
+    assert.equal(status.errorCode, "provider-aborted");
+    assert.match(status.error, /operation was aborted/i);
+    assert.equal(h.chunks()[0].status, "failed");
+});
+
 test("one-message conversation reaches a terminal completed state, never stuck queued", async t => {
     const h = makeHarness({ messageCount: 1, messageLength: 40 });
     t.after(() => h.worker.stop());
