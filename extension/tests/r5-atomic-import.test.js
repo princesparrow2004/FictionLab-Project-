@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
-import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, createBlueprintStorage } from "../runtime-contract.js";
+import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, detachScenarioFromChat, createBlueprintStorage } from "../runtime-contract.js";
 import { parseAndPreserveFictionLabExport } from "../scenario-compatibility.js";
 import fakeIDB from "fake-indexeddb";
 
@@ -162,5 +162,28 @@ test("failed import releases only its newly acquired scenario lock", async () =>
     const nextOwner = makeContext({ chatId: "next-owner" });
     const workingStore = makeStateStore();
     const result = await importScenarioAtomically(nextOwner, source, storage, { stateStore: workingStore });
+    assert.ok(result.binding);
+});
+
+
+test("detachment releases scenario ownership only after metadata persistence succeeds", async () => {
+    const source = await makeSource();
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const owner = makeContext({ chatId: "detach-owner" });
+    const contender = makeContext({ chatId: "detach-contender" });
+    await importScenarioAtomically(owner, source, storage, { stateStore });
+    const failing = { ...owner, async saveMetadata() { throw new Error("metadata save failed"); } };
+    await assert.rejects(
+        () => detachScenarioFromChat(failing, null, { volatileStorage: true, volatileKey: storage }),
+        /metadata save failed/
+    );
+    assert.ok(owner.chatMetadata.functionlabScenarioBinding);
+    await assert.rejects(
+        () => importScenarioAtomically(contender, source, storage, { stateStore }),
+        error => error.code === "scenario-locked"
+    );
+    await detachScenarioFromChat(owner, null, { volatileStorage: true, volatileKey: storage });
+    const result = await importScenarioAtomically(contender, source, storage, { stateStore });
     assert.ok(result.binding);
 });
