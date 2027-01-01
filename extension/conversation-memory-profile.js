@@ -5,6 +5,29 @@ import { sha256Hex } from "./runtime-contract.js";
 
 export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
 
+export const DEFAULT_MEMORY_RUNTIME_SETTINGS = Object.freeze({
+    workerConcurrency: 2,
+    providerTimeoutMs: 180000,
+    workerLeaseMs: 240000,
+    maxPromptCharacters: 60000
+});
+
+function normalizeRuntimeSettings(input = {}) {
+    const source = { ...DEFAULT_MEMORY_RUNTIME_SETTINGS, ...(input && typeof input === "object" ? input : {}) };
+    const integer = (key, fallback, min, max) => {
+        const value = Number(source[key]);
+        return Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : fallback;
+    };
+    const providerTimeoutMs = integer("providerTimeoutMs", DEFAULT_MEMORY_RUNTIME_SETTINGS.providerTimeoutMs, 1000, 300000);
+    const workerLeaseMs = integer("workerLeaseMs", DEFAULT_MEMORY_RUNTIME_SETTINGS.workerLeaseMs, providerTimeoutMs + 1000, 3600000);
+    return {
+        workerConcurrency: integer("workerConcurrency", DEFAULT_MEMORY_RUNTIME_SETTINGS.workerConcurrency, 1, 6),
+        providerTimeoutMs,
+        workerLeaseMs: Math.max(providerTimeoutMs + 1000, workerLeaseMs),
+        maxPromptCharacters: integer("maxPromptCharacters", DEFAULT_MEMORY_RUNTIME_SETTINGS.maxPromptCharacters, 1000, 250000)
+    };
+}
+
 export const DEFAULT_MEMORY_GENERATION_SETTINGS = Object.freeze({
     temperature: 0.2,
     topP: 1,
@@ -634,6 +657,23 @@ export function createMemoryProfileAdapter({
         return normalizeGenerationSettings(settingsRoot().memoryGeneration || {});
     }
 
+    function getRuntimeSettings() {
+        return normalizeRuntimeSettings(settingsRoot().memoryRuntime || {});
+    }
+
+    function updateRuntimeSettings(values) {
+        settingsRoot().memoryRuntime = normalizeRuntimeSettings({ ...getRuntimeSettings(), ...values });
+        saveSettings();
+        return getRuntimeSettings();
+    }
+
+    function saveRuntimeSettings(values = undefined) {
+        const settings = normalizeRuntimeSettings({ ...getRuntimeSettings(), ...(values && typeof values === "object" ? values : {}) });
+        settingsRoot().memoryRuntime = settings;
+        saveSettings({ required: true });
+        return settings;
+    }
+
     function updateGenerationSettings(values) {
         settingsRoot().memoryGeneration = normalizeGenerationSettings({ ...getGenerationSettings(), ...values });
         saveSettings();
@@ -798,7 +838,7 @@ export function createMemoryProfileAdapter({
             // The host request service owns its transport deadline. The adapter
             // still forwards cancellation; racing a second timer here can expire
             // a healthy provider request while the host is serializing its prompt.
-            const response=await service.sendRequest(profileId,prompt,settings.useGenerationParameters ? settings.maxTokens : 4096,
+            const response=await service.sendRequest(profileId,prompt,settings.maxTokens,
                 {stream:false,signal:controller.signal,extractData:true,includePreset:false,includeInstruct:false,instructSettings:{}},
                 buildSamplerPayload(family,settings,service.getProfile(profileId)));
             const raw=typeof response==="string"?response:response?.content;if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
@@ -885,6 +925,6 @@ export function createMemoryProfileAdapter({
 
     return Object.freeze({
         listProfiles, selectProfile, getSelection, getGenerationSettings,
-        updateGenerationSettings, saveGenerationSettings, requestMemory, requestHierarchy, requestCompaction, getCompactionProfileIdentity
+        updateGenerationSettings, saveGenerationSettings, getRuntimeSettings, updateRuntimeSettings, saveRuntimeSettings, requestMemory, requestHierarchy, requestCompaction, getCompactionProfileIdentity
     });
 }
