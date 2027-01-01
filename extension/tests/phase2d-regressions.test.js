@@ -225,7 +225,7 @@ test("hidden News/event multi-date gaps are concealed rather than treated as pas
 
 test("detach clears only the chat binding, clears injected prompts, and persists detached state", async () => {
     let cleared = 0, saved = 0;
-    const context = { chatMetadata: { functionlabScenarioBinding: { blueprintId: "keep" }, functionlabPlaythroughState: { discoveredIds: ["x"] } },
+    const context = { chatId: "test-chat", chatMetadata: { functionlabScenarioBinding: { blueprintId: "keep" }, functionlabPlaythroughState: { discoveredIds: ["x"] } },
         saveMetadata: async () => { saved++; } };
     await detachScenarioFromChat(context, () => { cleared++; });
     assert.equal(context.chatMetadata.functionlabScenarioBinding, undefined);

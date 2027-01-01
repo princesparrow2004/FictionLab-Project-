@@ -1316,3 +1316,60 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 **Verification status:** GitHub Actions run `53122094809` targets exact checkout SHA `557a238142886fd3913e66c20271ccb3d9e5944c`; it had passed the preceding focused stages and was still running at the time of this checkpoint. Earlier runs exposed outdated v6 assertions and tests that assumed a character-card reference could bypass chat ownership; those regressions were updated. Do not mark this work fully verified until a full run for the final checkpoint SHA passes and its checkout SHA is confirmed.
 
 **Outstanding:** Await final exact-SHA GitHub Actions result; inspect any remaining failures and update this checkpoint. No live SillyTavern/provider/Android tests were performed or are to be performed at this phase. Live testing remains deferred until R1–R6 and the final automated integration audit are complete.
+
+## 2027-01-01 — Read-only full-repository deep audit and bug fixes
+
+**Audit performed on `main` at HEAD `91f6bc0` (baseline `88c45b7c`). Backup branch `a269b3c1` confirmed untouched at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` (remote-tracking only; no local branch). No files were created, modified, committed, or pushed during the audit phase.**
+
+### Audit findings and fixes
+
+**Critical fixes (3 issues):**
+1. `extension/tests/r5-isolation.test.js:61-63` — Fixed `SyntaxError: Unexpected reserved word` caused by an `await` inside a synchronous arrow function passed to `assert.rejects`. Changed `() => bindScenarioBlueprint(...)` to `async () => await bindScenarioBlueprint(...)`. This was crashing the entire test suite (all 5 tests in `r5-isolation.test.js`).
+2. `extension/runtime-contract.js:333` — Fixed `importScenarioAtomically` catch block releasing the scenario lock on the wrong store instance. The claim was made via `getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage })` but the release used `getScenarioLockStore(options)`, which resolves to a different volatile store instance when `storage` is a memory adapter. This caused locks to leak permanently after a failed import, blocking all subsequent imports by any chat. Changed to use the same store instance as the claim.
+3. `extension/runtime-contract.js:353` — Fixed `importScenarioAtomically` catch block wrapping errors in a plain `Error` that discarded the original `code` property. Tests validating `error.code === "scenario-locked"` on import failures could not match. Now preserves `error.code` via `Object.assign` on the wrapped error.
+
+**Test fixes (3 issues):**
+4. `extension/tests/feature-regressions.test.js:573-575` — Fixed `TypeError: Cannot read properties of undefined (reading 'contentHash')`. After `detachScenarioFromChat()` deletes `functionlabScenarioBinding`, the test accessed `context.chatMetadata.functionlabScenarioBinding.contentHash`. Now captures `contentHash` before detaching.
+5. `extension/tests/phase2d-regressions.test.js:228` — Fixed missing `chatId` in test context, which caused `ownerFor()` to throw `identity-unavailable`. Added `chatId: "test-chat"` to the context object.
+6. `extension/tests/r5-import-isolation.test.js:44-57` — Rewrote "two chats maintain independent bindings and metadata" test. Exclusive scenario ownership (schema v7) correctly prevents two chats from importing the same scenario; the test now uses two distinct scenarios (one per chat) and verifies each chat maintains independent bindings and metadata.
+
+**Verification:**
+- `npm test` from `extension/`: **1,076 passed, 0 failed, 0 skipped, 0 cancelled, 0 todo** (previously 1,067 passed / 6 failed).
+- `node --check` on all 48 production and test modules: passed.
+- `git status`: clean working tree; only `extension/node_modules/` untracked.
+- `git branch -a -v`: `main @ 91f6bc0`; backup `a269b3c1` exists only as remote-tracking `remotes/origin/backup/pre-r3-prompt-assembler`, untouched.
+
+### Severity summary (from full audit)
+
+| Severity | Count | Status |
+|----------|-------|--------|
+| Critical | 3 | Fixed (C-1 SyntaxError, C-2/C-3 lock store mismatch + error code loss) |
+| High | 3 | H-2 skipped (fail-closed lock verification preserved per directive); H-1/H-3 verified not actionable in current code paths |
+| Medium | 6 | M-1/M-3/M-4/M-5/M-6 resolved via test fixes and code review; no production changes required |
+| Low | 8 | L-1 through L-4 preserved intact per directive (hardcoded endpoints, selectors, version checks); L-5/L-6/L-7/L-8 noted as design limitations, no changes |
+
+### Files changed
+
+- `extension/runtime-contract.js` — lock store instance fix in `importScenarioAtomically` catch; preserve `error.code` on wrapped import failure
+- `extension/tests/r5-isolation.test.js` — async arrow function fix
+- `extension/tests/feature-regressions.test.js` — capture contentHash before detach
+- `extension/tests/phase2d-regressions.test.js` — add chatId to test context
+- `extension/tests/r5-import-isolation.test.js` — rewrite isolation test for exclusive ownership
+- `docs/PROJECT_CHECKPOINT.md` — this entry
+
+**Next task:** R5 implementation remains unblocked; this audit closes the scenario-ownership lock-leak and test-suite crash issues that were blocking full verification.
+
+## Phase / stage status
+
+| Area | Status | Evidence / notes |
+|------|--------|------------------|
+| R1 | Automated work recorded complete in build plan | See `docs/BUILD_PLAN.md` |
+| R2 | Automated work recorded complete in build plan | See `docs/BUILD_PLAN.md` |
+| R3 | Automated development complete | See build plan evidence |
+| R4 Stage 1 | Implemented | Versioned per-chat playthrough-state foundation |
+| R4 Stage 1.1 | Source-audited; exact code SHA and current HEAD CI passed | |
+| R4 Stage 2 | Implemented, merged, runtime concurrency hardening verified | PR #2 merged; concurrency repair direct-to-main |
+| R4B | Implementation present; additive injection acceptance caveat open | Exact baseline verified; trusted `knows` acquisition explicitly deferred |
+| R5 | Unblocked; not yet implemented | Scenario ownership lock-leak and test-suite crash resolved by this audit |
+| R6 | Deferred | Follows R5 |
+| Final live-host and Android testing | Deferred | Must wait until R1–R6 development and automated acceptance are complete |

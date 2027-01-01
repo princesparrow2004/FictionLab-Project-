@@ -42,13 +42,17 @@ function importOpts(stateStore = makeStateStore()) {
 // ---------------------------------------------------------------------------
 
 test("r5.isolation two chats maintain independent bindings and metadata", async () => {
-    const source = await makeSource();
+    const sourceA = await makeSource();
+    const sourceB = structuredClone(await makeSource());
+    sourceB.id = "scenario-b-distinct";
+    sourceB.displayName = "Scenario B";
     const storage = createBlueprintStorage({ memoryOnly: true });
     const ctxA = makeContext("chat-a");
     const ctxB = makeContext("chat-b");
-    const resultA = await importScenarioAtomically(ctxA, source, storage, importOpts());
-    const resultB = await importScenarioAtomically(ctxB, source, storage, importOpts());
-    assert.equal(resultA.binding.blueprintId, resultB.binding.blueprintId, "same blueprint ID");
+    const resultA = await importScenarioAtomically(ctxA, sourceA, storage, importOpts());
+    const resultB = await importScenarioAtomically(ctxB, sourceB, storage, importOpts());
+    assert.equal(resultA.binding.blueprintId, sourceA.id, "chat A binding matches its scenario");
+    assert.equal(resultB.binding.blueprintId, sourceB.id, "chat B binding matches its scenario");
     assert.equal(getChatKey(ctxA), "chat-a");
     assert.equal(getChatKey(ctxB), "chat-b");
     assert.equal(ctxA.chatMetadata.functionlabScenarioBinding.chatId, "chat-a", "chat A binding chatId");

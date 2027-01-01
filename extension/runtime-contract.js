@@ -330,7 +330,7 @@ export async function importScenarioAtomically(context, source, storage, options
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
         if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
-            try { await getScenarioLockStore(options).release(context, attemptedScenarioId); } catch {}
+            try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
         }
         // Roll back storage writes made by this import attempt.
         try {
@@ -350,7 +350,11 @@ export async function importScenarioAtomically(context, source, storage, options
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
-        throw new Error("Scenario import failed atomically; the previous chat binding and playthrough state were preserved: " + (error?.message || error));
+        const wrappedError = Object.assign(
+            new Error("Scenario import failed atomically; the previous chat binding and playthrough state were preserved: " + (error?.message || error)),
+            error?.code ? { code: error.code } : {}
+        );
+        throw wrappedError;
     }
 }
 
