@@ -165,7 +165,7 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
             !sameArray(candidate.chronology, source.chronology) ||
             candidate.certainty !== source.certainty || candidate.polarity !== source.polarity ||
             candidate.eventTime !== source.eventTime || candidate.temporalQualifier !== source.temporalQualifier ||
-            candidate.threadId !== source.threadId || candidate.sourceContentStatus !== source.sourceContentStatus ||
+            candidate.threadId !== source.threadId || candidate.sourceContentStatus !== "source-linked" ||
             !sameArray(candidate.relation, source.relation) ||
             !sameArray(candidate.attribution, source.attribution) ||
             candidate.visibility !== source.visibility ||
@@ -196,7 +196,7 @@ export async function validateCompactionProposal(input, proposal, options = {}) 
             chronology: source.chronology,
             certainty: source.certainty, polarity: source.polarity,
             eventTime: source.eventTime, temporalQualifier: source.temporalQualifier, threadId: source.threadId,
-            sourceContentStatus: source.sourceContentStatus,
+            sourceContentStatus: "source-linked",
             relation: source.relation, attribution: source.attribution,
             visibility: source.visibility, circulationOrigin: source.circulationOrigin,
             visibilityLocation: source.visibilityLocation
