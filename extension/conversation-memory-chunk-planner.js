@@ -11,7 +11,7 @@ function fail(code, message) { throw Object.assign(new Error(message), { code })
 // Evidence is still validated against the immutable original source snapshot.
 function sanitizePromptSourceText(value) {
     const patterns = [
-        /<(sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\b[^>]*>[\s\S]*?<\\/\1\s*>/giu,
+        /<(sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\b[^>]*>[\s\S]*?<\/(?:sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\s*>/giu,
         /<!--[\s\S]*?-->/gu
     ];
     let text = String(value ?? "");
