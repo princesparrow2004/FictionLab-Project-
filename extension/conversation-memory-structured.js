@@ -68,13 +68,23 @@ function isUtf16Boundary(text, offset) {
     return !(before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF);
 }
 function normalizeEvidenceQuote(value) {
-    let text = String(value ?? "").trim();
-    const pairs = { '"': '"', "“": "”", "‘": "’", "'": "'" };
-    if (pairs[text[0]] && text.length >= 2 && text.endsWith(pairs[text[0]])) {
-        text = text.slice(1, -1).trim();
-    }
-    return text.normalize("NFKC").replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    return String(value ?? "").trim().normalize("NFKC")
+        .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
         .replace(/\s+/gu, " ").trim();
+}
+function evidenceQuoteCandidates(value) {
+    const raw = normalizeEvidenceQuote(value);
+    const candidates = [raw];
+    // Some providers wrap a quote in another matching quote pair. Keep the
+    // literal candidate first: a source message may itself begin/end in quotes.
+    const pairs = { '"': '"', "'": "'", "“": "”", "‘": "’" };
+    const first = String(value ?? "").trim()[0];
+    const last = String(value ?? "").trim().at(-1);
+    if (pairs[first] && last === pairs[first] && raw.length >= 2) {
+        const unwrapped = normalizeEvidenceQuote(raw.slice(1, -1));
+        if (unwrapped && unwrapped !== raw) candidates.push(unwrapped);
+    }
+    return candidates;
 }
 function normalizedSourceRange(text, start, end) {
     let normalized = "", starts = [], ends = [], pendingSpace = null;
@@ -114,24 +124,28 @@ function resolveProviderEvidenceRange(source, quote, ranges) {
     }
     if (exactMatches.length === 1) return exactMatches[0];
     if (exactMatches.length > 1) return null;
-    const normalizedQuote = normalizeEvidenceQuote(quote);
-    if (!normalizedQuote) return null;
-    const matches = [];
-    for (const range of ranges) {
-        const normalizedSource = normalizedSourceRange(source.text, range.start, range.end);
-        let offset = normalizedSource.text.indexOf(normalizedQuote);
-        while (offset !== -1) {
-            const last = offset + normalizedQuote.length - 1;
-            const start = normalizedSource.starts[offset], end = normalizedSource.ends[last];
-            if (Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
-                isUtf16Boundary(source.text, start) && isUtf16Boundary(source.text, end)) {
-                matches.push({ start, end, evidenceQuote: source.text.slice(start, end) });
-                if (matches.length > 1) return null;
+    const candidates = evidenceQuoteCandidates(quote);
+    const allMatches = new Map();
+    for (const normalizedQuote of candidates) {
+        if (!normalizedQuote) continue;
+        for (const range of ranges) {
+            const normalizedSource = normalizedSourceRange(source.text, range.start, range.end);
+            let offset = normalizedSource.text.indexOf(normalizedQuote);
+            while (offset !== -1) {
+                const last = offset + normalizedQuote.length - 1;
+                const start = normalizedSource.starts[offset], end = normalizedSource.ends[last];
+                if (Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+                    isUtf16Boundary(source.text, start) && isUtf16Boundary(source.text, end)) {
+                    const key = start + ":" + end;
+                    allMatches.set(key, { start, end, evidenceQuote: source.text.slice(start, end) });
+                    if (allMatches.size > 1) return null;
+                }
+                offset = normalizedSource.text.indexOf(normalizedQuote, offset + 1);
             }
-            offset = normalizedSource.text.indexOf(normalizedQuote, offset + 1);
         }
+        if (allMatches.size === 1) return [...allMatches.values()][0];
     }
-    return matches.length === 1 ? matches[0] : null;
+    return null;;
 }
 function summaryId(kind, key, part, parentId = null) {
     const base = "memory-summary:" + kind + ":" + encodeURIComponent(key) + ":";
@@ -276,9 +290,11 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         }
         if (proposal.temporalQualifier !== null && proposal.temporalQualifier !== undefined &&
             !boundedString(proposal.temporalQualifier, 120, true)) errors.push("Claim temporal qualifier is malformed.");
-        const relation = typeof proposal.relation === "string"
-            ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
-            : proposal.relation;
+        const relation = proposal.relation == null
+            ? { type: "none", targetClaimId: null }
+            : (typeof proposal.relation === "string"
+                ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
+                : proposal.relation);
         if (!relation || typeof relation !== "object" || Array.isArray(relation) ||
             !RELATIONS.has(relation.type) ||
             (relation.targetClaimId !== null && relation.targetClaimId !== undefined &&
