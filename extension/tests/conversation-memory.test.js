@@ -1276,3 +1276,31 @@ test("legacy memory without a knowledge plane remains readable without implicit 
     assert.equal(Object.hasOwn(read.record.memory, "knowledgePlane"), false,
         "reading a legacy memory document must not silently rewrite it into the new plane schema");
 });
+
+
+test("canonical Memory sources apply SillyTavern prompt regex cleaning and remove generic non-narrative blocks", async () => {
+    const context = {
+        chatId: "regex-cleaning-chat", characterId: 0, characters: [{ avatar: "regex-cleaning.png" }],
+        chatMetadata: { integrity: "regex-cleaning-branch" },
+        chat: [{ mes: 'The story begins.\\n<custom_thinking_panel>private payload</custom_thinking_panel>\\n<!-- tracker comment -->\\n<scene_tracker>huge tracker payload</scene_tracker>\\nThe door opens.',
+            is_user: false, name: "Julian", extra: { fictionlabMemorySourceId: "regex-cleaning-source" } }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    let call = null;
+    const captured = await collectConversationSources(context.chat, identity, {
+        ...context,
+        getRegexedString(text, placement, options) {
+            call = { placement, options };
+            return text.replace("The story begins.", "The story opens.");
+        }
+    });
+    assert.equal(call.placement, 2);
+    assert.equal(call.options.isPrompt, true);
+    assert.equal(captured.sources[0].text.includes("The story opens."), true);
+    assert.equal(captured.sources[0].text.includes("private payload"), false);
+    assert.equal(captured.sources[0].text.includes("tracker comment"), false);
+    assert.equal(captured.sources[0].text.includes("huge tracker payload"), false);
+    assert.equal(captured.sources[0].text.includes("The door opens."), true);
+    const withoutRegex = await collectConversationSources(context.chat, identity, context);
+    assert.notEqual(captured.sources[0].sourceHash, withoutRegex.sources[0].sourceHash);
+});
