@@ -687,3 +687,25 @@ test("an empty source range (all messages empty) reaches an explicit terminal ou
     assert.ok(["completed", "idle"].includes(status.state), "empty source range must be terminal, not stuck queued: " + status.state);
     worker.stop();
 });
+
+
+test("chunk worker restarts its pump when a completed chunk enqueues work during pump finalization", async t => {
+    const h = makeHarness({
+        concurrency: 1,
+        messageCount: 4,
+        messageLength: 40000,
+        provider: async () => ({
+            status: "success",
+            claims: [],
+            knowledge: { observations: [], disclosures: [], transitions: [] }
+        })
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    const status = await waitForTerminal(h.worker, h.identity, "completed");
+    assert.ok(h.chunks().length > 1, "fixture must require more than one chunk");
+    assert.ok(h.chunks().every(chunk => chunk.status === "completed"),
+        "all chunks must drain even when enqueue races with the active pump's finalizer");
+    assert.equal(status.state, "completed");
+});
