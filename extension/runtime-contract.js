@@ -185,6 +185,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     assertUniqueLoreIds(source);
     const scenarioId = String(source.id ?? source.displayName ?? "");
     if (!scenarioId) throw new Error("Scenario blueprint must have a stable scenario ID.");
+    const wasDetached = context.chatMetadata?.functionlabScenarioDetached === true;
     const serialized = JSON.stringify(source);
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
@@ -210,6 +211,10 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
     } catch (error) { console.warn("[FictionLab] Scenario loaded, but normalized search index could not be built or saved:", error); }
     const metadata = context.chatMetadata || (context.chatMetadata = {});
+    if (!wasDetached && metadata.functionlabScenarioDetached === true) {
+        if (lockClaim.created) { try { await lockStore.release(context, scenarioId); } catch {} }
+        throw new Error("Cannot bind scenario: this chat was detached while the import was pending.");
+    }
     delete metadata.functionlabScenarioDetached;
     metadata.functionlabScenarioBinding = {
         chatId: getChatKey(context),
