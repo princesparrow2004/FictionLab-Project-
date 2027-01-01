@@ -301,18 +301,14 @@ function parseStructuredResponse(result, requireKnowledge = true) {
     const knowledgeKeys = ["observations", "disclosures", "knowledgeTransitions"];
     const hasKnowledgeFields = parsed && knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.claims) ||
-        (requireKnowledge || hasKnowledgeFields) && knowledgeKeys.some(key => !Array.isArray(parsed[key])) ||
+        knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key) && !Array.isArray(parsed[key])) ||
         parsed.claims.length > 2000 ||
         (Array.isArray(parsed.observations) && parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations) ||
         (Array.isArray(parsed.disclosures) && parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures) ||
         (Array.isArray(parsed.knowledgeTransitions) && parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions)) {
         throw Object.assign(new Error("Memory response parsing failed: JSON object is missing bounded claims or required knowledge arrays."), { code: "invalid-response" });
     }
-    if (!hasKnowledgeFields) {
-        parsed.observations = [];
-        parsed.disclosures = [];
-        parsed.knowledgeTransitions = [];
-    }
+    for (const key of knowledgeKeys) if (!Array.isArray(parsed[key])) parsed[key] = [];
     return parsed;
 }
 
@@ -338,9 +334,11 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
     const providerToStable = new Map();
     const acceptedIds = new Set(acceptedClaims.map(claim => claim.id));
     for (const proposal of proposals) {
-        const relation = typeof proposal.relation === "string"
-            ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
-            : proposal.relation;
+        const relation = proposal.relation == null
+            ? { type: "none", targetClaimId: null }
+            : (typeof proposal.relation === "string"
+                ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
+                : proposal.relation);
         const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
         const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
         const stableId = "memory-claim:" + await sha256Hex(JSON.stringify({
@@ -478,10 +476,14 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         return { code: "timeout", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: diagnosticMessage("timeout", null, provider), retryable: true };
     }
-    if (externalSignal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR" || error?.code === "cancelled" ||
-        /(?:the )?operation was aborted|request was aborted|abort(?:ed)?error/i.test(String(error?.message || ""))) {
+    if (externalSignal?.aborted || error?.code === "cancelled") {
         return { code: "cancelled", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: diagnosticMessage("cancelled", null, provider), retryable: false };
+    }
+    if (error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
+        /(?:the )?operation was aborted|request was aborted|abort(?:ed)?error/i.test(String(error?.message || ""))) {
+        return { code: "provider-aborted", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
+            message: sanitizeDiagnosticString(error?.message) || "Provider request was aborted by the host server.", retryable: false };
     }
     const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status);
     const rawCode = String(error?.code || error?.error?.code || "").toLowerCase();
@@ -779,9 +781,15 @@ export function createMemoryProfileAdapter({
                     ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
                 if (grounded.rejected.length || grounded.accepted.length !== parsed.claims.length) {
-                    console.warn("[FictionLab] Structured memory claim validation rejected a provider response.",
-                        grounded.rejected.map(item => ({ index: item.index, errors: item.errors })));
-                    throw Object.assign(new Error("Memory response failed source/evidence validation; no claims were accepted."), { code: "invalid-response" });
+                    const rejectionDetails = grounded.rejected.slice(0, 20).map(item =>
+                        "claim[" + item.index + "]" + (item.id ? " id=" + String(item.id).slice(0, 100) : "") +
+                        ": " + (Array.isArray(item.errors) ? item.errors : ["unspecified validation failure"]).join("; ")
+                    ).join(" | ");
+                    const detail = rejectionDetails || "The validator accepted " + grounded.accepted.length +
+                        " of " + parsed.claims.length + " claims.";
+                    console.warn("[FictionLab] Structured memory claim validation rejected provider claims.", grounded.rejected);
+                    throw Object.assign(new Error("Memory source/evidence validation rejected " +
+                        grounded.rejected.length + " claim(s): " + detail), { code: "invalid-response" });
                 }
                 const normalizedKnowledge = structured
                     ? await mapProviderKnowledgeClaimReferences({
