@@ -584,7 +584,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 return;
             }
             const currentSources = new Map(finalSources.sources.map(item => [item.messageId, item.sourceHash]));
-            const reusable = (session.previousClaims || []).filter(claim => claim.groundingStatus === "verified" &&
+            const reusable = (session.previousClaims || []).filter(claim =>
                 (claim.supportGroups || []).some(group => group.length && group.every(ref => currentSources.get(ref.messageId) === ref.sourceHash)));
             const combined = mergeStructuredChunkClaims([reusable, merged.claims]);
             if (combined.conflicts.length) {

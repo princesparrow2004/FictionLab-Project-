@@ -896,23 +896,12 @@ export async function applyMemoryErasureLedger(memory, ledger) {
     };
 }
 
-export function markMemoryClaimManuallyReviewed(claim, options = {}) {
-    if (!claim || typeof claim !== "object" || typeof claim.id !== "string" ||
-        typeof claim.text !== "string" || !claim.text.trim()) {
-        throw new Error("A valid memory claim is required for manual review.");
-    }
-    return {
-        ...claim, groundingStatus: "manual",
-        reviewedAt: options.now?.() ?? new Date().toISOString()
-    };
-}
-
 export function buildMemorySummaryText(memory, summaryId) {
     const summary = memory.summaries.find(item => item.id === summaryId);
     if (!summary) return "";
     if (summary.modelVersion === MEMORY_MODEL_VERSION && typeof summary.text === "string") return summary.text;
     const claims = new Map(memory.claims
-        .filter(claim => claim.groundingStatus === "verified" || claim.groundingStatus === "manual")
+        .filter(claim => Array.isArray(claim.supportGroups) && claim.supportGroups.length > 0)
         .map(claim => [claim.id, claim]));
     return summary.claimIds.map(id => claims.get(id)?.text).filter(Boolean).join("\n");
 }
