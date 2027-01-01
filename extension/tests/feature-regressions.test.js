@@ -580,7 +580,7 @@ test("chat rename does not silently migrate state and legacy bindings remain loa
 
 test("Host Character Card recovery restores rawSourceHash without requiring it on older cards",async()=>{
  const storage=createBlueprintStorage({memoryOnly:true}),source={id:"card-hash",lorePieces:[]},raw="{card raw}";
- const temp={chatId:"card-chat",chatMetadata:{}};
+ const temp={chatId:"card-chat",characterId:0,characters:[{avatar:"card.png"}],chatMetadata:{}};
  await bindScenarioBlueprint(temp,source,storage,{rawSourceText:raw});
  const binding=temp.chatMetadata.functionlabScenarioBinding;
  const context={chatId:"card-chat",characterId:0,characters:[{avatar:"card.png",data:{extensions:{fictionlab:{blueprintId:source.id,contentHash:binding.contentHash,rawSourceHash:binding.rawSourceHash}}}}],chatMetadata:{}};
