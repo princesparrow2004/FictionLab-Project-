@@ -419,6 +419,6 @@ Changed production/test files: `extension/fictionlab-ui.js`, `extension/index.js
 
 **Ownership policy reconciliation:** the later schema-v7 scenario-lock architecture is authoritative: one scenario ID is exclusively owned by one chat. Tests and assignment wording now require the second chat to fail closed until the owner detaches. Distinct scenarios remain independently usable by different chats. This supersedes the earlier generic test wording about two chats sharing one immutable blueprint.
 
-**Verification:** exact-SHA Actions run #1742 verified the pre-correction SHA `365f40af8e185aeef5ebd5f16563081f1a221f70` with 1,076/1,076 tests passing. A new run against the final post-correction SHA is required; the previous result does not verify these changes. No local Node run or live SillyTavern/browser/Android visual test is claimed.
+**Verification:** exact-SHA Actions run #1786 verified `646171d0aebe3740f76f0b9541ea9cc7684bbe72` with **1,086/1,086** tests passing and zero failures. Focused R5/R4/Memory worker suites and JavaScript syntax checks passed. No live SillyTavern/browser/Android visual test is claimed.
 
 **Residual boundary:** the per-chat import queue is process-local. Concurrent same-chat mutations from separate browser tabs are not serialized by this queue. A durable cross-tab operation lease would be required if simultaneous multi-tab editing of the same chat is a supported use case.

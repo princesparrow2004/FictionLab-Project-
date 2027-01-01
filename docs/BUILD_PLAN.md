@@ -1138,4 +1138,4 @@ A full production-path audit of `extension/conversation-memory-chunk-worker.js` 
 
 **Regression:** `extension/tests/conversation-memory-chunk-worker.test.js` adds a multi-chunk, concurrency-one test with immediately completing provider calls and asserts every chunk reaches completed despite enqueue/finalizer overlap.
 
-**Verification:** a new exact-SHA Actions run is required for the final audit commit. The prior R6 baseline run does not verify this correction. Live SillyTavern/provider/Android verification remains deferred.
+**Verification:** exact-SHA Actions run #1786 checked out `646171d0aebe3740f76f0b9541ea9cc7684bbe72` and passed the complete suite (**1,086/1,086**, zero failures), including the chunk-worker regressions and syntax checks. Live SillyTavern/provider/Android verification remains deferred.
