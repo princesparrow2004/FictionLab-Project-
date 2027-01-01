@@ -72,3 +72,8 @@ See the runtime and exporter plans for detailed acceptance criteria.
 
 
 **Conversation Memory worker audit:** the chunk worker restarts its pump when work remains after pump finalization and reports `planning-extraction` while a dequeued job is still preparing, rather than falsely showing `idle`. Concurrency/status regressions and exact-SHA verification are recorded in the build plan and project checkpoint.
+
+
+### Standard SillyTavern Character Card V2 JSON import
+
+A planned additional input adapter will normalize standard `chara_card_v2` JSON cards into the existing immutable blueprint/lore pipeline. It is not implemented yet. Scope, field mapping, preservation rules, safety boundaries, staged work, and acceptance criteria are documented in [SillyTavern Character Card V2 JSON Import Plan](docs/SILLYTAVERN_CHARACTER_CARD_V2_IMPORT_PLAN.md). V3, embedded-image cards, and standalone World Info JSON are explicitly outside the initial scope.
