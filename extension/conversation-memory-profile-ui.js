@@ -10,7 +10,7 @@ const FIELDS = [
     ["repetitionPenalty", "Repetition penalty", 0, 3, 0.05],
     ["frequencyPenalty", "Frequency penalty", -2, 2, 0.05],
     ["presencePenalty", "Presence penalty", -2, 2, 0.05],
-    ["maxTokens", "Maximum response tokens", 16, 8192, 16]
+    ["maxTokens", "Maximum response tokens", 16, 1000000, 16]
 ];
 
 export function mountMemoryProfileUI(root, adapter) {
