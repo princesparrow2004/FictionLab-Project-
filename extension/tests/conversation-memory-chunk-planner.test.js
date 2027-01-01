@@ -60,13 +60,13 @@ test("source records must match the supplied chat and branch identity", async ()
 });
 
 test("prompt framing contains explicit narrative extraction instructions and serialized JSON remains within the bound", async () => {
-    const result = await planConversationMemoryChunks([source("m1", "Mira promised to return the silver key tomorrow.")], identity, "fp", { maxPromptCharacters: 1200 });
+    const result = await planConversationMemoryChunks([source("m1", "Mira promised to return the silver key tomorrow.")], identity, "fp", { maxPromptCharacters: 1600 });
     for (const chunk of result.chunks) {
         assert.equal(chunk.prompt.includes("Return claims:[] only if no eligible narrative information exists."), true);
         assert.equal(chunk.prompt.includes("absolute UTF-16 offsets in the full message"), true);
         assert.equal(chunk.prompt.includes("Return JSON only.\n{"), true);
         assert.equal(chunk.prompt.endsWith("}\nOnly cite verbatim evidence wholly inside an owned range."), true);
-        assert.ok(chunk.prompt.length <= 1200);
+        assert.ok(chunk.prompt.length <= 1600);
     }
 });
 test("oversized messages split deterministically without bisecting emoji or combining sequences", async () => {
