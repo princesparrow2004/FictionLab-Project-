@@ -415,7 +415,9 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
             const refs = groups.flat().slice().sort((a, b) =>
                 a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
             const first = refs[0];
-            const attributionFailures = validatePersistedAttribution(claim, groups, sourceTexts);
+            // Revalidate in the same provider group order used during extraction;
+            // the separately sorted groups above are only for chronology and storage.
+            const attributionFailures = validatePersistedAttribution(claim, claim.supportGroups, sourceTexts);
             if (attributionFailures.length) {
                 fail("invalid-chunk-result", "Structured claim attribution mismatch: " + attributionFailures.join(",") + ".");
             }
