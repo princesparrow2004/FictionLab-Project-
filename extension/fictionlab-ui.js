@@ -457,8 +457,8 @@ export function renderEntryEditor({ mode = "add", record = null, types = SCENARI
     const linkedPieces = record && Array.isArray(record.source?.linkedPieces) ? record.source.linkedPieces.map(l => typeof l === "object" ? String(l.id || "") : String(l)).join(", ") : "";
     const modeTitle = isEdit ? "Edit Entry" : "Add Entry";
     const idField = isEdit
-        ? `<label class="fl-field-label">ID (immutable)</label><input type="text" class="fl-field" id="fl-edit-id" value="${escapeHtml(id)}" readonly /><span class="fl-hint">Cannot be changed after creation.</span>`
-        : `<label class="fl-field-label">ID</label><input type="text" class="fl-field" id="fl-edit-id" value="" placeholder="auto-generated" /><span class="fl-hint">Generated automatically on save.</span>`;
+        ? `<label class="fl-field-label">ID (immutable)</label><input type="text" class="fl-field" id="fl-edit-id" name="fl-edit-id" value="${escapeHtml(id)}" readonly /><span class="fl-hint">Cannot be changed after creation.</span>`
+        : `<label class="fl-field-label">ID</label><input type="text" class="fl-field" id="fl-edit-id" name="fl-edit-id" value="" placeholder="auto-generated" /><span class="fl-hint">Generated automatically on save.</span>`;
     const typeOptions = types.map(t => `<option value="${escapeHtml(t)}"${t === type ? " selected" : ""}>${escapeHtml(t)}</option>`).join("");
     const pinnedError = errors.pinned ? `<span class="fl-field-error">${escapeHtml(errors.pinned)}</span>` : "";
     const hiddenError = errors.hidden ? `<span class="fl-field-error">${escapeHtml(errors.hidden)}</span>` : "";
@@ -478,25 +478,25 @@ export function renderEntryEditor({ mode = "add", record = null, types = SCENARI
           <form id="fl-entry-editor-form">
             ${idField}
             <label class="fl-field-label">Title <span class="fl-required">*</span></label>
-            <input type="text" class="fl-field" id="fl-edit-title" value="${escapeHtml(title)}" required /><span class="fl-field-error" id="fl-edit-title-error">${titleError}</span>
+            <input type="text" class="fl-field" id="fl-edit-title" name="fl-edit-title" value="${escapeHtml(title)}" required /><span class="fl-field-error" id="fl-edit-title-error">${titleError}</span>
             <label class="fl-field-label">Type</label>
-            <select class="fl-field" id="fl-edit-type">${typeOptions}</select>
+            <select class="fl-field" id="fl-edit-type" name="fl-edit-type">${typeOptions}</select>
             <label class="fl-field-label">Description</label>
-            <textarea class="fl-field" id="fl-edit-description">${escapeHtml(description)}</textarea><span class="fl-field-error" id="fl-edit-description-error">${errors.description || ""}</span>
+            <textarea class="fl-field" id="fl-edit-description" name="fl-edit-description">${escapeHtml(description)}</textarea><span class="fl-field-error" id="fl-edit-description-error">${errors.description || ""}</span>
             <label class="fl-field-label">Content</label>
-            <textarea class="fl-field" id="fl-edit-content" rows="6">${escapeHtml(content)}</textarea>
+            <textarea class="fl-field" id="fl-edit-content" name="fl-edit-content" rows="6">${escapeHtml(content)}</textarea>
             <label class="fl-field-label">Triggers / keywords <span class="fl-hint">comma-separated</span></label>
-            <input type="text" class="fl-field" id="fl-edit-triggers" value="${escapeHtml(triggers)}" /><span class="fl-field-error" id="fl-edit-triggers-error">${triggerError}</span>
+            <input type="text" class="fl-field" id="fl-edit-triggers" name="fl-edit-triggers" value="${escapeHtml(triggers)}" /><span class="fl-field-error" id="fl-edit-triggers-error">${triggerError}</span>
             <label class="fl-field-label">Weight <span class="fl-hint">-100 to 100</span></label>
-            <input type="number" class="fl-field" id="fl-edit-weight" min="-100" max="100" value="${escapeHtml(String(weight))}" /><span class="fl-field-error" id="fl-edit-weight-error">${weightError}</span>
+            <input type="number" class="fl-field" id="fl-edit-weight" name="fl-edit-weight" min="-100" max="100" value="${escapeHtml(String(weight))}" /><span class="fl-field-error" id="fl-edit-weight-error">${weightError}</span>
             <label class="fl-field-label image-url-label">Image / avatar URL</label>
-            <input type="text" class="fl-field" id="fl-edit-image-url" value="${escapeHtml(imageUrl)}" placeholder="Validated FictionLab asset path only" /><span class="fl-field-error" id="fl-edit-image-error">${imageError}</span>
+            <input type="text" class="fl-field" id="fl-edit-image-url" name="fl-edit-image-url" value="${escapeHtml(imageUrl)}" placeholder="Validated FictionLab asset path only" /><span class="fl-field-error" id="fl-edit-image-error">${imageError}</span>
             <label class="fl-field-label">Linked Pieces <span class="fl-hint">comma-separated record IDs</span></label>
-            <input type="text" class="fl-field" id="fl-edit-linked-pieces" value="${escapeHtml(linkedPieces)}" />
+            <input type="text" class="fl-field" id="fl-edit-linked-pieces" name="fl-edit-linked-pieces" value="${escapeHtml(linkedPieces)}" />
             <div class="fl-toggle-row">
-              <label><input type="checkbox" id="fl-edit-pinned"${pinned} /> Pinned</label>${pinnedError}
-              <label><input type="checkbox" id="fl-edit-hidden"${hidden} /> Hidden</label>${hiddenError}
-              <label><input type="checkbox" id="fl-edit-smart"${smart} /> Smart activation</label>
+              <label><input type="checkbox" id="fl-edit-pinned" name="fl-edit-pinned" value="on"${pinned} /> Pinned</label>${pinnedError}
+              <label><input type="checkbox" id="fl-edit-hidden" name="fl-edit-hidden" value="on"${hidden} /> Hidden</label>${hiddenError}
+              <label><input type="checkbox" id="fl-edit-smart" name="fl-edit-smart" value="on"${smart} /> Smart activation</label>
             </div>
             <div class="fl-modal-actions">
               <button type="button" class="fl-btn fl-btn-cancel" data-fl-action="close-editor">Cancel</button>

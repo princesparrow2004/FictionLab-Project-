@@ -150,6 +150,24 @@ test("r5.ui renders linked lore IDs as named navigable record references", () =>
     assert.ok(lore.includes('data-fl-link-record-id="i1"'), "Lore entries also expose their linked records");
 });
 
+test("r5.ui renders lore category accordions closed by default with cards addressable by exact id", () => {
+    const records = [
+        { id: "c1", title: "Celeste Rothwell", type: "character", source: { description: "A character.", linkedPieces: ["i1"], triggers: [], pinned: false, hidden: false, weight: 0, smartActivation: true }, asset: null },
+        { id: "i1", title: "Intimacy: Celeste Rothwell", type: "intimacy", source: { content: "intimacy content", triggers: [], linkedPieces: [], pinned: false, hidden: false, weight: 0, smartActivation: true }, asset: null },
+        { id: "l1", title: "Separate lore", type: "lore", source: { content: "lore content", triggers: [], linkedPieces: [], pinned: false, hidden: false, weight: 0, smartActivation: true }, asset: null }
+    ];
+    const html = renderFictionLabScenarioView({ scenario: { id: "s1", title: "T" }, records, images: [], activeTab: "Lore" });
+    assert.ok(html.includes("<details class=\"fl-lore-category\">"), "category accordion rendered");
+    assert.ok(!/<details class="fl-lore-category"[^>]*open/.test(html), "category accordions start closed");
+    assert.ok(html.includes('<article class="fl-lore-card" data-fl-record-id="i1"'), "intimacy card addressable by exact id");
+    assert.ok(html.includes('<article class="fl-lore-card" data-fl-record-id="l1"'), "lore card addressable by exact id");
+    assert.ok(html.includes('<article class="fl-lore-card" data-fl-record-id="c1"'), "character card addressable by exact id in Lore");
+    assert.ok(html.includes('data-fl-link-record-id="i1"'), "linked record button rendered");
+    assert.ok(html.includes("INTIMACY"), "intimacy category header present");
+    assert.ok(html.includes("LORE"), "lore category header present");
+    assert.ok(html.includes("CHARACTER"), "character category header present in Lore");
+});
+
 // ---------------------------------------------------------------------------
 // Entry management UI tests
 // ---------------------------------------------------------------------------

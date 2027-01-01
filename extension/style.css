@@ -432,14 +432,29 @@
 }
 
 /* ---- Modal / editor ---- */
+/*
+ * The entry editor is opened with `dialog.showModal()` (native HTMLDialogElement),
+ * so it enters the top layer and the user agent centres it on the actual viewport
+ * no matter how tall the scenario view or its record list is. Flex centring
+ * centres the panel inside the dialog; `::backdrop` dims and blurs the background.
+ * The inner `.fl-modal-backdrop` is only a fallback for non-modal display
+ * (delete confirmation) and is hidden when the dialog is natively open.
+ */
 .fl-modal {
-  position: absolute;
-  inset: 0;
   z-index: 1000;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: min(92vw, 46rem);
+  margin: auto;
   min-width: 0;
+}
+.fl-modal::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(2px);
+}
+.fl-modal[open] .fl-modal-backdrop {
+  display: none;
 }
 .fl-modal-backdrop {
   position: absolute;
@@ -451,15 +466,22 @@
   position: relative;
   width: min(92vw, 46rem);
   max-height: 85vh;
+  max-height: min(85vh, 90dvh);
   overflow: auto;
   background: var(--SmartThemeBodyColor, #eee);
   color: var(--SmartThemeHeaderColor, #000);
   border: 1px solid var(--SmartThemeBorderColor, #555);
   border-radius: 0.65rem;
   margin: 1rem;
+  margin-top: max(1rem, env(safe-area-inset-top));
+  margin-bottom: max(1rem, env(safe-area-inset-bottom));
   min-width: 0;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+}
+.fl-scroll-lock {
+  overflow: hidden !important;
 }
 .fl-modal-header {
   display: flex;
@@ -604,6 +626,9 @@ textarea.fl-field { min-height: 5rem; resize: vertical; }
   .fl-modal-panel {
     width: min(96vw, 42rem);
     margin: 0.5rem;
+    max-height: min(90vh, 95dvh);
+    margin-top: max(0.5rem, env(safe-area-inset-top));
+    margin-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
   .fl-modal-panel form { padding: 0.75rem; gap: 0.5rem; }
   .fl-toggle-row { gap: 0.75rem; flex-direction: column; }

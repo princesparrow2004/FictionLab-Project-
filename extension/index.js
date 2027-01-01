@@ -44,7 +44,6 @@ let blueprintLoadError = "";
 let blueprintStorage = null;
 let activeRawSourceHash = null;
 let blueprintChatKey = "";
-let fictionLabScenarioData = null;
 let lastEvaluation = null;
 let lastOverflowNotice = "";
 let lastInjectedPromptState = { sections: [] };
@@ -660,6 +659,79 @@ function buildFreshViewData(source, context) {
  *  */
 const scenarioViewBindings = new WeakMap();
 
+// ---------------------------------------------------------------------------
+// Entry editor: native dialog (HTMLDialogElement.showModal) placement helpers
+// ---------------------------------------------------------------------------
+
+/** Resolve one animation frame, falling back to a macrotask in environments
+ *  without `requestAnimationFrame` (for example headless test harnesses). */
+function nextFrame() {
+    return new Promise(resolve => (globalThis.requestAnimationFrame || globalThis.setTimeout)(resolve, 0));
+}
+
+/** Lock background scrolling while an editor dialog is modal. Native
+ *  `showModal()` already locks the document; this additionally pins the
+ *  scenario drawer's scroll root so the backdrop cannot be scrolled away from
+ *  under the editor. Call `unlockScenarioScroll` to restore. */
+function lockScenarioScroll(container) {
+    const docEl = globalThis.document?.documentElement;
+    const panel = globalThis.document?.getElementById?.("fl-runtime-panel");
+    const target = panel || docEl || container;
+    if (target?.classList) target.classList.add("fl-scroll-lock");
+    container.dataset.flEditorScrollTop = String(container.scrollTop ?? 0);
+}
+
+/** Restore background scrolling and the scenario view's scroll position. */
+function unlockScenarioScroll(container) {
+    const docEl = globalThis.document?.documentElement;
+    const panel = globalThis.document?.getElementById?.("fl-runtime-panel");
+    const target = panel || docEl || container;
+    if (target?.classList) target.classList.remove("fl-scroll-lock");
+    const saved = Number(container.dataset.flEditorScrollTop || 0);
+    if (Number.isFinite(saved)) container.scrollTop = saved;
+    delete container.dataset.flEditorScrollTop;
+}
+
+/** Open the entry editor as a native modal dialog centred on the viewport.
+ *  `triggerButton` is the Add/Edit button that opened the editor; focus
+ *  returns to it when the dialog closes. Idempotent per dialog element. */
+function openScenarioEditor(editor, triggerButton, container) {
+    if (editor.dataset.flEditorWired === "true") return;
+    editor.dataset.flEditorWired = "true";
+    editor._flTrigger = triggerButton;
+    lockScenarioScroll(container);
+    if (typeof editor.showModal === "function") editor.showModal();
+    else editor.open = true;
+    // Move keyboard focus into the editor immediately, at the title field.
+    const title = editor.querySelector("#fl-edit-title");
+    if (title) title.focus();
+    // Keep Enter-key form submits inside the dialog instead of navigating the
+    // host page; saves are handled by the delegated action handler.
+    const form = editor.querySelector("#fl-entry-editor-form");
+    if (form && !form.dataset.flEditorSubmitWired) {
+        form.dataset.flEditorSubmitWired = "true";
+        form.addEventListener("submit", event => event.preventDefault());
+    }
+    editor.addEventListener("close", () => closeScenarioEditor(editor, container));
+    editor.addEventListener("click", event => {
+        const backdrop = editor.querySelector(".fl-modal-backdrop");
+        if (event.target === editor || event.target === backdrop) editor.close();
+    });
+}
+
+/** Close an open editor dialog: restore focus to the initiating Add/Edit
+ *  button, restore the scenario view's scroll position and background
+ *  scrolling, then remove the dialog from the DOM. Used identically for
+ *  Escape, the close button, Cancel and backdrop dismissal. */
+function closeScenarioEditor(editor, container) {
+    const trigger = editor._flTrigger;
+    if (trigger && typeof trigger.focus === "function") {
+        try { trigger.focus({ preventScroll: true }); } catch { trigger.focus(); }
+    }
+    unlockScenarioScroll(container);
+    editor.remove();
+}
+
 export function renderScenarioViewInto(container, source, context, store) {
     if (!container) return;
     const fresh = buildFreshViewData(source, context);
@@ -691,15 +763,25 @@ export function renderScenarioViewInto(container, source, context, store) {
             if (linked) {
                 const id = linked.getAttribute("data-fl-link-record-id");
                 const fresh = buildFreshViewData(activeSource, activeContext);
+                // Reject missing or deleted records without changing the view.
                 if (!id || !fresh || !fresh.records.some(record => String(record.id) === id)) return;
                 scenarioViewActiveTab = "Lore";
                 renderScenarioViewInto(container, activeSource, activeContext, activeStore);
+                // Let the re-render paint before measuring positions.
+                await nextFrame();
                 const target = Array.from(container.querySelectorAll(".fl-lore-card[data-fl-record-id]"))
                     .find(element => element.getAttribute("data-fl-record-id") === id);
                 if (target) {
-                    target.open = true;
-                    target.scrollIntoView?.({ behavior: "smooth", block: "start" });
-                    target.focus?.();
+                    // Open the closest category accordion, not the card itself.
+                    const category = target.closest(".fl-lore-category");
+                    if (category) category.open = true;
+                    // Let the accordion expand before scrolling into view.
+                    await nextFrame();
+                    target.scrollIntoView?.({ behavior: "smooth", block: "start", inline: "nearest" });
+                    // Make the card keyboard-focusable and move focus there
+                    // without scrolling the page or closing the accordion.
+                    target.tabIndex = -1;
+                    try { target.focus?.({ preventScroll: true }); } catch { target.focus?.(); }
                 }
                 return;
             }
@@ -723,6 +805,8 @@ export function renderScenarioViewInto(container, source, context, store) {
                 if (action === "add-entry") {
                     if (container.querySelector("#fl-entry-editor, #fl-delete-confirm")) return;
                     container.insertAdjacentHTML("beforeend", renderEntryEditor({ mode: "add", types: FICTIONLAB_RECORD_TYPES }));
+                    const editor = container.querySelector("#fl-entry-editor");
+                    if (editor) openScenarioEditor(editor, actionBtn, container);
                     return;
                 }
                 if (action === "edit-entry") {
@@ -734,29 +818,22 @@ export function renderScenarioViewInto(container, source, context, store) {
                     const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
                     if (!record) throw new Error("Unknown record ID.");
                     container.insertAdjacentHTML("beforeend", renderEntryEditor({ mode: "edit", record, types: FICTIONLAB_RECORD_TYPES }));
-                    // Wait for the Edit Entry form to mount in the DOM, then
-                    // smoothly scroll the drawer's scroll container so the form
-                    // is visible without moving the background SillyTavern page.
-                    await new Promise(resolve => requestAnimationFrame(resolve));
                     const editor = container.querySelector("#fl-entry-editor");
-                    const panel = document.getElementById("fl-runtime-panel");
-                    if (editor && panel) {
-                        const editorRect = editor.getBoundingClientRect();
-                        const panelRect = panel.getBoundingClientRect();
-                        const editorTop = editorRect.top - panelRect.top + panel.scrollTop;
-                        const editorBottom = editorRect.bottom - panelRect.top + panel.scrollTop;
-                        const alreadyVisible = editorTop >= 0 && editorBottom <= panelRect.height;
-                        if (!alreadyVisible) {
-                            panel.scrollTo({ top: editorTop, behavior: "smooth" });
-                        }
-                    }
+                    if (editor) openScenarioEditor(editor, actionBtn, container);
                     return;
                 }
                 if (action === "close-editor" || action === "cancel-delete") {
-                    // Remove all modal-related elements from the container.
-                    for (const sel of ["#fl-entry-editor", "#fl-delete-confirm", ".fl-modal-backdrop", ".fl-modal-panel"]) {
-                        const el = container.querySelector(sel);
-                        if (el) el.remove();
+                    const editor = container.querySelector("#fl-entry-editor");
+                    if (editor) {
+                        // `close()` runs the shared close listener which
+                        // restores focus, scroll position and background
+                        // scrolling, then removes the dialog.
+                        editor.close();
+                    } else {
+                        // Delete confirmation has no shared close listener:
+                        // remove it directly.
+                        const confirm = container.querySelector("#fl-delete-confirm");
+                        if (confirm) confirm.remove();
                     }
                     return;
                 }
@@ -771,8 +848,12 @@ export function renderScenarioViewInto(container, source, context, store) {
                     });
                     // Re-render from fresh persisted state; the editor is
                     // replaced by the fresh view (never left in a stale state).
+                    // Preserve the scenario view's scroll position across the
+                    // replace (innerHTML resets it).
                     if (scenarioViewBindings.get(container)?.source === activeSource) {
+                        const scrollTop = container.scrollTop;
                         renderScenarioViewInto(container, activeSource, activeContext, activeStore);
+                        container.scrollTop = scrollTop;
                     }
                     return;
                 }
@@ -1034,9 +1115,6 @@ function mountDrawer() {
             if (!fenceStillCurrent()) return;
             await setBlueprint(sourceToBind, rawSourceText, suppliedIndex);
             if (!fenceStillCurrent()) return;
-            fictionLabScenarioData = enriched.ok
-                ? { scenario: enriched.scenario, records: enriched.records, images: enriched.images, tabsData: enriched.source?.tabsData ?? null }
-                : { ...scenarioViewDataFromBlueprint(unwrapped), tabsData: unwrapped?.tabsData ?? null };
             renderScenarioView(drawer);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
             drawer.querySelector("#fl-runtime-trace").classList.remove("fl-runtime-error");
@@ -1070,7 +1148,6 @@ function mountDrawer() {
             const detachEpoch = ++chatEpoch;
             await detachScenarioFromChat(context, clearFictionLabPrompts);
             if (detachEpoch !== chatEpoch || detachChatKey !== getChatKey(getContext())) return;
-            fictionLabScenarioData = null;
             resetScenarioViewTab();
             blueprint = null;
             blueprintLoadError = "";
@@ -1627,7 +1704,6 @@ if (typeof globalThis.jQuery === "function") {
         const onChange = async () => {
             chatEpoch++;
             for (const controller of activeCompactionControllers.values()) controller.abort("chat-changed");
-            fictionLabScenarioData = null;
             resetScenarioViewTab();
             const nextContext = getContext();
             activeChatKey = getChatKey(nextContext);
