@@ -438,7 +438,11 @@ export function createConversationMemoryController({ getContext, store, onStatus
             memory.claims = memory.claims.filter(item => item.id !== claimId);
             if (count === memory.claims.length) throw new Error("Claim no longer exists in this chat.");
             const ids = new Set(memory.claims.map(item => item.id));
-            memory.summaries = memory.summaries.map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => ids.has(id)) })).filter(summary => summary.claimIds.length);
+            memory.summaries = memory.summaries.map(summary => {
+                const claimIds = summary.claimIds.filter(id => ids.has(id));
+                return { ...summary, claimIds,
+                    ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+            }).filter(summary => summary.claimIds.length);
         }, "Claim deleted from current memory. This was not permanent erasure.");
     }
     async function eraseClaim(claimId, confirmed) {
