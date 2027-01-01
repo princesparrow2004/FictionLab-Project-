@@ -86,8 +86,29 @@ export function createScenarioLockStore(options = {}) {
 }
 
 let defaultStore;
+const volatileLocks = new Map();
+const volatileLockStore = Object.freeze({
+    async claim(context, scenarioId, contentHash) {
+        const owner = ownerFor(context), key = String(scenarioId), current = volatileLocks.get(key);
+        if (current && current.ownerKey !== owner.ownerKey) throw Object.assign(new Error("Scenario is locked to another chat."), { code: "scenario-locked", lock: current });
+        const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), updatedAt: new Date().toISOString() };
+        volatileLocks.set(key, lock);
+        return { lock, created: !current };
+    },
+    async release(context, scenarioId) {
+        const owner = ownerFor(context), current = volatileLocks.get(String(scenarioId));
+        if (current?.ownerKey !== owner.ownerKey) return false;
+        volatileLocks.delete(String(scenarioId)); return true;
+    },
+    async verify(context, scenarioId) {
+        const owner = ownerFor(context), lock = volatileLocks.get(String(scenarioId)) || null;
+        return { ok: !lock || lock.ownerKey === owner.ownerKey, lock };
+    }
+});
+
 export function getScenarioLockStore(options = {}) {
     if (options.lockStore) return options.lockStore;
+    if (options.volatileStorage === true) return volatileLockStore;
     if (options.stateStore?.indexedDB) return createScenarioLockStore({ ...options, indexedDB: options.stateStore.indexedDB });
     defaultStore ||= createScenarioLockStore(options);
     return defaultStore;
