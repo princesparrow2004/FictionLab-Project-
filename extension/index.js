@@ -198,6 +198,8 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
     const context = getContext();
+    const expectedEpoch = chatEpoch;
+    const expectedChatKey = getChatKey(context);
     // Fail closed: validate host identity before any blueprint or state write.
     const identity = resolveScenarioImportIdentity(context);
     if (!identity.valid) {
@@ -209,10 +211,14 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
         normalizedIndex: suppliedIndex,
         initializeState: true
     });
-    activeRawSourceHash = result.binding.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
+    const nextRawSourceHash = result.binding.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
+    if (expectedEpoch !== chatEpoch || expectedChatKey !== getChatKey(getContext())) {
+        return { binding: result.binding, state: result.state, status: result.status };
+    }
+    activeRawSourceHash = nextRawSourceHash;
     blueprintLoadError = "";
     blueprint = deepFreeze(structuredClone(source));
-    blueprintChatKey = getChatKey(context);
+    blueprintChatKey = expectedChatKey;
     renderStatus();
     renderAdapterControls();
     renderBlueprintViewer();
@@ -652,35 +658,42 @@ function buildFreshViewData(source, context) {
  *  always reflects the persisted mutation. `store` is an optional playthrough
  *  state store override (used by tests; production uses the module store).
  *  */
+const scenarioViewBindings = new WeakMap();
+
 export function renderScenarioViewInto(container, source, context, store) {
     if (!container) return;
     const fresh = buildFreshViewData(source, context);
     if (!fresh || !fresh.scenario) {
+        scenarioViewBindings.delete(container);
         container.innerHTML = `<div class="fl-empty-state"><p class="fl-empty">No FictionLab scenario is bound to this chat. Import a scenario to view Details, Story, Lore and Settings.</p></div>`;
-        container.dataset.flScenarioViewWired = "false";
         return;
     }
+    scenarioViewBindings.set(container, { source, context, store });
     const state = readChatState(context);
     const tabsData = fresh.tabsData || {};
     const personaName = resolvePersonaName(context);
     const editsSummary = state ? computeEditsSummary(state) : null;
-    const commitState = (ctx, src, next) => replaceChatState(ctx, src, next, store ? { store } : {});
     container.innerHTML = renderFictionLabScenarioView({
         scenario: fresh.scenario, records: fresh.records, images: fresh.images, tabsData,
         activeTab: scenarioViewActiveTab, personaName, editsSummary
     });
     // Install exactly one delegated click listener per container element.
     // innerHTML replaces children but not the container, so the listener
-    // survives re-renders without accumulating.
+    // survives re-renders without accumulating and reads the latest binding
+    // from scenarioViewBindings so chat switches/detaches never hit stale state.
     if (container.dataset.flScenarioViewWired !== "true") {
         container.addEventListener("click", async event => {
+            const binding = scenarioViewBindings.get(container);
+            if (!binding) return;
+            const { source: activeSource, context: activeContext, store: activeStore } = binding;
+            const commitState = (ctx, src, next) => replaceChatState(ctx, src, next, activeStore ? { store: activeStore } : {});
             const linked = event.target.closest("[data-fl-link-record-id]");
             if (linked) {
                 const id = linked.getAttribute("data-fl-link-record-id");
-                const fresh = buildFreshViewData(source, context);
+                const fresh = buildFreshViewData(activeSource, activeContext);
                 if (!id || !fresh || !fresh.records.some(record => String(record.id) === id)) return;
                 scenarioViewActiveTab = "Lore";
-                renderScenarioViewInto(container, source, context);
+                renderScenarioViewInto(container, activeSource, activeContext, activeStore);
                 const target = Array.from(container.querySelectorAll(".fl-lore-card[data-fl-record-id]"))
                     .find(element => element.getAttribute("data-fl-record-id") === id);
                 if (target) {
@@ -697,7 +710,7 @@ export function renderScenarioViewInto(container, source, context, store) {
                 const tab = tabButton.getAttribute("data-fl-tab");
                 if (tab && TABS.includes(tab)) {
                     scenarioViewActiveTab = tab;
-                    renderScenarioViewInto(container, source, context);
+                    renderScenarioViewInto(container, activeSource, activeContext, activeStore);
                 }
                 return;
             }
@@ -715,9 +728,9 @@ export function renderScenarioViewInto(container, source, context, store) {
                 if (action === "edit-entry") {
                     if (!recordId) throw new Error("No record ID.");
                     if (container.querySelector("#fl-entry-editor, #fl-delete-confirm")) return;
-                    const state = readChatState(context);
+                    const state = readChatState(activeContext);
                     if (!state) throw new Error("Playthrough state not loaded.");
-                    const fresh = buildFreshViewData(source, context);
+                    const fresh = buildFreshViewData(activeSource, activeContext);
                     const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
                     if (!record) throw new Error("Unknown record ID.");
                     container.insertAdjacentHTML("beforeend", renderEntryEditor({ mode: "edit", record, types: FICTIONLAB_RECORD_TYPES }));
@@ -754,59 +767,69 @@ export function renderScenarioViewInto(container, source, context, store) {
                     const isEdit = action === "save-edit";
                     if (isEdit && !recordId) throw new Error("No record ID for edit.");
                     const next = await applyScenarioViewAction({
-                        context, source, action, recordId: isEdit ? recordId : undefined, entry, commitState
+                        context: activeContext, source: activeSource, action, recordId: isEdit ? recordId : undefined, entry, commitState
                     });
                     // Re-render from fresh persisted state; the editor is
                     // replaced by the fresh view (never left in a stale state).
-                    renderScenarioViewInto(container, source, context);
+                    if (scenarioViewBindings.get(container)?.source === activeSource) {
+                        renderScenarioViewInto(container, activeSource, activeContext, activeStore);
+                    }
                     return;
                 }
                 if (action === "toggle-pin" || action === "toggle-hide" || action === "toggle-smart") {
-                    const next = await applyScenarioViewAction({ context, source, action, recordId, commitState });
-                    renderScenarioViewInto(container, source, context);
+                    const next = await applyScenarioViewAction({ context: activeContext, source: activeSource, action, recordId, commitState });
+                    if (scenarioViewBindings.get(container)?.source === activeSource) {
+                        renderScenarioViewInto(container, activeSource, activeContext, activeStore);
+                    }
                     return;
                 }
                 if (action === "delete-entry") {
                     if (!recordId) throw new Error("No record ID.");
-                    const fresh = buildFreshViewData(source, context);
+                    const fresh = buildFreshViewData(activeSource, activeContext);
                     const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
                     container.insertAdjacentHTML("beforeend", renderDeleteConfirm(record ? record.title : recordId, recordId));
                     return;
                 }
                 if (action === "execute-delete") {
                     if (!recordId) throw new Error("No record ID.");
-                    const next = await applyScenarioViewAction({ context, source, action: "delete", recordId, commitState });
-                    renderScenarioViewInto(container, source, context);
-                    for (const sel of ["#fl-delete-confirm", ".fl-modal-backdrop", ".fl-modal-panel"]) {
-                        const el = container.querySelector(sel);
-                        if (el) el.remove();
+                    const next = await applyScenarioViewAction({ context: activeContext, source: activeSource, action: "delete", recordId, commitState });
+                    if (scenarioViewBindings.get(container)?.source === activeSource) {
+                        renderScenarioViewInto(container, activeSource, activeContext, activeStore);
+                        for (const sel of ["#fl-delete-confirm", ".fl-modal-backdrop", ".fl-modal-panel"]) {
+                            const el = container.querySelector(sel);
+                            if (el) el.remove();
+                        }
                     }
                     return;
                 }
                 if (action === "bulk-pin" || action === "bulk-unpin") {
-                    const fresh = buildFreshViewData(source, context);
+                    const fresh = buildFreshViewData(activeSource, activeContext);
                     const ids = fresh ? fresh.records.map(r => String(r.id)) : [];
-                    const next = await applyScenarioViewAction({ context, source, action, recordIds: ids, commitState });
-                    renderScenarioViewInto(container, source, context);
+                    const next = await applyScenarioViewAction({ context: activeContext, source: activeSource, action, recordIds: ids, commitState });
+                    if (scenarioViewBindings.get(container)?.source === activeSource) {
+                        renderScenarioViewInto(container, activeSource, activeContext, activeStore);
+                    }
                     return;
                 }
                 if (action === "export-scenario") {
-                    const current = readChatState(context);
+                    const current = readChatState(activeContext);
                     if (!current) throw new Error("Playthrough state not loaded.");
-                    const effective = buildEffectiveScenario(source, current);
+                    const effective = buildEffectiveScenario(activeSource, current);
                     const exportBlob = new Blob([JSON.stringify(effective, null, 2)], { type: "application/json" });
                     const url = URL.createObjectURL(exportBlob);
                     const a = document.createElement("a");
                     a.href = url;
-                    a.download = `fictionlab-scenario-modified-${String(source.id || "scenario")}.json`;
+                    a.download = `fictionlab-scenario-modified-${String(activeSource.id || "scenario")}.json`;
                     a.click();
                     URL.revokeObjectURL(url);
                     return;
                 }
                 if (action === "reset-scenario") {
                     if (!globalThis.confirm("Reset all scenario changes for this chat? This restores the immutable blueprint and cannot be undone.")) return;
-                    const next = await applyScenarioViewAction({ context, source, action: "reset-scenario", commitState });
-                    renderScenarioViewInto(container, source, context);
+                    const next = await applyScenarioViewAction({ context: activeContext, source: activeSource, action: "reset-scenario", commitState });
+                    if (scenarioViewBindings.get(container)?.source === activeSource) {
+                        renderScenarioViewInto(container, activeSource, activeContext, activeStore);
+                    }
                     return;
                 }
             } catch (error) {
@@ -1040,32 +1063,44 @@ function mountDrawer() {
     });
     drawer.querySelector("#fl-backup-import-button").addEventListener("click",()=>drawer.querySelector("#fl-backup-import").click());
     drawer.querySelector("#fl-detach-scenario-button").addEventListener("click", async () => {
-        const context = getContext();
-        if (!globalThis.confirm("Detach the FictionLab scenario from this chat? Stored blueprints will not be deleted.")) return;
-        await detachScenarioFromChat(context, clearFictionLabPrompts);
-        fictionLabScenarioData = null;
-        resetScenarioViewTab();
-        blueprint = null;
-        blueprintLoadError = "";
-        activeRawSourceHash = null;
-        lastEvaluation = null;
-        renderStatus();
-        renderScenarioCard();
-        renderBlueprintViewer(drawer);
-        renderScenarioView(drawer);
-        drawer.querySelector("#fl-runtime-trace").textContent = "Scenario detached from this chat. Stored blueprints were preserved.";
+        try {
+            const context = getContext();
+            const detachChatKey = getChatKey(context);
+            if (!globalThis.confirm("Detach the FictionLab scenario from this chat? Stored blueprints will not be deleted.")) return;
+            const detachEpoch = ++chatEpoch;
+            await detachScenarioFromChat(context, clearFictionLabPrompts);
+            if (detachEpoch !== chatEpoch || detachChatKey !== getChatKey(getContext())) return;
+            fictionLabScenarioData = null;
+            resetScenarioViewTab();
+            blueprint = null;
+            blueprintLoadError = "";
+            blueprintChatKey = "";
+            activeRawSourceHash = null;
+            lastEvaluation = null;
+            renderStatus();
+            renderScenarioCard();
+            renderBlueprintViewer(drawer);
+            renderScenarioView(drawer);
+            drawer.querySelector("#fl-runtime-trace").textContent = "Scenario detached from this chat. Stored blueprints were preserved.";
+        } catch (error) { showImportError(error); }
     });
     drawer.querySelector("#fl-backup-import").addEventListener("change",async event=>{
         try{
             const file=event.target.files?.[0];if(!file)return;
+            const restoreContext=getContext();
+            const restoreChatKey=getChatKey(restoreContext);
+            const restoreEpoch=++chatEpoch;
+            const stillCurrent=()=>restoreEpoch===chatEpoch&&restoreChatKey===getChatKey(getContext());
             const backup=JSON.parse(await readScenarioFileText(file));
+            if(!stillCurrent())return;
             const accepted=globalThis.confirm("Restore this backup into the current chat? Existing scenario binding and playthrough state will be overwritten. Raw source may contain an unrelated homepage packet.");
-            if(!accepted)return;
-            const restored=await restoreScenarioBackup(getContext(),backup,getBlueprintStorage(),{confirmed:true});
+            if(!accepted||!stillCurrent())return;
+            const restored=await restoreScenarioBackup(restoreContext,backup,getBlueprintStorage(),{confirmed:true});
+            if(!stillCurrent())return;
             blueprint=deepFreeze(restored.source);activeRawSourceHash=restored.binding.rawSourceHash;blueprintChatKey=restored.chatId;
             activeChatKey=getChatKey(getContext());lastEvaluation=null;
             renderStatus();renderAdapterControls();renderScenarioCard();renderBlueprintViewer(drawer);renderPlaythroughSnapshots(drawer);
-            const dateControl=drawer.querySelector("#fl-story-date");if(dateControl)dateControl.value=readChatState(getContext()).currentStoryDate||"";
+            const dateControl=drawer.querySelector("#fl-story-date");if(dateControl)dateControl.value=readChatState(getContext())?.currentStoryDate||"";
             globalThis.toastr?.success?.("FictionLab backup restored into this chat.","FictionLab");
         }catch(error){showImportError(error);}finally{event.target.value="";}
     });
@@ -1428,7 +1463,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                     if (!requestIsOwned()) return;
                     const latestState=latestIdentity.valid?readChatState(latest,blueprint)||{}:{};
                     const latestBudget=currentMemoryPromptBudget(latest,providerLimit,reservedTokens);
-                    const recent=(fresh?.sources||[]).slice(-8).map(item=>item.text).join("\n").slice(0,12000);
+                    const recent=(fresh?.sources||[]).slice(-8).map(item=>item.text).join("\n").slice(-12000);
                     const chapterKey=typeof latestState.currentChapterKey==="string"?latestState.currentChapterKey:
                         (typeof latestState.currentSceneKey==="string"?latestState.currentSceneKey:undefined);
                     const explicitIds=Array.isArray(latestState.conversationMemoryClaimIds)?latestState.conversationMemoryClaimIds.filter(x=>typeof x==="string").slice(0,40):[];
@@ -1635,6 +1670,9 @@ if (typeof globalThis.jQuery === "function") {
             const current = getContext();
             if (!blueprint || getChatKey(current) !== blueprintChatKey) return;
             const state = readChatState(current);
+            if (!state) return;
+            const refreshEpoch = chatEpoch;
+            const refreshChatKey = getChatKey(current);
             const adapter = getScenarioAdapterConfig(blueprint);
             const result = resolveStoryDateForEvaluation(current.chat || [], state, adapter.dateExtractor || null);
             const dateControl = document.getElementById("fl-story-date");
@@ -1644,6 +1682,7 @@ if (typeof globalThis.jQuery === "function") {
             state.currentStoryDateSource = result.source;
             try { await persistChatState(current); }
             catch (error) { console.warn("[FictionLab] Story-date refresh was not persisted:", error); return; }
+            if (refreshEpoch !== chatEpoch || refreshChatKey !== getChatKey(getContext())) return;
             if (lastEvaluation) {
                 lastEvaluation.currentStoryDate = result.date;
                 lastEvaluation.currentStoryDateSource = result.source;

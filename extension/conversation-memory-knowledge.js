@@ -68,16 +68,111 @@ function uniqueRegistry(source) {
     }
     return { byId, aliasOwners };
 }
-function resolveCandidate(candidate, groups, sourceMap) {
+function buildUnambiguousMentionKeys(registry, candidateKey) {
+    const keyOwners = new Map();
+    const addOwner = (rawKey, id) => {
+        const key = normalizeAlias(rawKey);
+        if (!key) return;
+        const owners = keyOwners.get(key) || new Set();
+        owners.add(id);
+        keyOwners.set(key, owners);
+    };
+    for (const item of registry.byId.values()) {
+        if (bounded(item.name, 240)) {
+            addOwner(item.name, item.id);
+            const nameTokens = normalizeAlias(item.name).split(" ").filter(Boolean);
+            if (nameTokens.length >= 2) {
+                const surname = nameTokens[nameTokens.length - 1];
+                if (surname.length >= 2) addOwner(surname, item.id);
+            }
+        }
+        for (const alias of item.aliases) {
+            addOwner(alias, item.id);
+            const tokens = normalizeAlias(alias).split(" ").filter(Boolean);
+            if (tokens.length === 2 && tokens[0] === candidateKey && tokens[1].length >= 2) {
+                addOwner(tokens[1], item.id);
+            }
+        }
+    }
+    const byOwner = new Map();
+    for (const [key, owners] of keyOwners) {
+        if (owners.size !== 1) continue;
+        const ownerId = [...owners][0];
+        const list = byOwner.get(ownerId) || [];
+        list.push(key);
+        byOwner.set(ownerId, list);
+    }
+    return byOwner;
+}
+function buildOrderedSources(sourceMap) {
+    const byOrdinal = new Map();
+    for (const source of sourceMap.values()) {
+        if (Number.isSafeInteger(source?.sourceOrdinal) && source.sourceOrdinal >= 0) {
+            byOrdinal.set(source.sourceOrdinal, source);
+        }
+    }
+    return byOrdinal;
+}
+function disambiguateAliasBackward(candidateKey, candidateIds, currentOrdinal, sourcesByOrdinal, registry, normalizedTextCache) {
+    const candidates = [...candidateIds].sort();
+    const mentionKeysByOwner = buildUnambiguousMentionKeys(registry, candidateKey);
+    const candidateKeys = candidates
+        .map(id => [id, mentionKeysByOwner.get(id) || []])
+        .filter(([, keys]) => keys.length > 0);
+    if (!candidateKeys.length || !Number.isSafeInteger(currentOrdinal) || currentOrdinal < 0) {
+        return { id: null, status: "ambiguous", reason: "ambiguous-no-prior-mention", candidates };
+    }
+    for (let ordinal = currentOrdinal; ordinal >= 0; ordinal--) {
+        const src = sourcesByOrdinal.get(ordinal);
+        if (!src || typeof src.text !== "string" || !src.text.length) continue;
+        let padded = normalizedTextCache.get(ordinal);
+        if (padded === undefined) {
+            padded = " " + normalizeAlias(src.text) + " ";
+            normalizedTextCache.set(ordinal, padded);
+        }
+        const matched = [];
+        for (const [id, keys] of candidateKeys) {
+            if (keys.some(key => padded.includes(" " + key + " "))) matched.push(id);
+        }
+        if (matched.length === 1) {
+            return { id: matched[0], status: "resolved", disambiguated: true, disambiguatedAtOrdinal: ordinal, candidates };
+        }
+        if (matched.length > 1) {
+            return { id: null, status: "ambiguous", reason: "ambiguous-same-turn-tie", candidates, matchedCandidates: matched.sort(), ordinal };
+        }
+    }
+    return { id: null, status: "ambiguous", reason: "ambiguous-no-prior-mention", candidates };
+}
+function maxGroupOrdinal(groups) {
+    let max = -1;
+    for (const group of groups) for (const ref of group) {
+        if (Number.isSafeInteger(ref?.sourceOrdinal) && ref.sourceOrdinal > max) max = ref.sourceOrdinal;
+    }
+    return max;
+}
+function resolveCandidate(candidate, groups, sourceMap, context = null) {
     if (!bounded(candidate, 240) || !Array.isArray(groups) || !groups.length) return { id: null, status: "unresolved" };
     const resolvedByGroup = [], key = normalizeAlias(candidate);
+    const currentOrdinal = maxGroupOrdinal(groups);
+    const sourcesByOrdinal = context?.sourcesByOrdinal || buildOrderedSources(sourceMap);
+    const normalizedTextCache = context?.normalizedTextCache || new Map();
+    let disambiguated = false;
+    let disambiguatedAtOrdinal = null;
     for (const group of groups) {
         const resolved = new Set();
         for (const ref of group) {
             const registry = uniqueRegistry(sourceMap.get(ref.messageId));
             if (!registry) return { id: null, status: "unresolved" };
             const owners = registry.aliasOwners.get(key);
-            if (owners?.size > 1) return { id: null, status: "ambiguous" };
+            if (owners?.size > 1) {
+                if (!aliasOccurs(ref.evidenceQuote, candidate)) continue;
+                const backward = disambiguateAliasBackward(key, owners, currentOrdinal, sourcesByOrdinal, registry, normalizedTextCache);
+                if (!backward.id) return backward;
+                disambiguated = true;
+                disambiguatedAtOrdinal = backward.disambiguatedAtOrdinal;
+                resolved.add(backward.id);
+                continue;
+            }
             if (owners?.size === 1 && aliasOccurs(ref.evidenceQuote, candidate)) resolved.add([...owners][0]);
         }
         if (resolved.size !== 1) return { id: null, status: resolved.size > 1 ? "ambiguous" : "unresolved" };
@@ -91,19 +186,35 @@ function resolveCandidate(candidate, groups, sourceMap) {
             return { id: null, status: "unresolved" };
         }
     }
-    return { id, status: "resolved" };
+    return disambiguated ? { id, status: "resolved", disambiguated: true, disambiguatedAtOrdinal } : { id, status: "resolved" };
 }
-function resolveRecipientCandidate(candidate, groups, sourceMap) {
+function resolveRecipientCandidate(candidate, groups, sourceMap, context = null) {
     if (!bounded(candidate, 240)) return { id: null, status: "unresolved" };
     const key = normalizeAlias(candidate), ids = new Set();
+    const currentOrdinal = maxGroupOrdinal(groups);
+    const sourcesByOrdinal = context?.sourcesByOrdinal || buildOrderedSources(sourceMap);
+    const normalizedTextCache = context?.normalizedTextCache || new Map();
+    let disambiguated = false;
+    let disambiguatedAtOrdinal = null;
     for (const group of groups) for (const ref of group) {
         const registry = uniqueRegistry(sourceMap.get(ref.messageId));
         if (!registry) return { id: null, status: "unresolved" };
         const owners = registry.aliasOwners.get(key);
-        if (owners?.size > 1) return { id: null, status: "ambiguous" };
+        if (owners?.size > 1) {
+            const backward = disambiguateAliasBackward(key, owners, currentOrdinal, sourcesByOrdinal, registry, normalizedTextCache);
+            if (!backward.id) return backward;
+            if (ref.recipientId === backward.id) {
+                disambiguated = true;
+                disambiguatedAtOrdinal = backward.disambiguatedAtOrdinal;
+                ids.add(backward.id);
+            }
+            continue;
+        }
         if (owners?.size === 1 && ref.recipientId === [...owners][0]) ids.add([...owners][0]);
     }
-    return ids.size === 1 ? { id: [...ids][0], status: "resolved" } : { id: null, status: "unresolved" };
+    if (ids.size !== 1) return { id: null, status: "unresolved" };
+    const id = [...ids][0];
+    return disambiguated ? { id, status: "resolved", disambiguated: true, disambiguatedAtOrdinal } : { id, status: "resolved" };
 }
 function sourceIndex(sources, identity) {
     if (!Array.isArray(sources) || !identity?.valid) return null;
@@ -354,8 +465,23 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
     const descriptorOwned = sourceMap && ownedRangeIndex(descriptorRanges, identity, sourceMap);
     if (!identity?.valid || !claims || !sourceMap || !owned || !descriptorOwned ||
         !proposals || typeof proposals !== "object" || Array.isArray(proposals)) {
-        return { accepted: { observations, disclosures, transitions }, rejected: [{ index: -1, kind: "batch", reason: "invalid-context" }] };
+        return { accepted: { observations, disclosures, transitions }, rejected: [{ index: -1, kind: "batch", reason: "invalid-context" }], skipped };
     }
+    const disambiguationContext = {
+        sourcesByOrdinal: buildOrderedSources(sourceMap),
+        normalizedTextCache: new Map()
+    };
+    const buildSkippedIdentityWarning = (kind, index, reason, candidate, resolution) => ({
+        kind,
+        index,
+        reason,
+        skippable: true,
+        ...(bounded(candidate, 240) ? { candidate } : {}),
+        ...(resolution?.reason ? { disambiguation: resolution.reason } : {}),
+        ...(Array.isArray(resolution?.candidates) && resolution.candidates.length ? { candidates: resolution.candidates } : {}),
+        ...(Array.isArray(resolution?.matchedCandidates) && resolution.matchedCandidates.length ? { matchedCandidates: resolution.matchedCandidates } : {}),
+        ...(Number.isSafeInteger(resolution?.ordinal) ? { matchedAtOrdinal: resolution.ordinal } : {})
+    });
     const seen = new Set();
     const reject = (kind, index, reason) => rejected.push({ kind, index, reason });
     const rawObservations = Array.isArray(proposals.observations) ? proposals.observations : [];
@@ -363,7 +489,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
     const rawTransitions = Array.isArray(proposals.knowledgeTransitions) ? proposals.knowledgeTransitions : [];
     if (rawObservations.length > KNOWLEDGE_LIMITS.maxObservations ||
         rawDisclosures.length > KNOWLEDGE_LIMITS.maxDisclosures || rawTransitions.length > KNOWLEDGE_LIMITS.maxTransitions) {
-        return { accepted: { observations, disclosures, transitions }, rejected: [{ index: -1, kind: "batch", reason: "record-limit-exceeded" }] };
+        return { accepted: { observations, disclosures, transitions }, rejected: [{ index: -1, kind: "batch", reason: "record-limit-exceeded" }], skipped };
     }
     for (let index = 0; index < rawObservations.length; index++) {
         const item = rawObservations[index], claim = claims.get(item?.claimId);
@@ -385,15 +511,17 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         if ((item.limitations || []).some(value => !checked.groups.flat().some(ref => ref.evidenceQuote.includes(value)))) {
             reject("observation", index, "limitation-not-exactly-source-supported"); continue;
         }
-        const character = resolveCandidate(item.characterCandidate, checked.groups, sourceMap);
+        const character = resolveCandidate(item.characterCandidate, checked.groups, sourceMap, disambiguationContext);
         if (!character.id) {
-            // An ambiguous known alias (multiple registered matches) is a
-            // false/uncertain identity claim and fails closed. A genuinely
-            // unresolved candidate (for example an unnamed background NPC such
-            // as "Attendant") is not a known character at all, so the record is
-            // skipped as a structured warning instead of aborting the chunk.
-            if (character.status === "ambiguous") { reject("observation", index, "observation-character-identity-unresolved"); continue; }
-            skipped.push({ kind: "observation", index, reason: "observation-character-identity-unresolved", skippable: true }); continue;
+            // An unresolvable ambiguous alias (zero prior unambiguous mentions
+            // or a same-turn tie) or a genuinely unresolved candidate (unnamed
+            // background NPC) skips ONLY this record as a structured warning
+            // instead of aborting the chunk and discarding valid core claims.
+            skipped.push(buildSkippedIdentityWarning(
+                "observation", index, "observation-character-identity-unresolved",
+                item.characterCandidate, character
+            ));
+            continue;
         }
         const status = "source-grounded-review-required";
         const record = {
@@ -416,31 +544,52 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("disclosure", index, checked.error || "support-not-linked-to-claim"); continue; }
-        const resolvedProvider = resolveCandidate(item.providerCandidate, checked.groups, sourceMap);
+        const resolvedProvider = resolveCandidate(item.providerCandidate, checked.groups, sourceMap, disambiguationContext);
         const providerKnown = resolvedProvider.status === "resolved";
         const provider = providerKnown && claim.reportedSpeakerCharacterId === resolvedProvider.id &&
             typeof claim.reportedSpeakerStatus === "string" && claim.reportedSpeakerStatus.startsWith("resolved-from-host-registry")
             ? resolvedProvider : { id: null, status: "unresolved" };
-        const recipients = item.recipientCandidates.map(candidate => resolveRecipientCandidate(candidate, checked.groups, sourceMap));
+        const recipients = item.recipientCandidates.map(candidate =>
+            resolveRecipientCandidate(candidate, checked.groups, sourceMap, disambiguationContext));
         const recipientIds = [...new Set(recipients.map(result => result.id).filter(Boolean))].sort();
         const allRecipientsResolved = recipients.every(result => Boolean(result.id));
         const uniqueRecipients = allRecipientsResolved &&
             recipientIds.length === recipients.length &&
             recipientIds.length === item.recipientCandidates.length;
         if (!provider.id) {
-            // Claimed a known character ID but it does not match the claim's
+            // If backward disambiguation resolved an ambiguous alias, but the
+            // claim itself had no resolved speaker ID (null/undefined), skip
+            // rather than falsely classifying it as a fabricated ID mismatch.
+            if (providerKnown && resolvedProvider.disambiguated && claim.reportedSpeakerCharacterId == null) {
+                skipped.push(buildSkippedIdentityWarning(
+                    "disclosure", index, "provider-or-recipient-identity-unresolved",
+                    item.providerCandidate, { reason: "disambiguated-claim-speaker-unresolved" }
+                ));
+                continue;
+            }
+            // Claimed a known character ID that does not match the claim's
             // reported speaker → fail closed (fabricated identity).
             if (providerKnown) { reject("disclosure", index, "provider-or-recipient-identity-mismatch"); continue; }
-            // Multiple registered aliases matched → ambiguous, fail closed.
-            if (resolvedProvider.status === "ambiguous") { reject("disclosure", index, "provider-or-recipient-identity-unresolved"); continue; }
-            // Genuinely unresolved candidate (unnamed background NPC such as
-            // "Attendant") → skip as a structured warning, keep the chunk.
-            skipped.push({ kind: "disclosure", index, reason: "provider-or-recipient-identity-unresolved", skippable: true }); continue;
+            // Unresolvable ambiguous alias (no prior mention or same-turn tie)
+            // or genuinely unresolved candidate (unnamed background NPC) →
+            // skip ONLY this record as a structured warning, keep the chunk.
+            skipped.push(buildSkippedIdentityWarning(
+                "disclosure", index, "provider-or-recipient-identity-unresolved",
+                item.providerCandidate, resolvedProvider
+            ));
+            continue;
         }
         if (!uniqueRecipients) {
             if (!allRecipientsResolved) {
-                // An unresolved recipient (unnamed background NPC) → skip.
-                skipped.push({ kind: "disclosure", index, reason: "provider-or-recipient-identity-unresolved", skippable: true }); continue;
+                const unresolvedIndex = recipients.findIndex(result => !result.id);
+                const unresolvedCandidate = unresolvedIndex >= 0 ? item.recipientCandidates[unresolvedIndex] : undefined;
+                const unresolvedResult = unresolvedIndex >= 0 ? recipients[unresolvedIndex] : null;
+                // Unresolvable ambiguous alias or unnamed background NPC → skip.
+                skipped.push(buildSkippedIdentityWarning(
+                    "disclosure", index, "provider-or-recipient-identity-unresolved",
+                    unresolvedCandidate, unresolvedResult
+                ));
+                continue;
             }
             // All recipients resolved but not unique (duplicate addressee) → fail closed.
             reject("disclosure", index, "provider-or-recipient-identity-mismatch"); continue;
@@ -474,8 +623,8 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
             reject("transition", index, acquiredSupport.error || "acquisition-support-invalid"); continue;
         }
         const acquiredIdentity = acquisition.kind === "observation"
-            ? resolveCandidate(acquisition.characterCandidate, acquiredSupport.groups, sourceMap)
-            : resolveRecipientCandidate(acquisition.characterCandidate, acquiredSupport.groups, sourceMap);
+            ? resolveCandidate(acquisition.characterCandidate, acquiredSupport.groups, sourceMap, disambiguationContext)
+            : resolveRecipientCandidate(acquisition.characterCandidate, acquiredSupport.groups, sourceMap, disambiguationContext);
         if (!acquiredIdentity.id) { reject("transition", index, "acquisition-character-identity-unresolved"); continue; }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) {
@@ -483,7 +632,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const character = item.characterCandidate == null
             ? { id: acquiredIdentity.id }
-            : resolveCandidate(item.characterCandidate, checked.groups, sourceMap);
+            : resolveCandidate(item.characterCandidate, checked.groups, sourceMap, disambiguationContext);
         if (!character.id || character.id !== acquiredIdentity.id) {
             reject("transition", index, "transition-character-does-not-match-acquisition"); continue;
         }
@@ -776,9 +925,9 @@ export function validateKnowledgePlane(plane, acceptedClaims, identity, sources 
                     const registry = uniqueRegistry(sourceMap.get(ref.messageId));
                     const character = registry?.byId.get(item.characterId);
                     return Boolean(character && character.aliases.some(alias => aliasOccurs(ref.evidenceQuote, alias)));
-                }) || !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(item.scope)) ||
+                }) ||
                 item.limitations.some(value => !item.supportGroups.flat().some(ref => ref.evidenceQuote.includes(value))))) {
-                errors.push("Observation identity or perceived scope is not supported by its canonical evidence.");
+                errors.push("Observation identity or limitation is not supported by its canonical evidence.");
             }
             observations.set(item.id, item);
         }

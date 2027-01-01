@@ -83,7 +83,7 @@ test("observation evidence cannot weaken an AND claim group into OR alternatives
     assert.equal(result.rejected.length, 1);
 });
 
-test("ambiguous character aliases fail closed instead of selecting an identity", async () => {
+test("ambiguous character aliases without prior mentions are skipped instead of selecting an identity", async () => {
     const ambiguousRegistry = [
         { id: "character:one.png", aliases: ["Mira"] },
         { id: "character:two.png", aliases: ["Mira"] }
@@ -97,7 +97,11 @@ test("ambiguous character aliases fail closed instead of selecting an identity",
         disclosures: [], knowledgeTransitions: []
     }, [acceptedClaim], identity, [src], [owned(src)]);
     assert.equal(result.accepted.observations.length, 0);
-    assert.match(result.rejected[0].reason, /identity-unresolved/);
+    assert.equal(result.rejected.length, 0);
+    assert.equal(result.skipped.length, 1);
+    assert.equal(result.skipped[0].kind, "observation");
+    assert.equal(result.skipped[0].disambiguation, "ambiguous-no-prior-mention");
+    assert.match(result.skipped[0].reason, /identity-unresolved/);
 });
 
 test("review-required observations cannot be promoted into knows transitions", async () => {
@@ -685,3 +689,216 @@ test("corrupted structural knowledge record still fails closed (issue 2c)", asyn
         "a structurally corrupted record must not be skipped: " + JSON.stringify(result.skipped));
     assert.ok(result.rejected.length > 0, "corrupted structural record must fail closed: " + JSON.stringify(result.rejected));
 });
+
+const dualMiraRegistry = [
+    { id: "character:mira-vance", name: "Mira Vance", aliases: ["Mira", "Mira Vance", "Dr. Vance"] },
+    { id: "character:mira-chen", name: "Mira Chen", aliases: ["Mira", "Mira Chen", "Agent Chen"] }
+];
+
+function buildAmbiguousHistory(totalTurns, mentionsByOrdinal, currentText, extraCurrent = {}) {
+    const sources = [];
+    for (let i = 0; i < totalTurns; i++) {
+        const isLast = i === totalTurns - 1;
+        const text = isLast ? currentText : (mentionsByOrdinal[i] || `Quiet corridor turn ${i}.`);
+        sources.push(source("m-hist-" + i, text, i, {
+            characterRegistry: dualMiraRegistry,
+            characterRegistryTrusted: true,
+            speaker: isLast ? "Mira" : "Narrator",
+            speakerId: null,
+            speakerStatus: "unresolved-host-identity",
+            ...(isLast ? extraCurrent : {})
+        }));
+    }
+    return sources;
+}
+
+test("full-history backward disambiguation resolves ambiguous alias beyond 50 turns via canonical name, unique surname, and unique alias", async () => {
+    const cases = [
+        { label: "canonical name", mention: "Mira Vance entered the chamber.", expectedId: "character:mira-vance" },
+        { label: "unique surname", mention: "Chen checked the perimeter.", expectedId: "character:mira-chen" },
+        { label: "unique alias", mention: "Dr. Vance unlocked the desk.", expectedId: "character:mira-vance" }
+    ];
+    for (const testCase of cases) {
+        const sources = buildAmbiguousHistory(65, { 0: testCase.mention }, "Mira opened the vault.");
+        const current = sources[sources.length - 1];
+        const acceptedClaim = claim("event-backward-" + testCase.label.replace(/\s+/g, "-"), [[ref(current)]]);
+        const result = await validateProposedKnowledgeRecords({
+            observations: [{
+                claimId: acceptedClaim.id, characterCandidate: "Mira", mode: "saw",
+                scope: "Mira opening the vault", limitations: [],
+                supportGroups: proposalGroups([[ref(current)]])
+            }],
+            disclosures: [], knowledgeTransitions: []
+        }, [acceptedClaim], identity, sources, [owned(current)]);
+        assert.equal(result.rejected.length, 0, testCase.label + ": " + JSON.stringify(result.rejected));
+        assert.equal(result.skipped.length, 0, testCase.label + ": " + JSON.stringify(result.skipped));
+        assert.equal(result.accepted.observations.length, 1, testCase.label);
+        assert.equal(result.accepted.observations[0].characterId, testCase.expectedId, testCase.label);
+    }
+});
+
+test("full-history backward disambiguation picks the most recent unambiguous turn and ignores future turns", async () => {
+    const sources = buildAmbiguousHistory(72, {
+        5: "Mira Vance signed the pass.",
+        62: "Agent Chen locked the hatch.",
+        71: "Mira Vance walked in later."
+    }, "Mira opened the vault.");
+    // Insert a future turn after the current turn (ordinal 70) to confirm we
+    // never look forward beyond the current chunk's turn index.
+    const current = sources[70];
+    sources[70] = source("m-hist-70", "Mira opened the vault.", 70, {
+        characterRegistry: dualMiraRegistry,
+        characterRegistryTrusted: true,
+        speaker: "Mira",
+        speakerId: null,
+        speakerStatus: "unresolved-host-identity"
+    });
+    const acceptedClaim = claim("event-recency-tiebreak", [[ref(sources[70])]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: acceptedClaim.id, characterCandidate: "Mira", mode: "saw",
+            scope: "Mira opening the vault", limitations: [],
+            supportGroups: proposalGroups([[ref(sources[70])]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, sources, [owned(sources[70])]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.skipped.length, 0, JSON.stringify(result.skipped));
+    assert.equal(result.accepted.observations.length, 1);
+    assert.equal(result.accepted.observations[0].characterId, "character:mira-chen");
+    assert.ok(current);
+});
+
+test("same-turn unambiguous tie skips only the ambiguous record and preserves valid sibling records", async () => {
+    const sources = buildAmbiguousHistory(58, {
+        4: "Mira Vance signed the ledger.",
+        52: "Vance and Chen argued over the ledger."
+    }, "Mira checked the lock.");
+    const sibling = source("m-hist-sibling", "Celeste checked the door.", 58, {
+        characterRegistry: [
+            ...dualMiraRegistry,
+            { id: "character:celeste.png", name: "Celeste", aliases: ["Celeste"] }
+        ],
+        characterRegistryTrusted: true,
+        speaker: "Celeste",
+        speakerId: "character:celeste.png",
+        speakerStatus: "unique-host-name"
+    });
+    const allSources = [...sources, sibling];
+    const current = sources[sources.length - 1];
+    const ambiguousClaim = claim("event-same-turn-tie", [[ref(current)]]);
+    const validClaim = claim("event-valid-sibling", [[ref(sibling)]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [
+            {
+                claimId: ambiguousClaim.id, characterCandidate: "Mira", mode: "saw",
+                scope: "Mira checking the lock", limitations: [],
+                supportGroups: proposalGroups([[ref(current)]])
+            },
+            {
+                claimId: validClaim.id, characterCandidate: "Celeste", mode: "saw",
+                scope: "Celeste checking the door", limitations: [],
+                supportGroups: proposalGroups([[ref(sibling)]])
+            }
+        ],
+        disclosures: [], knowledgeTransitions: []
+    }, [ambiguousClaim, validClaim], identity, allSources, [owned(current), owned(sibling)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted.observations.length, 1, "valid sibling observation must survive");
+    assert.equal(result.accepted.observations[0].characterId, "character:celeste.png");
+    assert.equal(result.skipped.length, 1);
+    assert.equal(result.skipped[0].kind, "observation");
+    assert.equal(result.skipped[0].index, 0);
+    assert.equal(result.skipped[0].candidate, "Mira");
+    assert.equal(result.skipped[0].disambiguation, "ambiguous-same-turn-tie");
+    assert.equal(result.skipped[0].matchedAtOrdinal, 52);
+    assert.deepEqual(result.skipped[0].matchedCandidates, ["character:mira-chen", "character:mira-vance"]);
+});
+
+test("disclosure backward disambiguation resolves matching speaker and rejects falsely claimed mismatched speaker ID", async () => {
+    const disclosureRegistry = [
+        ...dualMiraRegistry,
+        { id: "character:celeste.png", name: "Celeste", aliases: ["Celeste"] }
+    ];
+    const sources = buildAmbiguousHistory(
+        55,
+        { 0: "Mira Vance held the cipher." },
+        "Mira told Celeste the code.",
+        { characterRegistry: disclosureRegistry, recipientId: "character:celeste.png" }
+    );
+    const current = sources[sources.length - 1];
+    const matchingClaim = claim("event-disclosure-match", [[ref(current)]]);
+    matchingClaim.reportedSpeakerCharacterId = "character:mira-vance";
+    matchingClaim.reportedSpeakerStatus = "resolved-from-host-registry";
+    const resolved = await validateProposedKnowledgeRecords({
+        observations: [],
+        disclosures: [{
+            claimId: matchingClaim.id, providerCandidate: "Mira",
+            recipientCandidates: ["Celeste"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(current)]])
+        }],
+        knowledgeTransitions: []
+    }, [matchingClaim], identity, sources, [owned(current)]);
+    assert.equal(resolved.rejected.length, 0, JSON.stringify(resolved.rejected));
+    assert.equal(resolved.skipped.length, 0, JSON.stringify(resolved.skipped));
+    assert.equal(resolved.accepted.disclosures.length, 1);
+    assert.equal(resolved.accepted.disclosures[0].providerCharacterId, "character:mira-vance");
+    assert.deepEqual(resolved.accepted.disclosures[0].recipientCharacterIds, ["character:celeste.png"]);
+
+    const mismatchedClaim = claim("event-disclosure-mismatch", [[ref(current)]]);
+    mismatchedClaim.reportedSpeakerCharacterId = "character:mira-chen";
+    mismatchedClaim.reportedSpeakerStatus = "resolved-from-host-registry";
+    const rejected = await validateProposedKnowledgeRecords({
+        observations: [],
+        disclosures: [{
+            claimId: mismatchedClaim.id, providerCandidate: "Mira",
+            recipientCandidates: ["Celeste"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(current)]])
+        }],
+        knowledgeTransitions: []
+    }, [mismatchedClaim], identity, sources, [owned(current)]);
+    assert.equal(rejected.accepted.disclosures.length, 0);
+    assert.equal(rejected.skipped.length, 0);
+    assert.equal(rejected.rejected.length, 1);
+    assert.equal(rejected.rejected[0].reason, "provider-or-recipient-identity-mismatch");
+
+    const unresolvedClaimSpeaker = claim("event-disclosure-null-speaker", [[ref(current)]]);
+    unresolvedClaimSpeaker.reportedSpeakerCharacterId = null;
+    unresolvedClaimSpeaker.reportedSpeakerStatus = "unresolved-host-identity";
+    const skipped = await validateProposedKnowledgeRecords({
+        observations: [],
+        disclosures: [{
+            claimId: unresolvedClaimSpeaker.id, providerCandidate: "Mira",
+            recipientCandidates: ["Celeste"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(current)]])
+        }],
+        knowledgeTransitions: []
+    }, [unresolvedClaimSpeaker], identity, sources, [owned(current)]);
+    assert.equal(skipped.accepted.disclosures.length, 0);
+    assert.equal(skipped.rejected.length, 0);
+    assert.equal(skipped.skipped.length, 1);
+    assert.equal(skipped.skipped[0].disambiguation, "disambiguated-claim-speaker-unresolved");
+});
+
+test("validateKnowledgePlane accepts concise summarized observation scope at durable storage boundary", async () => {
+    const src = source("m-scope-durable", "\"How much?\" Julian Cross asked, while pulling out his papers and handed them to the attendant.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true
+    });
+    const acceptedClaim = claim("event-scope-durable", [[ref(src)]]);
+    const admitted = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: acceptedClaim.id, characterCandidate: "Julian Cross", mode: "overheard",
+            scope: "Julian asking how much and handing over papers",
+            limitations: [], supportGroups: proposalGroups([[ref(src)]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(admitted.accepted.observations.length, 1);
+    const durable = validateKnowledgeChunkRecords({
+        observations: admitted.accepted.observations, disclosures: [], transitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(durable.valid, true, JSON.stringify(durable.errors));
+});
+

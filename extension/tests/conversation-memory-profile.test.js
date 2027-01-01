@@ -1125,3 +1125,219 @@ test("adapter fails closed on corrupted knowledge-plane structural record (issue
         "corrupted structural knowledge record must fail closed: " + JSON.stringify(result.error));
     assert.equal(result.diagnostic.details.validation, "knowledge-plane");
 });
+
+function buildLongAmbiguousHistory(totalTurns, setupTurnText, currentTurnText, { currentRecipientId = null, extraSetup = {} } = {}) {
+    const registry = [
+        { id: "character:mira-vance", name: "Mira Vance", aliases: ["Mira", "Mira Vance", "Dr. Vance"] },
+        { id: "character:mira-chen", name: "Mira Chen", aliases: ["Mira", "Mira Chen", "Agent Chen"] }
+    ];
+    const identity = resolveConversationMemoryIdentity({
+        chatId: "chat-disambig", characterId: 0, characters: [{ avatar: "mira-vance.png" }],
+        chatMetadata: { integrity: "branch-disambig" }
+    });
+    const sources = [];
+    for (let i = 0; i < totalTurns; i++) {
+        let text = "Filler corridor ambience turn " + i + ".";
+        let speaker = "Narrator";
+        let speakerId = null;
+        let recipientId = null;
+        if (i === 0) text = setupTurnText;
+        if (i === totalTurns - 1) {
+            text = currentTurnText;
+            speaker = "Mira";
+            recipientId = currentRecipientId;
+        }
+        if (extraSetup[i]) text = extraSetup[i];
+        sources.push({
+            messageId: "m-" + i,
+            text,
+            sourceOrdinal: i,
+            sourceHash: "sha256:m-" + i,
+            chatId: identity.chatId,
+            branchId: identity.branchId,
+            role: "assistant",
+            speaker,
+            speakerId,
+            speakerStatus: speakerId ? "unique-host-name" : "unresolved-host-identity",
+            recipientId,
+            characterRegistry: registry,
+            characterRegistryTrusted: true
+        });
+    }
+    const current = sources[sources.length - 1];
+    const ownedRanges = [{
+        messageId: current.messageId,
+        sourceHash: current.sourceHash,
+        chatId: identity.chatId,
+        branchId: identity.branchId,
+        start: 0,
+        end: current.text.length,
+        sourceOrdinal: current.sourceOrdinal
+    }];
+    return { identity, sources, current, ownedRanges };
+}
+
+test("adapter resolves ambiguous alias backward across >50 turns while preserving core claims", async () => {
+    const fixture = buildLongAmbiguousHistory(62, "Mira Vance arrived at the archive.", "Mira opened the ledger.");
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({
+            claims: [
+                {
+                    id: "c1", kind: "event", text: "Mira opened the ledger.",
+                    certainty: "explicit", polarity: "affirmative",
+                    sceneKey: "s1", chapterKey: "ch1",
+                    relation: { type: "none", targetClaimId: null },
+                    supportGroups: [[{ messageId: fixture.current.messageId, evidenceQuote: fixture.current.text }]]
+                }
+            ],
+            observations: [{
+                claimId: "c1", characterCandidate: "Mira", mode: "saw",
+                scope: "Mira opening the ledger", limitations: [],
+                supportGroups: [[{ messageId: fixture.current.messageId, evidenceQuote: fixture.current.text }]]
+            }],
+            disclosures: [], knowledgeTransitions: []
+        }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const result = await h.adapter.requestMemory({
+        prompt: "extract", identity: fixture.identity, sources: fixture.sources,
+        sourceFingerprint: "fp-62", structured: true, ownedRanges: fixture.ownedRanges
+    });
+    assert.equal(result.status, "success", JSON.stringify(result.error));
+    assert.equal(result.claims.length, 1);
+    assert.equal(result.knowledge.observations.length, 1);
+    assert.equal(result.knowledge.observations[0].characterId, "character:mira-vance");
+    assert.equal(result.knowledgeSkipped, undefined);
+});
+
+test("adapter isolates unresolvable same-turn alias tie as knowledgeSkipped and keeps valid claims c1..c4", async () => {
+    const fixture = buildLongAmbiguousHistory(
+        56,
+        "Mira Vance and Mira Chen entered the hall together.",
+        "Mira opened the ledger."
+    );
+    const makeClaim = (id, text) => ({
+        id, kind: "event", text,
+        certainty: "explicit", polarity: "affirmative",
+        sceneKey: "s1", chapterKey: "ch1",
+        relation: { type: "none", targetClaimId: null },
+        supportGroups: [[{ messageId: fixture.current.messageId, evidenceQuote: fixture.current.text }]]
+    });
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({
+            claims: [
+                makeClaim("c1", "Mira opened the ledger."),
+                makeClaim("c2", "The ledger was opened."),
+                makeClaim("c3", "The archive held the ledger."),
+                makeClaim("c4", "The ledger action was witnessed.")
+            ],
+            observations: [{
+                claimId: "c1", characterCandidate: "Mira", mode: "saw",
+                scope: "Mira opening the ledger", limitations: [],
+                supportGroups: [[{ messageId: fixture.current.messageId, evidenceQuote: fixture.current.text }]]
+            }],
+            disclosures: [], knowledgeTransitions: []
+        }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const result = await h.adapter.requestMemory({
+        prompt: "extract", identity: fixture.identity, sources: fixture.sources,
+        sourceFingerprint: "fp-tie", structured: true, ownedRanges: fixture.ownedRanges
+    });
+    assert.equal(result.status, "success", JSON.stringify(result.error));
+    assert.equal(result.claims.length, 4, "all four valid core claims must still commit");
+    assert.equal(result.knowledge.observations.length, 0);
+    assert.equal(result.knowledgeSkipped?.length, 1);
+    assert.equal(result.knowledgeSkipped[0].kind, "observation");
+    assert.equal(result.knowledgeSkipped[0].candidate, "Mira");
+    assert.equal(result.knowledgeSkipped[0].disambiguation, "ambiguous-same-turn-tie");
+    assert.deepEqual(result.knowledgeSkipped[0].matchedCandidates, ["character:mira-chen", "character:mira-vance"]);
+});
+
+test("adapter still fails closed on falsely claimed known character ID in disclosure", async () => {
+    const registry = [
+        { id: "character:julian", name: "Julian Cross", aliases: ["Julian Cross"] },
+        { id: "character:celeste", name: "Celeste", aliases: ["Celeste"] }
+    ];
+    const identity = resolveConversationMemoryIdentity({
+        chatId: "chat-mismatch", characterId: 0, characters: [{ avatar: "julian.png" }],
+        chatMetadata: { integrity: "branch-mismatch" }
+    });
+    const sources = [
+        {
+            messageId: "m-0", text: "Celeste told Julian Cross the vault is open.", sourceOrdinal: 0,
+            sourceHash: "sha256:m-0", chatId: identity.chatId, branchId: identity.branchId,
+            role: "assistant", speaker: "Celeste", speakerId: "character:celeste",
+            speakerStatus: "unique-host-name", recipientId: "character:julian",
+            characterRegistry: registry, characterRegistryTrusted: true
+        }
+    ];
+    const ownedRanges = [{
+        messageId: "m-0", sourceHash: "sha256:m-0", chatId: identity.chatId,
+        branchId: identity.branchId, start: 0, end: sources[0].text.length, sourceOrdinal: 0
+    }];
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({
+            claims: [{
+                id: "c1", kind: "event", text: "Celeste told Julian Cross the vault is open.",
+                reportedSpeaker: "Celeste",
+                certainty: "reported", polarity: "affirmative",
+                sceneKey: "s1", chapterKey: "ch1",
+                relation: { type: "none", targetClaimId: null },
+                supportGroups: [[{ messageId: "m-0", evidenceQuote: sources[0].text }]]
+            }],
+            observations: [],
+            disclosures: [{
+                claimId: "c1", providerCandidate: "Julian Cross",
+                recipientCandidates: ["Julian Cross"], channel: "spoken",
+                supportGroups: [[{ messageId: "m-0", evidenceQuote: sources[0].text }]]
+            }],
+            knowledgeTransitions: []
+        }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const result = await h.adapter.requestMemory({
+        prompt: "extract", identity, sources, sourceFingerprint: "fp-mismatch",
+        structured: true, ownedRanges
+    });
+    assert.equal(result.status, "invalid-response");
+    assert.equal(result.diagnostic.details.validation, "knowledge-plane");
+    assert.equal(result.diagnostic.details.rejected[0].errors[0], "provider-or-recipient-identity-mismatch");
+});
+
+test("getCompactionProfileIdentity returns provider and requestCompaction handles transport errors without ReferenceError", async () => {
+    const h = harness({
+        sendRequest: () => Promise.reject(Object.assign(new Error("boom"), { status: 502 }))
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const profileIdentity = await h.adapter.getCompactionProfileIdentity();
+    assert.equal(profileIdentity.provider, "openai");
+    assert.equal(profileIdentity.providerFamily, "chat-completion");
+    const result = await h.adapter.requestCompaction({
+        input: { status: "ok", identity: { chatId: h.identity.chatId, branchId: h.identity.branchId },
+            sourceFingerprint: "a".repeat(64), segments: [{ claimId: "c1" }] },
+        identity: h.identity, sourceFingerprint: "a".repeat(64),
+        fenceHash: "b".repeat(64), generation: 1
+    });
+    assert.equal(result.status, "provider-server-error");
+    assert.equal(result.diagnostic.httpStatus, 502);
+    assert.equal(result.diagnostic.provider, "OpenAI");
+});
+
+test("buildDiagnostic does not coerce null or empty error status to HTTP 0", async () => {
+    for (const status of [null, ""]) {
+        const h = harness({
+            sendRequest: () => Promise.reject(Object.assign(new Error("unknown error"), { status }))
+        });
+        await h.adapter.selectProfile("memory-profile");
+        const collected = await h.ready;
+        const result = await h.adapter.requestMemory({
+            prompt: "x", identity: h.identity, sources: collected.sources,
+            sourceFingerprint: collected.sourceFingerprint + "-" + String(status)
+        });
+        assert.equal(result.status, "unknown-provider-error");
+        assert.equal(result.diagnostic.httpStatus, null);
+        assert.equal(/HTTP 0/.test(result.diagnostic.message), false);
+    }
+});
+

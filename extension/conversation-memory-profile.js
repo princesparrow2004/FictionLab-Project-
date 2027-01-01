@@ -501,7 +501,8 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         return { code: "cancelled", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: diagnosticMessage("cancelled", null, provider), retryable: false };
     }
-    const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status);
+    const rawStatus = error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status;
+    const status = rawStatus === null || rawStatus === undefined || rawStatus === "" ? NaN : Number(rawStatus);
     const rawCode = String(error?.code || error?.error?.code || "").toLowerCase();
     const message = sanitizeDiagnosticString(error?.message);
 
@@ -883,8 +884,15 @@ export function createMemoryProfileAdapter({
                 // in the diagnostic so they are not silently dropped.
                 const skipped = Array.isArray(knowledge.skipped) ? knowledge.skipped : [];
                 if (skipped.length) {
-                    const skippedDetail = skipped.map(item => item.kind + "[" + item.index + "]: " +
-                        String(item.reason || "knowledge-record-skipped")).join(" | ");
+                    const skippedDetail = skipped.map(item => {
+                        const base = item.kind + "[" + item.index + "]: " + String(item.reason || "knowledge-record-skipped");
+                        const extra = [
+                            item.candidate ? "candidate=" + JSON.stringify(item.candidate) : "",
+                            item.disambiguation ? "disambiguation=" + String(item.disambiguation) : "",
+                            Number.isSafeInteger(item.matchedAtOrdinal) ? "turn=" + item.matchedAtOrdinal : ""
+                        ].filter(Boolean).join(", ");
+                        return extra ? base + " (" + extra + ")" : base;
+                    }).join(" | ");
                     console.warn("[FictionLab] Knowledge-plane records skipped (valid claims still publish): " + skippedDetail);
                 }
                 return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted,
@@ -953,7 +961,7 @@ export function createMemoryProfileAdapter({
             const family = inspectProfile(profile, service);
             return {
                 profileId, model: String(profile.model || ""),
-                providerFamily: family.family, provider: family.source,
+                providerFamily: family.family, provider: family.provider,
                 endpointHash: await sha256Hex(String(profile["api-url"] || "")),
                 generationSettings: getGenerationSettings()
             };
@@ -974,6 +982,7 @@ export function createMemoryProfileAdapter({
         const key = identity.storageKey + ":" + sourceFingerprint + ":r4c:" + generation + ":" + fenceHash;
         if (inFlight.has(key)) return inFlight.get(key);
         const task = (async () => {
+            let family = null;
             const controller = new AbortController();
             const abort = () => controller.abort(signal?.reason || "cancelled");
             signal?.addEventListener?.("abort", abort, { once: true });
@@ -981,7 +990,7 @@ export function createMemoryProfileAdapter({
                 const service = await getService();
                 const profiles = service.getSupportedProfiles();
                 if (!Array.isArray(profiles) || !profiles.some(item => item?.id === profileId)) return { status: "missing-profile" };
-                const family = inspectProfile(service.getProfile(profileId), service);
+                family = inspectProfile(service.getProfile(profileId), service);
                 const settings = getGenerationSettings();
                 const prompt = [
                     "Compact only the supplied validated claim segments. Return JSON only with a segments array.",

@@ -185,7 +185,6 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     assertUniqueLoreIds(source);
     const scenarioId = String(source.id ?? source.displayName ?? "");
     if (!scenarioId) throw new Error("Scenario blueprint must have a stable scenario ID.");
-    delete context.chatMetadata?.functionlabScenarioDetached;
     const serialized = JSON.stringify(source);
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
@@ -211,6 +210,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
     } catch (error) { console.warn("[FictionLab] Scenario loaded, but normalized search index could not be built or saved:", error); }
     const metadata = context.chatMetadata || (context.chatMetadata = {});
+    delete metadata.functionlabScenarioDetached;
     metadata.functionlabScenarioBinding = {
         chatId: getChatKey(context),
         characterId: context.characterId ?? null,
@@ -267,9 +267,11 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
     const previousDetached = metadata.functionlabScenarioDetached;
     const previousRawHash = metadata.functionlabRawSourceHash;
     let storageSnapshot = null;
+    let bindCompleted = false;
     try {
         storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
         const binding = await bindScenarioBlueprint(context, source, storage, options);
+        bindCompleted = true;
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
         // If requested, initialize per-chat playthrough state within the same
         // transaction so a state-store failure cannot leave a committed binding
@@ -288,7 +290,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         return binding;
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
-        if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
+        if (bindCompleted && attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
             try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
         }
         const rollbackFailures = await restoreBlueprintStorageSnapshot(storage, storageSnapshot);
@@ -347,6 +349,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
     const previousDetached = metadata.functionlabScenarioDetached;
     const previousRawHash = metadata.functionlabRawSourceHash;
     let storageSnapshot = null;
+    let bindCompleted = false;
     try {
         // Capture all records this bind may create or replace before the first write.
         storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
@@ -356,6 +359,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
             throw new Error("Cannot import scenario: this chat was detached while the import was being prepared.");
         }
         const binding = await bindScenarioBlueprint(context, source, storage, options);
+        bindCompleted = true;
         // Re-check detached after the async blueprint bind: a stale async
         // import must not republish into a chat that was detached while it
         // was paused.
@@ -375,7 +379,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         return { binding, state: stateLoad.state, status: stateLoad.status };
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
-        if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
+        if (bindCompleted && attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
             try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
         }
         // Restore every blueprint record touched by the attempted bind, including
@@ -519,19 +523,25 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
 }
 
 export async function resolveScenarioBlueprint(context, storage = createBlueprintStorage()) {
-    const metadata = context?.chatMetadata || (context.chatMetadata = {});
+    if (!context) return { source: null, error: null };
+    const metadata = context.chatMetadata || (context.chatMetadata = {});
     if (metadata.functionlabScenarioDetached === true) return { source: null, error: null, detached: true };
     let binding = metadata.functionlabScenarioBinding;
     if (!binding) {
         const characterId = context.characterId;
+        const initialChatKey = getChatKey(context);
         if (context.characters?.[characterId]?.shallow && typeof context.unshallowCharacter === "function") {
             try { await context.unshallowCharacter(characterId); } catch { /* card metadata may remain unavailable */ }
         }
+        if (getChatKey(context) !== initialChatKey || context.characterId !== characterId || context.chatMetadata?.functionlabScenarioDetached === true) {
+            return { source: null, error: null };
+        }
+        const liveMetadata = context.chatMetadata || (context.chatMetadata = {});
         const card = context.characters?.[characterId]?.data?.extensions?.fictionlab;
         const cardBlueprintId = card?.blueprintId ?? card?.scenarioId;
         if (cardBlueprintId && card?.contentHash) {
-            binding = metadata.functionlabScenarioBinding = {
-                chatId: getChatKey(context),
+            binding = liveMetadata.functionlabScenarioBinding = {
+                chatId: initialChatKey,
                 characterId: characterId ?? null,
                 characterAvatar: context.characters?.[characterId]?.avatar ?? null,
                 blueprintId: String(cardBlueprintId), contentHash: String(card.contentHash),
@@ -545,6 +555,10 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
     const migrated = migrateChatState(context);
     if (migrated && typeof context.saveMetadata === "function") await context.saveMetadata();
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
+    if (binding.characterAvatar) {
+        const activeAvatar = context.characters?.[context.characterId]?.avatar;
+        if (activeAvatar && String(binding.characterAvatar) !== String(activeAvatar)) return { source: null, error: null };
+    }
     try {
         const lock = await getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage }).claim(context, binding.blueprintId, binding.contentHash);
         if (lock?.lock?.ownerKey && lock.lock.chatId !== getChatKey(context)) {
@@ -553,10 +567,7 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
     } catch (error) {
         return { source: null, error: "FictionLab could not verify the persistent scenario lock: " + (error?.message || error) };
     }
-    if (binding.characterAvatar) {
-        const activeAvatar = context.characters?.[context.characterId]?.avatar;
-        if (activeAvatar && String(binding.characterAvatar) !== String(activeAvatar)) return { source: null, error: null };
-    } else {
+    if (!binding.characterAvatar) {
         // Legacy bindings are chat-scoped. Character indexes are unstable when
         // SillyTavern inserts or reorders cards, so chatId is the authority.
         const activeAvatar = context.characters?.[context.characterId]?.avatar;

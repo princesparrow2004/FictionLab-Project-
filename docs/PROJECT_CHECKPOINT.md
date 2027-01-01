@@ -1,5 +1,21 @@
 # FictionLab Project Checkpoint
 
+## Core-file audit & full-history backward name disambiguation — 2027-01-01
+
+- Audited the 5 core files (`extension/index.js`, `extension/runtime-contract.js`, `extension/scenario-lock-store.js`, `extension/conversation-memory-profile.js`, `extension/conversation-memory-knowledge.js`) for chat/character switch races, storage/IndexedDB lock/rollback bugs, and overly rigid LLM extraction validation rules. `extension/scenario-lock-store.js` required no changes.
+- **Full-history backward name disambiguation (`extension/conversation-memory-knowledge.js`, `extension/conversation-memory-profile.js`):**
+  - When an `observation` or `disclosure` names an alias matching multiple known character IDs, `disambiguateAliasBackward()` scans backward from the current turn ordinal to `0` (no short window limit) for unambiguous mentions (canonical name, unique surname, or unique alias).
+  - Resolves to the candidate with the most recent unambiguous mention prior to or at the current turn (never looking forward past the current turn).
+  - When zero candidates have a prior unambiguous mention or multiple candidates tie in the exact same most-recent turn, only that single ambiguous knowledge record is isolated in `knowledgeSkipped` with structured diagnostic metadata (`candidate`, `disambiguation`, `candidates`, `matchedCandidates`, `matchedAtOrdinal`), keeping valid core claims and sibling records intact.
+  - Hard fail-closed behavior is preserved for falsely claimed mismatched known character IDs, duplicate recipients, unresolved transition acquisition descriptors, and corrupted structural records.
+  - Added bounded disambiguation context to `conversation-memory-profile.js` `knowledgeSkipped` warning logs.
+- **Audit bug fixes:**
+  - `extension/conversation-memory-knowledge.js`: removed the stale verbatim `evidenceQuote.includes(item.scope)` check from `validateKnowledgePlane` so model-summarized observation scopes accepted by `validateProposedKnowledgeRecords` are no longer rejected at the durable storage boundary.
+  - `extension/conversation-memory-profile.js`: fixed `ReferenceError: family is not defined` in `requestCompaction()`'s `catch` block by declaring `let family = null;` before `try`; fixed `getCompactionProfileIdentity()` returning `provider: undefined` (`family.source` -> `family.provider`); prevented `buildDiagnostic()` from coercing `null`/`""` error statuses to HTTP `0`.
+  - `extension/runtime-contract.js`: deferred clearing `functionlabScenarioDetached` in `bindScenarioBlueprint()` until after lock claim and storage writes succeed; guarded rollback lock release in `bindScenarioBlueprintAtomically()` and `importScenarioAtomicallyUnlocked()` with `bindCompleted` so pre-claim failures never attempt to release an unacquired lock; fenced `resolveScenarioBlueprint()` across `await unshallowCharacter()` and moved the `characterAvatar` mismatch check before `lockStore.claim()`.
+  - `extension/index.js`: eliminated stale `source`/`context`/`store` closure and duplicate listener accumulation in `renderScenarioViewInto()` via a `WeakMap` (`scenarioViewBindings`); fenced `setBlueprint()`, `#fl-detach-scenario-button` (with `try/catch` and `blueprintChatKey = ""`), `#fl-backup-import`, and `refreshStoryDate()` (with null-state guard) against chat switches; aligned final prompt-fence `recent` text slicing (`.slice(-12000)` vs `.slice(0, 12000)`).
+- **Local verification:** `node --check` passed on all 5 core files and both touched test files; `node --test extension/tests/conversation-memory-knowledge.test.js extension/tests/conversation-memory-profile.test.js` = 94/94 passing, 0 failed/skipped/cancelled/todo. `backup/pre-r3-prompt-assembler` remains untouched at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`. Exact-SHA GitHub Actions CI verification follows push to `origin/main`.
+
 ## R5 scenario presentation follow-up — 2026-12-31
 
 - Live fixture inspection confirmed that `scenarioRoot` / the authoritative `apiPackets[].data` includes `customIntroduction` as Quill HTML with numeric/named HTML entities. The prior view escaped that serialized markup as text, producing visible tags and entity codes.
