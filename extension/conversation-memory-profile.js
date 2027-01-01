@@ -373,7 +373,10 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
             kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
             subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
             reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
-            certainty: proposal.certainty, polarity: proposal.polarity,
+            certainty: ["explicit", "reported", "inferred", "uncertain"].includes(proposal.certainty)
+                ? proposal.certainty : "uncertain",
+            polarity: ["affirmative", "negative", "mixed", "unknown"].includes(proposal.polarity)
+                ? proposal.polarity : "unknown",
             eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
             sceneKey: sceneKeyVal, chapterKey: chapterKeyVal,
             arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
