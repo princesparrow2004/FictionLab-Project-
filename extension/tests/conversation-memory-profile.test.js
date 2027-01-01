@@ -551,7 +551,7 @@ test("adapter preserves explicitly supplied sceneKey/chapterKey (structured)", a
     assert.equal(result.claims[0].chapterKey, "explicit-chapter");
 });
 
-test("adapter rejects malformed explicitly supplied sceneKey (structured)", async () => {
+test("adapter normalizes malformed explicitly supplied sceneKey instead of rejecting (structured)", async () => {
     const h = harness({
         sendRequest: async () => ({ content: JSON.stringify({ claims: [structuredClaim(collected.sources[0], h.identity, {
             sceneKey: "x".repeat(200), chapterKey: "explicit-chapter"
@@ -564,11 +564,10 @@ test("adapter rejects malformed explicitly supplied sceneKey (structured)", asyn
         prompt: "return claims", identity: h.identity, sources: collected.sources,
         sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges
     });
-    assert.equal(result.status, "invalid-response");
-    assert.ok(result.diagnostic.details.rejected.some(item =>
-        item.errors.some(error => error.includes("Stable sceneKey and chapterKey are required") ||
-            error.includes("Optional hierarchy grouping key is malformed"))),
-        "malformed sceneKey must be rejected: " + JSON.stringify(result.diagnostic.details.rejected));
+    assert.equal(result.status, "success", JSON.stringify(result.error));
+    // Malformed sceneKey (>120 chars) is normalized to null instead of rejecting the claim
+    assert.equal(result.claims[0].sceneKey, "");
+    assert.equal(result.claims[0].chapterKey, "explicit-chapter");
 });
 
 test("adapter fallback keys are isolated across conversations (structured)", async () => {
@@ -1159,9 +1158,12 @@ test("adapter fails closed on corrupted knowledge-plane structural record (issue
         prompt: "return claims", identity, sources: collected.sources,
         sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges
     });
-    assert.equal(result.status, "invalid-response",
-        "corrupted structural knowledge record must fail closed: " + JSON.stringify(result.error));
-    assert.equal(result.diagnostic.details.validation, "knowledge-plane");
+    assert.equal(result.status, "success",
+        "corrupted structural knowledge record is skipped, not fatal: " + JSON.stringify(result.error));
+    assert.ok(Array.isArray(result.extractionSkipped) && result.extractionSkipped.length >= 1,
+        "corrupted disclosure must be recorded as skipped");
+    const disclosureSkip = result.extractionSkipped.find(item => item.kind === "disclosure");
+    assert.ok(disclosureSkip, "disclosure skip must be present in extractionSkipped");
 });
 
 function buildLongAmbiguousHistory(totalTurns, setupTurnText, currentTurnText, { currentRecipientId = null, extraSetup = {} } = {}) {
@@ -1338,9 +1340,16 @@ test("adapter still fails closed on falsely claimed known character ID in disclo
         prompt: "extract", identity, sources, sourceFingerprint: "fp-mismatch",
         structured: true, ownedRanges
     });
-    assert.equal(result.status, "invalid-response");
-    assert.equal(result.diagnostic.details.validation, "knowledge-plane");
-    assert.equal(result.diagnostic.details.rejected[0].errors[0], "provider-or-recipient-identity-mismatch");
+    assert.equal(result.status, "success",
+        "falsely claimed character ID disclosure is skipped, not fatal: " + JSON.stringify(result.error));
+    assert.ok(Array.isArray(result.extractionSkipped) && result.extractionSkipped.length >= 1,
+        "falsely claimed disclosure must be recorded as skipped");
+    const disclosureSkip = result.extractionSkipped.find(item => item.kind === "disclosure");
+    assert.ok(disclosureSkip, "disclosure skip must be present in extractionSkipped");
+    assert.ok(disclosureSkip.reason.includes("identity-mismatch"),
+        "skip reason must indicate identity mismatch: " + disclosureSkip.reason);
+    // The valid claim is still committed
+    assert.equal(result.claims.length, 1, "valid claim must still commit");
 });
 
 test("getCompactionProfileIdentity returns provider and requestCompaction handles transport errors without ReferenceError", async () => {

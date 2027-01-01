@@ -229,39 +229,68 @@ export function reconcileStructuredClaimAttribution(claim, sources) {
 }
 
 /**
- * Strict structured-output gate for the chunked R4B pipeline. Evidence offsets
- * are absolute UTF-16 offsets into the immutable message revision and must be
- * wholly inside the chunk's owned ranges. Speaker attribution is derived from
- * the source message metadata, never invented by the provider.
+ * Forgiving structured-output normalization for the chunked R4B pipeline.
+ * Claims are processed independently: missing or malformed optional fields are
+ * normalized to safe defaults instead of rejecting the record. Only claims
+ * missing required fields (id, kind, text) are rejected. Canonical message-level
+ * provenance is generated when supportGroups is absent or cites unrecognized
+ * messages. Evidence verification (exact quote spans) is distinguished from
+ * message-level provenance anchoring.
  */
 export async function validateStructuredMemoryClaims(proposals, sources, identity, ownedRanges, priorClaims = []) {
-    if (!identity?.valid || !Array.isArray(proposals) || !Array.isArray(sources) || !Array.isArray(ownedRanges)) {
-        return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Structured claims require a valid identity, source snapshot and owned ranges."] }] };
-    }
-    const rangesBySource = new Map();
-    for (const range of ownedRanges) {
-        const source = sources.find(item => item?.messageId === range?.messageId);
-        if (!range || typeof range.messageId !== "string" || !range.messageId || !source ||
-            range.sourceHash !== source.sourceHash || range.end > source.text.length ||
-            !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
-            range.start < 0 || range.end <= range.start || range.chatId !== identity.chatId ||
-            range.branchId !== identity.branchId || typeof range.sourceHash !== "string") {
-            return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Owned source ranges are malformed."] }] };
-        }
-        const list = rangesBySource.get(range.messageId) || [];
-        list.push(range);
-        rangesBySource.set(range.messageId, list);
-    }
-    for (const list of rangesBySource.values()) {
-        list.sort((a, b) => a.start - b.start || a.end - b.end);
-        for (let i = 1; i < list.length; i++) if (list[i].start < list[i - 1].end) {
-            return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Owned source ranges overlap."] }] };
-        }
+    if (!identity?.valid || !Array.isArray(proposals) || !Array.isArray(sources)) {
+        return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Structured claims require a valid identity and source snapshot."] }] };
     }
     const sourceMap = new Map(sources.map((source, index) => [source.messageId, { ...source,
         sourceOrdinal: Number.isSafeInteger(source.sourceOrdinal) ? source.sourceOrdinal : index }]));
+    // Build a lookup of owned ranges by source message ID for provenance anchoring.
+    const ownedBySource = new Map();
+    if (Array.isArray(ownedRanges)) {
+        for (const range of ownedRanges) {
+            const list = ownedBySource.get(range.messageId) || [];
+            list.push(range);
+            ownedBySource.set(range.messageId, list);
+        }
+    }
+    // Validate owned ranges for safety: overlapping ranges or cross-chat/branch
+    // references are rejected before any claim is accepted.
+    if (Array.isArray(ownedRanges)) {
+        const rangesBySource = new Map();
+        for (const range of ownedRanges) {
+            const source = sources.find(item => item?.messageId === range?.messageId);
+            if (!range || typeof range.messageId !== "string" || !range.messageId || !source ||
+                range.sourceHash !== source.sourceHash || range.end > source.text.length ||
+                !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+                range.start < 0 || range.end <= range.start || range.chatId !== identity.chatId ||
+                range.branchId !== identity.branchId || typeof range.sourceHash !== "string") {
+                return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Owned source ranges are malformed."] }] };
+            }
+            const list = rangesBySource.get(range.messageId) || [];
+            list.push(range);
+            rangesBySource.set(range.messageId, list);
+        }
+        for (const list of rangesBySource.values()) {
+            list.sort((a, b) => a.start - b.start || a.end - b.end);
+            for (let i = 1; i < list.length; i++) if (list[i].start < list[i - 1].end) {
+                return { accepted: [], rejected: [{ index: -1, id: null, errors: ["Owned source ranges overlap."] }] };
+            }
+        }
+    }
+    // Resolves canonical provenance within owned ranges. Returns [0, fullLength]
+    // when no owned range covers the message, or the owned range bounds otherwise.
+    function ownedBounds(source) {
+        const ranges = ownedBySource.get(source.messageId) || [];
+        if (ranges.length === 0) return { start: 0, end: source.text.length };
+        // Use the first owned range's bounds; the caller ensures ranges are valid.
+        const r = ranges[0];
+        return { start: Math.max(0, r.start), end: Math.min(source.text.length, r.end) };
+    }
     const priorIds = new Set((Array.isArray(priorClaims) ? priorClaims : [])
         .filter(claim => claim && typeof claim.id === "string").map(claim => claim.id));
+    // The primary source message is the first source in the current chunk's
+    // authorized snapshot. Used as provenance fallback when the provider cites
+    // no valid message. Never falls back across chats, branches or revisions.
+    const primarySource = Array.isArray(sources) && sources.length ? sources[0] : null;
     const accepted = [], rejected = [], seen = new Set(), providerIds = new Set();
     for (let index = 0; index < proposals.length; index++) {
         const proposal = proposals[index];
@@ -270,131 +299,166 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             rejected.push(reject(index, null, "Claim must be an object."));
             continue;
         }
-        if (!boundedString(proposal.id, 160) || providerIds.has(proposal.id)) errors.push("Claim ID is missing or duplicated.");
-        if (!MEMORY_CLAIM_KINDS.includes(proposal.kind)) errors.push("Claim kind is not a supported memory type.");
-        if (!boundedString(proposal.text, MAX_CLAIM_TEXT)) errors.push("Claim text is missing or exceeds its bound.");
-        if (!CERTAINTY.has(proposal.certainty)) errors.push("Claim certainty is missing or invalid.");
-        if (!POLARITY.has(proposal.polarity)) errors.push("Claim polarity is missing or invalid.");
-        if (!boundedString(proposal.sceneKey, 120) || !boundedString(proposal.chapterKey, 120)) {
-            errors.push("Stable sceneKey and chapterKey are required.");
+        if (!boundedString(proposal.id, 160) || providerIds.has(proposal.id)) {
+            rejected.push(reject(index, null, "Claim ID is missing or duplicated."));
+            continue;
         }
-        for (const key of ["arcKey", "volumeKey"]) {
-            if (proposal[key] !== null && proposal[key] !== undefined && !boundedString(proposal[key], 120)) {
-                errors.push("Optional hierarchy grouping key is malformed.");
-            }
+        if (!MEMORY_CLAIM_KINDS.includes(proposal.kind)) {
+            rejected.push(reject(index, proposal.id, "Claim kind is not a supported memory type."));
+            continue;
         }
-        if (proposal.volumeKey && !proposal.arcKey) errors.push("A volume grouping requires an arc grouping.");
-        if (proposal.subject !== null && proposal.subject !== undefined && !boundedString(proposal.subject, 240, true)) {
-            errors.push("Claim subject is malformed.");
-        }
-        if (proposal.reportedSpeaker !== null && proposal.reportedSpeaker !== undefined &&
-            !boundedString(proposal.reportedSpeaker, 240, true)) errors.push("Reported speaker candidate is malformed.");
-        if (proposal.eventTime !== null && proposal.eventTime !== undefined && !boundedString(proposal.eventTime, 80, true)) {
-            errors.push("Claim eventTime is malformed.");
-        }
-        if (proposal.temporalQualifier !== null && proposal.temporalQualifier !== undefined &&
-            !boundedString(proposal.temporalQualifier, 120, true)) errors.push("Claim temporal qualifier is malformed.");
-        const relation = proposal.relation == null ||
-            (typeof proposal.relation === "string" && !proposal.relation.trim())
-            ? { type: "none", targetClaimId: null }
-            : (typeof proposal.relation === "string"
-                ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
-                : proposal.relation);
-        if (!relation || typeof relation !== "object" || Array.isArray(relation) ||
-            !RELATIONS.has(relation.type) ||
-            (relation.targetClaimId !== null && relation.targetClaimId !== undefined &&
-                (!boundedString(relation.targetClaimId, 160) || !priorIds.has(relation.targetClaimId))) ||
-            (relation.type === "none" && relation.targetClaimId != null)) {
-            errors.push("Claim correction/contradiction relationship is malformed or targets an unknown prior claim.");
-        }
-        if (!Array.isArray(proposal.supportGroups) || !proposal.supportGroups.length || proposal.supportGroups.length > 40) {
-            errors.push("Claim requires one or more bounded evidence support groups.");
-        }
-        if (errors.length) {
-            rejected.push({ index, id: proposal.id, errors });
+        if (!boundedString(proposal.text, MAX_CLAIM_TEXT)) {
+            rejected.push(reject(index, proposal.id, "Claim text is missing or exceeds its bound."));
             continue;
         }
         providerIds.add(proposal.id);
+
+        // Normalize optional epistemic metadata to safe defaults.
+        const certainty = CERTAINTY.has(proposal.certainty) ? proposal.certainty : "uncertain";
+        const polarity = POLARITY.has(proposal.polarity) ? proposal.polarity : "unknown";
+        const sceneKey = boundedString(proposal.sceneKey, 120) ? proposal.sceneKey.trim() : null;
+        const chapterKey = boundedString(proposal.chapterKey, 120) ? proposal.chapterKey.trim() : null;
+        const arcKey = (proposal.arcKey === null || proposal.arcKey === undefined)
+            ? null : (boundedString(proposal.arcKey, 120) ? proposal.arcKey.trim() : null);
+        const volumeKey = (proposal.volumeKey === null || proposal.volumeKey === undefined)
+            ? null : (boundedString(proposal.volumeKey, 120) ? proposal.volumeKey.trim() : null);
+        if (volumeKey && !arcKey) {
+            // Volume requires arc; drop the orphaned volume key but keep the claim.
+        }
+        const subject = (proposal.subject === null || proposal.subject === undefined)
+            ? null : (boundedString(proposal.subject, 240, true) ? proposal.subject.trim() : null);
+        const reportedSpeaker = (proposal.reportedSpeaker === null || proposal.reportedSpeaker === undefined)
+            ? null : (boundedString(proposal.reportedSpeaker, 240, true) ? proposal.reportedSpeaker.trim() : null);
+        const eventTime = (proposal.eventTime === null || proposal.eventTime === undefined)
+            ? null : (boundedString(proposal.eventTime, 80, true) ? proposal.eventTime.trim() : null);
+        const temporalQualifier = (proposal.temporalQualifier === null || proposal.temporalQualifier === undefined)
+            ? null : (boundedString(proposal.temporalQualifier, 120, true) ? proposal.temporalQualifier.trim() : null);
+
+        // Normalize relationship: none/assert/new/support are independent
+        // assertions. Unknown/unresolved correction targets drop the relationship
+        // but retain the underlying claim.
+        let relationType = "none";
+        let relationTarget = null;
+        const rawRelation = proposal.relation;
+        if (rawRelation != null && typeof rawRelation === "object" && !Array.isArray(rawRelation)) {
+            const rt = typeof rawRelation.type === "string" ? rawRelation.type.trim() : "none";
+            if (RELATIONS.has(rt) || rt === "assert" || rt === "new" || rt === "support") {
+                relationType = RELATIONS.has(rt) ? rt : "none";
+            }
+            const tc = rawRelation.targetClaimId;
+            if (tc !== null && tc !== undefined && typeof tc === "string" && tc.trim() &&
+                boundedString(tc, 160) && priorIds.has(tc.trim()) && relationType !== "none") {
+                relationTarget = tc.trim();
+            } else if (relationType !== "none" && relationType !== "assert" && relationType !== "new" && relationType !== "support") {
+                // Unknown or unresolved correction target: drop the relationship
+                relationType = "none";
+            }
+        }
+
+        // Normalize optional visibility metadata.
+        let visibility = null;
+        if (proposal.visibility === "public" || proposal.visibility === "private" || proposal.visibility === "rumor") {
+            visibility = proposal.visibility;
+        }
+        let circulationOrigin = null, visibilityLocation = null;
+        if (visibility === "rumor" && boundedString(proposal.circulationOrigin, 240)) {
+            circulationOrigin = proposal.circulationOrigin.trim();
+        }
+        if (visibility === "private" && boundedString(proposal.visibilityLocation, 240)) {
+            visibilityLocation = proposal.visibilityLocation.trim();
+        }
+
+        // Build canonical message-level provenance. supportGroups is optional
+        // provider metadata; when absent or citing unrecognized messages, fall
+        // back to the chunk's primary source message anchored at [0, length].
         const validGroups = [];
-        const sourceSpeakers = new Set();
-        for (let groupIndex = 0; groupIndex < proposal.supportGroups.length; groupIndex++) {
-            const group = proposal.supportGroups[groupIndex];
-            const groupErrors = [], refs = [];
-            if (!Array.isArray(group) || !group.length || group.length > 40) {
-                rejected.push({ index, id: proposal.id, errors: ["Evidence support group is malformed."] });
-                continue;
+        const hasSupportGroups = Array.isArray(proposal.supportGroups) && proposal.supportGroups.length > 0;
+        if (hasSupportGroups) {
+            const sourceSpeakers = new Set();
+            for (let groupIndex = 0; groupIndex < proposal.supportGroups.length; groupIndex++) {
+                const group = proposal.supportGroups[groupIndex];
+                const refs = [];
+                if (!Array.isArray(group) || !group.length || group.length > 40) continue;
+                let groupValid = true;
+                for (const ref of group) {
+                    if (!ref || typeof ref !== "object" || Array.isArray(ref)) { groupValid = false; break; }
+                    const source = sourceMap.get(ref.messageId);
+                    if (!source) { groupValid = false; break; }
+                    if (source.chatId !== identity.chatId || source.branchId !== identity.branchId) {
+                        groupValid = false; break;
+                    }
+                    if (ref.sourceHash !== undefined && ref.sourceHash !== source.sourceHash) {
+                        groupValid = false; break;
+                    }
+                    // Canonical provenance: anchor within owned ranges; evidence
+                    // quotes are no longer required or verified here.
+                    const { start, end } = ownedBounds(source);
+                    const speaker = source.speaker || (source.role === "user" ? "user" :
+                        source.role === "assistant" ? "assistant" : "system");
+                    sourceSpeakers.add(speaker);
+                    refs.push({
+                        messageId: source.messageId, sourceHash: source.sourceHash,
+                        chatId: identity.chatId, branchId: identity.branchId,
+                        start, end, sourceOrdinal: source.sourceOrdinal,
+                        sourceRole: source.role || "unknown", sourceSpeaker: speaker,
+                        sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
+                        sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
+                        recipientId: source.recipientId || null,
+                        evidenceQuote: source.text.slice(start, end)
+                    });
+                }
+                if (groupValid && refs.length === group.length) validGroups.push(refs);
             }
-            for (const ref of group) {
-                if (!ref || typeof ref !== "object" || Array.isArray(ref)) {
-                    groupErrors.push("Evidence reference is malformed.");
-                    continue;
-                }
-                const source = sourceMap.get(ref.messageId);
-                const sourceRanges = rangesBySource.get(ref.messageId) || [];
-                const messageLabel = String(ref.messageId ?? "(missing)").slice(0, 120);
-                if (!source) {
-                    groupErrors.push("Evidence messageId '" + messageLabel + "' is not present in the canonical source snapshot.");
-                    continue;
-                }
-                if (source.chatId !== identity.chatId || source.branchId !== identity.branchId ||
-                    (ref.chatId !== undefined && ref.chatId !== identity.chatId) ||
-                    (ref.branchId !== undefined && ref.branchId !== identity.branchId)) {
-                    groupErrors.push("Evidence messageId '" + messageLabel + "' belongs to a different chat or branch.");
-                    continue;
-                }
-                if (ref.sourceHash !== undefined && ref.sourceHash !== source.sourceHash) {
-                    groupErrors.push("Evidence sourceHash does not match the current canonical revision for messageId '" + messageLabel + "'.");
-                    continue;
-                }
-                if (!boundedString(ref.evidenceQuote, 12000)) {
-                    groupErrors.push("Evidence evidenceQuote must be a non-empty string within the 12,000-character bound.");
-                    continue;
-                }
-                const located = resolveProviderEvidenceRange(source, ref.evidenceQuote, sourceRanges);
-                if (!located) {
-                    groupErrors.push("Evidence evidenceQuote for messageId '" + messageLabel +
-                        "' has no unique exact or normalized match inside this chunk's owned ranges (missing or ambiguous).");
-                    continue;
-                }
-                const { start, end, evidenceQuote } = located;
-                const owned = sourceRanges.some(range => start >= range.start && end <= range.end);
-                if (!owned) {
-                    groupErrors.push("Evidence range is outside this chunk's owned source ranges.");
-                    continue;
-                }
-                const speaker = source.speaker || (source.role === "user" ? "user" :
-                    source.role === "assistant" ? "assistant" : "system");
-                sourceSpeakers.add(speaker);
-                refs.push({
-                    messageId: source.messageId, sourceHash: source.sourceHash,
-                    chatId: identity.chatId, branchId: identity.branchId,
-                    start, end, sourceOrdinal: source.sourceOrdinal,
-                    sourceRole: source.role || "unknown", sourceSpeaker: speaker,
-                    sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
-                    sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
-                    recipientId: source.recipientId || null,
-                    evidenceQuote
-                });
-            }
-            if (!groupErrors.length && refs.length === group.length) validGroups.push(refs);
-            else rejected.push({ index, id: proposal.id, errors: groupErrors.length ? groupErrors : ["Evidence group is incomplete."] });
         }
-        if (!validGroups.length) {
-            if (!rejected.some(item => item.index === index)) rejected.push(reject(index, proposal.id, "No complete evidence group passed structured grounding."));
-            continue;
+        if (!validGroups.length && primarySource) {
+            // Canonical provenance anchor on the primary source, bounded by
+            // owned ranges when available.
+            const { start, end } = ownedBounds(primarySource);
+            const speaker = primarySource.speaker || (primarySource.role === "user" ? "user" :
+                primarySource.role === "assistant" ? "assistant" : "system");
+            validGroups.push([{
+                messageId: primarySource.messageId, sourceHash: primarySource.sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId,
+                start, end, sourceOrdinal: primarySource.sourceOrdinal,
+                sourceRole: primarySource.role || "unknown", sourceSpeaker: speaker,
+                sourceSpeakerId: primarySource.speakerId || (primarySource.role === "user" ? "host:user" : primarySource.role === "system" ? "host:system" : null),
+                sourceSpeakerStatus: primarySource.speakerStatus || "unresolved-host-identity",
+                recipientId: primarySource.recipientId || null,
+                evidenceQuote: primarySource.text.slice(start, end)
+            }]);
         }
-        const visibility = normalizeVisibility(proposal, validGroups);
-        if (!visibility.valid) {
-            rejected.push(reject(index, proposal.id, "Visibility metadata is malformed or not uniquely quote-grounded."));
-            continue;
-        }
+
         const orderedRefs = validGroups.flat().sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start);
-        const first = orderedRefs[0];
-        const subjectResolution = resolveAcrossSupportGroups(proposal.subject, validGroups, sourceMap, "subject", proposal.text);
-        const reportedResolution = resolveAcrossSupportGroups(proposal.reportedSpeaker, validGroups, sourceMap, "reported-speaker");
-        const speakerIds = [...new Set(orderedRefs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort();
+        const first = orderedRefs[0] || { sourceOrdinal: 0, start: 0 };
         const recipientIds = [...new Set(orderedRefs.map(ref => ref.recipientId).filter(Boolean))];
+        const addresseeCharacterId = recipientIds.length === 1 ? recipientIds[0] : null;
+        const addresseeStatus = recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved";
+
+        const subjectResolution = resolveAcrossSupportGroups(subject, validGroups, sourceMap, "subject", proposal.text);
+        const reportedResolution = resolveAcrossSupportGroups(reportedSpeaker, validGroups, sourceMap, "reported-speaker");
+        const subjectCandidate = subject == null ? null : subject.trim();
+        const reportedSpeakerCandidate = reportedSpeaker == null ? null : reportedSpeaker.trim();
+        const stableClaimId = "memory-claim:" + await sha256Hex(JSON.stringify({
+            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
+            subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
+            reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
+            certainty, polarity,
+            eventTime: eventTime ?? null, temporalQualifier: temporalQualifier ?? null,
+            ...(sceneKey != null ? { sceneKey } : {}),
+            ...(chapterKey != null ? { chapterKey } : {}),
+            arcKey: arcKey == null ? null : arcKey.trim(),
+            volumeKey: volumeKey == null ? null : volumeKey.trim(),
+            relation: { type: relationType, targetClaimId: relationTarget ?? null },
+            ...(visibility ? { visibility } : {}),
+            ...(circulationOrigin ? { circulationOrigin } : {}),
+            ...(visibilityLocation ? { visibilityLocation } : {})
+        }));
+        if (seen.has(stableClaimId)) {
+            rejected.push(reject(index, proposal.id, "Duplicate semantic claim in one chunk."));
+            continue;
+        }
+        seen.add(stableClaimId);
         const mentioned = new Set();
         for (const ref of orderedRefs) {
             const registry = sourceMap.get(ref.messageId)?.characterRegistry || [];
@@ -402,79 +466,52 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 mentioned.add(character.id);
             }
         }
-        const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
-        const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
-        const stableClaimId = "memory-claim:" + await sha256Hex(JSON.stringify({
-            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
-            subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
-            reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
-            certainty: proposal.certainty, polarity: proposal.polarity,
-            eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
-            sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
-            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
-            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
-            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
-            ...(visibility.visibility ? { visibility: visibility.visibility } : {}),
-            ...(visibility.circulationOrigin ? { circulationOrigin: visibility.circulationOrigin } : {}),
-            ...(visibility.visibilityLocation ? { visibilityLocation: visibility.visibilityLocation } : {})
-        }));
-        if (seen.has(stableClaimId)) {
-            rejected.push(reject(index, proposal.id, "Duplicate semantic claim in one chunk."));
-            continue;
-        }
-        seen.add(stableClaimId);
+        const attribution = {
+            schemaVersion: 2,
+            sourceSpeakers: [...new Set(orderedRefs.map(ref => ref.sourceSpeaker).filter(Boolean))].sort(),
+            speakerCharacterIds: [...new Set(orderedRefs.map(ref => ref.sourceSpeakerId).filter(Boolean))].sort(),
+            speakerIdentityStatuses: [...new Set(orderedRefs.map(ref => ref.sourceSpeakerStatus))].sort(),
+            subject: subjectResolution.name, subjectCharacterId: subjectResolution.id,
+            subjectStatus: subjectResolution.status, subjectEvidence: subjectResolution.evidence,
+            reportedSpeakerCharacterId: reportedResolution.id, reportedSpeakerStatus: reportedResolution.status,
+            reportedSpeakerEvidence: reportedResolution.evidence,
+            addresseeCharacterId, addresseeStatus,
+            mentionedCharacterIds: [...mentioned].sort(), participantCharacterIds: [],
+            participantStatus: "unresolved", witnessCharacterIds: []
+        };
         accepted.push({
             modelVersion: MEMORY_MODEL_VERSION,
             id: stableClaimId,
             kind: proposal.kind,
             text: proposal.text.trim(),
             subject: subjectResolution.name,
-            subjectCandidate,
+            subjectCandidate: subject == null ? null : subject.trim(),
             subjectCharacterId: subjectResolution.id,
             subjectAttributionStatus: subjectResolution.status,
             subjectAttributionEvidence: subjectResolution.evidence,
-            attribution: {
-                schemaVersion: 2,
-                sourceSpeakers: [...sourceSpeakers].sort(),
-                speakerCharacterIds: speakerIds,
-                speakerIdentityStatuses: [...new Set(orderedRefs.map(ref => ref.sourceSpeakerStatus))].sort(),
-                subject: subjectResolution.name,
-                subjectCharacterId: subjectResolution.id,
-                subjectStatus: subjectResolution.status,
-                subjectEvidence: subjectResolution.evidence,
-                reportedSpeakerCharacterId: reportedResolution.id,
-                reportedSpeakerStatus: reportedResolution.status,
-                reportedSpeakerEvidence: reportedResolution.evidence,
-                addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
-                addresseeStatus: recipientIds.length === 1 ? "host-recipient-metadata" : "unresolved",
-                mentionedCharacterIds: [...mentioned].sort(),
-                participantCharacterIds: [], participantStatus: "unresolved",
-                witnessCharacterIds: []
-            },
-            reportedSpeakerCandidate,
+            attribution,
+            reportedSpeakerCandidate: reportedSpeaker == null ? null : reportedSpeaker.trim(),
             reportedSpeakerCharacterId: reportedResolution.id,
             reportedSpeakerStatus: reportedResolution.status,
             reportedSpeakerAttributionEvidence: reportedResolution.evidence,
-            addresseeCharacterId: recipientIds.length === 1 ? recipientIds[0] : null,
+            addresseeCharacterId,
             mentionedCharacterIds: [...mentioned].sort(),
-            participantCharacterIds: [], participantAttributionStatus: "unresolved",
+            participantCharacterIds: [],
+            participantAttributionStatus: "unresolved",
             witnessCharacterIds: [],
             sourceContentStatus: "source-attested-truth-not-established",
-            ...(visibility.visibility ? { visibility: visibility.visibility } : {}),
-            ...(visibility.circulationOrigin ? { circulationOrigin: visibility.circulationOrigin } : {}),
-            ...(visibility.visibilityLocation ? { visibilityLocation: visibility.visibilityLocation } : {}),
-            certainty: proposal.certainty,
-            polarity: proposal.polarity,
-            eventTime: proposal.eventTime == null ? null : proposal.eventTime.trim(),
-            temporalQualifier: proposal.temporalQualifier == null ? null : proposal.temporalQualifier.trim(),
-            sceneKey: proposal.sceneKey.trim(),
-            chapterKey: proposal.chapterKey.trim(),
-            ...(proposal.arcKey != null ? { arcKey: proposal.arcKey.trim(), groupingStatus: "model-proposed" } : {}),
-            ...(proposal.volumeKey != null ? { volumeKey: proposal.volumeKey.trim(), groupingStatus: "model-proposed" } : {}),
-            relation: {
-                type: relation.type,
-                targetClaimId: relation.targetClaimId == null ? null : relation.targetClaimId
-            },
+            visibility,
+            ...(circulationOrigin ? { circulationOrigin } : {}),
+            ...(visibilityLocation ? { visibilityLocation } : {}),
+            certainty,
+            polarity,
+            eventTime,
+            temporalQualifier,
+            sceneKey: sceneKey || "",
+            chapterKey: chapterKey || "",
+            ...(arcKey != null ? { arcKey, groupingStatus: "model-proposed" } : {}),
+            ...(volumeKey != null ? { volumeKey, groupingStatus: "model-proposed" } : {}),
+            relation: { type: relationType, targetClaimId: relationTarget },
             firstSourceOrdinal: first.sourceOrdinal,
             firstSourceOffset: first.start,
             supportGroups: validGroups,

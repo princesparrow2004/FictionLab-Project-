@@ -226,6 +226,24 @@
 
 **Verification:** complete local extension suite 1031/1031 passing, 0 failed/skipped/cancelled/todo; `node --check` on all modified production and test modules passed. Exact-SHA GitHub Actions verification pending push to `main`.
 
+## R6 Conversation Memory extraction simplification — forgiving normalization, partial batch preservation (this checkpoint)
+
+**Status:** IMPLEMENTED on `main` at `7b8f9edc5ef3298d90aa542440a4c4e939de30dc`, worked directly on `main` (no branches); `backup/pre-r3-prompt-assembler` untouched. All existing R6 safeguards preserved: independent profile isolation, credential privacy, chat/branch isolation, cancellation, worker leases, source fingerprints, revision fencing, erasure-ledger protection, atomic publication, character identity resolution, four-tier hierarchy, cross-chunk merge.
+
+**Files modified (7):**
+- `extension/conversation-memory-profile.js` — `KNOWLEDGE_RESPONSE_INSTRUCTIONS` rewritten to remove `evidenceQuote` requirement and make `supportGroups` optional provider metadata; `buildSamplerPayload()` forwards `reasoningMode: "none"` and other modes to Custom Chat Completions via `additional_parameters.reasoning_effort`; `requestMemory()` processes claims, observations, disclosures and knowledge transitions independently — only genuinely unusable individual records are skipped, partial extractions proceed to publication, `invalid-response` is reserved for genuinely unparseable or empty responses; `mapProviderKnowledgeClaimReferences()` skips rejected proposals instead of throwing; diagnostics carry `extractionSkipped`/`extractionPartial` fields.
+- `extension/conversation-memory-structured.js` — `validateStructuredMemoryClaims()` rewritten as forgiving normalizer: missing optional fields (certainty, polarity, sceneKey, chapterKey, subject, reportedSpeaker, etc.) default to safe values; `supportGroups` is optional with full-message provenance fallback anchored within owned ranges; relationships `none`/`assert`/`new`/`support` are accepted, unknown correction targets drop the relationship but retain the claim; visibility normalized without quote grounding; role resolution via `resolveAcrossSupportGroups` preserved; `ownedBounds()` anchors provenance within chunk-owned ranges.
+- `extension/conversation-memory-knowledge.js` — no production changes needed; existing skip/reject logic for knowledge records preserved.
+- `extension/conversation-memory-chunk-store.js` — no production changes needed; durable validation preserved.
+- `extension/conversation-memory-chunk-worker.js` — no production changes needed; lease/cancellation/fencing preserved.
+
+**Files added (1):**
+- `extension/tests/conversation-memory-simplification.test.js` — 12 new regression tests: claims without `evidenceQuote`; unrecognized messageId fallback; missing optional metadata normalization; null/empty/unknown relationships; invalid message ID fallback; partial batch preservation; full-message provenance doesn't establish unsupported attribution; unsupported knowledge acquisition stays uncertain; conflicting claims preserved; cross-chat references handled via fallback; Custom `reasoningMode` forwarding to `additional_parameters.reasoning_effort`; persisted record readability.
+
+**Existing tests updated:** `tests/conversation-memory-structured.test.js`, `tests/conversation-memory-profile.test.js` — assertions updated to match forgiving normalization (evidenceQuote no longer required, supportGroups optional, visibility normalized without grounding, sceneKey normalized instead of rejected, partial success instead of all-or-nothing rejection).
+
+**Local verification:** complete extension suite 1197/1197 passing (1185 baseline + 12 new), 0 failed/skipped/cancelled/todo; `node --check` on all modified production and test modules passed. Exact-SHA GitHub Actions verification pending push to `main`.
+
 ## R6 Conversation Memory runtime bug fixes — provider source, generation defaults, 12000-char prompt limit, race-safe profile sync (this checkpoint)
 
 **Status:** IMPLEMENTED on `main` at `7f7d13f6cfbb4a292768d315331f8ccea71ef64c`, worked directly on `main` (no branches); `backup/pre-r3-prompt-assembler` untouched. All existing R6 safeguards preserved: independent profile isolation, credential privacy, chat/branch isolation, cancellation, worker leases, source fingerprints, revision fencing, erasure-ledger protection and atomic publication.

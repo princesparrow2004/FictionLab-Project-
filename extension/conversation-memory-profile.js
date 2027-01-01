@@ -204,6 +204,12 @@ function buildSamplerPayload(family, settings, profile = undefined) {
     if (family.family === "chat-completion") {
         payload.additional_parameters = {};
         payload.custom_prompt_post_processing = "";
+        // Forward the user's selected reasoning mode to Custom Chat Completions
+        // backends via the isolated additional_parameters bag. Reasoning effort
+        // is never forced for other provider families through this path.
+        if (family.source === "custom" && settings.reasoningMode !== "auto") {
+            payload.additional_parameters.reasoning_effort = settings.reasoningMode;
+        }
     }
     // OpenRouter provider-routing overrides are passed through isolated per
     // request. They come from the saved Memory profile only (validated at
@@ -331,16 +337,19 @@ Return one JSON object with exactly these top-level arrays: claims, observations
 
 Knowledge proposals are evidence-linked candidates only. Never infer that a character knows, witnessed, read, heard, received or acquired information from presence, role, speaker labels, addressee/recipient metadata, group membership, adjacency, chronology alone or model confidence. Never propose state "knows" or "unaware". Preserve uncertainty.
 
+Claim proposal shape:
+{"id":"provider-assigned temporary reference (unique within this response)","kind":"fact|event|decision|promise|relationship|goal|unresolved_thread","text":"the claim text","subject":"optional known/named character or null","reportedSpeaker":"optional known/named speaker or null","certainty":"explicit|reported|inferred|uncertain","polarity":"affirmative|negative|mixed|unknown","eventTime":"optional timestamp or null","temporalQualifier":"optional qualifier or null","sceneKey":"optional scene key or null","chapterKey":"optional chapter key or null","arcKey":"optional arc key or null","volumeKey":"optional volume key (requires arcKey) or null","relation":{"type":"none|correction|contradiction|update","targetClaimId":"optional referenced claim id or null"},"supportGroups":[{"messageId":"source message ID"}]}
+
 Observation proposal shape:
-{"claimId":"the matching claims[].id from this same response whose kind is \"event\" (temporary reference)","characterCandidate":"known/named character appearing in cited evidence (omit generic unnamed background roles such as Attendant or Porter)","mode":"saw|heard|overheard|read|participated|explicitly-narrated","scope":"only the exact externally supported content","limitations":["explicitly supported limitation"],"supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
+{"claimId":"the matching claims[].id from this same response whose kind is \"event\" (temporary reference)","characterCandidate":"known/named character appearing in evidence (omit generic unnamed background roles such as Attendant or Porter)","mode":"saw|heard|overheard|read|participated|explicitly-narrated","scope":"supported content summary","limitations":["supported limitation"],"supportGroups":[{"messageId":"source message ID"}]}
 
 Disclosure proposal shape:
-{"claimId":"the matching claims[].id from this same response (temporary reference)","providerCandidate":"known/named speaker appearing in evidence (do not emit generic unnamed background roles such as Attendant or Porter)","recipientCandidates":["one explicit known/named recipient name"],"channel":"spoken|written|observed-action|explicitly-narrated","supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
+{"claimId":"the matching claims[].id from this same response (temporary reference)","providerCandidate":"known/named speaker appearing in evidence (do not emit generic unnamed background roles such as Attendant or Porter)","recipientCandidates":["one explicit known/named recipient name"],"channel":"spoken|written|observed-action|explicitly-narrated","supportGroups":[{"messageId":"source message ID"}]}
 
 Knowledge transition proposal shape:
-{"claimId":"the matching claims[].id from this same response (temporary reference)","characterCandidate":"character name appearing in cited evidence","state":"believes|suspects|mistaken|unknown","acquisition":{"kind":"observation|disclosure","characterCandidate":"the acquisition character name","supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]},"supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
+{"claimId":"the matching claims[].id from this same response (temporary reference)","characterCandidate":"character name appearing in evidence","state":"believes|suspects|mistaken|unknown","acquisition":{"kind":"observation|disclosure","characterCandidate":"the acquisition character name","supportGroups":[{"messageId":"source message ID"}]},"supportGroups":[{"messageId":"source message ID"}]}
 
-Every claimId must identify a claim in this same response. The acquisition descriptor may cite exact source evidence from any message in the canonical source snapshot, including earlier chunks; it only identifies a persisted candidate and does not prove acquisition or grant knowledge. Support groups are alternatives (OR); references inside each group are conjunctive (AND). Provide only the source message ID and exact source quote for knowledge evidence. Do not provide offsets; the adapter locates a unique exact occurrence inside chunk-owned ranges. Repeated or ambiguous occurrences are rejected. Do not invent or normalize quotes. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. Optional hierarchy grouping may be proposed on claims with bounded arcKey and volumeKey strings (maximum 120 characters each). A volumeKey requires an arcKey. These are model-proposed organizational boundaries, not facts; do not infer them from timestamps, chapter names, message counts or arbitrary grouping rules. Omit both keys when no explicit grouping proposal is supported. The adapter derives all identity and provenance fields.
+Every claimId must identify a claim in this same response. The acquisition descriptor may cite source evidence from any message in the canonical source snapshot, including earlier chunks; it only identifies a persisted candidate and does not prove acquisition or grant knowledge. Support groups are optional provider metadata listing source message IDs; the adapter derives all identity and provenance fields, including canonical message-level provenance anchors. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. Optional hierarchy grouping may be proposed on claims with bounded arcKey and volumeKey strings (maximum 120 characters each). A volumeKey requires an arcKey. These are model-proposed organizational boundaries, not facts; do not infer them from timestamps, chapter names, message counts or arbitrary grouping rules. Omit both keys when no explicit grouping proposal is supported.
 `;
 
 // Keep this stable-ID projection byte-for-byte aligned with validateStructuredMemoryClaims.
@@ -356,19 +365,26 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
                 : proposal.relation);
         const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
         const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
+        const sceneKeyVal = typeof proposal.sceneKey === "string" && proposal.sceneKey.length <= 120
+            ? proposal.sceneKey.trim() : "";
+        const chapterKeyVal = typeof proposal.chapterKey === "string" && proposal.chapterKey.length <= 120
+            ? proposal.chapterKey.trim() : "";
         const stableId = "memory-claim:" + await sha256Hex(JSON.stringify({
             kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
             subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
             reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
             certainty: proposal.certainty, polarity: proposal.polarity,
             eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
-            sceneKey: proposal.sceneKey.trim(), chapterKey: proposal.chapterKey.trim(),
+            sceneKey: sceneKeyVal, chapterKey: chapterKeyVal,
             arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
             volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
             relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
         }));
+        // Skip rejected proposals: their stable IDs are not in acceptedIds, and
+        // knowledge records referencing them will resolve to null claimId.
+        if (!acceptedIds.has(stableId)) continue;
         if (typeof proposal.id !== "string" || providerToStable.has(proposal.id) ||
-            (acceptedIds.has(proposal.id) && proposal.id !== stableId) || !acceptedIds.has(stableId)) {
+            (acceptedIds.has(proposal.id) && proposal.id !== stableId)) {
             throw Object.assign(new Error("Provider claim reference mapping is ambiguous or inconsistent."), { code: "invalid-response" });
         }
         providerToStable.set(proposal.id, stableId);
@@ -845,8 +861,7 @@ export function createMemoryProfileAdapter({
                 // Generate deterministic, conversation-scoped, chunk-context-derived
                 // fallback hierarchy keys at the trusted adapter boundary for any
                 // claim the provider did not populate. Explicitly supplied hierarchy
-                // values (even malformed ones) are preserved for downstream
-                // validation; only missing/empty keys receive a fallback.
+                // values are preserved; only missing/empty keys receive a fallback.
                 const fallbackKeys = await deriveFallbackHierarchyKeys(identity, { chunkId, chunkOrdinal, ownedRanges });
                 const hasExplicitKey = value => typeof value === "string" && value.trim().length > 0;
                 const proposals = parsed.claims.map(proposal => ({
@@ -857,66 +872,78 @@ export function createMemoryProfileAdapter({
                 const grounded = structured
                     ? await validateStructuredMemoryClaims(proposals, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
-                if (grounded.rejected.length || grounded.accepted.length !== proposals.length) {
-                    const rejectionDetails = grounded.rejected.slice(0, 20).map(item =>
-                        "claim[" + item.index + "]" + (item.id ? " id=" + String(item.id).slice(0, 100) : "") +
-                        ": " + (Array.isArray(item.errors) ? item.errors : ["unspecified validation failure"]).join("; ")
-                    ).join(" | ");
-                    const detail = rejectionDetails || "The validator accepted " + grounded.accepted.length +
-                        " of " + proposals.length + " claims.";
-                    console.warn("[FictionLab] Structured memory claim validation rejected provider claims.", grounded.rejected);
-                    throw Object.assign(new Error("Memory source/evidence validation rejected " +
-                        grounded.rejected.length + " claim(s): " + detail), {
-                        code: "invalid-response",
-                        details: { validation: "claim-source-evidence", rejectedCount: grounded.rejected.length,
-                            rejected: grounded.rejected.slice(0, 20).map(item => ({
-                                index: item.index, id: typeof item.id === "string" ? item.id.slice(0, 100) : null,
-                                errors: Array.isArray(item.errors) ? item.errors.slice(0, 10).map(error => String(error).slice(0, 500)) : []
-                            })) }
-                    });
-                }
+
+                // Extract skipped claim diagnostics from the forgiving validator.
+                const claimSkipped = Array.isArray(grounded.rejected) ? grounded.rejected.map(item => ({
+                    kind: "claim", index: item.index, id: typeof item.id === "string" ? item.id : null,
+                    reason: Array.isArray(item.errors) ? item.errors.join("; ") : String(item.errors)
+                })) : [];
+
                 const normalizedKnowledge = structured
                     ? await mapProviderKnowledgeClaimReferences({
-                        observations: parsed.observations,
-                        disclosures: parsed.disclosures,
-                        knowledgeTransitions: parsed.knowledgeTransitions
+                        observations: Array.isArray(parsed.observations) ? parsed.observations : [],
+                        disclosures: Array.isArray(parsed.disclosures) ? parsed.disclosures : [],
+                        knowledgeTransitions: Array.isArray(parsed.knowledgeTransitions) ? parsed.knowledgeTransitions : []
                     }, proposals, grounded.accepted)
                     : { observations: [], disclosures: [], knowledgeTransitions: [] };
                 const knowledge = await validateProposedKnowledgeRecords(normalizedKnowledge,
                     grounded.accepted, identity, sources, ownedRanges);
-                if (knowledge.rejected.length) {
-                    const rejected = knowledge.rejected.slice(0, 20).map(item => ({
-                        index: item.index, kind: item.kind || "knowledge",
-                        errors: [String(item.reason || "knowledge-record-rejected").slice(0, 500)]
-                    }));
-                    const detail = rejected.map(item => item.kind + "[" + item.index + "]: " + item.errors.join("; ")).join(" | ");
-                    throw Object.assign(new Error("Memory knowledge-plane validation rejected " +
-                        knowledge.rejected.length + " record(s): " + detail), {
+
+                // Extract skipped/record diagnostics from the forgiving validator.
+                const knowledgeRejected = Array.isArray(knowledge.rejected) ? knowledge.rejected.map(item => ({
+                    kind: item.kind || "knowledge", index: item.index,
+                    reason: item.reason || "knowledge-record-rejected"
+                })) : [];
+                const knowledgeSkipped = Array.isArray(knowledge.skipped) ? knowledge.skipped.map(item => ({
+                    kind: item.kind || "knowledge", index: item.index,
+                    reason: item.reason || "knowledge-record-skipped",
+                    ...(item.candidate ? { candidate: item.candidate } : {}),
+                    ...(item.disambiguation ? { disambiguation: item.disambiguation } : {}),
+                    ...(item.matchedCandidates ? { matchedCandidates: item.matchedCandidates } : {}),
+                    ...(item.diagnosticReason ? { diagnosticReason: item.diagnosticReason } : {})
+                })) : [];
+
+                const allSkipped = [...claimSkipped, ...knowledgeRejected, ...knowledgeSkipped];
+                const usableCount = grounded.accepted.length + knowledge.accepted.observations.length +
+                    knowledge.accepted.disclosures.length + knowledge.accepted.transitions.length;
+
+                const totalProviderRecords = parsed.claims.length +
+                    (Array.isArray(parsed.observations) ? parsed.observations.length : 0) +
+                    (Array.isArray(parsed.disclosures) ? parsed.disclosures.length : 0) +
+                    (Array.isArray(parsed.knowledgeTransitions) ? parsed.knowledgeTransitions.length : 0);
+
+                // Only classify as invalid-response when the response is genuinely
+                // unparseable or contains provider records but zero usable extraction records.
+                // An empty extraction (no claims and no knowledge records) is valid.
+                if (totalProviderRecords > 0 && usableCount === 0) {
+                    throw Object.assign(new Error("Memory response contained no usable extraction records."), {
                         code: "invalid-response",
-                        details: { validation: "knowledge-plane", rejectedCount: knowledge.rejected.length, rejected }
+                        details: { validation: "empty-extraction", skipped: allSkipped.slice(0, 20) }
                     });
                 }
-                // Skipped knowledge-plane records (for example an unresolved
-                // unnamed background NPC such as "Attendant") are structural
-                // warnings only: the underlying core claims are valid and the
-                // chunk still publishes, but the skipped records are surfaced
-                // in the diagnostic so they are not silently dropped.
-                const skipped = Array.isArray(knowledge.skipped) ? knowledge.skipped : [];
-                if (skipped.length) {
-                    const skippedDetail = skipped.map(item => {
-                        const base = item.kind + "[" + item.index + "]: " + String(item.reason || "knowledge-record-skipped");
-                        const extra = [
-                            item.candidate ? "candidate=" + JSON.stringify(item.candidate) : "",
-                            item.disambiguation ? "disambiguation=" + String(item.disambiguation) : "",
-                            Number.isSafeInteger(item.matchedAtOrdinal) ? "turn=" + item.matchedAtOrdinal : ""
-                        ].filter(Boolean).join(", ");
-                        return extra ? base + " (" + extra + ")" : base;
-                    }).join(" | ");
-                    console.warn("[FictionLab] Knowledge-plane records skipped (valid claims still publish): " + skippedDetail);
+
+                const skippedDetail = allSkipped.slice(0, 20).map(item => {
+                    const base = item.kind + "[" + item.index + "]: " + String(item.reason || "record-skipped");
+                    const extra = [
+                        item.candidate ? "candidate=" + JSON.stringify(item.candidate) : "",
+                        item.diagnosticReason ? "reason=" + item.diagnosticReason : "",
+                        item.id ? "id=" + String(item.id).slice(0, 100) : ""
+                    ].filter(Boolean).join(", ");
+                    return extra ? base + " (" + extra + ")" : base;
+                }).join(" | ");
+                if (skippedDetail) {
+                    console.warn("[FictionLab] Extraction records skipped (valid records still publish): " + skippedDetail);
                 }
+
                 return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted,
                     knowledge: knowledge.accepted,
-                    ...(skipped.length ? { knowledgeSkipped: skipped } : {}) };
+                    ...(knowledgeSkipped.length ? { knowledgeSkipped } : {}),
+                    ...(allSkipped.length ? { extractionSkipped: allSkipped } : {}),
+                    ...(usableCount < parsed.claims.length +
+                        (Array.isArray(parsed.observations) ? parsed.observations.length : 0) +
+                        (Array.isArray(parsed.disclosures) ? parsed.disclosures.length : 0) +
+                        (Array.isArray(parsed.knowledgeTransitions) ? parsed.knowledgeTransitions.length : 0)
+                        ? { extractionPartial: true } : {}) };
             } catch (error) {
                 const diagnostic = buildDiagnostic(error, timedOut, signal, phase, family?.source);
                 return {
