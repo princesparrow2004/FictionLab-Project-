@@ -245,6 +245,16 @@ export async function detachScenarioFromChat(context, clearPrompts, options = {}
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
+        // Lock cleanup can fail after the detached metadata was already saved.
+        // Persist the restored metadata mirror so memory and durable chat state
+        // do not disagree about whether the scenario is attached.
+        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
+        catch (rollbackError) {
+            throw Object.assign(
+                new Error("Scenario detachment failed and restoring the previous chat metadata could not be persisted: " + (rollbackError?.message || rollbackError)),
+                { cause: error, rollbackError }
+            );
+        }
         throw error;
     }
     return metadata;
@@ -452,7 +462,14 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         metadata.functionlabPlaythroughState = nextState;
         await replaceChatState(context, source, nextState, { store: options.stateStore, rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
         if (previousBinding?.blueprintId && previousBinding.blueprintId !== nextBinding.blueprintId) {
-            await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, previousBinding.blueprintId);
+            try {
+                await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, previousBinding.blueprintId);
+            } catch (cleanupError) {
+                // The restore and new lock are already committed. A stale old lock
+                // is safer than rolling metadata back while leaving durable state
+                // replaced; report cleanup without undoing the successful restore.
+                console.warn("[FictionLab] Superseded scenario lock cleanup failed after restore:", cleanupError);
+            }
         }
         return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
     } catch (error) {
