@@ -1384,7 +1384,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                         return item.claimIds.includes(a?.claimId)&&claim&&source&&
                             (claim.supportGroups||[]).flat().some(r=>JSON.stringify([r.messageId,r.sourceHash,r.chatId,r.branchId,r.start,r.end])===
                                 JSON.stringify([ref.messageId,ref.sourceHash,ref.chatId,ref.branchId,ref.start,ref.end]))&&
-                            ["host-message-id","unique-host-name","host-active-character"].includes(source.sourceSpeakerStatus)&&
+                            ["known","host-message-id","unique-host-name","host-active-character"].includes(source.sourceSpeakerStatus)&&
                             typeof source.sourceSpeakerId==="string"&&source.sourceSpeakerId.length>0&&
                             typeof source.sourceSpeaker==="string"&&source.sourceSpeaker.length>0&&
                             a.speakerId===source.sourceSpeakerId&&a.speakerLabel===source.sourceSpeaker;
