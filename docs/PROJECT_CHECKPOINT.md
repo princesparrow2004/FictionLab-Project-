@@ -1,12 +1,12 @@
 ## R6 memory summary and provenance UX correction — 2027-01-02
 
-**Status:** implemented directly on `main`; exact-final-SHA GitHub Actions verification is pending. Do not mark accepted until the workflow checks out the final SHA and all focused/full-suite/syntax steps pass with zero failures, skips or cancellations.
+**Status:** implemented on `main`; exact-SHA GitHub Actions verification passed on `e785fe76b59775b56883bfe0b9a09c6277c3bd01` (run #1856). Acceptance evidence is recorded below.
 
 **Live audit findings:**
-- New structured claims use canonical message-level source provenance. The provider no longer has to return a verbatim evidence quote; the extractor reconstructs the owned source slice. This is source linkage, not semantic proof or manual review. The UI previously displayed these claims as unverified when source state could not be confirmed, and treated current source-attested claims as ineligible for summaries.
+- New structured claims use canonical message-level source provenance. The provider no longer has to return a verbatim evidence quote; the extractor reconstructs the owned source slice. This is source linkage, not semantic proof or manual review.
 - Production already generates LLM scene/chapter hierarchy summaries through `buildModelGeneratedHierarchy()`. The UI incorrectly replaced each generated narrative with joined claim text, hiding the narrative.
 - Summary headers exposed opaque internal IDs. Provenance rendered the complete message-level source slice inline.
-- The current HEAD's Actions run #1837 checked out exact SHA `96c22a2596daf5b5d5a8e23e6276d63fff439027`; focused Conversation Memory tests failed 1/299 because a stale assertion expected `lastErrorMessage` to be absent, while the implementation intentionally persists explicit `null`. The assertion was corrected; this correction still requires fresh CI verification.
+- Previous Actions run #1837 (base SHA `96c22a2596daf5b5d5a8e23e6276d63fff439027`) failed one stale assertion expecting `lastErrorMessage` to be absent instead of explicit `null`. Run #1852 then exposed a stale raw-ID UI assertion and, in the full suite, a stable-claim-ID normalization defect in the Gemini adapter plus a test source-snapshot mismatch. All were corrected before the accepted run.
 
 **Corrections:**
 - Distinguish current source-attested structured claims in the UI from manually reviewed claims. This is a derived presentation/summary-eligibility state only; it does not mark claims manually reviewed, change durable verification status, or make edited/stale claims eligible.
@@ -14,12 +14,22 @@
 - Preserve generated hierarchy narrative when all of its referenced claims remain eligible. Do not replace it with joined claim text.
 - Render chronological human-readable Scene/Chapter/Arc/Volume labels rather than internal summary IDs.
 - Collapse long source excerpts behind a nested disclosure and show a bounded 320-character preview.
+- Invalidate narrative text when ordinary deletion, source reconciliation or erasure prunes a summary's claim set.
+- Clarify in the UI that message-level source linkage does not prove semantic truth.
+- Align Gemini provider-to-stable-claim mapping with extraction defaults for omitted certainty and polarity. The end-to-end STOP fixture now verifies that the referenced observation survives parsing and publication.
 - Correct the retry-job regression to expect the explicit null diagnostic field.
-- Added UI regressions for source-attested eligibility, narrative preservation, readable titles, bounded excerpts, and automatic summary rebuilding without manual approval.
+- Added regressions for source-attested eligibility, narrative preservation, readable titles, bounded excerpts, automatic rebuilding without manual approval, deletion-safe narrative invalidation, and the Gemini STOP response.
 
-**Security and correctness invariants:** source-attested is not manual review; truth remains unverified. Edited/stale claims are not automatically re-admitted. Permanent erasure and lifecycle reconciliation continue to remove/rebuild summary material from surviving claims. Existing chat/branch identity, source hash, generation fencing, and durable publication checks are unchanged.
+**Security and correctness invariants:** source-attested is not manual review; truth remains unverified. Edited/stale claims are not automatically re-admitted. Narrative summaries cannot retain deleted claim material after their claim set is pruned. Existing chat/branch identity, source hash, generation fencing, and durable publication checks remain intact.
 
-**Verification blocker:** the connected GitHub actions interface exposes run/job/log reads but no workflow-dispatch operation. API-created commits in this session have not started push runs. The final pushed SHA must still be dispatched through the repository's `workflow_dispatch` input `target_sha`, then exact checkout SHA, every job step, test counts, and raw logs must be inspected. No local Node/runtime tests were run.
+**Exact-SHA verification — run #1856:**
+- Exact checkout verified: `e785fe76b59775b56883bfe0b9a09c6277c3bd01`.
+- All 21 workflow steps completed successfully, including dependency install, focused R3/R4/R5 suites, focused Conversation Memory suite, IndexedDB v7 upgrade, full extension suite and JavaScript syntax checks.
+- Full extension suite: **1,169 passed, 0 failed, 0 cancelled, 0 skipped**.
+- Focused Conversation Memory regression step passed; the full suite also passed the new UI regressions and R6 Gemini STOP end-to-end regression.
+- Raw job log contained no `not ok` tests or `##[error]` entries.
+- No local Node/runtime tests were run; GitHub Actions is the verification evidence.
+
 
 ## R6 follow-up — provider evidence contract, durable attribution parity and diagnostics (2027-01-02)
 
