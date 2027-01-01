@@ -69,6 +69,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
     const sessions = new Map();
     const active = new Map();
     const queued = new Set();
+    const preparing = new Set();
     const queue = [];
     const retryTimers = new Map();
     const recovery = new Map();
@@ -571,6 +572,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
             while (!stopped && active.size < readRuntimeSettings().concurrency && queue.length) {
                 const identity = queue.shift();
                 queued.delete(identity.storageKey);
+                preparing.add(identity.storageKey);
+                try {
                 let session = sessions.get(identity.storageKey);
                 if (!session) {
                     await ensureRecovery(identity);
@@ -625,6 +628,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     continue;
                 }
                 await inspectSession(session);
+                } finally {
+                    preparing.delete(identity.storageKey);
+                }
             }
         })().finally(() => {
             pumpTask = null;
@@ -663,6 +669,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         const session = sessions.get(identity.storageKey);
         if (!session) {
+            if (preparing.has(identity.storageKey)) {
+                return { state: "planning-extraction", progress: null, error: null };
+            }
             if (queued.has(identity.storageKey) || queue.some(item => item.storageKey === identity.storageKey)) {
                 return { state: "queued", progress: null, error: null };
             }
