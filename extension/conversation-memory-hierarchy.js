@@ -21,12 +21,28 @@ export function validateGeneratedHierarchyRecord(raw,expected,identity,claims,ch
  if(raw.sourceRanges.length!==permitted.size||raw.sourceRanges.some(r=>!permitted.has(rangeKey(r))))fail("Non-owned source range.");
  const ord=expected.sourceRanges.map(r=>r.sourceOrdinal);
  if(!ord.length||raw.chronology.startOrdinal!==Math.min(...ord)||raw.chronology.endOrdinal!==Math.max(...ord))fail("Incorrect hierarchy chronology.");
- for(const item of raw.speakerAttribution){if(!item||!expected.claimIds.includes(item.claimId)||!(item.speakerId===null||typeof item.speakerId==="string")||!(item.speakerLabel===null||typeof item.speakerLabel==="string")||!item.sourceRange||!permitted.has(rangeKey(item.sourceRange)))fail("Unsupported speaker attribution.");const source=permitted.get(rangeKey(item.sourceRange));if(item.speakerId!==(source.sourceSpeakerId??null)||item.speakerLabel!==(source.sourceSpeaker||null)||source.sourceSpeakerStatus!=="known")fail("Speaker attribution conflicts with canonical host provenance.");}
+ const normalizedSpeakerAttribution=[];
+ for(const item of raw.speakerAttribution){
+  // Speaker attribution is optional enrichment. A single unsupported model
+  // attribution must not discard an otherwise structurally valid narrative.
+  if(!item||typeof item!=="object"||Array.isArray(item)||!expected.claimIds.includes(item.claimId)||
+      typeof item.speakerId!=="string"||!item.speakerId.trim()||
+      typeof item.speakerLabel!=="string"||!item.speakerLabel.trim()||
+      !item.sourceRange||typeof item.sourceRange!=="object"||Array.isArray(item.sourceRange))continue;
+  const source=permitted.get(rangeKey(item.sourceRange)),claim=claims.get(item.claimId);
+  if(!source||source.sourceSpeakerStatus!=="known"||
+      typeof source.sourceSpeakerId!=="string"||!source.sourceSpeakerId||
+      typeof source.sourceSpeaker!=="string"||!source.sourceSpeaker||
+      item.speakerId!==source.sourceSpeakerId||item.speakerLabel!==source.sourceSpeaker||
+      !(claim?.supportGroups||[]).flat().some(r=>rangeKey(r)===rangeKey(source)))continue;
+  normalizedSpeakerAttribution.push({claimId:item.claimId,speakerId:source.sourceSpeakerId,
+      speakerLabel:source.sourceSpeaker,sourceRange:{...source}});
+ }
  for(const item of raw.dialogueReferences){if(!item||!expected.claimIds.includes(item.claimId)||typeof item.quote!=="string"||!item.sourceRange||!permitted.has(rangeKey(item.sourceRange)))fail("Invalid dialogue provenance.");const c=claims.get(item.claimId);if(!(c.supportGroups||[]).flat().some(r=>rangeKey(r)===rangeKey(item.sourceRange)&&r.evidenceQuote===item.quote))fail("Dialogue reference is not an exact accepted quote.");}
  for(const item of raw.contradictions){if(!item||!strings(item.claimIds,20)||item.claimIds.length<2||item.claimIds.some(id=>!expected.claimIds.includes(id))||typeof item.description!=="string"||!item.description.trim()||item.description.length>1000)fail("Unsupported contradiction.");const supported=item.claimIds.some(id=>{const c=claims.get(id),target=c?.relation?.targetClaimId;return c?.relation?.type==="contradiction"&&item.claimIds.includes(target);});if(!supported)fail("Contradiction is not backed by an accepted contradiction relation.");}
  return {id:expected.id,kind:expected.kind,parentId:null,childIds:[...raw.childIds],claimIds:[...raw.claimIds],
  sourceRanges:raw.sourceRanges.map(r=>({...permitted.get(rangeKey(r))})),summary:raw.summary.trim(),chronology:{...raw.chronology},
- unresolvedThreads:[...raw.unresolvedThreads],uncertainty:[...raw.uncertainty],speakerAttribution:raw.speakerAttribution,
+ unresolvedThreads:[...raw.unresolvedThreads],uncertainty:[...raw.uncertainty],speakerAttribution:normalizedSpeakerAttribution,
  contradictions:raw.contradictions,dialogueReferences:raw.dialogueReferences,sourceFingerprint:fingerprint,
  chatId:identity.chatId,branchId:identity.branchId,pipelineVersion:expected.pipelineVersion,modelVersion:MEMORY_MODEL_VERSION,schemaVersion:1};
 }
