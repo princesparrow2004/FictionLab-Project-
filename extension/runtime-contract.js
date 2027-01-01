@@ -293,9 +293,15 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         }
         const rollbackFailures = await restoreBlueprintStorageSnapshot(storage, storageSnapshot);
         // Restore in-memory metadata mirrors to their pre-import values.
-        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+        const detachedDuringImport = context.chatMetadata?.functionlabScenarioDetached === true;
+        if (detachedDuringImport) {
+            delete metadata.functionlabScenarioBinding;
+            metadata.functionlabScenarioDetached = true;
+        } else {
+            if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+            if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
+        }
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
-        if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
         let metadataRollbackError = null;
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
@@ -344,6 +350,11 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
     try {
         // Capture all records this bind may create or replace before the first write.
         storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
+        // Snapshotting is asynchronous. Do not let bindScenarioBlueprint's
+        // re-attach behaviour clear a detach that happened during preflight.
+        if (context.chatMetadata?.functionlabScenarioDetached === true) {
+            throw new Error("Cannot import scenario: this chat was detached while the import was being prepared.");
+        }
         const binding = await bindScenarioBlueprint(context, source, storage, options);
         // Re-check detached after the async blueprint bind: a stale async
         // import must not republish into a chat that was detached while it
