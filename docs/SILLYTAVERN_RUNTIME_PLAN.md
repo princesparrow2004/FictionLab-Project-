@@ -215,7 +215,7 @@ Conversation memory must use an independent generation configuration rather than
 
 **Scope boundary:** R5 consists only of R5A faithful FictionLab website UI parity plus robust scenario presentation/loading, and R5B explicit asset/portrait mapping. ICA is not required or in scope: no ICA audit, adapter, hooks, dependency, tests, or acceptance gate. Any future ICA work requires separate authorization.
 
-**Status: IMPLEMENTED AND REPAIRED.** R5 is a pure extension workstream. It is independent of R4C raw-turn replacement, trusted character `knows` acquisition, and R4B conversation-memory prompt injection. Nine post-implementation audit findings (R5-ISSUE-001 through R5-ISSUE-009) have been repaired end to end. See `docs/R5_POST_IMPLEMENTATION_AUDIT_AND_REPAIR_ASSIGNMENT.md` for the complete resolution record.
+**Status: IMPLEMENTATION PRESENT; AUTOMATED REPAIR COVERAGE PASSING; FULL ACCEPTANCE PENDING.** R5 is a pure extension workstream. The audited production paths and Node regression suites cover scenario compatibility, explicit asset handling, CRUD, identity, import rollback, lifecycle and chat isolation. Full 1:1 website visual parity and target SillyTavern/Android host acceptance remain unverified and must not be claimed without live evidence. Scenario ownership is exclusive by scenario ID across chats; a second chat must detach the scenario from its current owner before importing it. R4C raw-turn replacement, trusted character `knows` acquisition and R4B conversation-memory prompt injection remain independent and out of scope.
 
 **Implementation agent:** Nemotron 3.5 Super through OpenCode, as selected by the project owner. Build-time only; never a runtime/provider/package dependency.
 
