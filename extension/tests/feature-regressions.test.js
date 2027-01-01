@@ -1183,3 +1183,12 @@ test("Host Character Card read-back mismatch rejects update before FictionLab bi
     }), /read-back verification failed/);
     assert.equal(bindingWrites, 0, "old content hash remains because no binding write occurs");
 });
+
+test("chat-change epoch fence runs before publishing scenario raw-source metadata", async () => {
+    const source = await readFile(new URL("../index.js", import.meta.url), "utf8");
+    const resolution = source.indexOf("const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());");
+    const fence = source.indexOf("if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;", resolution);
+    const rawHash = source.indexOf("activeRawSourceHash = resolution.source ?", resolution);
+    assert.ok(resolution >= 0 && fence > resolution && rawHash > fence,
+        "stale chat resolutions must be fenced before changing active raw-source metadata");
+});
