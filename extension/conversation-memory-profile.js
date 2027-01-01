@@ -1023,7 +1023,7 @@ export function createMemoryProfileAdapter({
                     { stream: false, signal: controller.signal, extractData: true,
                         includePreset: false, includeInstruct: false, instructSettings: {} },
                     buildSamplerPayload(family, settings, service.getProfile(profileId)));
-                const raw = typeof response === "string" ? response : response?.content;
+                const raw = responseText(response);
                 if (typeof raw !== "string" || !raw.trim() || raw.length > 250000) return { status: "invalid-response" };
                 let record;
                 try { record = JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i, "").replace(/\s*\u0060{3}$/i, "")); }
