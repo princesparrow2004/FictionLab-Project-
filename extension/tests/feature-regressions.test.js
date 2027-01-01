@@ -1195,3 +1195,37 @@ test("chat-change epoch fence runs before publishing scenario raw-source metadat
     assert.ok(resolution >= 0 && fence > resolution && rawHash > fence,
         "stale chat resolutions must be fenced before changing active raw-source metadata");
 });
+
+
+test("backup restore failure persists the previous binding after state replacement fails", async () => {
+    const source = { id: "restore-metadata-rollback", lorePieces: [{ id: "one", type: "lore" }] };
+    const raw = JSON.stringify(source);
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const origin = { chatId: "restore-origin", chatMetadata: {} };
+    const binding = await bindScenarioBlueprint(origin, source, storage, { rawSourceText: raw });
+    const backup = await createScenarioBackup(raw, binding, {
+        schemaVersion: 1, chatId: "restore-origin", discoveredIds: ["one"],
+        stateOverlay: { disabledIds: [], activeVariantIds: [], values: {} }
+    });
+    const previous = {
+        functionlabScenarioBinding: { blueprintId: "existing-scenario", contentHash: "existing-hash", chatId: "restore-target" },
+        functionlabPlaythroughState: { schemaVersion: 1, chatId: "restore-target", discoveredIds: ["keep"],
+            stateOverlay: { disabledIds: [], activeVariantIds: [], values: {} } }
+    };
+    const persisted = [];
+    const target = { chatId: "restore-target", characterId: 0, characters: [{ avatar: "target.png" }],
+        chatMetadata: structuredClone(previous),
+        async saveMetadata() { persisted.push(structuredClone(this.chatMetadata)); } };
+    const failingStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write() { throw new Error("playthrough replacement failed"); }
+    };
+    await assert.rejects(
+        () => restoreScenarioBackup(target, backup, storage, { confirmed: true, stateStore: failingStore }),
+        /playthrough replacement failed/
+    );
+    assert.equal(persisted.length, 2, "new metadata and restored metadata are both persisted");
+    assert.equal(persisted[0].functionlabScenarioBinding.blueprintId, source.id);
+    assert.deepEqual(persisted[1], previous);
+    assert.deepEqual(target.chatMetadata, previous);
+});
