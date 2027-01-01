@@ -1023,7 +1023,7 @@ test("transient memory job failures use bounded exponential retry with determini
     assert.equal(failed.job.lastErrorCode, "rate-limited");
     const delay = Date.parse(failed.job.nextRunAt) - Date.parse(clock);
     assert.ok(delay >= 900 && delay <= 1100);
-    assert.equal(Object.hasOwn(failed.job, "lastErrorMessage"), false);
+    assert.equal(failed.job.lastErrorMessage, null, "jobs without diagnostics persist an explicit null, not an absent field");
     assert.equal((await jobs.claimNext(identity)).status, "empty");
     clock = failed.job.nextRunAt;
     const retry = await jobs.claimNext(identity);
