@@ -1404,4 +1404,15 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - No live SillyTavern, provider-wire, browser screenshot, or Android validation was performed during this audit. R5 full visual parity and end-user host acceptance remain open.
 - The per-chat import queue is in-process. Cross-tab concurrent mutations for the same chat are not serialized by that queue and remain a residual concurrency boundary requiring a durable operation-lease design if multi-tab same-chat editing is supported.
 
-**Current disposition:** R5 remains **NOT ACCEPTED for full host/visual acceptance**. Automated scenario-runtime corrections are implemented; final exact-SHA CI is pending.
+**Current disposition:** R5 remains **NOT ACCEPTED for full host/visual acceptance**. Automated scenario-runtime corrections are implemented; final exact-SHA CI is pending. The R6 chunk-worker pump correction below is also awaiting exact-SHA CI.
+
+
+## R6 follow-up — Conversation Memory chunk-worker wakeup race — 2027-01-01
+
+**Finding:** `enqueue(identity)` could call `pump()` while `pumpTask` was still active. If the active chunk completed and enqueued follow-up work during the current pump's finalization window, the enqueue reused the old promise. The old finalizer then set `pumpTask = null` without draining the remaining queue. A durable job could remain visibly queued without a provider request until another wakeup.
+
+**Correction:** `extension/conversation-memory-chunk-worker.js` now checks the queue and available concurrency after clearing `pumpTask` and schedules a follow-up pump when work remains. Enqueue-triggered pump rejections are reported instead of becoming unhandled promise rejections.
+
+**Regression:** `extension/tests/conversation-memory-chunk-worker.test.js` adds a concurrency-one, multi-chunk test with immediately completing provider calls and asserts that every chunk reaches completion despite the enqueue/finalizer race.
+
+**Verification:** exact-SHA CI is pending for the final `main` commit containing this correction. Previous successful run #1742 (`365f40af8e185aeef5ebd5f16563081f1a221f70`, 1,076/1,076) predates the correction and is not acceptance evidence for it. Live SillyTavern/provider/Android verification remains deferred.
