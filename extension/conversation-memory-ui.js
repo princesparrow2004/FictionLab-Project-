@@ -45,7 +45,7 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         const sourceStates = sourceStatesByGroup.flat();
         const hasCurrentSupportGroup = sourceStatesByGroup.some(group => group.every(item => item.status === "current"));
         const effectiveGrounding = claim.groundingStatus === "manual" ? "manual" :
-            claim.sourceContentStatus === "source-attested-truth-not-established" && hasCurrentSupportGroup ? "source-attested" :
+            claim.groundingStatus === "verified" && claim.sourceContentStatus === "source-attested-truth-not-established" && hasCurrentSupportGroup ? "source-attested" :
             claim.groundingStatus === "verified" && hasCurrentSupportGroup ? "verified" : "legacy-unverified";
         return {
             ...claim, sourceStates, effectiveGrounding,
