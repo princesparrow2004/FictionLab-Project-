@@ -127,6 +127,39 @@ function blueprintKey(id, hash) {
     return BLUEPRINT_PREFIX + encodeURIComponent(String(id)) + ":" + hash;
 }
 
+async function captureBlueprintStorageSnapshot(source, storage, options = {}) {
+    const scenarioId = String(source?.id ?? source?.displayName ?? "");
+    if (!scenarioId) throw new Error("Scenario blueprint must have a stable scenario ID.");
+    const contentHash = await sha256Hex(JSON.stringify(source));
+    const baseKey = blueprintKey(scenarioId, contentHash);
+    const keys = [
+        baseKey,
+        baseKey + ":normalized-index:v1",
+        baseKey + ":resolved-images:v1"
+    ];
+    if (typeof options.rawSourceText === "string") {
+        const rawSourceHash = await sha256Hex(options.rawSourceText);
+        keys.push(baseKey + ":raw-source:" + rawSourceHash);
+    }
+    const records = new Map();
+    for (const key of keys) records.set(key, await storage.getItem?.(key));
+    return records;
+}
+
+async function restoreBlueprintStorageSnapshot(storage, records) {
+    const failures = [];
+    if (!records) return failures;
+    for (const [key, previous] of records) {
+        try {
+            if (previous === null || previous === undefined) await storage.removeItem?.(key);
+            else await storage.setItem(key, previous);
+        } catch (error) {
+            failures.push({ key, message: error?.message || String(error) });
+        }
+    }
+    return failures;
+}
+
 export function findDuplicateLoreIds(source) {
     if (!source || !Array.isArray(source.lorePieces)) return [];
     const seen = new Set(), duplicates = new Set();
@@ -223,10 +256,9 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
     const previousState = metadata.functionlabPlaythroughState;
     const previousDetached = metadata.functionlabScenarioDetached;
     const previousRawHash = metadata.functionlabRawSourceHash;
-    let wroteNewBlueprint = false;
-    let previousBlueprintRaw = null;
-    const keyPrefix = "functionlab.blueprints.v2:";
+    let storageSnapshot = null;
     try {
+        storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
         const binding = await bindScenarioBlueprint(context, source, storage, options);
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
         // If requested, initialize per-chat playthrough state within the same
@@ -249,26 +281,20 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
             try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
         }
-        // Roll back the blueprint storage write if we created a brand-new record
-        // that did not exist before this import attempt.
-        try {
-            const scenarioId = String(source?.id ?? source?.displayName ?? "");
-            if (wroteNewBlueprint && scenarioId) {
-                // Determine the content hash from the binding that was written.
-                const bindingHash = (metadata.functionlabScenarioBinding && metadata.functionlabScenarioBinding.contentHash)
-                    || (previousBinding && previousBinding.contentHash);
-                if (bindingHash) {
-                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash);
-                }
-            }
-        } catch { /* best-effort storage rollback */ }
+        const rollbackFailures = await restoreBlueprintStorageSnapshot(storage, storageSnapshot);
         // Restore in-memory metadata mirrors to their pre-import values.
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
-        throw new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved: " + (error?.message || error));
+        const wrappedError = Object.assign(
+            new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved: " + (error?.message || error) +
+                (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "")),
+            error?.code ? { code: error.code } : {},
+            rollbackFailures.length ? { rollbackFailures } : {}
+        );
+        throw wrappedError;
     }
 }
 
@@ -300,16 +326,11 @@ export async function importScenarioAtomically(context, source, storage, options
     const previousState = metadata.functionlabPlaythroughState;
     const previousDetached = metadata.functionlabScenarioDetached;
     const previousRawHash = metadata.functionlabRawSourceHash;
-    let wroteNewBlueprint = false;
-    const keyPrefix = "functionlab.blueprints.v2:";
+    let storageSnapshot = null;
     try {
+        // Capture all records this bind may create or replace before the first write.
+        storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
         const binding = await bindScenarioBlueprint(context, source, storage, options);
-        // Detect whether we created a brand-new blueprint record (not an
-        // overwrite of an existing identical record) so we can roll it back.
-        const existingBefore = await storage.getItem?.(
-            keyPrefix + encodeURIComponent(String(source.id ?? source.displayName ?? "")) + ":" + binding.contentHash
-        );
-        wroteNewBlueprint = !existingBefore;
         // Re-check detached after the async blueprint bind: a stale async
         // import must not republish into a chat that was detached while it
         // was paused.
@@ -332,27 +353,19 @@ export async function importScenarioAtomically(context, source, storage, options
         if (attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
             try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
         }
-        // Roll back storage writes made by this import attempt.
-        try {
-            if (wroteNewBlueprint) {
-                const bindingHash = (metadata.functionlabScenarioBinding && metadata.functionlabScenarioBinding.contentHash)
-                    || (previousBinding && previousBinding.contentHash);
-                const scenarioId = String(source.id ?? source.displayName ?? "");
-                if (bindingHash && scenarioId) {
-                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash);
-                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash + ":normalized-index:v1");
-                    await storage.removeItem?.(keyPrefix + encodeURIComponent(scenarioId) + ":" + bindingHash + ":resolved-images:v1");
-                }
-            }
-        } catch { /* best-effort storage rollback */ }
+        // Restore every blueprint record touched by the attempted bind, including
+        // raw-source and derived records, without deleting pre-existing data.
+        const rollbackFailures = await restoreBlueprintStorageSnapshot(storage, storageSnapshot);
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
         const wrappedError = Object.assign(
-            new Error("Scenario import failed atomically; the previous chat binding and playthrough state were preserved: " + (error?.message || error)),
-            error?.code ? { code: error.code } : {}
+            new Error("Scenario import failed atomically; the previous chat binding and playthrough state were preserved: " + (error?.message || error) +
+                (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "")),
+            error?.code ? { code: error.code } : {},
+            rollbackFailures.length ? { rollbackFailures } : {}
         );
         throw wrappedError;
     }
