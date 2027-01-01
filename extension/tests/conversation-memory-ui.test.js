@@ -376,7 +376,8 @@ test("source-attested claims remain distinct from manual verification and retain
         execution: { state: "idle", progress: null, error: null },
         automaticGeneration: false, profileSupported: true
     });
-    assert.match(markup, /Source-linked · not manually reviewed/);
+    assert.match(markup, /Source linked/);
+    assert.doesNotMatch(markup, /unverified|manually review/i);
     assert.doesNotMatch(markup, /Unverified — source evidence is stale or unavailable/);
     assert.match(markup, /Mira enters the archive, where she discovers a sealed ledger\./);
     assert.match(markup, /Scene 1/);
