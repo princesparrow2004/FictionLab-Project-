@@ -78,12 +78,19 @@ function profileFamily(profile, apiMap) {
         }
         if (source === "custom") {
             const snapshot = profile["custom-connection"];
-            const credentialMode = snapshot?.credential?.mode;
+            const credential = snapshot?.credential;
+            const credentialMode = credential?.mode;
+            const authRequired = snapshot?.auth?.mode !== "none" && snapshot?.auth?.required === true;
+            const hasBoundCredential = credentialMode === "reference" &&
+                typeof credential.endpoint === "string" && credential.endpoint.trim() &&
+                typeof credential.id === "string" && credential.id.trim() ||
+                credentialMode === "legacy-custom" && typeof credential.id === "string" && credential.id.trim();
             if (profile.api !== "custom" || !snapshot || snapshot.version !== 1 || snapshot.excluded === true ||
                 !snapshot.settings || typeof snapshot.settings !== "object" ||
                 typeof snapshot.settings.custom_url !== "string" || !snapshot.settings.custom_url.trim() ||
                 typeof snapshot.settings.custom_model !== "string" || !snapshot.settings.custom_model.trim() ||
-                !snapshot.credential || !["none", "reference", "legacy-custom"].includes(credentialMode)) {
+                !credential || !["none", "reference", "legacy-custom"].includes(credentialMode) ||
+                authRequired && !hasBoundCredential) {
                 throw Object.assign(new Error("Custom Memory profiles require a complete SillyTavern v1 Custom connection snapshot with an explicitly bound credential. Legacy or excluded Custom profiles are not isolated and cannot be used."), { code: "unsupported-profile" });
             }
             return { family: "chat-completion", source, allowed: ["temperature", "top_p", "frequency_penalty", "presence_penalty"] };
