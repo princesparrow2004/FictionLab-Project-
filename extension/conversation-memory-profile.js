@@ -61,7 +61,7 @@ function normalizeGenerationSettings(input = {}) {
         repetitionPenalty: number("repetitionPenalty", 1, 0, 3),
         frequencyPenalty: number("frequencyPenalty", 0, -2, 2),
         presencePenalty: number("presencePenalty", 0, -2, 2),
-        maxTokens: number("maxTokens", 600, 16, 8192, true),
+        maxTokens: number("maxTokens", 600, 16, 1000000, true),
         reasoningMode: ["auto", "none", "low", "medium", "high"].includes(String(source.reasoningMode).toLowerCase())
             ? String(source.reasoningMode).toLowerCase() : "auto",
         geminiSafetyMode: ["default", "block-none", "off"].includes(String(source.geminiSafetyMode).toLowerCase())
