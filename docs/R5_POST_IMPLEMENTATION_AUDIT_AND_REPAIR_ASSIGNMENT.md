@@ -133,7 +133,7 @@ Record exact commands, Node/npm versions, duration, pass/fail/skip/todo counts, 
 - Import on chat A delayed at each async boundary while switching to chat B; no writes or UI publication may cross ownership.
 - Repeated render, tab clicks, detach, restore, drawer reopen, and chat switching; exactly one handler and no stale tab state.
 - Fixture-backed Details/Story/Lore/Settings payload rendering, unknown fields, null/missing tabs, hostile HTML/script text, large content and empty states.
-- Two chats sharing one immutable blueprint with independent scenario view and playthrough state.
+- Two chats attempting the same scenario are covered by the exclusive ownership lock (second chat fails closed); distinct scenarios remain isolated with independent per-chat playthrough state.
 - Android narrow viewport overflow, touch target, focus and keyboard behaviour; browser visual regression where tooling is available.
 
 ### CI and delivery
