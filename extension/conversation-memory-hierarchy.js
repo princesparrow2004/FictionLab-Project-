@@ -30,7 +30,7 @@ export function validateGeneratedHierarchyRecord(raw,expected,identity,claims,ch
       typeof item.speakerLabel!=="string"||!item.speakerLabel.trim()||
       !item.sourceRange||typeof item.sourceRange!=="object"||Array.isArray(item.sourceRange))continue;
   const source=permitted.get(rangeKey(item.sourceRange)),claim=claims.get(item.claimId);
-  if(!source||!["host-message-id","unique-host-name","host-active-character"].includes(source.sourceSpeakerStatus)||
+  if(!source||!["known","host-message-id","unique-host-name","host-active-character"].includes(source.sourceSpeakerStatus)||
       typeof source.sourceSpeakerId!=="string"||!source.sourceSpeakerId||
       typeof source.sourceSpeaker!=="string"||!source.sourceSpeaker||
       item.speakerId!==source.sourceSpeakerId||item.speakerLabel!==source.sourceSpeaker||
@@ -74,7 +74,7 @@ export async function buildModelGeneratedHierarchy({claims,identity,sourceFinger
   const response=await profileAdapter.requestHierarchy({kind,input,identity,sourceFingerprint,signal});
   if(response?.status!=="success")throw Object.assign(new Error("Hierarchy provider failed for "+kind+": "+String(response?.status||"missing-status")+(response?.error?": "+response.error:"")),{code:response?.status||"provider-error"});
   const validated=validateGeneratedHierarchyRecord(response.record,expected,identity,accepted,new Map(children.map(c=>[c.id,c])),sourceFingerprint);
-  const present=[...new Map(sourceRanges.filter(r=>["host-message-id","unique-host-name","host-active-character"].includes(r.sourceSpeakerStatus)&&r.sourceSpeakerId&&r.sourceSpeaker).map(r=>[r.sourceSpeakerId,r.sourceSpeaker])).values()].slice(0,40);const participantLine=present.length?"Present in scene: "+present.join(", ")+".":"Scene participants are not identified by the available speaker metadata.";const narrativeText=validated.summary.slice(0,Math.max(0,6000-participantLine.length-1))+"\n"+participantLine;const record={...validated,summary:narrativeText,sourceRanges:storedRanges,text:narrativeText,key:undefined,part:undefined,
+  const present=[...new Map(sourceRanges.filter(r=>["known","host-message-id","unique-host-name","host-active-character"].includes(r.sourceSpeakerStatus)&&r.sourceSpeakerId&&r.sourceSpeaker).map(r=>[r.sourceSpeakerId,r.sourceSpeaker])).values()].slice(0,40);const participantLine=present.length?"Present in scene: "+present.join(", ")+".":"Scene participants are not identified by the available speaker metadata.";const narrativeText=validated.summary.slice(0,Math.max(0,6000-participantLine.length-1))+"\n"+participantLine;const record={...validated,summary:narrativeText,sourceRanges:storedRanges,text:narrativeText,key:undefined,part:undefined,
       revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),boundaryStatus:"model-proposed"};
   record.contentHash=JSON.stringify({text:record.text,sourceRanges:record.sourceRanges,parentId:record.parentId||null});
   return record;
