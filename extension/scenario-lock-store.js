@@ -81,6 +81,21 @@ export function createScenarioLockStore(options = {}) {
             tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario unlock transaction failed."));
         });
     }
+    async function releaseAll(context) {
+        const owner = ownerFor(context), db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("scenarioLocks", "readwrite");
+            const store = tx.objectStore("scenarioLocks");
+            let released = 0, failure;
+            const request = store.index("byOwner").getAllKeys(owner.ownerKey);
+            request.onsuccess = () => {
+                for (const key of request.result || []) { store.delete(key); released++; }
+            };
+            request.onerror = () => { failure = request.error; };
+            tx.oncomplete = () => resolve(released);
+            tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario unlock transaction failed."));
+        });
+    }
     async function verify(context, scenarioId, contentHash) {
         const owner = ownerFor(context), db = await open();
         return new Promise((resolve, reject) => {
@@ -94,7 +109,7 @@ export function createScenarioLockStore(options = {}) {
             request.onerror = () => reject(request.error || new Error("Could not verify scenario lock."));
         });
     }
-    return Object.freeze({ claim, release, verify });
+    return Object.freeze({ claim, release, releaseAll, verify });
 }
 
 let defaultStore;
@@ -113,6 +128,11 @@ return Object.freeze({
         const owner = ownerFor(context), current = volatileLocks.get(String(scenarioId));
         if (current?.ownerKey !== owner.ownerKey) return false;
         volatileLocks.delete(String(scenarioId)); return true;
+    },
+    async releaseAll(context) {
+        const owner = ownerFor(context); let released = 0;
+        for (const [key, lock] of volatileLocks) if (lock.ownerKey === owner.ownerKey) { volatileLocks.delete(key); released++; }
+        return released;
     },
     async verify(context, scenarioId) {
         const owner = ownerFor(context), lock = volatileLocks.get(String(scenarioId)) || null;
