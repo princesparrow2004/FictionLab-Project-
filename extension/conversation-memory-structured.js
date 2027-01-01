@@ -372,11 +372,16 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         // provider metadata; when absent or citing unrecognized messages, fall
         // back to the chunk's primary source message anchored at [0, length].
         const validGroups = [];
-        const hasSupportGroups = Array.isArray(proposal.supportGroups) && proposal.supportGroups.length > 0;
+        const rawSupportGroups = Array.isArray(proposal.supportGroups) ? proposal.supportGroups : [];
+        // The provider contract uses a flat list of message references for one
+        // conjunctive AND-group. Retain legacy nested OR-of-AND groups as well.
+        const providerSupportGroups = rawSupportGroups.length && rawSupportGroups.every(ref =>
+            ref && typeof ref === "object" && !Array.isArray(ref)) ? [rawSupportGroups] : rawSupportGroups;
+        const hasSupportGroups = providerSupportGroups.length > 0;
         if (hasSupportGroups) {
             const sourceSpeakers = new Set();
-            for (let groupIndex = 0; groupIndex < proposal.supportGroups.length; groupIndex++) {
-                const group = proposal.supportGroups[groupIndex];
+            for (let groupIndex = 0; groupIndex < providerSupportGroups.length; groupIndex++) {
+                const group = providerSupportGroups[groupIndex];
                 const refs = [];
                 if (!Array.isArray(group) || !group.length || group.length > 40) continue;
                 let groupValid = true;
