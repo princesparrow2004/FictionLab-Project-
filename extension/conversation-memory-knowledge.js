@@ -497,12 +497,16 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
     }
     for (let index = 0; index < rawObservations.length; index++) {
         const item = rawObservations[index], claim = claims.get(item?.claimId);
-        if (!item || !claim || claim.kind !== "event" || !OBSERVATION_MODES.has(item.mode) ||
+        if (!item || !claim || !OBSERVATION_MODES.has(item.mode) ||
             !bounded(item.scope, KNOWLEDGE_LIMITS.maxScopeLength) ||
             (item.limitations !== undefined && (!Array.isArray(item.limitations) ||
                 item.limitations.length > 20 || item.limitations.some(value => !bounded(value, KNOWLEDGE_LIMITS.maxLimitationLength)) ||
                 new Set(item.limitations).size !== item.limitations.length))) {
             reject("observation", index, "observation-shape-or-event-reference-invalid"); continue;
+        }
+        if (claim.kind !== "event") {
+            skipped.push({ index, kind: "observation", reason: "observation-claim-not-event", diagnosticReason: "observation_claim_not_event", skippable: true });
+            continue;
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
