@@ -1061,3 +1061,67 @@ test("duplicate in-flight requests for the same chat and source fingerprint shar
     assert.equal((await first).status, "success");
     assert.equal((await second).status, "success");
 });
+
+test("adapter skips unresolved knowledge-plane records instead of failing the chunk (issue 2)", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({
+            claims: [{
+                id: "claim-1", kind: "event", text: "Alice lives in Oslo.",
+                certainty: "explicit", polarity: "affirmative",
+                sceneKey: "scene-oslo", chapterKey: "chapter-oslo",
+                relation: { type: "none", targetClaimId: null },
+                supportGroups: [[{ messageId: "m1", evidenceQuote: "Alice lives in Oslo." }]]
+            }],
+            observations: [], disclosures: [{
+                claimId: "claim-1", providerCandidate: "Attendant",
+                recipientCandidates: ["Attendant"], channel: "spoken",
+                supportGroups: [[{ messageId: "m1", evidenceQuote: "Alice lives in Oslo." }]]
+            }], knowledgeTransitions: []
+        }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const identity = h.identity;
+    const ownedRanges = structuredOwnedRanges(collected, identity);
+    const result = await h.adapter.requestMemory({
+        prompt: "return claims", identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges
+    });
+    assert.equal(result.status, "success",
+        "unresolved NPC disclosure must not fail the chunk: " + JSON.stringify(result.error));
+    assert.equal(result.claims.length, 1, "valid core claim must still commit");
+    assert.ok(Array.isArray(result.knowledgeSkipped) && result.knowledgeSkipped.length === 1,
+        "unresolved NPC disclosure must be recorded as skipped: " + JSON.stringify(result.knowledgeSkipped));
+    assert.equal(result.knowledgeSkipped[0].kind, "disclosure");
+    assert.match(result.knowledgeSkipped[0].reason, /identity-unresolved/);
+});
+
+test("adapter fails closed on corrupted knowledge-plane structural record (issue 2c)", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({
+            claims: [{
+                id: "claim-1", kind: "event", text: "Alice lives in Oslo.",
+                certainty: "explicit", polarity: "affirmative",
+                sceneKey: "scene-oslo", chapterKey: "chapter-oslo",
+                relation: { type: "none", targetClaimId: null },
+                supportGroups: [[{ messageId: "m1", evidenceQuote: "Alice lives in Oslo." }]]
+            }],
+            observations: [], disclosures: [{
+                claimId: "claim-1", providerCandidate: "Alice",
+                recipientCandidates: ["Alice"], channel: "spoken",
+                supportGroups: [[{ messageId: "m1", evidenceQuote: "never happened in this source." }]]
+            }], knowledgeTransitions: []
+        }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const identity = h.identity;
+    const ownedRanges = structuredOwnedRanges(collected, identity);
+    const result = await h.adapter.requestMemory({
+        prompt: "return claims", identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges
+    });
+    assert.equal(result.status, "invalid-response",
+        "corrupted structural knowledge record must fail closed: " + JSON.stringify(result.error));
+    assert.equal(result.diagnostic.details.validation, "knowledge-plane");
+});

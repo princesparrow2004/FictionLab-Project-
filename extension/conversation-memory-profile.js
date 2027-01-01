@@ -876,8 +876,20 @@ export function createMemoryProfileAdapter({
                         details: { validation: "knowledge-plane", rejectedCount: knowledge.rejected.length, rejected }
                     });
                 }
+                // Skipped knowledge-plane records (for example an unresolved
+                // unnamed background NPC such as "Attendant") are structural
+                // warnings only: the underlying core claims are valid and the
+                // chunk still publishes, but the skipped records are surfaced
+                // in the diagnostic so they are not silently dropped.
+                const skipped = Array.isArray(knowledge.skipped) ? knowledge.skipped : [];
+                if (skipped.length) {
+                    const skippedDetail = skipped.map(item => item.kind + "[" + item.index + "]: " +
+                        String(item.reason || "knowledge-record-skipped")).join(" | ");
+                    console.warn("[FictionLab] Knowledge-plane records skipped (valid claims still publish): " + skippedDetail);
+                }
                 return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted,
-                    knowledge: knowledge.accepted };
+                    knowledge: knowledge.accepted,
+                    ...(skipped.length ? { knowledgeSkipped: skipped } : {}) };
             } catch (error) {
                 const diagnostic = buildDiagnostic(error, timedOut, signal, phase, family?.provider);
                 return {

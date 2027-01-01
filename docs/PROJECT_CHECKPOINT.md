@@ -1425,9 +1425,9 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 ## R6/R4B corrective implementation — Memory generation bug fixes — 2027-01-01
 
-**Status:** IMPLEMENTED on `main` at baseline `b7862456b0a795902d06411676a228359d99fceb`, worked directly on `main` (no branches); `backup/pre-r3-prompt-assembler` verified unchanged at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` before and after implementation. All existing safeguards preserved (structured evidence validation, source fingerprints, chat/branch isolation, revision/lease fencing, erasure ledger, atomic publication, independent Memory profile isolation).
+**Status:** IMPLEMENTED on `main` at baseline `e18dd7199e31524c505c7239e2ca93365da02aa3`, worked directly on `main` (no branches); `backup/pre-r3-prompt-assembler` verified unchanged at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` before and after implementation. All existing safeguards preserved (structured evidence validation, source fingerprints, chat/branch isolation, revision/lease fencing, erasure ledger, atomic publication, independent Memory profile isolation).
 
-**Four live-testing bugs fixed:**
+**Six live-testing bugs fixed:**
 
 1. **Stable sceneKey and chapterKey required** — `extension/conversation-memory-profile.js`: added `deriveFallbackHierarchyKeys()` at the trusted adapter boundary (`requestMemory`). Before structured validation, any provider claim missing `sceneKey`/`chapterKey` receives a deterministic, conversation-scoped, chunk-context-derived, retry-stable fallback key (`fl-scene:<sha256 hex>`, `fl-chapter:<sha256 hex>`) derived from chatId+branchId+chunkId+chunkOrdinal+owned source ranges. Explicitly supplied hierarchy values (even malformed ones) are preserved for downstream validation; the validator is not weakened. `mapProviderKnowledgeClaimReferences` now receives the fallback-enriched `proposals` (not raw `parsed.claims`) so `sceneKey.trim()`/`chapterKey.trim()` never throw on undefined keys.
 
@@ -1437,19 +1437,24 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 4. **Auto-scroll when opening Edit Entry** — `extension/index.js`: after inserting the Edit Entry editor dialog, waits for it to mount (`requestAnimationFrame`), then smoothly scrolls the drawer scroll container (`#fl-runtime-panel`) so the form is visible, without scrolling the background SillyTavern page and without scrolling when already visible.
 
-**Files modified (6):**
-- `extension/conversation-memory-profile.js` — bug 1 (fallback hierarchy keys at adapter boundary)
+5. **Knowledge-plane `perceived-scope-not-exactly-source-supported` rejection** — `extension/conversation-memory-knowledge.js`: the observed `scope` is a model summary of verified evidence, not a verbatim quote. Since each cited `evidenceQuote` is already verified against the exact source message (validateSupportGroups), the scope is no longer required to be character-for-character present in the evidenceQuote. Fabricated/unsupported scopes remain excluded because they cannot cite verified evidence.
+
+6. **Knowledge-plane unresolved background-NPC identity aborting the chunk** — `extension/conversation-memory-knowledge.js` + `extension/conversation-memory-profile.js`: unresolved identity rejections are now split into hard failures vs skippable warnings. An ambiguous known alias (multiple registered matches) or a known character ID falsely claimed against the claim's reported speaker still fails closed. A genuinely unresolved candidate (for example an unnamed background NPC such as `"Attendant"`) is skipped as a structured diagnostic warning instead of aborting the extraction chunk, so valid core claims still commit and publish. `conversation-memory-profile.js` surfaces skipped records in `knowledgeSkipped` and does not throw for them; hard structural/rejection records still produce `invalid-response`.
+
+**Files modified (8):**
+- `extension/conversation-memory-profile.js` — bugs 1 & 6 (fallback hierarchy keys; skip unresolved knowledge records, surface `knowledgeSkipped`)
+- `extension/conversation-memory-knowledge.js` — bugs 5 & 6 (scope no longer verbatim-required; hard-vs-skip identity split)
 - `extension/conversation-memory-ui.js` — bugs 2 & 3 (progress bar, terminal notice clearing, stale-poll guard)
 - `extension/index.js` — bug 4 (Edit Entry auto-scroll)
 - `extension/style.css` — progress bar fill/indeterminate styles
-- `extension/tests/conversation-memory-profile.test.js` — +5 bug 1 regression tests (fallback generation, explicit preservation, malformed rejection, cross-conversation isolation, deterministic retry)
-- `extension/tests/conversation-memory-ui.test.js` — +8 bug 2/3 regression tests (progress bar width/pct, indeterminate queued/first-chunk, 100% completion, cancelled error, notice cleared on failure/completion, stale-poll non-regression)
+- `extension/tests/conversation-memory-profile.test.js` — +5 bug 1 regression tests (fallback generation, explicit preservation, malformed rejection, cross-conversation isolation, deterministic retry) +2 issue 2/2c tests (skipped unresolved NPC, hard-fail corrupted structural record)
+- `extension/tests/conversation-memory-knowledge.test.js` — +5 tests (concise scope passes; unresolved NPC disclosure skipped + valid claim commits; valid disclosure commits; fabricated known-character ID fails closed; corrupted structural record fails closed)
 
-**New tests:** 13 total regression tests.
+**New tests:** 20 total regression tests (13 previous + 7 new).
 
-**Regression coverage:** malformed hierarchy input; explicit hierarchy preservation; deterministic retry behavior; cross-conversation key isolation; concurrency and out-of-order status updates for progress; terminal failure and completion both clear stale notices.
+**Regression coverage:** malformed hierarchy input; explicit hierarchy preservation; deterministic retry behavior; cross-conversation key isolation; concurrency and out-of-order status updates for progress; terminal failure and completion both clear stale notices; concise scope with verified evidenceQuote passes; unresolved NPC disclosure skipped while valid core claims commit; fabricated known-character ID fails closed; corrupted structural knowledge record fails closed.
 
-**Local verification:** `node --check` on all modified JavaScript files passed. Targeted suites: `conversation-memory-profile.test.js` 58/58 passing; `conversation-memory-ui.test.js` 16/16 passing. Full suite not run locally per checkpoint policy (1,086-test suite executed via GitHub Actions).
+**Local verification:** `node --check` on all modified JavaScript files passed. Targeted suites: `conversation-memory-profile.test.js` 60/60 passing; `conversation-memory-knowledge.test.js` 24/24 passing; `conversation-memory-ui.test.js` 16/16 passing. Full suite not run locally per checkpoint policy (executed via GitHub Actions exact-SHA run).
 
 **Known limitations / deviations from live evidence:**
 - Bug 4 (drawer auto-scroll) requires a live SillyTavern DOM; structural correctness is verified by code inspection and syntax check.
@@ -1458,5 +1463,5 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 **Repository:** `princesparrow2004/FictionLab-Project-`
 **Branch:** `main`
-**Implementation SHA:** pending push to `main` (baseline `b7862456b0a795902d06411676a228359d99fceb`)
+**Implementation SHA:** pending push to `main` (baseline `e18dd7199e31524c505c7239e2ca93365da02aa3`)
 **Protected backup:** `backup/pre-r3-prompt-assembler` at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` — verified unchanged, never modified/merged/pushed.

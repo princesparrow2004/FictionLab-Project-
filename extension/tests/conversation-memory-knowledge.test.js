@@ -541,3 +541,147 @@ test("disclosures bind one explicit host recipient and addressed-only delivery c
     assert.equal(ambiguousBroadcast.accepted.disclosures.length, 0,
         "one host addressee must not be expanded into a group disclosure");
 });
+
+test("observation with concise scope and exact evidenceQuote passes validation (concise scope, no verbatim copy required)", async () => {
+    const src = source("m-scope", "\"How much?\" Julian Cross asked, while pulling out his papers and handed them to the attendant.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true
+    });
+    const acceptedClaim = claim("event-scope", [[ref(src)]]);
+    // The scope is a concise model summary and is NOT character-for-character
+    // present in the evidenceQuote; the exact evidenceQuote still matches source.
+    const result = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: acceptedClaim.id, characterCandidate: "Julian Cross", mode: "overheard",
+            scope: "Julian asking how much and handing over papers",
+            limitations: [], supportGroups: proposalGroups([[ref(src)]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.accepted.observations.length, 1,
+        "concise scope with verified evidenceQuote must pass: " + JSON.stringify(result.rejected));
+    assert.equal(result.rejected.length, 0);
+    assert.equal(result.skipped.length, 0);
+});
+
+test("disclosure with unnamed background NPC recipient is skipped, valid core claims still commit (issue 2)", async () => {
+    const src = source("m-attendant", "\"How much?\" Julian Cross asked, while pulling out his papers and handed them to the attendant.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true, recipientId: null
+    });
+    const acceptedClaim = claim("event-attendant", [[ref(src)]]);
+    acceptedClaim.reportedSpeakerCharacterId = "character:julian.png";
+    acceptedClaim.reportedSpeakerStatus = "resolved-from-host-registry";
+    // providerCandidate "Julian Cross" resolves to a known character matching the
+    // claim's reported speaker; recipientCandidate "Attendant" is an unnamed NPC
+    // with no registered character ID and must be skipped, not fail the chunk.
+    const result = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [{
+            claimId: acceptedClaim.id, providerCandidate: "Julian Cross",
+            recipientCandidates: ["Attendant"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(src)]])
+        }], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.accepted.disclosures.length, 0,
+        "unresolved NPC disclosure must be skipped: " + JSON.stringify(result.rejected));
+    assert.equal(result.rejected.length, 0,
+        "no hard rejection when only an unnamed NPC is unresolved: " + JSON.stringify(result.rejected));
+    assert.equal(result.skipped.length, 1,
+        "the unresolved NPC disclosure must be recorded as a skipped warning: " + JSON.stringify(result.skipped));
+    assert.equal(result.skipped[0].kind, "disclosure");
+    assert.match(result.skipped[0].reason, /identity-unresolved/);
+});
+
+test("disclosure with unresolved NPC recipient alongside valid core claim commits in the profile boundary", async () => {
+    const src = source("m-attendant-claim", "\"How much?\" Julian Cross asked, while pulling out his papers and handed them to the attendant.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true, recipientId: null
+    });
+    const acceptedClaim = claim("event-attendant-claim", [[ref(src)]]);
+    acceptedClaim.reportedSpeakerCharacterId = "character:julian.png";
+    acceptedClaim.reportedSpeakerStatus = "resolved-from-host-registry";
+    // A valid disclosure with a registered recipient still commits normally.
+    const validSrc = source("m-attendant-valid", "\"How much?\" Julian Cross asked, while pulling out his papers and handed them to the attendant.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true, recipientId: "character:julian.png"
+    });
+    const validClaim = claim("event-attendant-valid", [[ref(validSrc)]]);
+    validClaim.reportedSpeakerCharacterId = "character:julian.png";
+    validClaim.reportedSpeakerStatus = "resolved-from-host-registry";
+    const valid = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [{
+            claimId: validClaim.id, providerCandidate: "Julian Cross",
+            recipientCandidates: ["Julian Cross"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(validSrc)]])
+        }], knowledgeTransitions: []
+    }, [validClaim], identity, [validSrc], [owned(validSrc)]);
+    assert.equal(valid.accepted.disclosures.length, 1, "valid disclosure must commit: " + JSON.stringify(valid.rejected));
+    assert.equal(valid.rejected.length, 0);
+    assert.equal(valid.skipped.length, 0);
+
+    // The same claim with an unresolved NPC recipient is skipped instead of rejected.
+    const skipped = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [{
+            claimId: acceptedClaim.id, providerCandidate: "Julian Cross",
+            recipientCandidates: ["Attendant"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(src)]])
+        }], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(skipped.accepted.disclosures.length, 0);
+    assert.equal(skipped.rejected.length, 0);
+    assert.equal(skipped.skipped.length, 1);
+});
+
+test("fabricated known-character disclosure still fails closed (issue 2c)", async () => {
+    const src = source("m-fabricated", "\"How much?\" Julian Cross asked, while pulling out his papers and handed them to the attendant.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true, recipientId: null
+    });
+    // The claim's reported speaker is a different known character, so claiming
+    // "Julian Cross" as the provider is a false known-character assertion.
+    const acceptedClaim = claim("event-fabricated", [[ref(src)]]);
+    acceptedClaim.reportedSpeakerCharacterId = "character:celeste.png";
+    acceptedClaim.reportedSpeakerStatus = "resolved-from-host-registry";
+    const result = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [{
+            claimId: acceptedClaim.id, providerCandidate: "Julian Cross",
+            recipientCandidates: ["Celeste"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(src)]])
+        }], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.accepted.disclosures.length, 0);
+    assert.equal(result.skipped.length, 0,
+        "a falsely claimed known character ID must not be skipped: " + JSON.stringify(result.skipped));
+    assert.ok(result.rejected.length > 0, "fabricated known-character disclosure must fail closed: " + JSON.stringify(result.rejected));
+    assert.ok(result.rejected.some(item => item.reason === "provider-or-recipient-identity-mismatch"));
+});
+
+test("corrupted structural knowledge record still fails closed (issue 2c)", async () => {
+    const src = source("m-corrupt", "\"How much?\" Julian Cross asked, while pulling out his papers and handed them to the attendant.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true, recipientId: null
+    });
+    const acceptedClaim = claim("event-corrupt", [[ref(src)]], {
+        reportedSpeaker: "Julian Cross",
+        reportedSpeakerCharacterId: "character:julian.png",
+        reportedSpeakerStatus: "resolved-from-host-registry"
+    });
+    // evidenceQuote that does not match any source slice → structural failure.
+    const result = await validateProposedKnowledgeRecords({
+        observations: [], disclosures: [{
+            claimId: acceptedClaim.id, providerCandidate: "Julian Cross",
+            recipientCandidates: ["Julian Cross"], channel: "spoken",
+            supportGroups: proposalGroups([[{ messageId: src.messageId, evidenceQuote: "never happened in this source." }]])
+        }], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.accepted.disclosures.length, 0);
+    assert.equal(result.skipped.length, 0,
+        "a structurally corrupted record must not be skipped: " + JSON.stringify(result.skipped));
+    assert.ok(result.rejected.length > 0, "corrupted structural record must fail closed: " + JSON.stringify(result.rejected));
+});

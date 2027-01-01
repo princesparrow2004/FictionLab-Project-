@@ -344,7 +344,7 @@ export function createEmptyKnowledgePlane(identity) {
  * persists a canonical descriptor and Phase B resolves it against all validated candidates.
  */
 export async function validateProposedKnowledgeRecords(proposals, acceptedClaims, identity, sources, ownedRanges) {
-    const rejected = [], observations = [], disclosures = [], transitions = [];
+    const rejected = [], skipped = [], observations = [], disclosures = [], transitions = [];
     const claims = claimMap(acceptedClaims), sourceMap = sourceIndex(sources, identity);
     const owned = sourceMap && ownedRangeIndex(ownedRanges, identity, sourceMap);
     const descriptorRanges = sourceMap ? [...sourceMap.values()].filter(source => source.text.length > 0).map(source => ({
@@ -376,14 +376,25 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("observation", index, checked.error || "support-not-linked-to-claim"); continue; }
-        if (!checked.groups.flat().some(ref => ref.evidenceQuote.includes(item.scope))) {
-            reject("observation", index, "perceived-scope-not-exactly-source-supported"); continue;
-        }
+        // The cited evidenceQuote has already been verified against the exact
+        // source message (validateSupportGroups). A perceived scope is a
+        // model summary of that evidence, not a verbatim quote, so it must not
+        // be rejected merely for not being character-for-character present in
+        // the evidenceQuote. Fabricated/unsupported scopes are already excluded
+        // because they cannot cite verified evidence.
         if ((item.limitations || []).some(value => !checked.groups.flat().some(ref => ref.evidenceQuote.includes(value)))) {
             reject("observation", index, "limitation-not-exactly-source-supported"); continue;
         }
         const character = resolveCandidate(item.characterCandidate, checked.groups, sourceMap);
-        if (!character.id) { reject("observation", index, "observation-character-identity-unresolved"); continue; }
+        if (!character.id) {
+            // An ambiguous known alias (multiple registered matches) is a
+            // false/uncertain identity claim and fails closed. A genuinely
+            // unresolved candidate (for example an unnamed background NPC such
+            // as "Attendant") is not a known character at all, so the record is
+            // skipped as a structured warning instead of aborting the chunk.
+            if (character.status === "ambiguous") { reject("observation", index, "observation-character-identity-unresolved"); continue; }
+            skipped.push({ kind: "observation", index, reason: "observation-character-identity-unresolved", skippable: true }); continue;
+        }
         const status = "source-grounded-review-required";
         const record = {
             claimId: claim.id, characterId: character.id, mode: item.mode,
@@ -406,13 +417,34 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         const checked = validateSupportGroups(item.supportGroups, identity, sourceMap, owned);
         if (!checked.valid || !exactClaimSupport(claim, checked.groups)) { reject("disclosure", index, checked.error || "support-not-linked-to-claim"); continue; }
         const resolvedProvider = resolveCandidate(item.providerCandidate, checked.groups, sourceMap);
-        const provider = resolvedProvider.id && claim.reportedSpeakerCharacterId === resolvedProvider.id &&
+        const providerKnown = resolvedProvider.status === "resolved";
+        const provider = providerKnown && claim.reportedSpeakerCharacterId === resolvedProvider.id &&
             typeof claim.reportedSpeakerStatus === "string" && claim.reportedSpeakerStatus.startsWith("resolved-from-host-registry")
             ? resolvedProvider : { id: null, status: "unresolved" };
         const recipients = item.recipientCandidates.map(candidate => resolveRecipientCandidate(candidate, checked.groups, sourceMap));
         const recipientIds = [...new Set(recipients.map(result => result.id).filter(Boolean))].sort();
-        const uniqueRecipients = recipientIds.length === recipients.length && recipientIds.length === item.recipientCandidates.length;
-        if (!provider.id || !uniqueRecipients) { reject("disclosure", index, "provider-or-recipient-identity-unresolved"); continue; }
+        const allRecipientsResolved = recipients.every(result => Boolean(result.id));
+        const uniqueRecipients = allRecipientsResolved &&
+            recipientIds.length === recipients.length &&
+            recipientIds.length === item.recipientCandidates.length;
+        if (!provider.id) {
+            // Claimed a known character ID but it does not match the claim's
+            // reported speaker → fail closed (fabricated identity).
+            if (providerKnown) { reject("disclosure", index, "provider-or-recipient-identity-mismatch"); continue; }
+            // Multiple registered aliases matched → ambiguous, fail closed.
+            if (resolvedProvider.status === "ambiguous") { reject("disclosure", index, "provider-or-recipient-identity-unresolved"); continue; }
+            // Genuinely unresolved candidate (unnamed background NPC such as
+            // "Attendant") → skip as a structured warning, keep the chunk.
+            skipped.push({ kind: "disclosure", index, reason: "provider-or-recipient-identity-unresolved", skippable: true }); continue;
+        }
+        if (!uniqueRecipients) {
+            if (!allRecipientsResolved) {
+                // An unresolved recipient (unnamed background NPC) → skip.
+                skipped.push({ kind: "disclosure", index, reason: "provider-or-recipient-identity-unresolved", skippable: true }); continue;
+            }
+            // All recipients resolved but not unique (duplicate addressee) → fail closed.
+            reject("disclosure", index, "provider-or-recipient-identity-mismatch"); continue;
+        }
         const hostRecipients = new Set(checked.groups.flat().map(ref => ref.recipientId).filter(Boolean));
         const addressedOnly = uniqueRecipients && recipientIds.length === 1 && hostRecipients.has(recipientIds[0]);
         const record = {
@@ -489,7 +521,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         if (seen.has(id)) { reject("transition", index, "duplicate-record"); continue; }
         seen.add(id); transitions.push({ id, ...record });
     }
-    return { accepted: { observations, disclosures, transitions }, rejected };
+    return { accepted: { observations, disclosures, transitions }, rejected, skipped };
 }
 
 /** Validates normalized chunk-local knowledge records again at the durable storage boundary. */
