@@ -475,10 +475,14 @@ export function createConversationMemoryController({ getContext, store, onStatus
             const view = buildConversationMemoryView(memory, identity, sources);
             if (!view.valid) throw new Error("Cannot rebuild summaries from invalid memory: " + view.errors.join("; "));
             const eligible = new Set(view.claims
-                .filter(claim => claim.effectiveGrounding === "verified" || claim.effectiveGrounding === "manual")
+                .filter(claim => ["verified", "manual", "source-attested"].includes(claim.effectiveGrounding))
                 .map(claim => claim.id));
             return memory.summaries
-                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => eligible.has(id)) }))
+                .map(summary => {
+                    const claimIds = summary.claimIds.filter(id => eligible.has(id));
+                    return { ...summary, claimIds,
+                        ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+                })
                 .filter(summary => summary.claimIds.length);
         };
         return mutate((memory, identity, sources, collected) => {
