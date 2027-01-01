@@ -35,8 +35,8 @@ async function refreshChunkIds(manifest) {
 
 test("identical ordered inputs produce deterministic manifests and valid chunk IDs", async () => {
     const sources = [source("m1", "Short message."), source("m2", "Second message.")];
-    const a = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 1200 });
-    const b = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 1200 });
+    const a = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 3000 });
+    const b = await planConversationMemoryChunks(sources, identity, "fingerprint", { maxPromptCharacters: 3000 });
     assert.deepEqual(a.manifest, b.manifest);
     assert.deepEqual(a.chunks.map(c => c.chunkId), b.chunks.map(c => c.chunkId));
     assert.equal(await validateConversationMemoryManifest(a.manifest), true);
@@ -71,7 +71,7 @@ test("prompt framing contains explicit narrative extraction instructions and ser
 });
 test("oversized messages split deterministically without bisecting emoji or combining sequences", async () => {
     const text = "A😀e\u0301\n".repeat(900);
-    const result = await planConversationMemoryChunks([source("m1", text)], identity, "fp", { maxPromptCharacters: 1200 });
+    const result = await planConversationMemoryChunks([source("m1", text)], identity, "fp", { maxPromptCharacters: 3000 });
     assert.ok(result.chunks.length > 1);
     const ranges = result.chunks.flatMap(chunk => chunk.ownedRanges);
     assert.equal(ranges.map(range => text.slice(range.start, range.end)).join(""), text);
@@ -95,14 +95,14 @@ test("large multi-megabyte input is partitioned completely with bounded prompt s
 });
 
 test("empty messages create no phantom coverage and exact ownership has no gaps or overlap", async () => {
-    const result = await planConversationMemoryChunks([source("empty", ""), source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 1200 });
+    const result = await planConversationMemoryChunks([source("empty", ""), source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 3000 });
     assert.equal(result.manifest.expectedChunkCount, result.chunks.length);
     assert.deepEqual(result.chunks.flatMap(c => c.ownedRanges).map(r => [r.messageId, r.start, r.end]), [["m1",0,8]]);
     assert.equal(await validateConversationMemoryManifest(result.manifest), true);
 });
 
 test("manifest validator rejects ordinary tampering and reordered ordinals", async () => {
-    const result = await planConversationMemoryChunks([source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 1200 });
+    const result = await planConversationMemoryChunks([source("m1", "abcdefgh")], identity, "fp", { maxPromptCharacters: 3000 });
     const tampered = structuredClone(result.manifest);
     tampered.chunks[0].ownedRanges[0].end--;
     assert.equal(await validateConversationMemoryManifest(tampered), false);
@@ -117,7 +117,7 @@ test("reused extraction coverage excludes unchanged source ranges from provider 
         source("unchanged", "Mira enters the archive."),
         source("edited", "Mira finds the silver key.")
     ];
-    const first = await planConversationMemoryChunks(oldSources, identity, "old-fingerprint", { maxPromptCharacters: 1200 });
+    const first = await planConversationMemoryChunks(oldSources, identity, "old-fingerprint", { maxPromptCharacters: 3000 });
     const reusable = first.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
         ...range, schemaHash: first.manifest.schemaHash, plannerVersion: first.manifest.plannerVersion
     }));
@@ -126,7 +126,7 @@ test("reused extraction coverage excludes unchanged source ranges from provider 
         source("edited", "Mira loses the silver key.", "new-edited-source-hash")
     ];
     const incremental = await planConversationMemoryChunks(currentSources, identity, "new-fingerprint", {
-        maxPromptCharacters: 1200, reusedRanges: reusable
+        maxPromptCharacters: 3000, reusedRanges: reusable
     });
     assert.equal(await validateConversationMemoryManifest(incremental.manifest), true);
     assert.deepEqual(incremental.manifest.reusedRanges.map(range => range.messageId), ["unchanged"]);
@@ -138,12 +138,12 @@ test("reused extraction coverage excludes unchanged source ranges from provider 
 
 test("reused coverage cannot conceal gaps, overlaps, stale hashes or foreign branches", async () => {
     const src = source("coverage", "0123456789");
-    const planned = await planConversationMemoryChunks([src], identity, "fp", { maxPromptCharacters: 1200 });
+    const planned = await planConversationMemoryChunks([src], identity, "fp", { maxPromptCharacters: 3000 });
     const reusable = planned.manifest.chunks.flatMap(chunk => chunk.ownedRanges).map(range => ({
         ...range, schemaHash: planned.manifest.schemaHash, plannerVersion: planned.manifest.plannerVersion
     }));
     const complete = await planConversationMemoryChunks([src], identity, "fp", {
-        maxPromptCharacters: 1200, reusedRanges: reusable
+        maxPromptCharacters: 3000, reusedRanges: reusable
     });
     assert.equal(complete.chunks.length, 0);
     assert.equal(await validateConversationMemoryManifest(complete.manifest), true);
@@ -155,7 +155,7 @@ test("reused coverage cannot conceal gaps, overlaps, stale hashes or foreign bra
 
 test("validator rejects malformed manifests even when their manifest hashes are recomputed", async () => {
     const valid = (await planConversationMemoryChunks([source("m1", "abcdefgh"), source("m2", "ijkl")],
-        identity, "fp", { maxPromptCharacters: 1200 })).manifest;
+        identity, "fp", { maxPromptCharacters: 3000 })).manifest;
     const cases = [
         ["duplicate source IDs", m => { m.sources[1].messageId = m.sources[0].messageId; }],
         ["source chat identity mismatch", m => { m.sources[0].chatId = "other"; }],
@@ -175,7 +175,7 @@ test("validator rejects malformed manifests even when their manifest hashes are 
 
 test("validator rejects duplicate or inconsistent chunk identities and uncovered ranges", async () => {
     const valid = (await planConversationMemoryChunks([source("m1", "abcdefgh")], identity, "fp",
-        { maxPromptCharacters: 1200 })).manifest;
+        { maxPromptCharacters: 3000 })).manifest;
     const duplicate = await malformedFrom(valid, m => { m.chunks.push(structuredClone(m.chunks[0])); m.expectedChunkCount++; });
     assert.equal(await validateConversationMemoryManifest(duplicate), false);
     const gap = await malformedFrom(valid, m => { m.chunks[0].ownedRanges[0].start = 1; });
@@ -185,7 +185,7 @@ test("validator rejects duplicate or inconsistent chunk identities and uncovered
 
 test("rehash cannot legitimize swapped chunks that preserve complete per-message coverage", async () => {
     const planned = await planConversationMemoryChunks([source("m1", "0123456789".repeat(120))],
-        identity, "fp", { maxPromptCharacters: 1200 });
+        identity, "fp", { maxPromptCharacters: 3000 });
     assert.ok(planned.manifest.chunks.length > 2);
     const malformed = structuredClone(planned.manifest);
     [malformed.chunks[0].ownedRanges, malformed.chunks[1].ownedRanges] =
@@ -197,7 +197,7 @@ test("rehash cannot legitimize swapped chunks that preserve complete per-message
 
 test("rehash cannot legitimize ranges reordered across source messages", async () => {
     const planned = await planConversationMemoryChunks([source("m1", "first"), source("m2", "second")],
-        identity, "fp", { maxPromptCharacters: 1200 });
+        identity, "fp", { maxPromptCharacters: 3000 });
     assert.equal(planned.manifest.chunks.length, 1);
     assert.equal(planned.manifest.chunks[0].ownedRanges.length, 2);
     const malformed = structuredClone(planned.manifest);

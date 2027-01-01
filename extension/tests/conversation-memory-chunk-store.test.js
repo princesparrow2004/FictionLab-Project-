@@ -77,7 +77,7 @@ async function mutateRaw(h, storeName, key, mutate) {
 
 test("generation persists a complete ordered chunk set and rejects a modified persisted manifest", async () => {
     const h = harness("x".repeat(5000));
-    const { generation } = await createFixture(h, { maxPromptCharacters: 1500 });
+    const { generation } = await createFixture(h, { maxPromptCharacters: 3000 });
     assert.ok(generation.expectedChunkCount > 1);
     const listed = await h.chunks.listChunks(h.identity, generation.generationId);
     assert.equal(listed.status, "valid");
@@ -220,7 +220,7 @@ test("terminal cleanup scrubs sensitive payloads when the generation manifest is
 
 test("terminal cleanup scrubs sensitive payloads even when the chunk set is incomplete", async () => {
     const h = harness("x".repeat(5000));
-    const { captured, generation, parent } = await createFixture(h, { maxPromptCharacters: 1500 });
+    const { captured, generation, parent } = await createFixture(h, { maxPromptCharacters: 3000 });
     const lease = { jobId: parent.jobId, leaseToken: parent.leaseToken };
     const claimed = await h.chunks.claimChunk(h.identity, lease, generation.generationId, { leaseMs: 5000 });
     const completed = await h.chunks.writeChunkResult(h.identity, lease, generation.generationId,

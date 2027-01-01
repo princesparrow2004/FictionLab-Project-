@@ -201,15 +201,80 @@ function buildSamplerPayload(family, settings, profile = undefined) {
     return payload;
 }
 
-function parseStructuredResponse(result, requireKnowledge = true) {
-    const raw = typeof result === "string" ? result : result?.content;
-    if (typeof raw !== "string" || !raw.trim() || raw.length > 4_000_000) {
-        throw Object.assign(new Error("Memory provider returned an empty, non-text or oversized response."), { code: "invalid-response" });
+function responseFinishReason(result) {
+    return [
+        result?.finish_reason, result?.finishReason,
+        result?.choices?.[0]?.finish_reason, result?.choices?.[0]?.finishReason,
+        result?.data?.finish_reason, result?.data?.choices?.[0]?.finish_reason,
+        result?.response?.finish_reason, result?.response?.choices?.[0]?.finish_reason
+    ].find(value => typeof value === "string") || null;
+}
+
+function responseText(result, depth = 0) {
+    if (depth > 4 || result == null) return null;
+    if (typeof result === "string") return result;
+    if (Array.isArray(result)) {
+        const parts = result.map(item => typeof item === "string" ? item :
+            typeof item?.text === "string" ? item.text : typeof item?.content === "string" ? item.content : "").filter(Boolean);
+        return parts.length ? parts.join("\n") : null;
     }
-    const cleaned = raw.trim().replace(/^\u0060{3}(?:json)?\s*/i, "").replace(/\s*\u0060{3}$/i, "");
+    if (typeof result !== "object") return null;
+    for (const candidate of [
+        result.content, result.output_text, result.text,
+        result.choices?.[0]?.message?.content, result.choices?.[0]?.text,
+        result.data?.choices?.[0]?.message?.content, result.data?.choices?.[0]?.text,
+        result.response?.choices?.[0]?.message?.content, result.response?.choices?.[0]?.text
+    ]) {
+        const extracted = responseText(candidate, depth + 1);
+        if (extracted !== null) return extracted;
+    }
+    for (const nested of [result.response, result.data, result.result]) {
+        const extracted = responseText(nested, depth + 1);
+        if (extracted !== null) return extracted;
+    }
+    return null;
+}
+
+function extractJsonObject(raw) {
+    const cleaned = raw.replace(/<think\b[^>]*>[\s\S]*?<\/think\s*>/gi, "").trim();
+    const start = cleaned.indexOf("{");
+    if (start < 0) return null;
+    let depth = 0, inString = false, escaped = false;
+    for (let i = start; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (ch === "\\") escaped = true;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === "{") depth++;
+        else if (ch === "}" && --depth === 0) return cleaned.slice(start, i + 1);
+    }
+    return cleaned.slice(start);
+}
+
+function parseStructuredResponse(result, requireKnowledge = true) {
+    const finishReason = responseFinishReason(result);
+    if (finishReason?.toLowerCase() === "length") {
+        throw Object.assign(new Error("Memory response was truncated: provider finish_reason=length (completion-token limit reached)."), { code: "invalid-response" });
+    }
+    const raw = responseText(result);
+    if (typeof raw !== "string" || !raw.trim() || raw.length > 4_000_000) {
+        throw Object.assign(new Error("Memory response parsing failed: empty, non-text or oversized provider content."), { code: "invalid-response" });
+    }
+    const candidate = extractJsonObject(raw);
+    if (!candidate) {
+        throw Object.assign(new Error("Memory response parsing failed: no JSON object was found in provider content."), { code: "invalid-response" });
+    }
     let parsed;
-    try { parsed = JSON.parse(cleaned); }
-    catch { throw Object.assign(new Error("Memory provider response was not valid JSON."), { code: "invalid-response" }); }
+    try { parsed = JSON.parse(candidate); }
+    catch (error) {
+        const position = Number(/position\s+(\d+)/i.exec(String(error?.message || ""))?.[1]);
+        const detail = Number.isSafeInteger(position) ? " at character " + position : "";
+        throw Object.assign(new Error("Memory response parsing failed: JSON syntax error" + detail + "; response may be malformed or truncated."), { code: "invalid-response" });
+    }
     const knowledgeKeys = ["observations", "disclosures", "knowledgeTransitions"];
     const hasKnowledgeFields = parsed && knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.claims) ||
@@ -218,7 +283,7 @@ function parseStructuredResponse(result, requireKnowledge = true) {
         (Array.isArray(parsed.observations) && parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations) ||
         (Array.isArray(parsed.disclosures) && parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures) ||
         (Array.isArray(parsed.knowledgeTransitions) && parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions)) {
-        throw Object.assign(new Error("Memory provider response must contain bounded claims and, for structured chunks, complete knowledge arrays."), { code: "invalid-response" });
+        throw Object.assign(new Error("Memory response parsing failed: JSON object is missing bounded claims or required knowledge arrays."), { code: "invalid-response" });
     }
     if (!hasKnowledgeFields) {
         parsed.observations = [];
@@ -429,7 +494,7 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         httpStatusText: null,
         phase: currentPhase,
         provider,
-        message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider)),
+        message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider) + (code === "invalid-response" && message ? " " + message : "")),
         retryable: RETRYABLE_CODES.has(code)
     };
 }

@@ -752,6 +752,38 @@ test("unsupported provider families are listed but cannot be selected", async ()
     await assert.rejects(h.adapter.selectProfile("weird-family"), error => error.code === "unsupported-profile");
 });
 
+test("Memory response parser unwraps SillyTavern OpenAI-compatible choices", async () => {
+    const h = harness({ sendRequest: () => Promise.resolve({ id: "response-1", choices: [{ finish_reason: "stop",
+        message: { role: "assistant", content: JSON.stringify({ claims: [], observations: [], disclosures: [], knowledgeTransitions: [] }) } }] }) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    assert.deepEqual(result.claims, []);
+});
+
+test("Memory response parser ignores reasoning blocks and extracts fenced JSON after prose", async () => {
+    const json = JSON.stringify({ claims: [], observations: [], disclosures: [], knowledgeTransitions: [] });
+    const h = harness({ sendRequest: () => Promise.resolve({ content: "Reasoning omitted.\n<think>not JSON { or }</think>\n```json\n" + json + "\n```" }) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+});
+
+test("Memory response parser reports token-limit truncation distinctly", async () => {
+    const h = harness({ sendRequest: () => Promise.resolve({ choices: [{ finish_reason: "length",
+        message: { content: '{"claims":[' } }] }) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "invalid-response");
+    assert.match(result.message, /truncated.*finish_reason=length/i);
+});
+
 test("provider errors carry safe classifications without raw provider payloads or credentials", async () => {
     const h = harness({ sendRequest: () => Promise.reject(Object.assign(new Error("API key sk-1234567890 rejected"), { status: 401 })) });
     await h.adapter.selectProfile("memory-profile");
