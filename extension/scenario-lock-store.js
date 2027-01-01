@@ -3,10 +3,15 @@ import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 
 function ownerFor(context) {
     const identity = resolvePlaythroughIdentity(context);
-    if (!identity.valid) throw Object.assign(new Error(identity.error), { code: "identity-unavailable" });
+    const chatId = String(context?.chatId ?? context?.chatMetadata?.chatId ??
+        (typeof context?.getCurrentChatId === "function" ? context.getCurrentChatId() : "") ??
+        context?.currentChatId ?? context?.chat_id ?? "").trim();
+    if (!chatId) throw Object.assign(new Error(identity.error || "A stable chat ID is required for scenario ownership."), { code: "identity-unavailable" });
+    const scopeKind = identity.valid ? identity.scopeKind : (context?.groupId != null ? "group" : "chat");
+    const scopeId = identity.valid ? identity.scopeId : String(context?.groupId ?? "");
     return {
-        ownerKey: JSON.stringify([identity.scopeKind, identity.scopeId, identity.chatId]),
-        scopeKind: identity.scopeKind, scopeId: identity.scopeId, chatId: identity.chatId
+        ownerKey: JSON.stringify(["chat", chatId]),
+        scopeKind, scopeId, chatId
     };
 }
 
