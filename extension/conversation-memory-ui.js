@@ -192,8 +192,7 @@ export function renderConversationMemoryMarkup(state) {
         if (!group.length) html += '<p class="fl-memory-empty">No ' + KIND_LABELS[kind].toLowerCase() + ' saved.</p>';
         for (const claim of group) {
             const statusClass = claim.effectiveGrounding === "verified" ? "verified" :
-                claim.effectiveGrounding === "manual" ? "manual" :
-                claim.effectiveGrounding === "source-attested" ? "unverified" : "unverified";
+                claim.effectiveGrounding === "manual" ? "manual" : "unverified";
             const provenance = claim.sourceStates.map(item => {
                 const ref = item.ref;
                 const excerpt = typeof ref.evidenceQuote === "string" ? ref.evidenceQuote : "";
