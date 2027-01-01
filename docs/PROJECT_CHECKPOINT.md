@@ -1,6 +1,6 @@
 ## R6 follow-up — provider support-group contract, durable attribution parity and visible diagnostics (2027-01-02)
 
-**Status:** implementation prepared against cc9b036e1213ca986750382aa3f6ec1cd8be7d96; exact-SHA CI verification is required before acceptance.
+**Status:** implementation committed on main; exact pushed-SHA CI verification is required before acceptance. The literal Termux JSON was not present in the retrieved conversation, so the regression below exercises the reported Gemini response shape and key c1–c5/Attendant/observation details, not a byte-for-byte replay.
 
 **Audit findings:**
 - The provider instructions emitted supportGroups as a flat array of {messageId} references, while validateStructuredMemoryClaims() only accepted nested OR-of-AND arrays. Valid provider references were silently discarded and claims fell back to the chunk's primary source.
@@ -17,7 +17,7 @@
 - Pass statusError and diagnostic.detail through runtime/UI rendering.
 
 **Regression coverage added:**
-- Exact Gemini-shaped response with finishReason STOP, five claims c1-c5, c4 subject Attendant, c3 messageId-only observation; runs through the real profile adapter, chunk worker and IndexedDB job/chunk publication stores.
+- Reconstructed Gemini-shaped response fixture with finishReason STOP, five claims c1-c5, c4 subject Attendant and a c3 messageId-only observation; runs through the real profile adapter, chunk worker and IndexedDB job/chunk publication stores. The exact prior Termux JSON remains required for a literal payload replay.
 - Assert all five claims, c3 observation and deterministic summaries publish; Attendant remains unresolved; no invalid-response.
 - Worker regression asserts durable validation messages survive terminal-state persistence.
 - UI regression asserts diagnostic.detail renders when message is absent.
