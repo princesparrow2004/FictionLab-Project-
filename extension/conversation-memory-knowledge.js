@@ -256,7 +256,12 @@ function ownedRangeIndex(ownedRanges, identity, sources) {
     return byId;
 }
 function validateSupportGroups(groups, identity, sources, owned, persisted = false) {
-    if (!Array.isArray(groups) || groups.length < 1 || groups.length > KNOWLEDGE_LIMITS.maxSupportGroups) {
+    // Provider prompts specify a flat list of message references. Interpret it
+    // as one conjunctive AND-group; persisted records must retain the canonical
+    // nested OR-of-AND representation and are never implicitly reshaped.
+    const candidateGroups = !persisted && Array.isArray(groups) && groups.length > 0 &&
+        groups.every(ref => ref && typeof ref === "object" && !Array.isArray(ref)) ? [groups] : groups;
+    if (!Array.isArray(candidateGroups) || candidateGroups.length < 1 || candidateGroups.length > KNOWLEDGE_LIMITS.maxSupportGroups) {
         return { valid: false, groups: [], error: "support-groups-invalid" };
     }
     const normalized = [];
@@ -264,18 +269,22 @@ function validateSupportGroups(groups, identity, sources, owned, persisted = fal
     const persistedKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "start", "end",
         "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus",
         "recipientId", "evidenceQuote"]);
-    for (const group of groups) {
+    for (const group of candidateGroups) {
         if (!Array.isArray(group) || group.length < 1 || group.length > KNOWLEDGE_LIMITS.maxRefsPerGroup) {
             return { valid: false, groups: [], error: "support-group-invalid" };
         }
         const refs = [], seen = new Set();
         for (const proposed of group) {
             const allowed = persisted ? persistedKeys : proposalKeys;
+            const hasEvidenceQuote = typeof proposed?.evidenceQuote === "string";
+            const quoteOmitted = !persisted && proposed?.evidenceQuote == null;
             if (!proposed || typeof proposed !== "object" || Array.isArray(proposed) ||
                 Object.keys(proposed).some(key => !allowed.has(key)) ||
-                !bounded(proposed.messageId, 300) || typeof proposed.evidenceQuote !== "string" ||
-                !proposed.evidenceQuote.length || proposed.evidenceQuote.length > KNOWLEDGE_LIMITS.maxEvidenceQuoteLength ||
-                hasUnpairedSurrogate(proposed.evidenceQuote)) {
+                !bounded(proposed.messageId, 300) || (!hasEvidenceQuote && !quoteOmitted) ||
+                (persisted && !hasEvidenceQuote) ||
+                (hasEvidenceQuote && (!proposed.evidenceQuote.length ||
+                    proposed.evidenceQuote.length > KNOWLEDGE_LIMITS.maxEvidenceQuoteLength ||
+                    hasUnpairedSurrogate(proposed.evidenceQuote)))) {
                 return { valid: false, groups: [], error: "support-reference-invalid" };
             }
             const source = sources.get(proposed.messageId);
@@ -293,6 +302,17 @@ function validateSupportGroups(groups, identity, sources, owned, persisted = fal
                     source.text.slice(start, end) !== proposed.evidenceQuote ||
                     !ranges.some(range => start >= range.start && end <= range.end)) {
                     return { valid: false, groups: [], error: "persisted-support-reference-invalid" };
+                }
+            } else if (!hasEvidenceQuote) {
+                // Message-ID-only proposals are anchored to the exact owned range.
+                // This records provenance, not proof of knowledge: observations
+                // remain source-grounded and review-required; transitions still
+                // cannot grant "knows" from this anchor.
+                const range = ranges[0];
+                start = range.start;
+                end = range.end;
+                if (end - start > KNOWLEDGE_LIMITS.maxEvidenceQuoteLength) {
+                    return { valid: false, groups: [], error: "support-reference-owned-range-too-large" };
                 }
             } else {
                 // Provider offsets are never authoritative or persisted. Resolve an
