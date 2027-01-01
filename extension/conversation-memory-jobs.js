@@ -89,7 +89,7 @@ function sanitizeDiagnosticMessage(value) {
         .replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&\s]+/gi, "$1=[redacted]")
         .trim();
     if (!message) return null;
-    return message.length > 220 ? message.slice(0, 220).replace(/\s+$/, "") + "…" : message;
+    return message.length > 220 ? message.slice(0, 219).replace(/\s+$/, "") + "…" : message;
 }
 
 function jobKey(identity, kind, sourceFingerprint, pipelineVersion) {
