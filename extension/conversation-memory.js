@@ -179,10 +179,15 @@ function stripNonNarrativeMarkup(value) {
         const closing = /^<\//u.test(match[0]);
         const selfClosing = /\/\s*>$/u.test(match[0]) || voidElements.has(name);
         if (closing) {
+            let matching = -1;
             for (let i = stack.length - 1; i >= 0; i--) {
-                const entry = stack.pop();
-                if (entry.hidden) hiddenDepth--;
-                if (entry.name === name) break;
+                if (stack[i].name === name) { matching = i; break; }
+            }
+            if (matching >= 0) {
+                while (stack.length > matching) {
+                    const entry = stack.pop();
+                    if (entry.hidden) hiddenDepth--;
+                }
             }
         } else if (!selfClosing) {
             const hidden = hiddenDepth > 0 || nonNarrativeName.test(name);
