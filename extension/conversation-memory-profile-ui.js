@@ -51,6 +51,18 @@ export function mountMemoryProfileUI(root, adapter) {
                 <p>These settings do not inherit chat presets or chat sampler values. Unsupported fields are omitted for the selected provider. Gemini safety settings apply only to Google Gemini profiles.</p>
                 <button type="button" class="menu_button" data-memory-save-settings>Save Memory Settings</button>
             </details>
+            <details>
+                <summary>Memory worker and extraction limits</summary>
+                <div class="fl-memory-sampler-grid">
+                    <label>Concurrent Memory requests <input type="number" data-memory-runtime="workerConcurrency" min="1" max="6" step="1" /></label>
+                    <label>Provider timeout (ms) <input type="number" data-memory-runtime="providerTimeoutMs" min="1000" max="300000" step="1000" /></label>
+                    <label>Worker lease duration (ms) <input type="number" data-memory-runtime="workerLeaseMs" min="2000" max="3600000" step="1000" /></label>
+                    <label>Maximum serialized extraction prompt characters <input type="number" data-memory-runtime="maxPromptCharacters" min="1000" max="250000" step="1000" /></label>
+                </div>
+                <p>Lease duration must exceed the provider timeout. Limits are persisted independently from Memory sampler settings and are applied to new extraction generations.</p>
+                <button type="button" class="menu_button" data-memory-save-runtime>Save Memory Runtime Settings</button>
+            </details>
+            </details>
         </section>`;
     const select = root.querySelector("[data-memory-profile]");
     const status = root.querySelector("[data-memory-profile-status]");
@@ -59,6 +71,9 @@ export function mountMemoryProfileUI(root, adapter) {
     const generationEnabled = root.querySelector("[data-memory-generation-enabled]");
     const quickModeButtons = [...root.querySelectorAll("[data-memory-quick-mode]")];
     const saveButton = root.querySelector("[data-memory-save-settings]");
+    const runtimeControls = [...root.querySelectorAll("[data-memory-runtime]")];
+    const saveRuntimeButton = root.querySelector("[data-memory-save-runtime]");
+
 
     function showStatus(message) { status.textContent = String(message || ""); }
 
@@ -84,6 +99,8 @@ export function mountMemoryProfileUI(root, adapter) {
         for (const control of controls) control.value = String(values[control.dataset.memorySampler]);
         for (const control of settingControls) control.value = String(values[control.dataset.memorySetting]);
         if (generationEnabled) generationEnabled.checked = values.useGenerationParameters !== false;
+        const runtime = adapter.getRuntimeSettings();
+        for (const control of runtimeControls) control.value = String(runtime[control.dataset.memoryRuntime]);
         const enabled = values.useGenerationParameters !== false;
         for (const control of [...controls, ...settingControls, ...quickModeButtons]) control.disabled = !enabled;
     }
@@ -157,6 +174,23 @@ export function mountMemoryProfileUI(root, adapter) {
             showStatus(error?.message || String(error));
         }
     });
+
+    saveRuntimeButton?.addEventListener("click", () => {
+        try {
+            const values = Object.fromEntries(runtimeControls.map(control => [control.dataset.memoryRuntime, Number(control.value)]));
+            const settings = adapter.saveRuntimeSettings(values);
+            for (const control of runtimeControls) control.value = String(settings[control.dataset.memoryRuntime]);
+            showStatus("Memory runtime settings saved. New extraction generations will use these values.");
+        } catch (error) { showStatus(error?.message || String(error)); }
+    });
+
+    for (const control of runtimeControls) {
+        control.addEventListener("change", () => {
+            const settings = adapter.updateRuntimeSettings({ [control.dataset.memoryRuntime]: Number(control.value) });
+            for (const item of runtimeControls) item.value = String(settings[item.dataset.memoryRuntime]);
+            showStatus("Memory runtime settings saved.");
+        });
+    }
 
     for (const button of quickModeButtons) {
         button.addEventListener("click", () => {
