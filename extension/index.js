@@ -1592,8 +1592,8 @@ if (typeof globalThis.jQuery === "function") {
             blueprintChatKey = eventChatKey;
             renderBlueprintViewer();
             const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
-            activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
             if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
+            activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
             let stateLoad = null;
             if (resolution.source) stateLoad = await loadChatState(nextContext, resolution.source);
             if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
