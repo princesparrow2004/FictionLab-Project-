@@ -570,6 +570,8 @@ test("chat rename does not silently migrate state and legacy bindings remain loa
  assert.equal(context.chatMetadata.functionlabScenarioBinding.chatId,"old-name");
  assert.equal(context.chatMetadata.functionlabPlaythroughState.chatId,"old-name");
  assert.equal(context.chatMetadata.functionlabScenarioBinding.rawSourceHash,expected);
+ context.chatId="old-name";
+ await detachScenarioFromChat(context, null, { volatileStorage: true, volatileKey: storage });
  const legacy={chatId:"legacy",chatMetadata:{functionlabScenarioBinding:{chatId:"legacy",blueprintId:source.id,contentHash:context.chatMetadata.functionlabScenarioBinding.contentHash}}};
  const resolved=await resolveScenarioBlueprint(legacy,storage);
  assert.equal(resolved.source.id,source.id);assert.equal("rawSourceHash" in legacy.chatMetadata.functionlabScenarioBinding,false);
