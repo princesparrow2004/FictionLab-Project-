@@ -894,8 +894,7 @@ export function buildMemorySummaryText(memory, summaryId) {
     if (!summary) return "";
     if (summary.modelVersion === MEMORY_MODEL_VERSION && typeof summary.text === "string") return summary.text;
     const claims = new Map(memory.claims
-        .filter(claim => claim.groundingStatus === "verified" || claim.groundingStatus === "manual" ||
-            claim.sourceContentStatus === "source-attested-truth-not-established")
+        .filter(claim => claim.groundingStatus === "verified" || claim.groundingStatus === "manual")
         .map(claim => [claim.id, claim]));
     return summary.claimIds.map(id => claims.get(id)?.text).filter(Boolean).join("\n");
 }
