@@ -367,13 +367,13 @@ test("R6 live Gemini STOP payload publishes five claims, an Attendant-unresolved
         claims: [
             { id: "c1", kind: "fact", text: "Mira keeps the brass key in her coat.", subject: "Mira",
                 supportGroups: [byId("r6-live-m1")] },
-            { id: "c2", kind: "promise", text: "Mira promises to return the key before dawn.", subject: "Mira",
+            { id: "c2", kind: "promise", text: "Mira promises to return the key before dawn.", subject: null,
                 supportGroups: [byId("r6-live-m2")] },
             { id: "c3", kind: "event", text: "Mira tells the guard that the key is hidden in the garden.", subject: "Mira",
                 supportGroups: [byId("r6-live-m3")] },
             { id: "c4", kind: "event", text: "A tray is carried into the room.", subject: "Attendant",
                 supportGroups: [byId("r6-live-m4")] },
-            { id: "c5", kind: "fact", text: "Mira places the brass key beneath the blue book.", subject: "Mira",
+            { id: "c5", kind: "fact", text: "The brass key is placed beneath the blue book.", subject: "Mira",
                 supportGroups: [byId("r6-live-m5")] }
         ],
         observations: [{
@@ -459,6 +459,13 @@ test("R6 live Gemini STOP payload publishes five claims, an Attendant-unresolved
     assert.equal(c4.subject, null);
     assert.equal(c4.subjectCharacterId, null);
     assert.equal(c4.subjectAttributionStatus, "not-named-in-claim");
+    const c2 = record.memory.claims.find(claim => claim.text === "Mira promises to return the key before dawn.");
+    assert.equal(c2.subject, null);
+    assert.equal(c2.subjectAttributionStatus, "unresolved");
+    const c5 = record.memory.claims.find(claim => claim.text === "The brass key is placed beneath the blue book.");
+    assert.equal(c5.subject, null);
+    assert.equal(c5.subjectCharacterId, null);
+    assert.equal(c5.subjectAttributionStatus, "not-named-in-claim");
     const c3 = record.memory.claims.find(claim => claim.text ===
         "Mira tells the guard that the key is hidden in the garden.");
     assert.ok(c3, "c3 must survive normalization");
