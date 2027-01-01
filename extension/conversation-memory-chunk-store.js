@@ -1457,7 +1457,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 });
                 jobStore.put({
                     ...parent, status: "completed", leaseToken: null, leaseUntil: null,
-                    leaseOwner: null, nextRunAt: null, lastErrorCode: null,
+                    leaseOwner: null, nextRunAt: null, lastErrorCode: null, lastErrorMessage: null,
                     completedAt: timestamp, updatedAt: timestamp
                 });
                 for (const chunk of ordered) {
