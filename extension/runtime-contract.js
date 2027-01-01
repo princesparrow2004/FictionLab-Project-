@@ -395,7 +395,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
         catch (rollbackError) { metadataRollbackError = { message: rollbackError?.message || String(rollbackError) }; }
         const wrappedError = Object.assign(
-            new Error("Scenario import failed; the previous chat binding and playthrough state were restored in memory: " + (error?.message || error) +
+            new Error("Scenario import failed; the previous chat binding and playthrough state were preserved in memory: " + (error?.message || error) +
                 (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
                 (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
