@@ -44,7 +44,7 @@ test("v4 to v7 migration is additive and preserves populated stores, indexes, jo
 
     const db5 = await openAt(indexedDB, FICTIONLAB_DATABASE_VERSION, ensureFictionLabDatabaseSchema);
     assert.equal(db5.version, 7);
-    for (const name of ["blueprints","playthroughStates","conversationMemories","memoryErasureLedger","conversationMemoryBackups","conversationMemoryJobs","conversationMemoryGenerations","conversationMemoryChunks"]) {
+    for (const name of ["blueprints","playthroughStates","conversationMemories","memoryErasureLedger","conversationMemoryBackups","conversationMemoryJobs","conversationMemoryGenerations","conversationMemoryChunks","scenarioLocks"]) {
         assert.equal(db5.objectStoreNames.contains(name), true, name);
     }
     const read = db5.transaction(["blueprints","playthroughStates","conversationMemories","memoryErasureLedger","conversationMemoryBackups","conversationMemoryJobs","conversationMemoryGenerations","conversationMemoryChunks"], "readonly");
