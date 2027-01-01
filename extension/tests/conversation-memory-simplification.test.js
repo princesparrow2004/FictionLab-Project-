@@ -331,7 +331,7 @@ test("existing persisted memory records remain readable", async () => {
 });
 
 
-test("R6 live Gemini STOP payload publishes five claims, an Attendant-unresolved claim, knowledge and summaries end-to-end", async t => {
+test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolved claim, knowledge and summaries end-to-end", async t => {
     const indexedDB = new IDBFactory();
     const profile = {
         id: "r6-live-gemini-profile", name: "Gemini regression profile",
