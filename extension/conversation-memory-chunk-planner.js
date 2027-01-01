@@ -7,19 +7,6 @@ const COMPACT_STRUCTURED_SCHEMA = "claims(id,kind,text,subject,certainty,polarit
 
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 
-// Mask non-narrative UI/reasoning payloads without changing UTF-16 offsets.
-// Evidence is still validated against the immutable original source snapshot.
-function sanitizePromptSourceText(value) {
-    const patterns = [
-        /<(sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\b[^>]*>[\s\S]*?<\/(?:sola_easel|fengine|think|thinking|reasoning|analysis|scratchpad)\s*>/giu,
-        /<!--[\s\S]*?-->/gu
-    ];
-    let text = String(value ?? "");
-    for (const pattern of patterns) {
-        text = text.replace(pattern, block => block.replace(/[^\r\n]/gu, " "));
-    }
-    return text;
-}
 function canonical(value) {
     if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
     if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(k => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}";
@@ -175,8 +162,10 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     const schema = maxPromptCharacters <= 1200 ? COMPACT_STRUCTURED_SCHEMA : STRUCTURED_SCHEMA;
     const schemaHash = await sha256(schema);
     const priorClaimsHash = await sha256(canonical(priorClaims));
-    const promptSources = sources.map(source => ({ ...source, text: sanitizePromptSourceText(source.text) }));
-    const sourcesById = new Map(promptSources.map(source => [source.messageId, source]));
+    // Source text is already canonicalized and hashed at transcript capture.
+    // Never sanitize a second time here: owned offsets and evidence hashes refer
+    // to this exact canonical snapshot.
+    const sourcesById = new Map(sources.map(source => [source.messageId, source]));
     const originalSourcesById = new Map(sources.map(source => [source.messageId, source]));
     const chunks = [];
     let owned = [];
@@ -205,7 +194,7 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
         }
     }
     for (const source of sources) {
-        const promptSource = sourcesById.get(source.messageId);
+        const promptSource = source;
         if (!source.text.length) continue;
         const skip = reusedBySource.get(source.messageId) || [];
         let offset = 0, skipIndex = 0;
