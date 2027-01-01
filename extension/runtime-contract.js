@@ -35,6 +35,9 @@ export function migrateChatState() {
 
 export { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState };
 
+const volatileStorageAdapters = new WeakSet();
+const isVolatileStorage = storage => Boolean(storage && (typeof storage === "object" || typeof storage === "function") && volatileStorageAdapters.has(storage));
+
 function createMemoryAdapter() {
     const values = new Map();
     return {
@@ -83,8 +86,8 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
 }
 
 export function createBlueprintStorage(options = {}) {
-    if (options.adapter) { options.adapter.volatileStorage = true; return options.adapter; }
-    if (options.memoryOnly) { const adapter = createMemoryAdapter(); adapter.volatileStorage = true; return adapter; }
+    if (options.adapter) { if (typeof options.adapter === "object" || typeof options.adapter === "function") volatileStorageAdapters.add(options.adapter); return options.adapter; }
+    if (options.memoryOnly) { const adapter = createMemoryAdapter(); volatileStorageAdapters.add(adapter); return adapter; }
     const localforage = options.localforage;
     if (localforage) {
         const store = typeof localforage.createInstance === "function"
@@ -154,7 +157,7 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
     const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : (typeof options.rawSourceHash === "string" ? options.rawSourceHash : null);
-    const lockStore = getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage });
+    const lockStore = getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage });
     const lockClaim = await lockStore.claim(context, scenarioId, contentHash);
     try {
         const existing = await storage.getItem(key);
