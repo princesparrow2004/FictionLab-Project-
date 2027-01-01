@@ -23,6 +23,7 @@ export function mountMemoryProfileUI(root, adapter) {
             <p data-memory-profile-status role="status" aria-live="polite"></p>
             <details>
                 <summary>Memory-only generation settings</summary>
+                <label><input type="checkbox" data-memory-generation-enabled /> Use Memory Generation Parameters</label>
                 <div class="fl-memory-sampler-grid">
                     ${FIELDS.map(([key, label, min, max, step]) => `<label>${escapeHtml(label)} <input type="number" data-memory-sampler="${key}" min="${min}" max="${max}" step="${step}" /></label>`).join("")}
                     <label>Reasoning / Thinking Mode
@@ -42,6 +43,11 @@ export function mountMemoryProfileUI(root, adapter) {
                         </select>
                     </label>
                 </div>
+                <div class="fl-memory-profile-quick-modes">
+                    <button type="button" data-memory-quick-mode="gemini-block-none">Gemini BLOCK_NONE</button>
+                    <button type="button" data-memory-quick-mode="gemini-off">Gemini OFF</button>
+                    <button type="button" data-memory-quick-mode="reasoning-none">Reasoning: None</button>
+                </div>
                 <p>These settings do not inherit chat presets or chat sampler values. Unsupported fields are omitted for the selected provider. Gemini safety settings apply only to Google Gemini profiles.</p>
             </details>
         </section>`;
@@ -49,6 +55,8 @@ export function mountMemoryProfileUI(root, adapter) {
     const status = root.querySelector("[data-memory-profile-status]");
     const controls = [...root.querySelectorAll("[data-memory-sampler]")];
     const settingControls = [...root.querySelectorAll("[data-memory-setting]")];
+    const generationEnabled = root.querySelector("[data-memory-generation-enabled]");
+    const quickModeButtons = [...root.querySelectorAll("[data-memory-quick-mode]")];
 
     function showStatus(message) { status.textContent = String(message || ""); }
 
@@ -73,6 +81,9 @@ export function mountMemoryProfileUI(root, adapter) {
         const values = adapter.getGenerationSettings();
         for (const control of controls) control.value = String(values[control.dataset.memorySampler]);
         for (const control of settingControls) control.value = String(values[control.dataset.memorySetting]);
+        if (generationEnabled) generationEnabled.checked = values.useGenerationParameters !== false;
+        const enabled = values.useGenerationParameters !== false;
+        for (const control of [...controls, ...settingControls, ...quickModeButtons]) control.disabled = !enabled;
     }
 
     async function refresh() {
@@ -122,6 +133,24 @@ export function mountMemoryProfileUI(root, adapter) {
             const key = control.dataset.memorySetting;
             const settings = adapter.updateGenerationSettings({ [key]: control.value });
             control.value = String(settings[key]);
+            showStatus("Memory-only generation settings saved.");
+        });
+    }
+    generationEnabled?.addEventListener("change", () => {
+        const settings = adapter.updateGenerationSettings({ useGenerationParameters: generationEnabled.checked });
+        renderSettings();
+        showStatus(settings.useGenerationParameters
+            ? "Memory-only generation parameters enabled."
+            : "Memory-only generation parameters disabled; the saved profile uses provider defaults.");
+    });
+    for (const button of quickModeButtons) {
+        button.addEventListener("click", () => {
+            const settings = adapter.updateGenerationSettings({
+                ...(button.dataset.memoryQuickMode === "gemini-block-none" ? { geminiSafetyMode: "block-none" } : {}),
+                ...(button.dataset.memoryQuickMode === "gemini-off" ? { geminiSafetyMode: "off" } : {}),
+                ...(button.dataset.memoryQuickMode === "reasoning-none" ? { reasoningMode: "none" } : {})
+            });
+            renderSettings();
             showStatus("Memory-only generation settings saved.");
         });
     }

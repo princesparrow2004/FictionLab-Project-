@@ -112,7 +112,7 @@ test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent
     assert.deepEqual(h.adapter.getGenerationSettings(), {
         temperature: 0.2, topP: 1, topK: 40, minP: 0, repetitionPenalty: 1,
         frequencyPenalty: 0, presencePenalty: 0, maxTokens: 600,
-        reasoningMode: "auto", geminiSafetyMode: "default"
+        reasoningMode: "auto", geminiSafetyMode: "default", useGenerationParameters: true
     });
     await h.adapter.selectProfile("memory-profile");
     const collected = await h.ready;
@@ -126,6 +126,16 @@ test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent
     assert.equal(payload.frequency_penalty, 0);
     assert.equal(payload.presence_penalty, 0);
     assert.equal(payload.reasoning_effort, "");
+    h.adapter.updateGenerationSettings({ useGenerationParameters: false });
+    const providerDefaults = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint + "-defaults" });
+    assert.equal(providerDefaults.status, "success");
+    const defaultsPayload = h.calls[1][4];
+    assert.equal(defaultsPayload.temperature, undefined);
+    assert.equal(defaultsPayload.top_p, undefined);
+    assert.equal(defaultsPayload.reasoning_effort, undefined);
+    assert.equal(defaultsPayload.safetySettings, undefined);
+    assert.deepEqual(defaultsPayload.additional_parameters, {});
 });
 
 test("Gemini compatibility is model-gated and Gemini safety controls are applied only when selected", async () => {

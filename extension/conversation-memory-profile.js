@@ -15,7 +15,8 @@ export const DEFAULT_MEMORY_GENERATION_SETTINGS = Object.freeze({
     presencePenalty: 0,
     maxTokens: 600,
     reasoningMode: "auto",
-    geminiSafetyMode: "default"
+    geminiSafetyMode: "default",
+    useGenerationParameters: true
 });
 
 const CHAT_COMPLETION_SAMPLERS = Object.freeze({
@@ -64,7 +65,8 @@ function normalizeGenerationSettings(input = {}) {
         reasoningMode: ["auto", "none", "low", "medium", "high"].includes(String(source.reasoningMode).toLowerCase())
             ? String(source.reasoningMode).toLowerCase() : "auto",
         geminiSafetyMode: ["default", "block-none", "off"].includes(String(source.geminiSafetyMode).toLowerCase())
-            ? String(source.geminiSafetyMode).toLowerCase() : "default"
+            ? String(source.geminiSafetyMode).toLowerCase() : "default",
+        useGenerationParameters: source.useGenerationParameters !== false
     };
 }
 
@@ -139,8 +141,10 @@ function buildSamplerPayload(family, settings, profile = undefined) {
         frequency_penalty: settings.frequencyPenalty,
         presence_penalty: settings.presencePenalty
     };
-    for (const key of keys) payload[key] = values[key];
-    if (family.family === "chat-completion") {
+    if (settings.useGenerationParameters) {
+        for (const key of keys) payload[key] = values[key];
+    }
+    if (family.family === "chat-completion" && settings.useGenerationParameters) {
         // Match Mnemos' isolated Connection Profile controls. Auto is represented
         // by an empty reasoning_effort so no reasoning mode is forced.
         payload.reasoning_effort = settings.reasoningMode === "auto" ? "" : settings.reasoningMode;
