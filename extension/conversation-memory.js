@@ -167,18 +167,32 @@ function resolveHostSpeaker(message, role, identity, registry, options) {
 }
 
 function stripNonNarrativeMarkup(value) {
-    let text = String(value ?? "").replace(/<!--[\s\S]*?-->/gu, "");
-    // Match semantic control/reasoning element names, not individual preset tags.
-    // This intentionally removes the entire block, including nested payloads.
+    const text = String(value ?? "").replace(/<!--[\\s\\S]*?-->/gu, "");
     const nonNarrativeName = /(?:think|thought|reason|analysis|scratch|internal|tracker|status|metadata|meta|tool|function|easel|engine|render|ui|state|json)/iu;
-    const pairedElement = /<([A-Za-z][A-Za-z0-9:._-]*)(?:\s[^<>]*?)?>([\s\S]*?)<\/\1\s*>/giu;
-    for (let pass = 0; pass < 8; pass++) {
-        const next = text.replace(pairedElement, (whole, name) => nonNarrativeName.test(name) ? "" : whole);
-        if (next === text) break;
-        text = next;
+    const voidElements = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+    const tag = /<\\/?([A-Za-z][A-Za-z0-9:._-]*)(?:\\s[^<>]*?)?\\s*\\/?>/gu;
+    const stack = [];
+    let hiddenDepth = 0, cursor = 0, output = "";
+    for (const match of text.matchAll(tag)) {
+        if (hiddenDepth === 0) output += text.slice(cursor, match.index);
+        const name = match[1].toLowerCase();
+        const closing = /^<\\//u.test(match[0]);
+        const selfClosing = /\\/\\s*>$/u.test(match[0]) || voidElements.has(name);
+        if (closing) {
+            for (let i = stack.length - 1; i >= 0; i--) {
+                const entry = stack.pop();
+                if (entry.hidden) hiddenDepth--;
+                if (entry.name === name) break;
+            }
+        } else if (!selfClosing) {
+            const hidden = hiddenDepth > 0 || nonNarrativeName.test(name);
+            stack.push({ name, hidden });
+            if (hidden) hiddenDepth++;
+        }
+        cursor = match.index + match[0].length;
     }
-    // Strip remaining markup wrappers while retaining their narrative text.
-    return text.replace(/<\/?[A-Za-z][A-Za-z0-9:._-]*(?:\s[^<>]*?)?\s*\/?>/gu, "");
+    if (hiddenDepth === 0) output += text.slice(cursor);
+    return output;
 }
 
 function canonicalMemoryMessageText(message, role, index, chat, options) {
