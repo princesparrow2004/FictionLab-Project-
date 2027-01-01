@@ -52,3 +52,15 @@ test("only the owning chat can release a scenario lock", async () => {
 test("scenario locking fails closed without persistent IndexedDB", () => {
     assert.throws(() => createScenarioLockStore({ indexedDB: null }), { code: "unavailable" });
 });
+
+test("owner-scoped bulk release clears superseded locks without touching another chat", async () => {
+    const indexedDB = new IDBFactory();
+    const locks = createScenarioLockStore({ indexedDB });
+    const owner = context("chat-a"), other = context("chat-b");
+    await locks.claim(owner, "scenario-one", "hash-1");
+    await locks.claim(owner, "scenario-two", "hash-2");
+    await locks.claim(other, "scenario-three", "hash-3");
+    assert.equal(await locks.releaseAll(owner), 2);
+    assert.equal((await locks.claim(other, "scenario-one", "hash-1")).created, true);
+    await assert.rejects(locks.claim(owner, "scenario-three", "hash-3"), { code: "scenario-locked" });
+});
