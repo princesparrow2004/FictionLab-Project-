@@ -169,6 +169,9 @@ function allPersistedCharacters(sourceTexts) {
     return [...registry.values()];
 }
 function resolvePersistedCharacter(candidate, groups, sourceTexts, requireReported = false, claimText = null) {
+    if (typeof candidate !== "string" || !candidate.trim()) {
+        return { id: null, name: null, status: "unresolved", evidence: [] };
+    }
     // Use the same group-level resolver as extraction. This independently
     // re-derives attribution from persisted source records while avoiding a
     // second, subtly different interpretation of AND-groups.
@@ -192,6 +195,9 @@ function resolvePersistedCharacter(candidate, groups, sourceTexts, requireReport
         return { id: null, name: null, status, evidence: [] };
     }
     if (new Set(resolved.map(item => item.id)).size !== 1) return { id: null, name: null, status: "ambiguous", evidence: [] };
+    if (!requireReported && typeof claimText === "string" && !hasCharacterMention(claimText, candidate)) {
+        return { id: null, name: null, status: "not-named-in-claim", evidence: [] };
+    }
     return { ...resolved[0], evidence: resolved.flatMap(item => item.evidence) };
 }
 function validatePersistedAttribution(claim, groups, sourceTexts) {
