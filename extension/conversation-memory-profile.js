@@ -441,8 +441,6 @@ function sanitizeDiagnosticString(value) {
     text = text.replace(/gsk-[A-Za-z0-9]{16,}/g, "[redacted]");
     text = text.replace(/sk-or-v1-[A-Za-z0-9]{16,}/g, "[redacted]");
     text = text.replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&]+/gi, "$1=[redacted]");
-    // Escape unsafe markup.
-    text = escapeHtmlDiagnostic(text);
     if (text.length > DIAGNOSTIC_MESSAGE_MAX) {
         text = text.slice(0, DIAGNOSTIC_MESSAGE_MAX).replace(/\s+$/, "") + "\u2026";
     }
