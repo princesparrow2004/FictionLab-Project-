@@ -431,6 +431,17 @@ test("host-originated operation-aborted errors are classified as cancellation, n
     assert.equal(result.diagnostic.code, "cancelled");
 });
 
+test("SillyTavern Generation failed operation-aborted wrapper is classified as a host server abort", async () => {
+    const h = harness({ sendRequest: () => Promise.reject(new Error("Generation failed The operation was aborted.")) });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "provider-aborted");
+    assert.equal(result.diagnostic.code, "provider-aborted");
+    assert.match(result.diagnostic.message, /Generation failed.*operation was aborted/i);
+});
+
 test("worker-supplied provider timeout overrides the adapter default", async () => {
     const h = harness({ sendRequest: () => new Promise(() => {}), timeoutMs: 30000 });
     await h.adapter.selectProfile("memory-profile");
