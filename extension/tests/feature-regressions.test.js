@@ -18,7 +18,7 @@ function createMemoryPlaythroughStateStore() {
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseDateTrigger, extractStoryDate, extractAutoHeaderStoryDate, evaluateScenario, createInitialState, isDateLikeTrigger } from "../lore-engine.js";
-import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, bindScenarioBlueprintAtomically, createScenarioBackup, restoreScenarioBackup, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES, unwrapScenarioExport } from "../runtime-contract.js";
+import { createBlueprintStorage, bindScenarioBlueprint, resolveScenarioBlueprint, validateCanonicalPackage, sha256Hex, buildNormalizedSearchIndex, loadOrRebuildNormalizedSearchIndex, migrateChatState, bindScenarioBlueprintAtomically, createScenarioBackup, restoreScenarioBackup, detachScenarioFromChat, getVisibleBlueprintRecords, FICTIONLAB_RECORD_TYPES, unwrapScenarioExport } from "../runtime-contract.js";
 import { assemblePrompt } from "../prompt-assembler.js";
 import { selectScenarioImportFiles, extractCanonicalZip, findScenarioCharacter, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, detectScenarioImageExtension, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario } from "../scenario-helpers.js";
 
@@ -705,6 +705,7 @@ test("backup preserves raw source exactly, warns about homepage packet, and rest
  const binding=await bindScenarioBlueprint(origin,source,storage,{rawSourceText:raw});
  const state={schemaVersion:1,chatId:"old-chat",currentStoryDate:"1912-09-03",discoveredIds:["secret-one"],stateOverlay:{disabledIds:["x"],activeVariantIds:["v"],variantSelectionEnabled:true,values:{mood:"calm"}}};
  const backup=await createScenarioBackup(raw,binding,state);
+ await detachScenarioFromChat(origin, null, { volatileStorage: true, volatileKey: storage });
  assert.equal(backup.rawSourceText,raw);assert.match(backup.warnings.join(" "),/homepage packets/i);
  const target={chatId:"new-device-chat",characterId:0,characters:[{avatar:"a.png"}],chatMetadata:{functionlabPlaythroughState:{schemaVersion:1,chatId:"new-device-chat",discoveredIds:["existing"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}}};
  const restored=await restoreScenarioBackup(target,backup,storage,{confirmed:true,stateStore:createMemoryPlaythroughStateStore()});
@@ -719,6 +720,7 @@ test("restore hash failure and injected second storage write failure preserve ex
  const base=createBlueprintStorage({memoryOnly:true}),origin={chatId:"origin",chatMetadata:{}};
  const binding=await bindScenarioBlueprint(origin,source,base,{rawSourceText:raw});
  const backup=await createScenarioBackup(raw,binding,{schemaVersion:1,chatId:"origin",discoveredIds:["one"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}});
+ await detachScenarioFromChat(origin, null, { volatileStorage: true, volatileKey: base });
  const existing={functionlabScenarioBinding:{blueprintId:"keep",contentHash:"keep-hash",chatId:"restore-target"},functionlabPlaythroughState:{schemaVersion:1,chatId:"restore-target",discoveredIds:["keep"],stateOverlay:{disabledIds:[],activeVariantIds:[],values:{}}}};
  const target={chatId:"restore-target",chatMetadata:structuredClone(existing)};
  const corrupt={...backup,rawSourceHash:"f".repeat(64)};
