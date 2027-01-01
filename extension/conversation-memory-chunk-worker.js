@@ -514,9 +514,15 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 await failSession(session, "provider-aborted", false, abortDiagnostic);
             } else if (!retryable) {
                 const sessionCode = error?.diagnostic?.code || code;
+                const fallbackMessage = "Chunk validation or publication failed (" + sessionCode + ").";
+                // Only durable-store validation messages are known to be static,
+                // source-free diagnostics. Unknown exceptions may contain raw
+                // provider text or private chat content and are never persisted.
                 const errDiagnostic = error?.diagnostic || {
                     code: sessionCode,
-                    message: sanitizeDiagnosticText(error?.message, "Chunk validation or publication failed (" + sessionCode + ")."),
+                    message: error?.code === "invalid-chunk-result"
+                        ? sanitizeDiagnosticText(error?.message, fallbackMessage)
+                        : fallbackMessage,
                     phase: error?.code === "invalid-chunk-result" ? "persistence" : "worker",
                     provider: null, retryable: false, details: null
                 };
