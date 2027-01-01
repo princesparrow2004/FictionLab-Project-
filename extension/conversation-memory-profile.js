@@ -483,7 +483,8 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
     if (error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
         /(?:the )?operation was aborted|request was aborted|abort(?:ed)?error/i.test(String(error?.message || ""))) {
         return { code: "provider-aborted", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
-            message: sanitizeDiagnosticString(error?.message) || "Provider request was aborted by the host server.", retryable: false };
+            message: sanitizeDiagnosticString(error?.message) || "Provider request was aborted by the host server.",
+            details: { cause: "host-server-abort" }, retryable: false };
     }
     const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status);
     const rawCode = String(error?.code || error?.error?.code || "").toLowerCase();
@@ -521,6 +522,7 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         phase: currentPhase,
         provider,
         message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider) + (code === "invalid-response" && message ? " " + message : "")),
+        details: error?.details && typeof error.details === "object" ? error.details : null,
         retryable: RETRYABLE_CODES.has(code)
     };
 }
@@ -789,7 +791,14 @@ export function createMemoryProfileAdapter({
                         " of " + parsed.claims.length + " claims.";
                     console.warn("[FictionLab] Structured memory claim validation rejected provider claims.", grounded.rejected);
                     throw Object.assign(new Error("Memory source/evidence validation rejected " +
-                        grounded.rejected.length + " claim(s): " + detail), { code: "invalid-response" });
+                        grounded.rejected.length + " claim(s): " + detail), {
+                        code: "invalid-response",
+                        details: { validation: "claim-source-evidence", rejectedCount: grounded.rejected.length,
+                            rejected: grounded.rejected.slice(0, 20).map(item => ({
+                                index: item.index, id: item.id || null,
+                                errors: Array.isArray(item.errors) ? item.errors.slice(0, 10) : []
+                            })) }
+                    });
                 }
                 const normalizedKnowledge = structured
                     ? await mapProviderKnowledgeClaimReferences({
