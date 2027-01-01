@@ -109,7 +109,7 @@ test("evidence resolver normalizes outer quotes, smart quotes and whitespace wit
 });
 test("evidence resolver preserves a literal leading dialogue quote instead of stripping it as a wrapper", async () => {
     const exact = '"How much?" Julian asked, while pulling out his papers and handed it to the attendant.';
-    const src = source("gemini-leading-quote", exact, 0);
+    const src = source("ddf1a951-6c3f-4294-83a7-41e206b0cbc2", exact, 0);
     const claim = proposal(src, { quote: exact });
     const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
     assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
