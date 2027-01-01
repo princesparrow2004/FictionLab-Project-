@@ -478,6 +478,24 @@ test("server-side AbortError fails the extraction session and preserves its diag
     assert.equal(h.chunks()[0].status, "failed");
 });
 
+test("host server abort returned by the adapter fails the session with its diagnostic", async t => {
+    const h = makeHarness({
+        messageCount: 1, messageLength: 40,
+        provider: async () => ({
+            status: "provider-aborted",
+            diagnostic: { code: "provider-aborted", message: "Generation failed: The operation was aborted.",
+                phase: "transport", provider: "Sarvam AI", retryable: false }
+        })
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    const status = await waitForTerminal(h.worker, h.identity, "failed");
+    assert.equal(status.state, "failed");
+    assert.equal(status.errorCode, "provider-aborted");
+    assert.match(status.error, /operation was aborted/i);
+    assert.equal(status.diagnostic.provider, "Sarvam AI");
+});
 test("one-message conversation reaches a terminal completed state, never stuck queued", async t => {
     const h = makeHarness({ messageCount: 1, messageLength: 40 });
     t.after(() => h.worker.stop());
