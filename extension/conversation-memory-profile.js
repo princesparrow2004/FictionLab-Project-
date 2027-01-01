@@ -479,13 +479,13 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
     }
     const abortMessage = String(error?.message || "").trim();
     const hostServerAbort = error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
-        /generation failed\\s*[:：-]?\\s*(?:the )?operation was aborted/i.test(abortMessage);
+        /generation failed\s*[:：-]?\s*(?:the )?operation was aborted/i.test(abortMessage);
     if (hostServerAbort) {
         return { code: "provider-aborted", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: sanitizeDiagnosticString(abortMessage) || "Provider request was aborted by the host server.",
             details: { cause: "host-server-abort" }, retryable: false };
     }
-    if (/^(?:the )?operation was aborted\\.?$/i.test(abortMessage) || /^(?:the )?request was aborted\\.?$/i.test(abortMessage)) {
+    if (/^(?:the )?operation was aborted\.?$/i.test(abortMessage) || /^(?:the )?request was aborted\.?$/i.test(abortMessage)) {
         return { code: "cancelled", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: diagnosticMessage("cancelled", null, provider), retryable: false };
     }
