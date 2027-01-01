@@ -207,5 +207,5 @@ test("execution status renders a single Failed prefix and safely escapes diagnos
     assert.equal((markup.match(/Failed:/g) || []).length, 1);
     assert.match(markup, /&lt;provider&gt;/);
     assert.doesNotMatch(markup, /<provider>/);
-    assert.match(markup, /claim\\[0\\]: Evidence evidenceQuote has no unique exact match/);
+    assert.match(markup, /claim\[0\]: Evidence evidenceQuote has no unique exact match/);
 });
