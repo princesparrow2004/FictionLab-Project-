@@ -201,9 +201,11 @@ test("execution status renders a single Failed prefix and safely escapes diagnos
     const markup = renderConversationMemoryMarkup({
         status: "ready", identity, memory: createEmptyConversationMemory(identity), sources: [],
         execution: { state: "failed", error: "Failed: Failed: provider error",
-            diagnostic: { message: "Failed: Failed: <provider> rejected the request." } }
+            diagnostic: { message: "Failed: Failed: <provider> rejected the request.",
+                details: { validation: "claim-source-evidence", rejected: [{ index: 0, errors: ["Evidence evidenceQuote has no unique exact match."] }] } } }
     });
     assert.equal((markup.match(/Failed:/g) || []).length, 1);
     assert.match(markup, /&lt;provider&gt;/);
     assert.doesNotMatch(markup, /<provider>/);
+    assert.match(markup, /claim\\[0\\]: Evidence evidenceQuote has no unique exact match/);
 });
