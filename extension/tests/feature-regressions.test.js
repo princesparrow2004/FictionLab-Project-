@@ -1203,6 +1203,7 @@ test("backup restore failure persists the previous binding after state replaceme
     const storage = createBlueprintStorage({ memoryOnly: true });
     const origin = { chatId: "restore-origin", chatMetadata: {} };
     const binding = await bindScenarioBlueprint(origin, source, storage, { rawSourceText: raw });
+    await detachScenarioFromChat(origin, null, { volatileStorage: true, volatileKey: storage });
     const backup = await createScenarioBackup(raw, binding, {
         schemaVersion: 1, chatId: "restore-origin", discoveredIds: ["one"],
         stateOverlay: { disabledIds: [], activeVariantIds: [], values: {} }
