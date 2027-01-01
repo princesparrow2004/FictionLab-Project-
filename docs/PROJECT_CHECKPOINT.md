@@ -11,6 +11,7 @@
 
 **Corrections:**
 - Normalize provider flat support-reference arrays as one conjunctive AND-group while retaining legacy nested OR-of-AND groups.
+- Message-ID-only knowledge references now inherit the canonical chunk-owned range; the knowledge evidence bound is aligned to the structured-claim evidence bound (12,000 UTF-16 code units) so valid long source messages do not silently lose observations. The chunk-level 2 MB serialized knowledge ceiling remains in force.
 - For message-ID-only knowledge references, derive canonical evidence from the exact chunk-owned range. This is provenance only: observations remain source-grounded-review-required; it does not establish knows or authorize transitions.
 - Align durable unresolved attribution status precedence with extraction, including the distinction between ambiguous, not mentioned in evidence, not named in claim and role not established.
 - Preserve bounded, credential-redacted worker diagnostics; persist only a bounded sanitized lastErrorMessage alongside the job error code. Raw provider output, credentials, prompts and chat text remain excluded.
