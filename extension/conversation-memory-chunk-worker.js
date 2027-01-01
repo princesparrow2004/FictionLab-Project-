@@ -132,6 +132,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     async function prepareSession(identity) {
         if (stopped) return null;
+        const runtimeSettings = readRuntimeSettings();
         const context = getContext(identity);
         const resolved = resolveConversationMemoryIdentity(context || {});
         if (!resolved.valid || resolved.storageKey !== identity.storageKey || !Array.isArray(context.chat)) return null;
@@ -145,7 +146,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         const listed = await jobs.list(identity);
         if (stopped) return null;
-        const claimed = await jobs.claimNext(identity, { owner, leaseMs, kind: "extract", pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
+        const claimed = await jobs.claimNext(identity, { owner, leaseMs: runtimeSettings.leaseMs, kind: "extract", pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION });
         if (stopped) return null;
         if (claimed.status === "exhausted") {
             await chunkStore.recoverExpiredChunks(identity);
@@ -217,7 +218,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         if (stopped) return null;
         const session = {
-            identity, context, job, generationId: created.generation.generationId,
+            identity, context, job, runtimeSettings, generationId: created.generation.generationId,
             previousClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : [],
             previousSummaries: memoryRead.status === "valid" ? memoryRead.record.memory.summaries : [],
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
@@ -227,7 +228,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         session.parentRenewal = setInterval(async () => {
             if (session.lost || stopped) return;
             try {
-                const renewed = await jobs.renew(identity, job.jobId, job.leaseToken, leaseMs);
+                const renewed = await jobs.renew(identity, job.jobId, job.leaseToken, session.runtimeSettings.leaseMs);
                 if (renewed?.status !== "updated") {
                     session.lost = true;
                     abortSession(session, "lease-lost");
@@ -238,7 +239,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 abortSession(session, "lease-lost");
                 closeSession(session);
             }
-        }, Math.max(1000, Math.floor(leaseMs / 3)));
+        }, Math.max(1000, Math.floor(session.runtimeSettings.leaseMs / 3)));
         sessions.set(identity.storageKey, session);
         return session;
     }
@@ -336,11 +337,11 @@ export function createConversationMemoryChunkWorker(options = {}) {
             renewing = true;
             try {
                 const result = await chunkStore.renewChunkLease(identity, parentLease, session.generationId,
-                    chunk.chunkId, chunk.leaseToken, leaseMs);
+                    chunk.chunkId, chunk.leaseToken, session.runtimeSettings.leaseMs);
                 if (result?.status !== "updated") controller.abort("lease-lost");
             } catch { controller.abort("lease-lost"); }
             finally { renewing = false; }
-        }, Math.max(1000, Math.floor(leaseMs / 3)));
+        }, Math.max(1000, Math.floor(session.runtimeSettings.leaseMs / 3)));
         entry.renewal = renewal;
         try {
             if (stopped || session.lost || controller.signal.aborted) return;
@@ -581,7 +582,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 if (session.lost) { closeSession(session); continue; }
                 let claimed;
                 try {
-                    claimed = await chunkStore.claimChunk(identity, session.job, session.generationId, { owner, leaseMs });
+                    claimed = await chunkStore.claimChunk(identity, session.job, session.generationId, { owner, leaseMs: session.runtimeSettings.leaseMs });
                 } catch (error) {
                     if (stopped) break;
                     report(error?.code || "storage-error", identity);
