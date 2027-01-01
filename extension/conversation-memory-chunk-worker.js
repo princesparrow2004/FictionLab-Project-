@@ -8,11 +8,11 @@ export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-3";
 const DEFAULT_RUNTIME_SETTINGS = Object.freeze({ concurrency: 2, leaseMs: 240000, timeoutMs: 180000, maxPromptCharacters: 60000 });
 const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api"]);
 const RETRYABLE = new Set(["timeout", "network-error", "rate-limited", "provider-server-error", "provider-error", "storage-error"]);
-const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model"]);
+const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model", "provider-aborted"]);
 const INVALID_RESULTS = new Set(["invalid-response", "invalid-chunk-result", "evidence-source-integrity",
     "evidence-outside-owned-range", "missing-source-snapshot"]);
 const ERROR_MAP = new Map([
-    ["provider-error", "provider-error"], ["provider-server-error", "provider-error"],
+    ["provider-error", "provider-error"], ["provider-server-error", "provider-error"], ["provider-aborted", "provider-error"],
     ["timeout", "timeout"], ["network-error", "network-error"], ["rate-limited", "rate-limited"],
     ["invalid-response", "invalid-response"], ["cancelled", "cancelled"],
     ["missing-profile", "provider-error"], ["unsupported-profile", "provider-error"],
@@ -292,6 +292,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 phase: diagnostic.phase,
                 provider: diagnostic.provider,
                 message: diagnostic.message,
+                details: diagnostic.details || null,
                 retryable: diagnostic.retryable
             } : null
         });
@@ -413,14 +414,23 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (written?.status !== "updated") return;
         } catch (error) {
             if (controller.signal.aborted || session.lost) return;
-            const code = safeCode(error?.code || "provider-error");
-            const retryable = RETRYABLE.has(code);
+            const serverAbort = !controller.signal.aborted && !session.lost &&
+                (error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
+                    /(?:the )?operation was aborted|request was aborted|abort(?:ed)?error/i.test(String(error?.message || "")));
+            const code = serverAbort ? "invalid-response" : safeCode(error?.code || "provider-error");
+            const retryable = !serverAbort && RETRYABLE.has(code);
             try {
                 await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
                     chunk.leaseToken, code, { retryable, retryAt: retryable
                         ? new Date(Date.parse(now()) + retryDelay(chunk.attempts)).toISOString() : null });
             } catch (failure) { report(failure?.code || "storage-error", identity); }
-            report(code, identity);
+            report(serverAbort ? "provider-aborted" : code, identity);
+            if (serverAbort) {
+                await failSession(session, "provider-aborted", false, {
+                    code: "provider-aborted", message: String(error?.message || "Provider request was aborted by the host server."),
+                    phase: "transport", provider: null, retryable: false
+                });
+            }
         } finally {
             clearInterval(renewal);
             active.delete(activeKey);
