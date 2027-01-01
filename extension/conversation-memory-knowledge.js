@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { evidenceQuoteCandidates, normalizedSourceRange } from "./conversation-memory-structured.js";
 
 export const KNOWLEDGE_PLANE_SCHEMA_VERSION = 1;
 export const KNOWLEDGE_LIMITS = Object.freeze({
@@ -296,7 +297,10 @@ function validateSupportGroups(groups, identity, sources, owned, persisted = fal
             } else {
                 // Provider offsets are never authoritative or persisted. Resolve an
                 // exact quote to one unique occurrence inside the chunk-owned ranges.
-                const matches = [];
+                // Falls back to NFKC/whitespace/smart-quote normalization so provider
+                // evidence quotes with \r\n vs \n, curly quotes, or other
+                // normalization differences still match the canonical source.
+                let matches = [];
                 for (const range of ranges) {
                     let offset = source.text.indexOf(proposed.evidenceQuote, range.start);
                     while (offset !== -1 && offset + proposed.evidenceQuote.length <= range.end) {
@@ -306,6 +310,36 @@ function validateSupportGroups(groups, identity, sources, owned, persisted = fal
                             if (matches.length > 1) return { valid: false, groups: [], error: "support-reference-ambiguous-exact-quote" };
                         }
                         offset = source.text.indexOf(proposed.evidenceQuote, offset + 1);
+                    }
+                }
+                if (matches.length === 0) {
+                    const candidates = evidenceQuoteCandidates(proposed.evidenceQuote);
+                    const normalizedMatches = new Map();
+                    for (const normalizedQuote of candidates) {
+                        if (!normalizedQuote) continue;
+                        for (const range of ranges) {
+                            const normalizedSource = normalizedSourceRange(source.text, range.start, range.end);
+                            let offset = normalizedSource.text.indexOf(normalizedQuote);
+                            while (offset !== -1) {
+                                const last = offset + normalizedQuote.length - 1;
+                                const start = normalizedSource.starts[offset], end = normalizedSource.ends[last];
+                                if (Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+                                    isUtf16Boundary(source.text, start) && isUtf16Boundary(source.text, end)) {
+                                    const key = start + ":" + end;
+                                    normalizedMatches.set(key, { start, end, evidenceQuote: source.text.slice(start, end) });
+                                    if (normalizedMatches.size > 1) return { valid: false, groups: [], error: "support-reference-ambiguous-normalized-quote" };
+                                }
+                                offset = normalizedSource.text.indexOf(normalizedQuote, offset + 1);
+                            }
+                        }
+                        if (normalizedMatches.size === 1) break;
+                    }
+                    if (normalizedMatches.size === 1) {
+                        matches = [...normalizedMatches.values()];
+                    } else if (normalizedMatches.size > 1) {
+                        return { valid: false, groups: [], error: "support-reference-ambiguous-normalized-quote" };
+                    } else {
+                        return { valid: false, groups: [], error: "support-reference-missing-or-ambiguous" };
                     }
                 }
                 if (matches.length !== 1) return { valid: false, groups: [], error: "support-reference-missing-or-ambiguous" };
@@ -323,7 +357,7 @@ function validateSupportGroups(groups, identity, sources, owned, persisted = fal
                 sourceSpeakerId: typeof source.speakerId === "string" ? source.speakerId : null,
                 sourceSpeakerStatus: typeof source.speakerStatus === "string" ? source.speakerStatus : "unresolved-host-identity",
                 recipientId: typeof source.recipientId === "string" ? source.recipientId : null,
-                evidenceQuote: proposed.evidenceQuote
+                evidenceQuote: source.text.slice(start, end)
             });
         }
         refs.sort((a, b) => a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end);

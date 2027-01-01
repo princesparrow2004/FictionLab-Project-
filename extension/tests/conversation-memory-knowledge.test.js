@@ -1015,3 +1015,74 @@ test("falsely claimed canonical char_* IDs fail closed instead of skipping", asy
 });
 
 
+test("observation evidenceQuote with \\r\\n vs \\n line-ending difference is normalized and accepted", async () => {
+    const src = source("m-nl", "Mira opened the vault.\nThen she entered the archive.", 0);
+    // Provider evidenceQuote uses \\r\\n but source uses \\n
+    const acceptedClaim = claim("event-vault-nl-0001", [[ref(src, 0, src.text.indexOf("\n"))]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: acceptedClaim.id, characterCandidate: "Mira", mode: "saw",
+            scope: "Mira opened the vault", limitations: [],
+            supportGroups: proposalGroups([[{ messageId: src.messageId,
+                evidenceQuote: "Mira opened the vault.\r\n" }]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted.observations.length, 1);
+});
+
+test("observation evidenceQuote with smart quotes is normalized and accepted", async () => {
+    const src = source("m-smart", "Mira said \"Hello, world.\" and left.", 0);
+    // Provider evidenceQuote uses curly quotes but source uses straight quotes
+    const acceptedClaim = claim("event-smart-0001", [[ref(src, 0, src.text.length)]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: acceptedClaim.id, characterCandidate: "Mira", mode: "heard",
+            scope: "Mira greeted someone", limitations: [],
+            supportGroups: proposalGroups([[{ messageId: src.messageId,
+                evidenceQuote: "Mira said \u201cHello, world.\u201d and left." }]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted.observations.length, 1);
+});
+
+test("observation evidenceQuote with extra whitespace is normalized and accepted", async () => {
+    const src = source("m-ws", "Mira  opened   the   vault.", 0);
+    // Provider evidenceQuote collapses multiple spaces to single spaces
+    const acceptedClaim = claim("event-ws-0001", [[ref(src, 0, src.text.length)]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: acceptedClaim.id, characterCandidate: "Mira", mode: "saw",
+            scope: "Mira opened the vault", limitations: [],
+            supportGroups: proposalGroups([[{ messageId: src.messageId,
+                evidenceQuote: "Mira opened the vault." }]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted.observations.length, 1);
+});
+
+test("observation ambiguous evidenceQuote after normalization is rejected", async () => {
+    const src = source("m-amb", "Mira opened the vault. Mira opened the vault.", 0);
+    // Same quote appears twice → ambiguous even after normalization
+    const acceptedClaim = claim("event-amb-0001", [[ref(src, 0, src.text.length / 2)]]);
+    const result = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: acceptedClaim.id, characterCandidate: "Mira", mode: "saw",
+            scope: "Mira opened the vault", limitations: [],
+            supportGroups: proposalGroups([[{ messageId: src.messageId,
+                evidenceQuote: "Mira opened the vault." }]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [acceptedClaim], identity, [src], [owned(src)]);
+    assert.equal(result.rejected.length, 1);
+    assert.ok(result.rejected[0].reason === "support-reference-ambiguous-exact-quote" ||
+              result.rejected[0].reason === "support-reference-ambiguous-normalized-quote",
+        "expected ambiguous quote error, got: " + result.rejected[0].reason);
+});
+
+

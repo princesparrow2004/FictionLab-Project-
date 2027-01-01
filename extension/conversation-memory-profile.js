@@ -961,7 +961,7 @@ export function createMemoryProfileAdapter({
             const response=await service.sendRequest(profileId,prompt,settings.maxTokens,
                 {stream:false,signal:controller.signal,extractData: false,includePreset:false,includeInstruct:false,instructSettings:{}},
                 buildSamplerPayload(family,settings,service.getProfile(profileId)));
-            const raw=responseText(response);if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
+            const raw=responseText(response);if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response",error:"Hierarchy response parsing failed: empty, non-text or oversized provider content."};
             const candidate=extractJsonObject(raw);if(!candidate)return{status:"invalid-response",error:"Hierarchy response parsing failed: no JSON object found in provider content."};
             let record;try{record=JSON.parse(candidate);}catch(error){return{status:"invalid-response",error:"Hierarchy response parsing failed: JSON syntax error; response may be malformed or truncated."};}
             return{status:"success",record};
@@ -1025,10 +1025,12 @@ export function createMemoryProfileAdapter({
                         includePreset: false, includeInstruct: false, instructSettings: {} },
                     buildSamplerPayload(family, settings, service.getProfile(profileId)));
                 const raw = responseText(response);
-                if (typeof raw !== "string" || !raw.trim() || raw.length > 250000) return { status: "invalid-response" };
+                if (typeof raw !== "string" || !raw.trim() || raw.length > 250000) return { status: "invalid-response", error: "Compaction response parsing failed: empty, non-text or oversized provider content." };
+                const candidate = extractJsonObject(raw);
+                if (!candidate) return { status: "invalid-response", error: "Compaction response parsing failed: no JSON object was found in provider content." };
                 let record;
-                try { record = JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i, "").replace(/\s*\u0060{3}$/i, "")); }
-                catch { return { status: "invalid-response" }; }
+                try { record = JSON.parse(candidate); }
+                catch (error) { return { status: "invalid-response", error: "Compaction response parsing failed: JSON syntax error; response may be malformed or truncated." }; }
                 return { status: "success", record };
             } catch (error) {
                 const diagnostic = buildDiagnostic(error, false, signal, "transport", family?.provider);

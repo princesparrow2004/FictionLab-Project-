@@ -549,12 +549,20 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 return;
             }
             const merged = mergeStructuredChunkClaims(chunks.map(item => item.resultClaims || []));
-            if (merged.conflicts.length) { await failSession(session, "invalid-response", false); return; }
+            if (merged.conflicts.length) {
+                const diagnostic = { code: "invalid-response", message: "Cross-chunk claim merge conflict: " + merged.conflicts.map(c => c.reason || "conflict").join("; "), phase: "extraction", provider: null, retryable: false, details: { conflicts: merged.conflicts.slice(0, 5) }, httpStatus: null, httpStatusText: null };
+                await failSession(session, "invalid-response", false, diagnostic);
+                return;
+            }
             const currentSources = new Map(finalSources.sources.map(item => [item.messageId, item.sourceHash]));
             const reusable = (session.previousClaims || []).filter(claim => claim.groundingStatus === "verified" &&
                 (claim.supportGroups || []).some(group => group.length && group.every(ref => currentSources.get(ref.messageId) === ref.sourceHash)));
             const combined = mergeStructuredChunkClaims([reusable, merged.claims]);
-            if (combined.conflicts.length) { await failSession(session, "invalid-response", false); return; }
+            if (combined.conflicts.length) {
+                const diagnostic = { code: "invalid-response", message: "Cross-chunk claim merge conflict with prior claims: " + combined.conflicts.map(c => c.reason || "conflict").join("; "), phase: "extraction", provider: null, retryable: false, details: { conflicts: combined.conflicts.slice(0, 5) }, httpStatus: null, httpStatusText: null };
+                await failSession(session, "invalid-response", false, diagnostic);
+                return;
+            }
             // Production adapters expose requestHierarchy. Older injected worker
             // test doubles without that capability retain the pre-Slice-4 projection;
             // the production adapter never takes this compatibility path.
@@ -565,8 +573,16 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy"})
                 : {status:"success",summaries:[]};
             if (stopped || session.lost || hierarchy.status !== "success") {
-                if (!stopped && !session.lost) await failSession(session,hierarchy.status||"invalid-response",
-                    ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status));
+                const hierarchyDiagnostic = hierarchy.error ? {
+                    code: hierarchy.status || "invalid-response",
+                    message: String(hierarchy.error),
+                    phase: "extraction",
+                    provider: null,
+                    retryable: ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status),
+                    details: null, httpStatus: null, httpStatusText: null
+                } : null;
+                if (!stopped && !session.lost) await failSession(session, hierarchy.status || "invalid-response",
+                    ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status), hierarchyDiagnostic);
                 return;
             }
             let publication;
@@ -621,7 +637,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 await scheduleParentRetry(session.identity);
                 return;
             }
-            await failSession(session, "invalid-response", false);
+            await failSession(session, "invalid-response", false, { code: "invalid-response", message: "Memory publication was not accepted by the host store.", phase: "publishing", provider: null, retryable: false, details: null, httpStatus: null, httpStatusText: null });
             return;
         }
         if (chunks.some(chunk => chunk.status === "failed" || chunk.status === "cancelled" || chunk.status === "stale")) {
@@ -804,7 +820,10 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     if (failedJobs.length > 0) {
                         const latest = failedJobs[0];
                         const errorCode = latest.lastErrorCode || "unknown";
-                        return { state: "failed", progress: null, error: errorCode, errorCode, diagnostic: null };
+                        return { state: "failed", progress: null, error: errorCode, errorCode,
+                            diagnostic: { code: errorCode, message: errorCode, phase: "unknown",
+                                provider: null, retryable: RETRYABLE.has(errorCode), details: null,
+                                httpStatus: null, httpStatusText: null } };
                     }
                 }
             } catch { /* storage read cannot fail the status report */ }

@@ -1560,3 +1560,117 @@ test("requestHierarchy returns invalid-response with error detail when JSON is m
 });
 
 
+test("requestHierarchy returns invalid-response with error detail when provider content is empty", async () => {
+    const h = harness({
+        sendRequest: () => Promise.resolve({ content: "" })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const input = {
+        schemaVersion: 1, kind: "scene", key: "scene-1",
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        sourceFingerprint: "fp-hierarchy-empty",
+        expectedClaimIds: [],
+        expectedChildIds: [],
+        claims: [],
+        children: [],
+        sourceRanges: []
+    };
+    const result = await h.adapter.requestHierarchy({ kind: "scene", input, identity, sourceFingerprint: "fp-hierarchy-empty" });
+    assert.equal(result.status, "invalid-response", JSON.stringify(result));
+    assert.ok(result.error, "error detail must be preserved");
+    assert.match(result.error, /empty|non-text|oversized/i);
+});
+
+test("requestCompaction extracts JSON from ```json fenced provider response", async () => {
+    let capturedPrompt = "";
+    const h = harness({
+        sendRequest: (_profileId, prompt) => {
+            capturedPrompt = prompt;
+            return Promise.resolve({ content: "```json\n{\"segments\":[{\"claimId\":\"c1\",\"summary\":\"compacted summary\"}]}\n```" });
+        }
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const sourceFingerprint = "a".repeat(64);
+    const input = {
+        status: "ok",
+        sourceFingerprint,
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        segments: [{ claimId: "c1", summary: "original summary", summaryIds: [], summaryMaterial: [], sourceRefs: [], chronology: { startOrdinal: 1, endOrdinal: 2 }, certainty: "explicit", polarity: "affirmative", sourceContentStatus: "source-attested-truth-not-established", relation: { type: "none", targetClaimId: null }, attribution: {}, visibility: null, circulationOrigin: null, visibilityLocation: null }]
+    };
+    const fenceHash = "b".repeat(64);
+    const result = await h.adapter.requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation: 1 });
+    assert.equal(result.status, "success", JSON.stringify(result));
+    assert.ok(Array.isArray(result.record.segments), "segments must be an array");
+    assert.equal(result.record.segments.length, 1);
+    assert.equal(result.record.segments[0].claimId, "c1");
+});
+
+test("requestCompaction extracts JSON from prose-wrapped provider response without fences", async () => {
+    let capturedPrompt = "";
+    const h = harness({
+        sendRequest: (_profileId, prompt) => {
+            capturedPrompt = prompt;
+            return Promise.resolve({ content: "Here is the compaction result: {\"segments\":[{\"claimId\":\"c1\",\"summary\":\"prose compacted\"}]} done." });
+        }
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const sourceFingerprint = "c".repeat(64);
+    const input = {
+        status: "ok",
+        sourceFingerprint,
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        segments: [{ claimId: "c1", summary: "original summary", summaryIds: [], summaryMaterial: [], sourceRefs: [], chronology: { startOrdinal: 1, endOrdinal: 2 }, certainty: "explicit", polarity: "affirmative", sourceContentStatus: "source-attested-truth-not-established", relation: { type: "none", targetClaimId: null }, attribution: {}, visibility: null, circulationOrigin: null, visibilityLocation: null }]
+    };
+    const fenceHash = "d".repeat(64);
+    const result = await h.adapter.requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation: 1 });
+    assert.equal(result.status, "success", JSON.stringify(result));
+    assert.ok(Array.isArray(result.record.segments), "segments must be an array");
+    assert.equal(result.record.segments.length, 1);
+    assert.equal(result.record.segments[0].claimId, "c1");
+    assert.equal(result.record.segments[0].summary, "prose compacted");
+});
+
+test("requestCompaction returns invalid-response with error detail when no JSON object is found", async () => {
+    const h = harness({
+        sendRequest: () => Promise.resolve({ content: "No JSON here at all, just plain text." })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const sourceFingerprint = "e".repeat(64);
+    const input = {
+        status: "ok",
+        sourceFingerprint,
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        segments: [{ claimId: "c1", summary: "original summary", summaryIds: [], summaryMaterial: [], sourceRefs: [], chronology: { startOrdinal: 1, endOrdinal: 2 }, certainty: "explicit", polarity: "affirmative", sourceContentStatus: "source-attested-truth-not-established", relation: { type: "none", targetClaimId: null }, attribution: {}, visibility: null, circulationOrigin: null, visibilityLocation: null }]
+    };
+    const fenceHash = "f".repeat(64);
+    const result = await h.adapter.requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation: 1 });
+    assert.equal(result.status, "invalid-response", JSON.stringify(result));
+    assert.ok(result.error, "error detail must be preserved");
+    assert.match(result.error, /no JSON object/i);
+});
+
+test("requestCompaction returns invalid-response with error detail when JSON is malformed", async () => {
+    const h = harness({
+        sendRequest: () => Promise.resolve({ content: "{ \"segments\": [{\"claimId\": \"c1\", }, ] }" })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const sourceFingerprint = "1".repeat(64);
+    const input = {
+        status: "ok",
+        sourceFingerprint,
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        segments: [{ claimId: "c1", summary: "original summary", summaryIds: [], summaryMaterial: [], sourceRefs: [], chronology: { startOrdinal: 1, endOrdinal: 2 }, certainty: "explicit", polarity: "affirmative", sourceContentStatus: "source-attested-truth-not-established", relation: { type: "none", targetClaimId: null }, attribution: {}, visibility: null, circulationOrigin: null, visibilityLocation: null }]
+    };
+    const fenceHash = "2".repeat(64);
+    const result = await h.adapter.requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation: 1 });
+    assert.equal(result.status, "invalid-response", JSON.stringify(result));
+    assert.ok(result.error, "error detail must be preserved");
+    assert.match(result.error, /JSON syntax error|malformed/i);
+});
+
+

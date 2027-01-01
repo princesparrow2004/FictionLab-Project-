@@ -72,7 +72,7 @@ function normalizeEvidenceQuote(value) {
         .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
         .replace(/\s+/gu, " ").trim();
 }
-function evidenceQuoteCandidates(value) {
+export function evidenceQuoteCandidates(value) {
     const raw = normalizeEvidenceQuote(value);
     const candidates = [];
     // A symmetric pair can be provider-added quote punctuation. Try its
@@ -88,7 +88,7 @@ function evidenceQuoteCandidates(value) {
     candidates.push(raw);
     return candidates;
 }
-function normalizedSourceRange(text, start, end) {
+export function normalizedSourceRange(text, start, end) {
     let normalized = "", starts = [], ends = [], pendingSpace = null;
     for (let offset = start; offset < end;) {
         const raw = String.fromCodePoint(text.codePointAt(offset));
@@ -194,6 +194,8 @@ function resolveAcrossSupportGroups(candidate, groups, sourceMap, role, claimTex
     }
     return { ...resolved[0], evidence: resolved.flatMap(result => result.evidence) };
 }
+
+
 export function reconcileStructuredClaimAttribution(claim, sources) {
     if (claim?.attribution?.schemaVersion !== 2) return claim;
     const sourceMap = new Map((Array.isArray(sources) ? sources : []).map(source => [source.messageId, source]));
