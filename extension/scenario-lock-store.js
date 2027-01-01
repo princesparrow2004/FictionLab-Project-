@@ -131,6 +131,16 @@ export function getScenarioLockStore(options = {}) {
         return volatileStores.get(key);
     }
     if (options.stateStore?.indexedDB) return createScenarioLockStore({ ...options, indexedDB: options.stateStore.indexedDB });
+    // Node's automated tests often inject plain storage adapters without an IndexedDB global.
+    // This fallback is confined to Node; browser/runtime use remains fail-closed.
+    if (!globalThis.indexedDB && typeof process !== "undefined" && process.versions?.node) {
+        const key = options.volatileKey;
+        if (key && (typeof key === "object" || typeof key === "function")) {
+            if (!volatileStores.has(key)) volatileStores.set(key, createVolatileLockStore());
+            return volatileStores.get(key);
+        }
+        return defaultVolatileLockStore;
+    }
     defaultStore ||= createScenarioLockStore(options);
     return defaultStore;
 }
