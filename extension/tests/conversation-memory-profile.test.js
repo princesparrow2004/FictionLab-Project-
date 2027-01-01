@@ -95,6 +95,39 @@ test("Memory generation settings survive adapter recreation after explicit Save"
     assert.equal(restarted.getGenerationSettings().maxTokens, 64000);
 });
 
+test("Memory runtime settings survive adapter recreation and enforce lease safety", () => {
+    let persistedSettings = null;
+    const context = {
+        extensionSettings: { fictionlab: {} },
+        saveSettingsDebounced() { persistedSettings = structuredClone(this.extensionSettings); }
+    };
+    const adapter = createMemoryProfileAdapter({ getContext: () => context });
+    const expected = adapter.saveRuntimeSettings({
+        workerConcurrency: 4, providerTimeoutMs: 210000, workerLeaseMs: 300000, maxPromptCharacters: 84000
+    });
+    assert.deepEqual(expected, {
+        workerConcurrency: 4, providerTimeoutMs: 210000, workerLeaseMs: 300000, maxPromptCharacters: 84000
+    });
+    assert.deepEqual(persistedSettings.fictionlab.memoryRuntime, expected);
+    const restarted = createMemoryProfileAdapter({
+        getContext: () => ({ extensionSettings: structuredClone(persistedSettings), saveSettingsDebounced() {} })
+    });
+    assert.deepEqual(restarted.getRuntimeSettings(), expected);
+    const bounded = restarted.saveRuntimeSettings({
+        workerConcurrency: 99, providerTimeoutMs: 300000, workerLeaseMs: 1000, maxPromptCharacters: 999999
+    });
+    assert.equal(bounded.workerConcurrency, 6);
+    assert.equal(bounded.providerTimeoutMs, 300000);
+    assert.equal(bounded.workerLeaseMs, 301000, "lease must remain longer than provider timeout");
+    assert.equal(bounded.maxPromptCharacters, 250000);
+});
+
+test("Memory runtime settings Save requires the SillyTavern persistence hook", () => {
+    const adapter = createMemoryProfileAdapter({ getContext: () => ({ extensionSettings: { fictionlab: {} } }) });
+    assert.throws(() => adapter.saveRuntimeSettings({ workerConcurrency: 3 }), error =>
+        error.code === "settings-save-unavailable");
+});
+
 test("explicit Memory settings Save reports a missing SillyTavern persistence hook", () => {
     const context = { extensionSettings: { fictionlab: {} } };
     const adapter = createMemoryProfileAdapter({ getContext: () => context });
@@ -168,7 +201,7 @@ test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent
         sources: collected.sources, sourceFingerprint: collected.sourceFingerprint + "-defaults" });
     assert.equal(providerDefaults.status, "success");
     const defaultsPayload = h.calls[1][4];
-    assert.equal(h.calls[1][2], 4096);
+    assert.equal(h.calls[1][2], 600, "disabling sampler overrides must not replace the configured response-token limit");
     assert.equal(defaultsPayload.temperature, undefined);
     assert.equal(defaultsPayload.top_p, undefined);
     assert.equal(defaultsPayload.reasoning_effort, undefined);
