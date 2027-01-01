@@ -479,6 +479,7 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         metadata.functionlabScenarioBinding = nextBinding;
         delete metadata.functionlabScenarioDetached;
         metadata.functionlabPlaythroughState = nextState;
+        if (typeof context.saveMetadata === "function") await context.saveMetadata();
         await replaceChatState(context, source, nextState, { store: options.stateStore, rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
         if (previousBinding?.blueprintId && previousBinding.blueprintId !== nextBinding.blueprintId) {
             try {
@@ -500,7 +501,14 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         try { if (wroteRaw) { if (previousRaw !== null && previousRaw !== undefined) await storage.setItem(key + ":raw-source:" + backup.rawSourceHash, previousRaw); else await storage.removeItem?.(key + ":raw-source:" + backup.rawSourceHash); } } catch {}
         try { if (wroteBlueprint) await storage.removeItem?.(key); } catch {}
-        throw new Error("Restore failed atomically; the current chat binding and playthrough state were preserved: " + (error?.message || error));
+        let metadataRollbackError = null;
+        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
+        catch (rollbackError) { metadataRollbackError = { message: rollbackError?.message || String(rollbackError) }; }
+        throw Object.assign(
+            new Error("Restore failed atomically; the current chat binding and playthrough state were restored in memory: " + (error?.message || error) +
+                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
+            metadataRollbackError ? { metadataRollbackError } : {}
+        );
     }
 }
 
