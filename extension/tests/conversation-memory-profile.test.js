@@ -398,6 +398,20 @@ test("Text Completion profile maps only backend-allowed Memory sampler fields", 
 });
 
 
+test("provider-specific sampler controls are sent only when explicitly enabled", async () => {
+    const profile = makeProfile("kobold-opt-in", { api: "koboldcpp", model: "kobold-model",
+        apiMap: { selected: "textgenerationwebui", type: "koboldcpp" }, "api-url": "http://127.0.0.1:5001" });
+    const h = harness({ profiles: [profile] });
+    await h.adapter.selectProfile("kobold-opt-in");
+    h.adapter.updateGenerationSettings({ topK: 91, minP: 0.12, repetitionPenalty: 1.2 });
+    const result = await requestSuccess(h, "kobold-opt-in");
+    assert.equal(result.status, "success");
+    const payload = h.calls[h.calls.length - 1][4];
+    assert.equal(payload.top_k, 91);
+    assert.equal(payload.min_p, 0.12);
+    assert.equal(payload.rep_pen, 1.2);
+});
+
 test("a profile deleted after selection is reported as missing and unavailable manager data is distinct", async () => {
     const h = harness();
     await h.adapter.selectProfile("memory-profile");
@@ -598,7 +612,7 @@ test("NanoGPT is an isolated OpenAI-compatible chat backend with no saved-endpoi
     const result = await h.adapter.requestMemory({ prompt: "x", identity: h.identity, sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
     assert.equal(result.status, "success");
     const payload = h.calls[h.calls.length - 1][4];
-    // NanoGPT sends the general OpenAI sampler surface plus NanoGPT-specific body params.
+    // Neutral provider-specific samplers are omitted by default; explicit opt-in remains supported.
     assert.equal(payload.temperature, 0.2);
     assert.equal(payload.top_p, 1);
     assert.equal(payload.top_k, undefined);
