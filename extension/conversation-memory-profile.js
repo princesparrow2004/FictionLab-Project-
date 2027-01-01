@@ -954,7 +954,7 @@ export function createMemoryProfileAdapter({
         const task=(async()=>{let timer=null;let family=null;const controller=new AbortController();const abort=()=>controller.abort(signal?.reason||"cancelled");signal?.addEventListener?.("abort",abort,{once:true});
           try{const service=await getService();const profiles=service.getSupportedProfiles();if(!Array.isArray(profiles)||!profiles.some(p=>p?.id===profileId))return{status:"missing-profile"};
             family=inspectProfile(service.getProfile(profileId),service);const settings=getGenerationSettings();
-            const prompt="Generate one grounded "+kind+" summary. Return JSON only: summary, claimIds, sourceRanges, childIds, chronology, unresolvedThreads, uncertainty, speakerAttribution, contradictions, dialogueReferences. Include all expected references exactly once; never invent support, chronology, attribution or dialogue. Preserve uncertainty and contradictions.\n"+JSON.stringify(input);
+            const prompt="Generate one grounded "+kind+" summary. Return JSON only with these fields exactly: summary (string), claimIds (must equal input.expectedClaimIds verbatim), childIds (must equal input.expectedChildIds verbatim), sourceRanges (must equal input.sourceRanges verbatim preserving every field), chronology ({startOrdinal: min sourceOrdinal in sourceRanges, endOrdinal: max sourceOrdinal in sourceRanges}), unresolvedThreads (array of non-empty strings or []), uncertainty (array of non-empty strings or []), speakerAttribution (array or []), contradictions (array or []), dialogueReferences (array or []). Include all expected references exactly once; never invent support, chronology, attribution or dialogue. Preserve uncertainty and contradictions.\n"+JSON.stringify(input);
             // The host request service owns its transport deadline. The adapter
             // still forwards cancellation; racing a second timer here can expire
             // a healthy provider request while the host is serializing its prompt.
@@ -962,7 +962,8 @@ export function createMemoryProfileAdapter({
                 {stream:false,signal:controller.signal,extractData: false,includePreset:false,includeInstruct:false,instructSettings:{}},
                 buildSamplerPayload(family,settings,service.getProfile(profileId)));
             const raw=responseText(response);if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};
-            let record;try{record=JSON.parse(raw.trim().replace(/^\u0060{3}(?:json)?\s*/i,"").replace(/\s*\u0060{3}$/i,""));}catch{return{status:"invalid-response"};}
+            const candidate=extractJsonObject(raw);if(!candidate)return{status:"invalid-response",error:"Hierarchy response parsing failed: no JSON object found in provider content."};
+            let record;try{record=JSON.parse(candidate);}catch(error){return{status:"invalid-response",error:"Hierarchy response parsing failed: JSON syntax error; response may be malformed or truncated."};}
             return{status:"success",record};
           }catch(error){const diagnostic=buildDiagnostic(error,false,signal,"transport",family?.provider);return{status:diagnostic.code,error:diagnostic.message,code:diagnostic.code,diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,httpStatusText:diagnostic.httpStatusText,phase:diagnostic.phase,provider:diagnostic.provider,message:diagnostic.message,retryable:diagnostic.retryable}};}finally{signal?.removeEventListener?.("abort",abort);}
         })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}

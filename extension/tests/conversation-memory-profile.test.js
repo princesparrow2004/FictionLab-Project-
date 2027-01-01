@@ -1457,3 +1457,106 @@ test("post-response validation/extraction error is never misclassified as unknow
 });
 
 
+test("requestHierarchy extracts JSON from ```json fenced provider response", async () => {
+    let capturedPrompt = "";
+    const h = harness({
+        sendRequest: (_profileId, prompt) => {
+            capturedPrompt = prompt;
+            return Promise.resolve({ content: "```json\n{\"summary\":\"scene summary\",\"claimIds\":[\"c1\"],\"sourceRanges\":[],\"childIds\":[],\"chronology\":{\"startOrdinal\":1,\"endOrdinal\":1},\"unresolvedThreads\":[],\"uncertainty\":[],\"speakerAttribution\":[],\"contradictions\":[],\"dialogueReferences\":[]}\n```" });
+        }
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const input = {
+        schemaVersion: 1, kind: "scene", key: "scene-1",
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        sourceFingerprint: "fp-hierarchy-fenced",
+        expectedClaimIds: ["c1"],
+        expectedChildIds: [],
+        claims: [{ id: "c1", kind: "event", text: "Claim 1", subject: null, certainty: "reported", polarity: "affirmative", relation: { type: "none", targetClaimId: null }, supportGroups: [] }],
+        children: [],
+        sourceRanges: []
+    };
+    const result = await h.adapter.requestHierarchy({ kind: "scene", input, identity, sourceFingerprint: "fp-hierarchy-fenced" });
+    assert.ok(capturedPrompt.startsWith("Generate one grounded "), "prompt must keep the grounded prefix");
+    assert.equal(capturedPrompt.indexOf("\n"), capturedPrompt.lastIndexOf("\n"), "exactly one newline before JSON input");
+    assert.equal(result.status, "success", JSON.stringify(result));
+    assert.equal(result.record.summary, "scene summary");
+    assert.deepEqual(result.record.claimIds, ["c1"]);
+});
+
+test("requestHierarchy extracts JSON from prose-wrapped provider response without fences", async () => {
+    let capturedPrompt = "";
+    const h = harness({
+        sendRequest: (_profileId, prompt) => {
+            capturedPrompt = prompt;
+            return Promise.resolve({ content: "The model generated this hierarchy record: {\"summary\":\"prose summary\",\"claimIds\":[\"c1\",\"c2\"],\"sourceRanges\":[],\"childIds\":[],\"chronology\":{\"startOrdinal\":1,\"endOrdinal\":2},\"unresolvedThreads\":[],\"uncertainty\":[],\"speakerAttribution\":[],\"contradictions\":[],\"dialogueReferences\":[]} end of response." });
+        }
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const input = {
+        schemaVersion: 1, kind: "chapter", key: "chapter-1",
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        sourceFingerprint: "fp-hierarchy-prose",
+        expectedClaimIds: ["c1", "c2"],
+        expectedChildIds: [],
+        claims: [
+            { id: "c1", kind: "event", text: "Claim 1", subject: null, certainty: "reported", polarity: "affirmative", relation: { type: "none", targetClaimId: null }, supportGroups: [] },
+            { id: "c2", kind: "event", text: "Claim 2", subject: null, certainty: "reported", polarity: "affirmative", relation: { type: "none", targetClaimId: null }, supportGroups: [] }
+        ],
+        children: [],
+        sourceRanges: []
+    };
+    const result = await h.adapter.requestHierarchy({ kind: "chapter", input, identity, sourceFingerprint: "fp-hierarchy-prose" });
+    assert.ok(capturedPrompt.startsWith("Generate one grounded "), "prompt must keep the grounded prefix");
+    assert.equal(result.status, "success", JSON.stringify(result));
+    assert.equal(result.record.summary, "prose summary");
+    assert.deepEqual(result.record.claimIds, ["c1", "c2"]);
+});
+
+test("requestHierarchy returns invalid-response with error detail when no JSON object is found", async () => {
+    const h = harness({
+        sendRequest: () => Promise.resolve({ content: "No JSON here at all, just plain text." })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const input = {
+        schemaVersion: 1, kind: "scene", key: "scene-1",
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        sourceFingerprint: "fp-hierarchy-nojson",
+        expectedClaimIds: [],
+        expectedChildIds: [],
+        claims: [],
+        children: [],
+        sourceRanges: []
+    };
+    const result = await h.adapter.requestHierarchy({ kind: "scene", input, identity, sourceFingerprint: "fp-hierarchy-nojson" });
+    assert.equal(result.status, "invalid-response", JSON.stringify(result));
+    assert.ok(result.error, "error detail must be preserved");
+    assert.match(result.error, /no JSON object/i);
+});
+
+test("requestHierarchy returns invalid-response with error detail when JSON is malformed", async () => {
+    const h = harness({
+        sendRequest: () => Promise.resolve({ content: "{ \"summary\": \"broken\", \"claimIds\": [\"c1\"], , \"sourceRanges\": [] }" })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const identity = h.identity;
+    const input = {
+        schemaVersion: 1, kind: "scene", key: "scene-1",
+        identity: { chatId: identity.chatId, branchId: identity.branchId },
+        sourceFingerprint: "fp-hierarchy-malformed",
+        expectedClaimIds: [],
+        expectedChildIds: [],
+        claims: [],
+        children: [],
+        sourceRanges: []
+    };
+    const result = await h.adapter.requestHierarchy({ kind: "scene", input, identity, sourceFingerprint: "fp-hierarchy-malformed" });
+    assert.equal(result.status, "invalid-response", JSON.stringify(result));
+    assert.ok(result.error, "error detail must be preserved");
+    assert.match(result.error, /JSON syntax error|malformed/i);
+});
+
+
