@@ -77,7 +77,7 @@ function renderExecutionStatus(status, memory) {
         ? "Completed — no memories extracted"
         : STATE_LABELS[state];
     const progress = status.progress;
-    const error = status.error || null;
+    const error = status.error || status.errorCode || status.statusError || null;
     const diagnostic = status.diagnostic || null;
     let progressHtml = "";
     const hasProgress = progress && typeof progress === "object" && Number.isFinite(progress.completed) && Number.isFinite(progress.total) && progress.total > 0;
@@ -105,7 +105,9 @@ function renderExecutionStatus(status, memory) {
         // Surface the sanitized human-readable diagnostic message when available,
         // otherwise fall back to the stored error code text. Never show both raw
         // code fragments concatenated together.
-        const rawMessage = diagnostic && diagnostic.message ? diagnostic.message : String(error);
+        const rawMessage = diagnostic && (diagnostic.message || diagnostic.detail)
+            ? (diagnostic.message || diagnostic.detail)
+            : (status.statusError || String(error));
         const knowledgeValidation = diagnostic?.details?.validation === "knowledge-plane";
         const rejectionDetails = Array.isArray(diagnostic?.details?.rejected) ? diagnostic.details.rejected.map(item =>
             (knowledgeValidation ? String(item.kind || "knowledge") : "claim") + "[" + item.index + "]: " +
