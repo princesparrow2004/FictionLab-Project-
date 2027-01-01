@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { importScenarioAtomically, createBlueprintStorage, getChatKey } from "../runtime-contract.js";
 import { resolvePlaythroughIdentity, createPlaythroughStateStore } from "../playthrough-store.js";
 import { parseAndPreserveFictionLabExport } from "../scenario-compatibility.js";
+import { createScenarioLockStore } from "../scenario-lock-store.js";
 import fakeIDB from "fake-indexeddb";
 
 const FIXTURE_URL = new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url);
@@ -143,12 +144,15 @@ test("r5.isolation detach during import prevents stale write from republishing",
 // ---------------------------------------------------------------------------
 
 test("r5.isolation overlapping imports on same chat leave consistent state", async () => {
-    const source = await makeSource();
+    const source = structuredClone(await makeSource());
+    source.id = "scenario-a-" + Math.random().toString(36).slice(2);
     const storage = createBlueprintStorage({ memoryOnly: true });
     const ctx = makeContext("chat-concurrent-" + Math.random().toString(36).slice(2));
+    const other = makeContext("chat-other-" + Math.random().toString(36).slice(2));
+    const lockStore = createScenarioLockStore({ indexedDB: fakeIDB });
 
-    const importA = importScenarioAtomically(ctx, source, storage, importOpts());
-    const importB = importScenarioAtomically(ctx, { id: "scenario-b", displayName: "Scenario B", lorePieces: [{ id: "b1", type: "lore", content: "x" }] }, storage, importOpts());
+    const importA = importScenarioAtomically(ctx, source, storage, { ...importOpts(), lockStore });
+    const importB = importScenarioAtomically(ctx, { id: "scenario-b-" + Math.random().toString(36).slice(2), displayName: "Scenario B", lorePieces: [{ id: "b1", type: "lore", content: "x" }] }, storage, { ...importOpts(), lockStore });
 
     // Both imports must complete without throwing unhandled errors.
     await Promise.all([importA.catch(() => {}), importB.catch(() => {})]);
@@ -159,9 +163,15 @@ test("r5.isolation overlapping imports on same chat leave consistent state", asy
     const finalBinding = ctx.chatMetadata.functionlabScenarioBinding;
     const finalState = ctx.chatMetadata.functionlabPlaythroughState;
     if (finalBinding) {
-        assert.ok(finalBinding.blueprintId === source.id || finalBinding.blueprintId === "scenario-b", "published binding is one of the two scenarios");
+        assert.ok(finalBinding.blueprintId === source.id || finalBinding.blueprintId.startsWith("scenario-b-"), "published binding is one of the two scenarios");
         assert.ok(finalState, "playthrough state is published with binding");
         assert.equal(finalState.blueprintId, finalBinding.blueprintId, "state blueprintId matches binding");
+        assert.equal((await lockStore.claim(other, source.id, "hash")).created, true,
+            "the superseded scenario lock is released after the serialized replacement commits");
+        await assert.rejects(
+            () => lockStore.claim(other, finalBinding.blueprintId, "hash"),
+            error => error.code === "scenario-locked"
+        );
     } else {
         // Both imports failed - no binding should exist.
         assert.equal(finalBinding, undefined, "no binding left when both imports fail");
