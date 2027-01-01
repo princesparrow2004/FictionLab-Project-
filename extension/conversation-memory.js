@@ -200,9 +200,24 @@ function stripNonNarrativeMarkup(value) {
     return output;
 }
 
-function canonicalMemoryMessageText(message, role, index, chat, options) {
+let memoryRegexEnginePromise = null;
+
+async function resolveMemoryRegexer(options = {}) {
+    if (typeof options.getRegexedString === "function") return options.getRegexedString;
+    if (typeof globalThis.getRegexedString === "function") return globalThis.getRegexedString;
+    if (!memoryRegexEnginePromise) {
+        // SillyTavern 1.20.2 exports this from its built-in Regex engine module.
+        // Dynamic import keeps the extension usable on hosts where that module
+        // is unavailable; generic non-narrative markup cleanup remains active.
+        memoryRegexEnginePromise = import("/scripts/extensions/regex/engine.js")
+            .then(module => typeof module.getRegexedString === "function" ? module.getRegexedString : null)
+            .catch(() => null);
+    }
+    return memoryRegexEnginePromise;
+}
+
+function canonicalMemoryMessageText(message, role, index, chat, regexer) {
     let text = typeof message.mes === "string" ? message.mes : "";
-    const regexer = options.getRegexedString || globalThis.getRegexedString;
     if (typeof regexer === "function" && role !== "system") {
         const usable = (chat || []).map((item, sourceIndex) => ({ item, sourceIndex }))
             .filter(entry => entry.item && typeof entry.item === "object" && !entry.item.is_system);
@@ -226,13 +241,14 @@ export async function collectConversationSources(chat, identity, options = {}) {
     const characterRegistry = buildCharacterRegistry(options.characters);
     const characterRegistryTrusted = characterRegistryIsComplete(options.characters);
     const sources = [];
+    const regexer = await resolveMemoryRegexer(options);
     for (let index = 0; index < (chat || []).length; index++) {
         const message = chat[index];
         if (!message || typeof message !== "object" || Array.isArray(message)) continue;
         const id = message.extra?.[MEMORY_SOURCE_ID_FIELD];
         if (typeof id !== "string" || !id) continue;
         const role = message.is_user ? "user" : message.is_system ? "system" : "assistant";
-        const text = canonicalMemoryMessageText(message, role, index, chat, options);
+        const text = canonicalMemoryMessageText(message, role, index, chat, regexer);
         const speaker = typeof message.name === "string" ? message.name : "";
         const hostSpeaker = resolveHostSpeaker(message, role, identity, characterRegistry, options);
         const recipient = message?.extra?.recipient_character_id ?? message?.extra?.recipientCharacterId ??
