@@ -62,7 +62,6 @@ export function mountMemoryProfileUI(root, adapter) {
                 <p>Lease duration must exceed the provider timeout. Limits are persisted independently from Memory sampler settings and are applied to new extraction generations.</p>
                 <button type="button" class="menu_button" data-memory-save-runtime>Save Memory Runtime Settings</button>
             </details>
-            </details>
         </section>`;
     const select = root.querySelector("[data-memory-profile]");
     const status = root.querySelector("[data-memory-profile-status]");
