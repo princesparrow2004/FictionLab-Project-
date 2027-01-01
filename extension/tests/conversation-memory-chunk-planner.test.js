@@ -238,3 +238,22 @@ test("unpaired UTF-16 surrogates and a code point larger than the bound fail exp
     await assert.rejects(planConversationMemoryChunks([source("bad", "\uD800")], identity, "fp"), error => error.code === "invalid-unicode");
     await assert.rejects(planConversationMemoryChunks([source("large", "😀")], identity, "fp", { maxPromptCharacters: 180 }), error => error.code === "message-too-large");
 });
+
+
+test("non-narrative UI and reasoning blocks are masked without changing source offsets", async () => {
+    const raw = 'Mira entered the hall.\\n<sola_easel>rendering payload '.concat("x".repeat(12000),
+        '</sola_easel>\\n<fengine>private reasoning '.concat("y".repeat(12000), '</fengine>\\n<!-- hidden comment -->\\nJulian asked about the key.'));
+    const result = await planConversationMemoryChunks([source("reasoning-heavy", raw)], identity, "reasoning-fp", {
+        maxPromptCharacters: 60000
+    });
+    const prompt = result.chunks.map(chunk => chunk.prompt).join("\\n");
+    assert.equal(prompt.includes("<sola_easel>"), false);
+    assert.equal(prompt.includes("<fengine>"), false);
+    assert.equal(prompt.includes("private reasoning"), false);
+    assert.equal(prompt.includes("hidden comment"), false);
+    assert.equal(prompt.includes("Mira entered the hall."), true);
+    assert.equal(prompt.includes("Julian asked about the key."), true);
+    const ranges = result.manifest.chunks.flatMap(chunk => chunk.ownedRanges);
+    assert.equal(ranges[0].start, 0);
+    assert.equal(ranges.at(-1).end, raw.length);
+});
