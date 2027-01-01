@@ -155,12 +155,13 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     const key = blueprintKey(scenarioId, contentHash);
     const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : (typeof options.rawSourceHash === "string" ? options.rawSourceHash : null);
     const lockStore = getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage });
-    await lockStore.claim(context, scenarioId, contentHash);
+    const lockClaim = await lockStore.claim(context, scenarioId, contentHash);
     try {
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
         if (typeof options.rawSourceText === "string") await storage.setItem(key + ":raw-source:" + rawSourceHash, options.rawSourceText);
     } catch (error) {
+        if (lockClaim.created) { try { await lockStore.release(context, scenarioId); } catch {} }
         throw new Error(`Failed to save scenario blueprint to browser storage: ${error?.message || error}. Please check browser storage availability and quota, then re-import the scenario.`);
     }
     try {
