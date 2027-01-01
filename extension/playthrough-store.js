@@ -232,5 +232,5 @@ export function createPlaythroughStateStore(options = {}) {
         });
     }
 
-    return Object.freeze({ openDatabase, read, write, resolveIdentity: resolvePlaythroughIdentity });
+    return Object.freeze({ openDatabase, read, write, resolveIdentity: resolvePlaythroughIdentity, indexedDB: indexedDb });
 }
