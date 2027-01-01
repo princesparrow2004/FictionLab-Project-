@@ -177,6 +177,20 @@ test("Memory request uses explicit isolated sampler values and disables preset/i
     assert.equal(payload.custom_prompt_post_processing, "");
 });
 
+test("null optional knowledge arrays normalize to empty arrays", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({
+            claims: [], observations: null, disclosures: null, knowledgeTransitions: null
+        }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const result = await h.adapter.requestMemory({ prompt: "return structured claims", identity: h.identity,
+        sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
+    assert.equal(result.status, "success");
+    assert.deepEqual(result.knowledge, { observations: [], disclosures: [], transitions: [] });
+});
+
 test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent independently", async () => {
     const h = harness();
     assert.deepEqual(h.adapter.getGenerationSettings(), {
