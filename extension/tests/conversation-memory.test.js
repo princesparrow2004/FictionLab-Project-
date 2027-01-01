@@ -491,7 +491,7 @@ test("manual memory UI renders empty/populated states, grounding labels, summari
     assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /Scene 1/); assert.doesNotMatch(html, /Scene · scene/);
     assert.match(html, /public but undocumented ConnectionManagerRequestService/);
     const view = buildConversationMemoryView(memory, identity, []);
-    assert.equal(view.groups.fact[0].sourceLabel, "Source deleted — claim no longer grounded");
+    assert.equal(view.groups.fact[0].sourceLabel, "Source deleted — memory entry no longer linked");
     assert.equal(view.summaries[0].text, "");
 });
 
@@ -562,7 +562,7 @@ test("summary rebuilding includes only current source-backed entries without man
     const displayed = buildConversationMemoryView(persisted.record.memory, identity, collected.sources);
     assert.deepEqual(displayed.summaries[0].claimIds, ["current", "alternative"]);
     assert.equal(displayed.claims.find(claim => claim.id === "manual").effectiveGrounding, "source-unavailable");
-    assert.equal(displayed.claims.find(claim => claim.id === "manual").sourceLabel, "Source deleted — claim no longer grounded");
+    assert.equal(displayed.claims.find(claim => claim.id === "manual").sourceLabel, "Source deleted — memory entry no longer linked");
     assert.equal(displayed.claims.find(claim => claim.id === "edited").effectiveGrounding, "source-unavailable");
     assert.equal(displayed.claims.find(claim => claim.id === "deleted").effectiveGrounding, "source-unavailable");
     assert.equal((await store.readLedger(identity)).record.tombstones.length, 0);
@@ -603,7 +603,7 @@ test("failed summary rebuild leaves the last committed persisted and displayed p
     assert.match(controller.getState().error, /controlled summary write failure/);
 });
 
-test("manual UI edits, explicit review, ordinary deletion and permanent erasure persist correctly", async () => {
+test("memory UI edits, deletion and permanent erasure persist without manual approval", async () => {
     const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
     const identity = resolveConversationMemoryIdentity(context("ui-persist"));
     const chat = [
@@ -628,8 +628,9 @@ test("manual UI edits, explicit review, ordinary deletion and permanent erasure 
     let persisted = await store.read(identity);
     assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "legacy-unverified");
     assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").kind, "relationship");
-    await controller.reviewClaim("edit"); persisted = await store.read(identity);
-    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "manual");
+    assert.equal(controller.reviewClaim, undefined, "manual review is not part of the memory workflow");
+    persisted = await store.read(identity);
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "legacy-unverified");
     await controller.deleteClaim("delete"); persisted = await store.read(identity);
     assert.deepEqual(persisted.record.memory.summaries[0].claimIds, ["edit", "erase"]);
     assert.equal((await store.readLedger(identity)).record.tombstones.length, 0);
