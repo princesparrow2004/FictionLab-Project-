@@ -193,3 +193,17 @@ test("completed generation with no claims is not presented as successful memory 
     });
     assert.match(markup, /Completed — no memories extracted/);
 });
+
+
+test("execution status renders a single Failed prefix and safely escapes diagnostic text", () => {
+    const context = makeContext("ui-failed-prefix", [{ mes: "Source.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, memory: createEmptyConversationMemory(identity), sources: [],
+        execution: { state: "failed", error: "Failed: Failed: provider error",
+            diagnostic: { message: "Failed: Failed: <provider> rejected the request." } }
+    });
+    assert.equal((markup.match(/Failed:/g) || []).length, 1);
+    assert.match(markup, /&lt;provider&gt;/);
+    assert.doesNotMatch(markup, /<provider>/);
+});
