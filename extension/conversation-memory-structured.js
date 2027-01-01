@@ -67,18 +67,68 @@ function isUtf16Boundary(text, offset) {
     const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset);
     return !(before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF);
 }
+function normalizeEvidenceQuote(value) {
+    let text = String(value ?? "").trim();
+    const pairs = { '"': '"', "“": "”", "‘": "’", "'": "'" };
+    if (pairs[text[0]] && text.length >= 2 && text.endsWith(pairs[text[0]])) {
+        text = text.slice(1, -1).trim();
+    }
+    return text.normalize("NFKC").replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+        .replace(/\s+/gu, " ").trim();
+}
+function normalizedSourceRange(text, start, end) {
+    let normalized = "", starts = [], ends = [], pendingSpace = null;
+    for (let offset = start; offset < end;) {
+        const raw = String.fromCodePoint(text.codePointAt(offset));
+        const next = offset + raw.length;
+        const folded = raw.normalize("NFKC").replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+        if (/^\s+$/u.test(folded)) {
+            if (normalized.length && pendingSpace === null) pendingSpace = { start: offset, end: next };
+            else if (pendingSpace) pendingSpace.end = next;
+        } else {
+            if (pendingSpace) {
+                normalized += " ";
+                starts.push(pendingSpace.start); ends.push(pendingSpace.end);
+                pendingSpace = null;
+            }
+            normalized += folded;
+            for (let i = 0; i < folded.length; i++) { starts.push(offset); ends.push(next); }
+        }
+        offset = next;
+    }
+    return { text: normalized, starts, ends };
+}
 function resolveProviderEvidenceRange(source, quote, ranges) {
-    if (typeof quote !== "string" || !quote.length || quote.length > 12000) return null;
-    const matches = [];
+    if (typeof quote !== "string" || !quote.trim() || quote.length > 12000) return null;
+    const exactMatches = [];
     for (const range of ranges) {
         let offset = source.text.indexOf(quote, range.start);
         while (offset !== -1 && offset + quote.length <= range.end) {
             const end = offset + quote.length;
             if (isUtf16Boundary(source.text, offset) && isUtf16Boundary(source.text, end)) {
-                matches.push({ start: offset, end });
-                if (matches.length > 1) return null;
+                exactMatches.push({ start: offset, end, evidenceQuote: source.text.slice(offset, end) });
+                if (exactMatches.length > 1) return null;
             }
             offset = source.text.indexOf(quote, offset + 1);
+        }
+    }
+    if (exactMatches.length === 1) return exactMatches[0];
+    if (exactMatches.length > 1) return null;
+    const normalizedQuote = normalizeEvidenceQuote(quote);
+    if (!normalizedQuote) return null;
+    const matches = [];
+    for (const range of ranges) {
+        const normalizedSource = normalizedSourceRange(source.text, range.start, range.end);
+        let offset = normalizedSource.text.indexOf(normalizedQuote);
+        while (offset !== -1) {
+            const last = offset + normalizedQuote.length - 1;
+            const start = normalizedSource.starts[offset], end = normalizedSource.ends[last];
+            if (Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+                isUtf16Boundary(source.text, start) && isUtf16Boundary(source.text, end)) {
+                matches.push({ start, end, evidenceQuote: source.text.slice(start, end) });
+                if (matches.length > 1) return null;
+            }
+            offset = normalizedSource.text.indexOf(normalizedQuote, offset + 1);
         }
     }
     return matches.length === 1 ? matches[0] : null;
@@ -268,21 +318,12 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                     groupErrors.push("Evidence must identify an exact quote in the current canonical source revision.");
                     continue;
                 }
-                let start = ref.start, end = ref.end;
-                if (start === undefined && end === undefined) {
-                    const located = resolveProviderEvidenceRange(source, ref.evidenceQuote, sourceRanges);
-                    if (!located) {
-                        groupErrors.push("Evidence quote is missing or ambiguous inside chunk-owned source ranges.");
-                        continue;
-                    }
-                    ({ start, end } = located);
-                } else if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
-                    start < 0 || end <= start || end > source.text.length ||
-                    !isUtf16Boundary(source.text, start) || !isUtf16Boundary(source.text, end) ||
-                    source.text.slice(start, end) !== ref.evidenceQuote) {
-                    groupErrors.push("Evidence offsets are malformed or do not match the exact source quote.");
+                const located = resolveProviderEvidenceRange(source, ref.evidenceQuote, sourceRanges);
+                if (!located) {
+                    groupErrors.push("Evidence quote is missing or ambiguous inside chunk-owned source ranges.");
                     continue;
                 }
+                const { start, end, evidenceQuote } = located;
                 const owned = sourceRanges.some(range => start >= range.start && end <= range.end);
                 if (!owned) {
                     groupErrors.push("Evidence range is outside this chunk's owned source ranges.");
@@ -299,7 +340,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                     sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
                     sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
                     recipientId: source.recipientId || null,
-                    evidenceQuote: ref.evidenceQuote
+                    evidenceQuote
                 });
             }
             if (!groupErrors.length && refs.length === group.length) validGroups.push(refs);

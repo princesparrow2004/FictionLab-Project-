@@ -63,7 +63,8 @@ test("prompt framing contains explicit narrative extraction instructions and ser
     const result = await planConversationMemoryChunks([source("m1", "Mira promised to return the silver key tomorrow.")], identity, "fp", { maxPromptCharacters: 1600 });
     for (const chunk of result.chunks) {
         assert.equal(chunk.prompt.includes("Return claims:[] only if no eligible narrative information exists."), true);
-        assert.equal(chunk.prompt.includes("absolute UTF-16 offsets in the full message"), true);
+        assert.equal(chunk.prompt.includes("do not calculate or return character offsets"), true);
+        assert.equal(chunk.prompt.includes("absolute UTF-16 offsets in the full message"), false);
         assert.equal(chunk.prompt.includes("Return JSON only.\n{"), true);
         assert.equal(chunk.prompt.endsWith("}\nOnly cite verbatim evidence wholly inside an owned range."), true);
         assert.ok(chunk.prompt.length <= 1600);

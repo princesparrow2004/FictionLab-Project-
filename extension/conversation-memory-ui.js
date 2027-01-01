@@ -89,7 +89,8 @@ function renderExecutionStatus(status, memory) {
         // Surface the sanitized human-readable diagnostic message when available,
         // otherwise fall back to the stored error code text. Never show both raw
         // code fragments concatenated together.
-        const humanMessage = diagnostic && diagnostic.message ? diagnostic.message : escapeHtml(String(error));
+        const rawMessage = diagnostic && diagnostic.message ? diagnostic.message : escapeHtml(String(error));
+        const humanMessage = String(rawMessage).replace(/^\s*Failed:\s*/i, "");
         errorHtml = `<span class="fl-memory-error" role="alert"><span class="fl-memory-error-label">${escapeHtml(STATE_LABELS.failed)}:</span><span class="fl-memory-error-detail">${humanMessage}</span></span>`;
     }
     return `<section class="fl-memory-execution" aria-label="Memory generation execution status">

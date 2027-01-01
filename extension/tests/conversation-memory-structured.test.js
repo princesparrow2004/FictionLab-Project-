@@ -81,19 +81,38 @@ test("strict extraction accepts all seven typed memory categories with source at
     assert.equal(result.accepted[0].supportGroups[0][0].end, src.text.length);
 });
 
-test("source coverage rejects wrong offsets, stale revisions and evidence outside owned ranges", async () => {
+test("host resolves inaccurate provider offsets from exact evidence and rejects stale or unowned evidence", async () => {
     const src = source("m2", "Mira refused the silver key.", 0);
-    const wrongOffset = proposal(src, { start: 0, end: 5 });
+    const repaired = proposal(src, { quote: "refused the silver key", start: 0, end: 5 });
     const stale = { ...proposal(src), supportGroups: [[{
         messageId: src.messageId, sourceHash: "old-hash", chatId: identity.chatId,
-        branchId: identity.branchId, evidenceQuote: src.text, start: 0, end: src.text.length
+        branchId: identity.branchId, evidenceQuote: src.text
     }]] };
-    const outside = proposal(src, { start: 0, end: src.text.length });
+    const outside = proposal(src, { quote: src.text });
     const result = await validateStructuredMemoryClaims(
-        [wrongOffset, stale, outside], [src], identity, [owned(src, 3, src.text.length)]
+        [repaired, stale, outside], [src], identity, [owned(src, 3, src.text.length)]
     );
+    assert.equal(result.accepted.length, 1);
+    assert.equal(result.rejected.length, 2);
+    assert.equal(result.accepted[0].supportGroups[0][0].start, 5);
+    assert.equal(result.accepted[0].supportGroups[0][0].end, src.text.length);
+    assert.equal(result.accepted[0].supportGroups[0][0].evidenceQuote, "refused the silver key");
+});
+test("evidence resolver normalizes outer quotes, smart quotes and whitespace without changing stored source text", async () => {
+    const src = source("m2-normalized", "Mira said: “Two bits the head,\\none bit a trunk.  Scholarship letters ride same as anyone else.”", 0);
+    const claim = proposal(src, { quote: '"Two bits the head, one bit a trunk. Scholarship letters ride same as anyone else."' });
+    const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
+    assert.equal(result.accepted.length, 1);
+    const ref = result.accepted[0].supportGroups[0][0];
+    assert.equal(src.text.slice(ref.start, ref.end), ref.evidenceQuote);
+    assert.equal(ref.evidenceQuote, "Two bits the head,\\none bit a trunk.  Scholarship letters ride same as anyone else.");
+});
+test("evidence resolver rejects normalized quotations that occur more than once", async () => {
+    const src = source("m2-ambiguous", "Mira said “the silver key”; later she repeated “the silver key”.", 0);
+    const claim = proposal(src, { quote: '"the silver key"' });
+    const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
     assert.equal(result.accepted.length, 0);
-    assert.equal(result.rejected.length, 3);
+    assert.equal(result.rejected.length, 1);
 });
 
 test("overlapping owned ranges are rejected before any claim can be accepted", async () => {
