@@ -253,7 +253,7 @@ Conversation memory must use an independent generation configuration rather than
 ### R5 P0 — Atomic scenario import (audit repair)
 
 - [x] New `importScenarioAtomically()` in `extension/runtime-contract.js`: identity pre-validation, blueprint storage, binding metadata, and initial per-chat state in one transaction with rollback on any failure.
-- [x] `bindScenarioBlueprintAtomically()` retains backward compatibility.
+- [x] `bindScenarioBlueprintAtomically()` retains backward compatibility. Backup restore persists new metadata before state replacement and persists restored prior metadata on rollback; post-commit superseded-lock cleanup cannot roll back committed state.
 - [x] `setBlueprint()` in `extension/index.js` validates identity first, then calls `importScenarioAtomically()`.
 - [x] Tests: `tests/r5-atomic-import.test.js` includes failure injection for new-record cleanup, pre-existing record restoration and metadata-save failure.
 
