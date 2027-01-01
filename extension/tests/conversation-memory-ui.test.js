@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-    createEmptyConversationMemory, resolveConversationMemoryIdentity
+    collectConversationSources, createEmptyConversationMemory, resolveConversationMemoryIdentity
 } from "../conversation-memory.js";
 import { createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
@@ -345,4 +345,76 @@ test("UI does not let stale non-terminal polling overwrite a terminal state", as
     const afterFailed = published.slice(published.indexOf(failedPublish) + 1);
     assert.ok(afterFailed.every(p => !p.execution || p.execution.state === "failed"),
         "no non-terminal state after terminal failure: " + JSON.stringify(afterFailed.map(p => p.execution && p.execution.state)));
+});
+
+
+test("source-attested claims remain distinct from manual verification and retain generated narrative summaries", async () => {
+    const context = makeContext("ui-source-attested", [{
+        mes: "Mira entered the archive. " + "A".repeat(900), is_user: true,
+        extra: { fictionlabMemorySourceId: "source-1" }
+    }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(context.chat, identity, context);
+    const source = collected.sources[0];
+    const excerpt = source.text;
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({
+        id: "claim-source-attested", kind: "event", text: "Mira entered the archive.",
+        groundingStatus: "verified", sourceContentStatus: "source-attested-truth-not-established",
+        supportGroups: [[{
+            messageId: source.messageId, sourceHash: source.sourceHash,
+            chatId: identity.chatId, branchId: identity.branchId,
+            evidenceQuote: excerpt, evidenceHash: "message-level-provenance"
+        }]]
+    });
+    memory.summaries.push({
+        id: "memory-summary:scene:fl-chapter%3Aopaque-key", kind: "scene",
+        claimIds: ["claim-source-attested"], text: "Mira enters the archive, where she discovers a sealed ledger."
+    });
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, sources: collected.sources, memory,
+        execution: { state: "idle", progress: null, error: null },
+        automaticGeneration: false, profileSupported: true
+    });
+    assert.match(markup, /Source-linked · not manually reviewed/);
+    assert.doesNotMatch(markup, /Unverified — source evidence is stale or unavailable/);
+    assert.match(markup, /Mira enters the archive, where she discovers a sealed ledger\./);
+    assert.match(markup, /Scene 1/);
+    assert.doesNotMatch(markup, /memory-summary:scene:/);
+    assert.match(markup, /Show full source excerpt \(925 characters\)/);
+    assert.match(markup, /Mira entered the archive\. A{900}/);
+});
+
+test("summary rebuild keeps current source-attested claims without marking them manually reviewed", async () => {
+    const context = makeContext("ui-rebuild-source-attested", [{
+        mes: "Mira entered the archive.", is_user: true,
+        extra: { fictionlabMemorySourceId: "source-2" }
+    }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(context.chat, identity, context);
+    const source = collected.sources[0];
+    let persisted = createEmptyConversationMemory(identity);
+    persisted.claims.push({
+        id: "claim-source-attested", kind: "event", text: "Mira entered the archive.",
+        groundingStatus: "verified", sourceContentStatus: "source-attested-truth-not-established",
+        supportGroups: [[{
+            messageId: source.messageId, sourceHash: source.sourceHash,
+            chatId: identity.chatId, branchId: identity.branchId,
+            evidenceQuote: source.text, evidenceHash: "message-level-provenance"
+        }]]
+    });
+    persisted.summaries.push({
+        id: "summary-source-attested", kind: "scene",
+        claimIds: ["claim-source-attested"], text: "Mira enters the archive."
+    });
+    const store = {
+        async read() { return { status: "valid", record: { revision: 1, memory: structuredClone(persisted) } }; },
+        async write(_identity, memory) { persisted = structuredClone(memory); return { revision: 2 }; }
+    };
+    const controller = createConversationMemoryController({ getContext: () => context, store });
+    await controller.load();
+    await controller.rebuildSummaries();
+    assert.deepEqual(persisted.summaries[0].claimIds, ["claim-source-attested"]);
+    assert.equal(persisted.claims[0].groundingStatus, "verified");
+    assert.notEqual(persisted.claims[0].groundingStatus, "manual");
 });
