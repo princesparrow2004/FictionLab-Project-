@@ -1139,3 +1139,8 @@ A full production-path audit of `extension/conversation-memory-chunk-worker.js` 
 **Regression:** `extension/tests/conversation-memory-chunk-worker.test.js` adds a multi-chunk, concurrency-one test with immediately completing provider calls and asserts every chunk reaches completed despite enqueue/finalizer overlap.
 
 **Verification:** exact-SHA Actions run #1786 checked out `646171d0aebe3740f76f0b9541ea9cc7684bbe72` and passed the complete suite (**1,086/1,086**, zero failures), including the chunk-worker regressions and syntax checks. Live SillyTavern/provider/Android verification remains deferred.
+
+
+## Planned SillyTavern Character Card V2 JSON compatibility
+
+**Status: PLANNED — no production support claimed.** The runtime will gain a standards-based `chara_card_v2` JSON normalization adapter at the existing compatibility boundary. It must preserve the original card, normalize supported character and Character Book data into the existing blueprint/lore pipeline, and retain atomic import, immutability, identity, chat-isolation, and safe-rendering guarantees. Unsupported V2 semantics must be accounted for, not silently dropped or guessed. The initial scope excludes V3, embedded-image formats, standalone World Info JSON, Chub API/network integration, and SillyTavern core changes. Authoritative plan: [SILLYTAVERN_CHARACTER_CARD_V2_IMPORT_PLAN.md](SILLYTAVERN_CHARACTER_CARD_V2_IMPORT_PLAN.md).
