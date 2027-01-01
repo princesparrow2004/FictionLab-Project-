@@ -225,7 +225,7 @@ Conversation memory must use an independent generation configuration rather than
 
 - [x] Audited the Lunmere fixture (`fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json`) and recorded the reference inventory: exportMeta, scenarioRoot, tabsData (Details/Story/Lore/Settings), clickLog, domSnapshot, resolvedImages, warnings, apiPackets, and 275 fullLoreAndCharacters records across 11 types.
 - [x] Recreated the user-visible scenario interface inside the existing SillyTavern extension drawer (`extension/fictionlab-ui.js`, `extension/style.css`): Details / Story / Lore / Settings tab navigation consuming captured `tabsData`, scenario header, character/portrait gallery, lore cards, empty/loading/error states, semantic labels and keyboard-focusable controls.
-- [x] Matched reference hierarchy, section ordering, labels, badges, navigation and responsive desktop/narrow-Android layout wherever source data/assets exist. Built reusable UI components (tab nav, section, image with fallback, character card, gallery, lore card) rather than page-specific duplication.
+- [x] Implemented source-backed hierarchy, section ordering, labels, badges, navigation and responsive desktop/narrow-Android CSS wherever source data/assets exist. Built reusable UI components rather than page-specific duplication. [ ] Full screenshot parity and target-device behaviour remain unverified.
 - [x] Bound UI components only to verified source/schema fields and explicit asset references from the compatibility layer. No data, field semantics, character/portrait/map associations are invented.
 - [x] Preserved complete raw source and unknown fields via `extension/scenario-compatibility.js`; unsupported records are preserved and accounted for; no silent drops.
 - [x] Kept immutable blueprint/source data separate from mutable per-chat playthrough state. UI reads are read-only; no blueprint mutation.
@@ -255,14 +255,14 @@ Conversation memory must use an independent generation configuration rather than
 - [x] New `importScenarioAtomically()` in `extension/runtime-contract.js`: identity pre-validation, blueprint storage, binding metadata, and initial per-chat state in one transaction with rollback on any failure.
 - [x] `bindScenarioBlueprintAtomically()` retains backward compatibility.
 - [x] `setBlueprint()` in `extension/index.js` validates identity first, then calls `importScenarioAtomically()`.
-- [x] Tests: `tests/r5-atomic-import.test.js` (9 tests).
+- [x] Tests: `tests/r5-atomic-import.test.js` includes failure injection for new-record cleanup, pre-existing record restoration and metadata-save failure.
 
 ### R5 P1 — Async import isolation (audit repair)
 
-- [x] Chat-identity + epoch fencing across every async boundary in `extension/index.js` `loadFiles()`.
+- [x] Chat-identity + epoch fencing in `loadFiles()` and startup/chat-change restoration, including a second fence after asynchronous playthrough-state loading.
 - [x] Stale imports abort via `fenceStillCurrent()`; cannot publish into another chat or a detached chat.
-- [x] `importScenarioAtomically()` re-checks detached state after the async blueprint bind.
-- [x] Tests: `tests/r5-import-isolation.test.js` (5 tests).
+- [x] `importScenarioAtomically()` re-checks detached state after the async blueprint bind; same-chat import calls are serialized within one JavaScript runtime. Cross-tab same-chat mutation serialization remains a documented boundary.
+- [x] Tests: `tests/r5-import-isolation.test.js` covers chat switching, detach, overlapping imports, and startup epoch-fence ordering.
 
 ### R5 P1 — UI event lifecycle (audit repair)
 
