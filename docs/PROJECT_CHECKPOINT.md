@@ -1,5 +1,26 @@
 # FictionLab Project Checkpoint
 
+## R6G correction: preserve `post-response-validation-error` & race-safe terminal coordination — 2027-01-01
+
+- **Root Cause A — Missing error-code allowlist/policy entries:**
+  - `extension/conversation-memory-jobs.js`: `"post-response-validation-error"` was missing from `ERROR_CODES`, so `normalizeErrorCode()` collapsed it to `"unknown"`.
+  - `extension/conversation-memory-chunk-store.js`: `"post-response-validation-error"` was missing from `SAFE_FAILURE_CODES`, so `safeFailureCode()` collapsed it to `"unknown"`.
+  - `extension/conversation-memory-chunk-worker.js`: `"post-response-validation-error"` was missing from `PERMANENT_PROVIDER_ERRORS`, `ERROR_MAP`, and `safeCode()`, causing it to collapse to `"provider-error"` (which is in `RETRYABLE`).
+  - `extension/conversation-memory-worker.js`: `"post-response-validation-error"` was missing from `retryPolicy()`'s permanent non-retryable list, causing it to collapse to `"unknown-provider-error"`.
+- **Root Cause B — Terminal-state race & dropped status fields:**
+  - `extension/conversation-memory-chunk-worker.js`: `processChunk()` awaited `chunkStore.failChunk()` before claiming a terminal outcome on `session` or calling `failSession()`. A concurrent `inspectSession()` / `pump()` could observe the failed chunk first and overwrite the terminal outcome with `"unknown-provider-error"`. Additionally, `failSession()` was not single-winner/epoch-fenced, did not clear queued entries or cancel retry timers on terminal failure, and `getStatus()` did not fall back to the durable failed job `lastErrorCode` after worker reconstruction.
+  - `extension/conversation-memory-runtime.js`: `getStatus()` dropped `errorCode` and `diagnostic` from `workerStatus`.
+- **Fixes applied:**
+  - Added `"post-response-validation-error"` to `ERROR_CODES` (`extension/conversation-memory-jobs.js`), `SAFE_FAILURE_CODES` (`extension/conversation-memory-chunk-store.js`), `PERMANENT_PROVIDER_ERRORS` / `ERROR_MAP` / `safeCode()` (`extension/conversation-memory-chunk-worker.js`), and `retryPolicy()` (`extension/conversation-memory-worker.js`) while keeping allowlist validation strict and preserving all privacy boundaries.
+  - Added per-session `terminal`, `terminalPromise`, and monotonic `sessionEpoch` in `extension/conversation-memory-chunk-worker.js` with `claimSessionTerminal()`, single-winner epoch-fenced `failSession()` (also clearing retry timers and stale queued entries), `processChunk()` claiming terminal outcome synchronously before awaiting `failChunk()` (both response failure and thrown error paths), `inspectSession()` awaiting `session.terminalPromise` and preferring `session.terminal` / `failedChunk.lastErrorCode` over `"unknown-provider-error"`, `enqueue()` preserving active terminal outcomes, `cancel()` claiming `"cancelled"` synchronously, and `getStatus()` reporting authoritative in-flight terminal outcomes and durable failed job `lastErrorCode` after worker restart.
+  - Updated `extension/conversation-memory-runtime.js` `getStatus()` to surface `errorCode` and `diagnostic` to the UI.
+- **Verification (base `edac242906ba5972dff43528aeaa18a050ac6f67`):**
+  - `node --check` passed on all 5 modified JS files and `extension/tests/conversation-memory-chunk-worker.test.js`.
+  - Focused worker suite: `node --test extension/tests/conversation-memory-chunk-worker.test.js` = 23/23 passing (including 6 new deterministic adversarial tests `R6G-1` through `R6G-6`).
+  - Full extension suite: `node --test extension/tests/*.test.js` = 1126/1126 passing (0 failed, 0 cancelled, 0 skipped, 0 todo).
+  - `origin/backup/pre-r3-prompt-assembler` verified untouched at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`.
+  - Exact-SHA GitHub Actions CI verification follows push to `origin/main`.
+
 ## Live extraction fix: incidental candidate isolation & post-response error classification — 2027-01-01
 
 - **Bug A — Non-registry / incidental speaker candidates (`extension/conversation-memory-knowledge.js`, `extension/conversation-memory-profile.js`):**

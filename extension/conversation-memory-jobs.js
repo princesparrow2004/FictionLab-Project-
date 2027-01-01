@@ -7,7 +7,7 @@ const ERROR_CODES = new Set([
     "unsupported-profile", "missing-profile", "manager-disabled", "profile-unavailable",
     "unsupported-host-api", "source-changed", "storage-error", "cancelled", "unknown",
     "provider-server-error", "authentication-failed", "authorization-failed", "invalid-request",
-    "unsupported-model", "unknown-provider-error"
+    "unsupported-model", "unknown-provider-error", "post-response-validation-error"
 ]);
 
 function requestResult(request) {

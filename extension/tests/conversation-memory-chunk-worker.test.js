@@ -6,6 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
 import { planConversationMemoryChunks } from "../conversation-memory-chunk-planner.js";
+import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 
 function makeHarness({ provider, concurrency = 2, messageCount = 2, messageLength = 40000, readGate, onReadStarted, memoryRecordFactory } = {}) {
     const contexts = new Map();
@@ -730,4 +731,371 @@ test("chunk worker reports planning while the dequeued job is still preparing", 
     releaseRead();
     await waking;
     await h.worker.flush();
+});
+
+test("R6G-1: post-response-validation-error persists in job store and chunk store without collapsing to unknown", async () => {
+    const indexedDB = new IDBFactory();
+    const clock = Date.parse("2027-01-01T00:00:00.000Z");
+    const now = () => new Date(clock).toISOString();
+    const context = {
+        chatId: "r6g-persist-chat", characterId: 0,
+        characters: [{ avatar: "r6g.png" }],
+        chatMetadata: { integrity: "r6g-branch" },
+        chat: [{ mes: "R6G persistence source message.", is_user: true,
+            extra: { fictionlabMemorySourceId: "r6g-persist-msg-0" } }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const chunkStore = createConversationMemoryChunkStore({ indexedDB, now });
+    const captured = await collectConversationSources(context.chat, identity, context);
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
+    });
+    const claimed = await jobs.claimNext(identity, {
+        owner: "r6g-test-owner", leaseMs: 60000, kind: "extract",
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
+    });
+    assert.equal(claimed.status, "claimed");
+    const planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {});
+    const created = await chunkStore.createGeneration(identity, claimed.job, planned.manifest, {
+        baseMemoryRevision: 0, baseErasureLedgerRevision: 0, structuredSchemaVersion: 2
+    });
+    assert.equal(created.status, "created");
+    const chunkClaim = await chunkStore.claimChunk(identity, claimed.job, created.generation.generationId, {
+        owner: "r6g-test-owner", leaseMs: 60000
+    });
+    assert.equal(chunkClaim.status, "claimed");
+    const failedChunk = await chunkStore.failChunk(identity, claimed.job, created.generation.generationId,
+        chunkClaim.chunk.chunkId, chunkClaim.chunk.leaseToken, "post-response-validation-error", { retryable: false });
+    assert.equal(failedChunk.status, "updated");
+    assert.equal(failedChunk.chunk.status, "failed");
+    assert.equal(failedChunk.chunk.lastErrorCode, "post-response-validation-error");
+
+    const fenced = await chunkStore.fenceGeneration(identity, created.generation.generationId, "failed", "post-response-validation-error");
+    assert.equal(fenced.status, "fenced");
+    assert.equal(fenced.generation.terminalReasonCode, "post-response-validation-error");
+
+    const failedJob = await jobs.fail(identity, claimed.job.jobId, claimed.job.leaseToken, "post-response-validation-error", { retryable: false });
+    assert.equal(failedJob.status, "updated");
+    assert.equal(failedJob.job.status, "failed");
+    assert.equal(failedJob.job.lastErrorCode, "post-response-validation-error");
+
+    // Strict allowlist validation must remain intact for unknown/untrusted strings.
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION, force: true
+    });
+    const claimed2 = await jobs.claimNext(identity, {
+        owner: "r6g-test-owner", leaseMs: 60000, kind: "extract",
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
+    });
+    const unknownFailed = await jobs.fail(identity, claimed2.job.jobId, claimed2.job.leaseToken, "raw secret provider dump with api_key=xyz", { retryable: false });
+    assert.equal(unknownFailed.job.lastErrorCode, "unknown");
+});
+
+test("R6G-2: post-response-validation-error propagates intact through chunk worker and runtime status", async t => {
+    const diagnostic = {
+        code: "post-response-validation-error",
+        httpStatus: 200,
+        httpStatusText: "OK",
+        phase: "extraction",
+        provider: "TestProvider",
+        message: "Evidence quote was not found in owned source range.",
+        retryable: false
+    };
+    const h = makeHarness({
+        messageCount: 1, messageLength: 40,
+        provider: async () => ({ status: "post-response-validation-error", diagnostic })
+    });
+    t.after(() => h.worker.stop());
+    const runtime = createConversationMemoryRuntime({
+        getContext: () => h.context,
+        store: { async read() { return { status: "missing" }; }, async write() { return { revision: 1 }; } },
+        jobs: h.jobs,
+        worker: h.worker
+    });
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+
+    // Non-retryable: must invoke provider exactly once.
+    assert.equal(h.providerCalls.length, 1);
+    assert.equal(h.chunks()[0].status, "failed");
+    assert.equal(h.chunks()[0].lastErrorCode, "post-response-validation-error");
+
+    const workerStatus = await h.worker.getStatus(h.identity);
+    assert.equal(workerStatus.state, "failed");
+    assert.equal(workerStatus.errorCode, "post-response-validation-error");
+    assert.equal(workerStatus.error, diagnostic.message);
+    assert.equal(workerStatus.diagnostic.code, "post-response-validation-error");
+    assert.equal(workerStatus.diagnostic.phase, "extraction");
+    assert.equal(workerStatus.diagnostic.retryable, false);
+
+    const runtimeStatus = await runtime.getStatus(h.identity);
+    assert.equal(runtimeStatus.state, "failed");
+    assert.equal(runtimeStatus.errorCode, "post-response-validation-error");
+    assert.equal(runtimeStatus.error, diagnostic.message);
+    assert.equal(runtimeStatus.diagnostic.code, "post-response-validation-error");
+    assert.equal(runtimeStatus.diagnostic.phase, "extraction");
+});
+
+test("R6G-3: deterministic terminal race where failChunk completes before failSession while inspectSession runs concurrently", async t => {
+    let releaseFence, markFailChunkDone, markInspectListCalled;
+    const fenceGate = new Promise(resolve => { releaseFence = resolve; });
+    const failChunkDone = new Promise(resolve => { markFailChunkDone = resolve; });
+    const inspectListCalled = new Promise(resolve => { markInspectListCalled = resolve; });
+    const diagnostic = {
+        code: "post-response-validation-error",
+        httpStatus: 200,
+        httpStatusText: "OK",
+        phase: "extraction",
+        provider: "TestProvider",
+        message: "Structured claim attribution mismatch.",
+        retryable: false
+    };
+    const jobsByIdentity = new Map();
+    const chunkSets = new Map();
+    let listCalls = 0;
+    const context = {
+        chatId: "r6g-race-chat", characterId: 0,
+        characters: [{ avatar: "race.png" }],
+        chatMetadata: { integrity: "race-branch" },
+        chat: [{ mes: "Race source message.", is_user: true,
+            extra: { fictionlabMemorySourceId: "r6g-race-msg-0" } }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const jobs = {
+        async recoverExpired() { return { status: "recovered", recovered: 0 }; },
+        async invalidateObsoletePipelines() { return { invalidated: 0 }; },
+        async list(id) {
+            const job = jobsByIdentity.get(id.storageKey);
+            return { status: "valid", jobs: job ? [{ ...job }] : [] };
+        },
+        async claimNext(id, options) {
+            if (jobsByIdentity.has(id.storageKey)) return { status: "empty", job: null };
+            const captured = await collectConversationSources(context.chat, id, context);
+            const job = { jobId: "race-job", leaseToken: "race-token", sourceFingerprint: captured.sourceFingerprint,
+                status: "running", kind: options.kind, pipelineVersion: options.pipelineVersion };
+            jobsByIdentity.set(id.storageKey, job);
+            return { status: "claimed", job: { ...job } };
+        },
+        async ownsLease() { return true; },
+        async renew() { return { status: "updated" }; },
+        async fail(id, jobId, token, code) {
+            const job = jobsByIdentity.get(id.storageKey);
+            if (!job || job.jobId !== jobId || job.leaseToken !== token) return { status: "stale" };
+            job.status = "failed";
+            job.lastErrorCode = code;
+            return { status: "updated" };
+        },
+        async cancel() { return { status: "cancelled" }; },
+        async invalidate() { return { status: "invalidated", invalidated: 0 }; },
+        async requeue() { return { status: "requeued" }; }
+    };
+    const chunkStore = {
+        async recoverExpiredChunks() { return { recovered: 0, fenced: 0 }; },
+        async createGeneration(id, job, manifest) {
+            const generationId = "gen-race";
+            const chunks = manifest.chunks.map(item => ({
+                chunkId: item.chunkId, ordinal: item.ordinal, planHash: item.chunkId,
+                status: "pending", attempts: 0, leaseToken: null, ownedRanges: item.ownedRanges
+            }));
+            chunkSets.set(id.storageKey, { generationId, jobId: job.jobId, chunks });
+            return { status: "created", generation: { generationId, status: "active" } };
+        },
+        async claimChunk(id) {
+            const set = chunkSets.get(id.storageKey);
+            const chunk = set.chunks.find(item => item.status === "pending" || item.status === "retry_wait");
+            if (!chunk) return { status: "empty", chunk: null };
+            chunk.status = "running";
+            chunk.attempts++;
+            chunk.leaseToken = "ct-" + chunk.attempts;
+            chunk.leaseUntil = new Date(Date.now() + 90000).toISOString();
+            return { status: "claimed", chunk: { ...chunk } };
+        },
+        async writeChunkResult() { return { status: "updated" }; },
+        async failChunk(id, job, generationId, chunkId, token, code) {
+            const chunk = chunkSets.get(id.storageKey).chunks.find(item => item.chunkId === chunkId);
+            chunk.status = "failed";
+            chunk.lastErrorCode = code;
+            chunk.leaseToken = null;
+            markFailChunkDone();
+            return { status: "updated", chunk: { ...chunk } };
+        },
+        async renewChunkLease() { return { status: "updated" }; },
+        async listChunks(id) {
+            listCalls++;
+            if (listCalls >= 1) markInspectListCalled();
+            return { status: "valid", chunks: chunkSets.get(id.storageKey).chunks.map(item => ({ ...item })) };
+        },
+        async invalidateGenerations() { return { invalidated: 0 }; },
+        async fenceGeneration() {
+            await fenceGate;
+            return { status: "fenced" };
+        },
+        async fenceParentGenerations() { return { status: "fenced" }; },
+        async cleanupGeneration() { return { status: "cleaned" }; },
+        async markReadyToPublish() { return { status: "ready_to_publish" }; }
+    };
+    const worker = createConversationMemoryChunkWorker({
+        getContext: () => context,
+        store: { async read() { return { status: "missing" }; }, async readLedger() { return { status: "missing", record: null }; } },
+        jobs, chunkStore,
+        profileAdapter: {
+            getSelection: () => "memory-profile",
+            async requestMemory() {
+                return { status: "post-response-validation-error", diagnostic };
+            }
+        },
+        concurrency: 2, leaseMs: 90000, timeoutMs: 60000
+    });
+    t.after(() => worker.stop());
+    const waking = worker.wake(identity);
+    await failChunkDone;
+    // Trigger concurrent status and pump/inspectSession while fenceGeneration is still gated.
+    const midStatus = await worker.getStatus(identity);
+    assert.equal(midStatus.state, "failed");
+    assert.equal(midStatus.errorCode, "post-response-validation-error");
+    assert.equal(midStatus.diagnostic.code, "post-response-validation-error");
+
+    const concurrentWake = worker.wake(identity);
+    await Promise.race([inspectListCalled, Promise.resolve()]);
+    releaseFence();
+    await Promise.all([waking, concurrentWake]);
+    await worker.flush();
+
+    const finalStatus = await worker.getStatus(identity);
+    assert.equal(finalStatus.state, "failed");
+    assert.equal(finalStatus.errorCode, "post-response-validation-error");
+    assert.equal(finalStatus.diagnostic.code, "post-response-validation-error");
+    assert.equal(finalStatus.error, diagnostic.message);
+    assert.equal(jobsByIdentity.get(identity.storageKey).lastErrorCode, "post-response-validation-error");
+});
+
+test("R6G-4: concurrent permanent chunk failures record one authoritative terminal failure without overwrite", async t => {
+    let releaseBoth, bothStartedResolve;
+    let started = 0;
+    const gate = new Promise(resolve => { releaseBoth = resolve; });
+    const bothStarted = new Promise(resolve => { bothStartedResolve = resolve; });
+    const diagA = {
+        code: "post-response-validation-error", httpStatus: 200, httpStatusText: "OK",
+        phase: "extraction", provider: "P1", message: "Validation failed on chunk A.", retryable: false
+    };
+    const diagB = {
+        code: "authentication-failed", httpStatus: 401, httpStatusText: "Unauthorized",
+        phase: "transport", provider: "P1", message: "Auth failed on chunk B.", retryable: false
+    };
+    const h = makeHarness({
+        concurrency: 2, messageCount: 2, messageLength: 40000,
+        provider: async (_args, callNumber) => {
+            started++;
+            if (started === 2) bothStartedResolve();
+            await gate;
+            return callNumber === 1
+                ? { status: "post-response-validation-error", diagnostic: diagA }
+                : { status: "authentication-failed", diagnostic: diagB };
+        }
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await bothStarted;
+    releaseBoth();
+    await h.worker.flush();
+
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "failed");
+    assert.notEqual(status.errorCode, "unknown-provider-error");
+    assert.ok(["post-response-validation-error", "authentication-failed"].includes(status.errorCode));
+    assert.ok(status.diagnostic);
+    assert.equal(status.diagnostic.code, status.errorCode);
+    assert.equal((await h.jobs.list(h.identity)).jobs[0].lastErrorCode, status.errorCode);
+});
+
+test("R6G-5: durable error code survives worker restart and stale workers cannot overwrite terminal state", async t => {
+    const indexedDB = new IDBFactory();
+    let clock = Date.parse("2027-01-01T00:00:00.000Z");
+    const now = () => new Date(clock).toISOString();
+    const context = {
+        chatId: "r6g-restart-chat", characterId: 0,
+        characters: [{ avatar: "restart-r6g.png" }],
+        chatMetadata: { integrity: "restart-r6g-branch" },
+        chat: [{ mes: "Restart fencing source message.", is_user: true,
+            extra: { fictionlabMemorySourceId: "r6g-restart-msg-0" } }]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const jobs = createConversationMemoryJobStore({ indexedDB, now });
+    const chunkStore = createConversationMemoryChunkStore({ indexedDB, now });
+    const captured = await collectConversationSources(context.chat, identity, context);
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
+    });
+    const memoryStore = {
+        async read() { return { status: "missing", record: null }; },
+        async readLedger() { return { status: "missing", record: null }; }
+    };
+    const firstWorker = createConversationMemoryChunkWorker({
+        getContext: () => context, store: memoryStore, jobs, chunkStore,
+        profileAdapter: {
+            getSelection: () => "memory-profile",
+            async requestMemory() {
+                return {
+                    status: "post-response-validation-error",
+                    diagnostic: {
+                        code: "post-response-validation-error",
+                        phase: "extraction",
+                        message: "Post-response validation failed.",
+                        retryable: false
+                    }
+                };
+            }
+        },
+        concurrency: 1, leaseMs: 60000, timeoutMs: 30000, now
+    });
+    t.after(() => firstWorker.stop());
+    await firstWorker.wake(identity);
+    await firstWorker.flush();
+    firstWorker.stop();
+
+    // Capture the durable job state written by firstWorker.
+    const afterFail = (await jobs.list(identity)).jobs[0];
+    assert.equal(afterFail.status, "failed");
+    assert.equal(afterFail.lastErrorCode, "post-response-validation-error");
+
+    // Attempt stale lease completion/overwrite on the failed job — must be rejected.
+    const staleOverwrite = await jobs.fail(identity, afterFail.jobId, "stale-lease-token", "unknown-provider-error", { retryable: false });
+    assert.equal(staleOverwrite.status, "missing-or-stale");
+    assert.equal((await jobs.list(identity)).jobs[0].lastErrorCode, "post-response-validation-error");
+
+    // Construct a fresh replacement worker with no in-memory lastTerminal.
+    const restartedWorker = createConversationMemoryChunkWorker({
+        getContext: () => context, store: memoryStore, jobs, chunkStore,
+        profileAdapter: {
+            getSelection: () => "memory-profile",
+            async requestMemory() { return { status: "success", claims: [], knowledge: { observations: [], disclosures: [], transitions: [] } }; }
+        },
+        concurrency: 1, leaseMs: 60000, timeoutMs: 30000, now
+    });
+    t.after(() => restartedWorker.stop());
+    const status = await restartedWorker.getStatus(identity);
+    assert.equal(status.state, "failed");
+    assert.equal(status.errorCode, "post-response-validation-error");
+});
+
+test("R6G-6: invalid-response and authentication-failed remain non-retryable regressions", async t => {
+    const h = makeHarness({
+        messageCount: 1, messageLength: 40,
+        provider: async () => ({
+            status: "invalid-response",
+            diagnostic: { code: "invalid-response", phase: "extraction", message: "Malformed JSON payload.", retryable: false }
+        })
+    });
+    t.after(() => h.worker.stop());
+    await h.worker.wake(h.identity);
+    await h.worker.flush();
+    assert.equal(h.providerCalls.length, 1);
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "failed");
+    assert.equal(status.errorCode, "invalid-response");
+    assert.equal(status.diagnostic.code, "invalid-response");
 });

@@ -11,7 +11,8 @@ const TERMINAL_CHUNKS = new Set(["completed", "failed", "cancelled", "stale"]);
 const SAFE_FAILURE_CODES = new Set([
     "timeout", "network-error", "rate-limited", "provider-error", "invalid-response",
     "source-changed", "storage-error", "cancelled", "unknown", "lease-expired",
-    "parent-lease-lost", "generation-invalid", "superseded", "attempts-exhausted"
+    "parent-lease-lost", "generation-invalid", "superseded", "attempts-exhausted",
+    "post-response-validation-error"
 ]);
 
 function fail(code, message) {

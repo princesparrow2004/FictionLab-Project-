@@ -8,13 +8,14 @@ export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-4";
 const DEFAULT_RUNTIME_SETTINGS = Object.freeze({ concurrency: 2, leaseMs: 240000, timeoutMs: 180000, maxPromptCharacters: 60000 });
 const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api", "provider-aborted"]);
 const RETRYABLE = new Set(["timeout", "network-error", "rate-limited", "provider-server-error", "provider-error", "storage-error"]);
-const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model", "provider-aborted"]);
+const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model", "provider-aborted", "post-response-validation-error"]);
 const INVALID_RESULTS = new Set(["invalid-response", "invalid-chunk-result", "evidence-source-integrity",
     "evidence-outside-owned-range", "missing-source-snapshot"]);
 const ERROR_MAP = new Map([
     ["provider-error", "provider-error"], ["provider-server-error", "provider-error"], ["provider-aborted", "provider-error"],
     ["timeout", "timeout"], ["network-error", "network-error"], ["rate-limited", "rate-limited"],
     ["invalid-response", "invalid-response"], ["cancelled", "cancelled"],
+    ["post-response-validation-error", "post-response-validation-error"],
     ["missing-profile", "provider-error"], ["unsupported-profile", "provider-error"],
     ["manager-disabled", "provider-error"], ["profile-unavailable", "provider-error"],
     ["unsupported-host-api", "provider-error"]
@@ -24,6 +25,7 @@ function retryDelay(attempt) {
     return Math.min(300000, 1000 * (2 ** Math.min(8, Math.max(0, attempt - 1))));
 }
 function safeCode(value) {
+    if (value === "post-response-validation-error") return "post-response-validation-error";
     if (INVALID_RESULTS.has(value) || PERMANENT_PROVIDER_ERRORS.has(value)) return "invalid-response";
     return ERROR_MAP.get(value) || "provider-error";
 }
@@ -77,6 +79,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
     // Terminal outcome observed by this worker instance for an identity, so
     // getStatus can report completed/failed/cancelled after the session closes.
     const lastTerminal = new Map();
+    let sessionSequence = 0;
     let pumpTask = null;
     let stopped = false;
 
@@ -122,8 +125,12 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     function enqueue(identity) {
         if (!identity?.valid || stopped) return;
-        // New work supersedes any previously observed terminal outcome.
-        lastTerminal.delete(identity.storageKey);
+        // New work supersedes any previously observed terminal outcome unless
+        // the currently active session has already claimed a terminal failure.
+        const current = sessions.get(identity.storageKey);
+        if (!current || !current.terminal) {
+            lastTerminal.delete(identity.storageKey);
+        }
         if (!queued.has(identity.storageKey)) {
             queued.add(identity.storageKey);
             queue.push(identity);
@@ -224,7 +231,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
             previousSummaries: memoryRead.status === "valid" ? memoryRead.record.memory.summaries : [],
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
             priorClaims,
-            parentRenewal: null, lost: false
+            parentRenewal: null, lost: false,
+            terminal: null, terminalPromise: null, sessionEpoch: ++sessionSequence
         };
         session.parentRenewal = setInterval(async () => {
             if (session.lost || stopped) return;
@@ -266,26 +274,13 @@ export function createConversationMemoryChunkWorker(options = {}) {
         if (sessions.get(session.identity.storageKey) === session) sessions.delete(session.identity.storageKey);
     }
 
-    async function failSession(session, code, retryable = false, diagnostic = null) {
-        session.lost = true;
-        abortSession(session, code === "cancelled" ? "cancelled" : "generation-failed");
-        try {
-            await chunkStore.fenceGeneration(session.identity, session.generationId,
-                code === "cancelled" ? "cancelled" : "failed", code);
-        } catch { /* parent lease remains the publication fence */ }
-        try { await chunkStore.cleanupGeneration(session.identity, session.generationId); }
-        catch (error) { report(error?.code || "storage-error", session.identity); }
-        try {
-            await jobs.fail(session.identity, session.job.jobId, session.job.leaseToken, code, { retryable });
-        } catch (error) { report(error?.code || "storage-error", session.identity); }
-        // Record the terminal outcome so getStatus can report it after the
-        // session closes and no active session remains. Keep the machine code
-        // separate from the human-readable diagnostic message.
-        lastTerminal.set(session.identity.storageKey, {
-            state: code === "cancelled" ? "cancelled" : (retryable ? "retry-scheduled" : "failed"),
+    function buildTerminalRecord(code, retryable, diagnostic) {
+        const normalizedCode = code || "unknown-provider-error";
+        return {
+            state: normalizedCode === "cancelled" ? "cancelled" : (retryable ? "retry-scheduled" : "failed"),
             progress: null,
-            error: (diagnostic && diagnostic.message) || code,
-            errorCode: code,
+            error: (diagnostic && diagnostic.message) || normalizedCode,
+            errorCode: normalizedCode,
             diagnostic: diagnostic ? {
                 code: diagnostic.code,
                 httpStatus: diagnostic.httpStatus,
@@ -296,11 +291,69 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 details: diagnostic.details || null,
                 retryable: diagnostic.retryable
             } : null
-        });
-        // The session is terminal: clear any running-chunk lease-expiry watchdog
-        // timer so getStatus reports the terminal outcome instead of retry-scheduled.
-        retryTimers.delete(session.identity.storageKey);
-        closeSession(session);
+        };
+    }
+
+    function publicTerminal(record) {
+        if (!record) return null;
+        const { sessionEpoch, ...pub } = record;
+        return pub;
+    }
+
+    function claimSessionTerminal(session, code, retryable = false, diagnostic = null) {
+        if (session.terminal) return session.terminal;
+        const record = buildTerminalRecord(code, retryable, diagnostic);
+        session.terminal = record;
+        session.lost = true;
+        // Publish synchronously so concurrent inspectSession/getStatus calls
+        // observe the authoritative diagnostic immediately, fenced by session epoch.
+        const current = sessions.get(session.identity.storageKey);
+        if (!current || current === session || current.sessionEpoch <= session.sessionEpoch) {
+            const previous = lastTerminal.get(session.identity.storageKey);
+            if (!previous || (previous.sessionEpoch ?? 0) <= session.sessionEpoch) {
+                lastTerminal.set(session.identity.storageKey, { ...record, sessionEpoch: session.sessionEpoch });
+            }
+        }
+        return record;
+    }
+
+    async function failSession(session, code, retryable = false, diagnostic = null) {
+        if (session.terminalPromise) return session.terminalPromise;
+        const record = claimSessionTerminal(session, code, retryable, diagnostic);
+        const task = (async () => {
+            abortSession(session, record.errorCode === "cancelled" ? "cancelled" : "generation-failed");
+            try {
+                await chunkStore.fenceGeneration(session.identity, session.generationId,
+                    record.errorCode === "cancelled" ? "cancelled" : "failed", record.errorCode);
+            } catch { /* parent lease remains the publication fence */ }
+            try { await chunkStore.cleanupGeneration(session.identity, session.generationId); }
+            catch (error) { report(error?.code || "storage-error", session.identity); }
+            try {
+                await jobs.fail(session.identity, session.job.jobId, session.job.leaseToken, record.errorCode, { retryable });
+            } catch (error) { report(error?.code || "storage-error", session.identity); }
+            // Only update lastTerminal and clear retry timers if no newer session
+            // epoch owns this identity.
+            const current = sessions.get(session.identity.storageKey);
+            if (!current || current === session || current.sessionEpoch <= session.sessionEpoch) {
+                const previous = lastTerminal.get(session.identity.storageKey);
+                if (!previous || (previous.sessionEpoch ?? 0) <= session.sessionEpoch) {
+                    lastTerminal.set(session.identity.storageKey, { ...record, sessionEpoch: session.sessionEpoch });
+                }
+                const timer = retryTimers.get(session.identity.storageKey);
+                if (timer) {
+                    clearTimeout(timer);
+                    retryTimers.delete(session.identity.storageKey);
+                }
+                queued.delete(session.identity.storageKey);
+                for (let index = queue.length - 1; index >= 0; index--) {
+                    if (queue[index]?.storageKey === session.identity.storageKey) queue.splice(index, 1);
+                }
+            }
+            closeSession(session);
+            return record;
+        })();
+        session.terminalPromise = task;
+        return task;
     }
 
     async function recoverParent(identity) {
@@ -367,15 +420,23 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 // by a generic status code (R6G.7).
                 const sessionCode = (diagnostic && diagnostic.code) || code;
                 if (PROFILE_BLOCKERS.has(rawCode)) {
-                    await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
-                        chunk.leaseToken, code, { retryable: false });
+                    claimSessionTerminal(session, sessionCode, false, diagnostic);
+                    abortSession(session, sessionCode === "cancelled" ? "cancelled" : "generation-failed");
+                    try {
+                        await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
+                            chunk.leaseToken, code, { retryable: false });
+                    } catch (failure) { report(failure?.code || "storage-error", identity); }
                     await failSession(session, sessionCode, false, diagnostic);
                     return;
                 }
                 const retryable = RETRYABLE.has(rawCode) || (RETRYABLE.has(code) && !PROFILE_BLOCKERS.has(rawCode));
                 if (!retryable) {
-                    await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
-                        chunk.leaseToken, code, { retryable: false });
+                    claimSessionTerminal(session, sessionCode, false, diagnostic);
+                    abortSession(session, sessionCode === "cancelled" ? "cancelled" : "generation-failed");
+                    try {
+                        await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
+                            chunk.leaseToken, code, { retryable: false });
+                    } catch (failure) { report(failure?.code || "storage-error", identity); }
                     await failSession(session, sessionCode, false, diagnostic);
                     return;
                 }
@@ -420,29 +481,55 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     /generation failed\s*[:：-]?\s*(?:the )?operation was aborted/i.test(String(error?.message || "")));
             const code = serverAbort ? "invalid-response" : safeCode(error?.code || "provider-error");
             const retryable = !serverAbort && RETRYABLE.has(code);
-            try {
-                await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
-                    chunk.leaseToken, code, { retryable, retryAt: retryable
-                        ? new Date(Date.parse(now()) + retryDelay(chunk.attempts)).toISOString() : null });
-            } catch (failure) { report(failure?.code || "storage-error", identity); }
-            report(serverAbort ? "provider-aborted" : code, identity);
             if (serverAbort) {
-                await failSession(session, "provider-aborted", false, {
+                const abortDiagnostic = {
                     code: "provider-aborted", message: String(error?.message || "Provider request was aborted by the host server."),
                     phase: "transport", provider: null, retryable: false
-                });
+                };
+                claimSessionTerminal(session, "provider-aborted", false, abortDiagnostic);
+                abortSession(session, "generation-failed");
+                try {
+                    await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
+                        chunk.leaseToken, code, { retryable: false, retryAt: null });
+                } catch (failure) { report(failure?.code || "storage-error", identity); }
+                report("provider-aborted", identity);
+                await failSession(session, "provider-aborted", false, abortDiagnostic);
+            } else if (!retryable) {
+                const errDiagnostic = error?.diagnostic || null;
+                const sessionCode = (errDiagnostic && errDiagnostic.code) || code;
+                claimSessionTerminal(session, sessionCode, false, errDiagnostic);
+                abortSession(session, sessionCode === "cancelled" ? "cancelled" : "generation-failed");
+                try {
+                    await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
+                        chunk.leaseToken, code, { retryable: false, retryAt: null });
+                } catch (failure) { report(failure?.code || "storage-error", identity); }
+                report(code, identity);
+                await failSession(session, sessionCode, false, errDiagnostic);
+            } else {
+                try {
+                    await chunkStore.failChunk(identity, parentLease, session.generationId, chunk.chunkId,
+                        chunk.leaseToken, code, { retryable, retryAt: new Date(Date.parse(now()) + retryDelay(chunk.attempts)).toISOString() });
+                } catch (failure) { report(failure?.code || "storage-error", identity); }
+                report(code, identity);
             }
         } finally {
             clearInterval(renewal);
             active.delete(activeKey);
-            if (!stopped && !session.lost) enqueue(identity);
+            if (!stopped && !session.lost && !session.terminal) enqueue(identity);
         }
     }
 
     async function inspectSession(session) {
+        if (session.terminalPromise) {
+            await session.terminalPromise;
+            return;
+        }
         if (session.lost) return;
         const listed = await chunkStore.listChunks(session.identity, session.generationId);
-        if (stopped) return;
+        if (stopped || session.terminalPromise) {
+            if (session.terminalPromise) await session.terminalPromise;
+            return;
+        }
         if (listed.status !== "valid") {
             await failSession(session, "unknown-provider-error", false);
             return;
@@ -507,8 +594,18 @@ export function createConversationMemoryChunkWorker(options = {}) {
             }
             if (publication?.status === "published" || publication?.status === "already-published" ||
                 (typeof chunkStore.publishGeneration !== "function" && publication?.status === "ready_to_publish")) {
-                lastTerminal.set(session.identity.storageKey, { state: "completed", progress: null, error: null });
-                retryTimers.delete(session.identity.storageKey);
+                const current = sessions.get(session.identity.storageKey);
+                if (!current || current === session || current.sessionEpoch <= session.sessionEpoch) {
+                    const previous = lastTerminal.get(session.identity.storageKey);
+                    if (!previous || (previous.sessionEpoch ?? 0) <= session.sessionEpoch) {
+                        lastTerminal.set(session.identity.storageKey, { state: "completed", progress: null, error: null, sessionEpoch: session.sessionEpoch });
+                    }
+                    const timer = retryTimers.get(session.identity.storageKey);
+                    if (timer) {
+                        clearTimeout(timer);
+                        retryTimers.delete(session.identity.storageKey);
+                    }
+                }
                 closeSession(session);
                 return;
             }
@@ -528,11 +625,28 @@ export function createConversationMemoryChunkWorker(options = {}) {
             return;
         }
         if (chunks.some(chunk => chunk.status === "failed" || chunk.status === "cancelled" || chunk.status === "stale")) {
-            // Preserve the adapter's structured diagnostic if one was already
-            // recorded, so the failure details reach the UI instead of being
-            // replaced by a generic unknown-provider-error code (R6G.7).
+            // If an owning processChunk task already claimed a terminal outcome or is
+            // finalizing, wait for it instead of racing with a generic fallback.
+            if (session.terminalPromise) {
+                await session.terminalPromise;
+                return;
+            }
+            if (session.terminal) {
+                await failSession(session, session.terminal.errorCode, false, session.terminal.diagnostic || null);
+                return;
+            }
+            // Otherwise prefer the machine-readable error code persisted on the
+            // failed chunk record over a generic unknown-provider-error fallback.
+            const failedChunk = chunks.find(chunk => chunk.status === "failed" || chunk.status === "cancelled" || chunk.status === "stale");
+            const chunkCode = failedChunk?.lastErrorCode && failedChunk.lastErrorCode !== "unknown"
+                ? failedChunk.lastErrorCode
+                : null;
             const terminal = lastTerminal.get(session.identity.storageKey);
-            await failSession(session, "unknown-provider-error", false, terminal?.diagnostic || null);
+            const derivedCode = (terminal && terminal.sessionEpoch === session.sessionEpoch && terminal.errorCode)
+                || chunkCode
+                || "unknown-provider-error";
+            const derivedDiagnostic = (terminal && terminal.sessionEpoch === session.sessionEpoch && terminal.diagnostic) || null;
+            await failSession(session, derivedCode, false, derivedDiagnostic);
             return;
         }
         if (scheduleChunkRetry(session, chunks)) return;
@@ -592,6 +706,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     }
                 }
                 if (stopped) break;
+                if (session.terminalPromise) { await session.terminalPromise; continue; }
                 if (session.lost) { closeSession(session); continue; }
                 let claimed;
                 try {
@@ -679,9 +794,23 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 return { state: "retry-scheduled", progress: null, error: null };
             }
             const terminal = lastTerminal.get(identity.storageKey);
-            if (terminal) return terminal;
+            if (terminal) return publicTerminal(terminal);
+            try {
+                const listed = await jobs.list(identity);
+                if (listed?.status === "valid" && Array.isArray(listed.jobs)) {
+                    const failedJobs = listed.jobs
+                        .filter(job => job.status === "failed" && (!job.pipelineVersion || job.pipelineVersion === MEMORY_CHUNK_PIPELINE_VERSION))
+                        .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+                    if (failedJobs.length > 0) {
+                        const latest = failedJobs[0];
+                        const errorCode = latest.lastErrorCode || "unknown";
+                        return { state: "failed", progress: null, error: errorCode, errorCode, diagnostic: null };
+                    }
+                }
+            } catch { /* storage read cannot fail the status report */ }
             return { state: "idle", progress: null, error: null };
         }
+        if (session.terminal) return publicTerminal(session.terminal);
         if (session.lost) return { state: "failed", progress: null, error: "session interrupted", errorCode: "session-interrupted" };
         try {
             const listed = await chunkStore.listChunks(identity, session.generationId);
@@ -749,7 +878,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         const current = sessions.get(identity.storageKey);
         const session = current?.job.jobId === jobId ? current : null;
         if (session) {
-            session.lost = true;
+            claimSessionTerminal(session, "cancelled", false, null);
             abortSession(session, "cancelled");
         }
         try {

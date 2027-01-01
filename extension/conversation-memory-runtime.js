@@ -233,6 +233,8 @@ export function createConversationMemoryRuntime(options = {}) {
             state: workerStatus.state || "idle",
             progress: workerStatus.progress || null,
             error: workerStatus.error || null,
+            errorCode: workerStatus.errorCode || workerStatus.diagnostic?.code || null,
+            diagnostic: workerStatus.diagnostic || null,
             automaticGeneration: resolveAutomaticGeneration(),
             storageKey: resolved.storageKey
         };

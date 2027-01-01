@@ -73,7 +73,7 @@ function retryPolicy(status) {
     if (["source-changed", "revision-conflict", "erasure-ledger-conflict"].includes(status)) return { code: "source-changed", retryable: true };
     if (["missing-profile", "unsupported-profile", "unsupported-host-api", "manager-disabled", "profile-unavailable",
         "authentication-failed", "authorization-failed", "invalid-request", "unsupported-model", "unknown-provider-error",
-        "invalid-response", "source-too-large"].includes(status)) return { code: status === "source-too-large" ? "invalid-response" : status, retryable: false };
+        "invalid-response", "source-too-large", "post-response-validation-error"].includes(status)) return { code: status === "source-too-large" ? "invalid-response" : status, retryable: false };
     return { code: "unknown-provider-error", retryable: false };
 }
 
