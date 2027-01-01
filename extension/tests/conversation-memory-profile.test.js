@@ -65,6 +65,53 @@ test("enumerates supported saved profiles and persists only the selected profile
     assert.equal(JSON.stringify(h.context.extensionSettings.fictionlab).includes("custom_field"), false);
 });
 
+
+test("Memory generation settings survive adapter recreation after explicit Save", async () => {
+    let persistedSettings = null;
+    const context = {
+        extensionSettings: {
+            connectionManager: { selectedProfile: "active-chat-profile", profiles: [makeProfile()] },
+            fictionlab: {}
+        },
+        saveSettingsDebounced() {
+            persistedSettings = structuredClone(this.extensionSettings);
+        }
+    };
+    const loadService = async () => ({ ConnectionManagerRequestService: {
+        getSupportedProfiles: () => context.extensionSettings.connectionManager.profiles,
+        getProfile: id => context.extensionSettings.connectionManager.profiles.find(profile => profile.id === id),
+        validateProfile: profile => profile.apiMap
+    } });
+    const first = createMemoryProfileAdapter({ getContext: () => context, loadService });
+    await first.selectProfile("memory-profile");
+    first.updateGenerationSettings({ temperature: 0.45, maxTokens: 2048, reasoningMode: "none", geminiSafetyMode: "off" });
+    const expected = first.saveGenerationSettings();
+    assert.ok(persistedSettings, "Save must invoke SillyTavern's persistence hook");
+    assert.deepEqual(persistedSettings.fictionlab.memoryGeneration, expected);
+    assert.equal(persistedSettings.fictionlab.memoryProfileId, "memory-profile");
+
+    // Simulate a full SillyTavern restart: construct a new adapter against the
+    // settings snapshot written by the host persistence hook.
+    const restartedContext = { extensionSettings: structuredClone(persistedSettings), saveSettingsDebounced() {} };
+    const restarted = createMemoryProfileAdapter({
+        getContext: () => restartedContext,
+        loadService: async () => ({ ConnectionManagerRequestService: {
+            getSupportedProfiles: () => restartedContext.extensionSettings.connectionManager.profiles,
+            getProfile: id => restartedContext.extensionSettings.connectionManager.profiles.find(profile => profile.id === id),
+            validateProfile: profile => profile.apiMap
+        } })
+    });
+    assert.equal(restarted.getSelection(), "memory-profile");
+    assert.deepEqual(restarted.getGenerationSettings(), expected);
+});
+
+test("explicit Memory settings Save reports a missing SillyTavern persistence hook", () => {
+    const context = { extensionSettings: { fictionlab: {} } };
+    const adapter = createMemoryProfileAdapter({ getContext: () => context });
+    assert.throws(() => adapter.saveGenerationSettings({ temperature: 0.4 }), error =>
+        error.code === "settings-save-unavailable");
+});
+
 test("deleted profile selection is rejected and missing selected profiles are classified", async () => {
     const h = harness({ profiles: [] });
     await assert.rejects(h.adapter.selectProfile("deleted-id"), error => error.code === "missing-profile");
