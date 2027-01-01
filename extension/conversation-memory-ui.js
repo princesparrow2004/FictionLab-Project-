@@ -62,7 +62,7 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         groups: Object.fromEntries(CLAIM_KINDS.map(kind => [kind, claims.filter(claim => claim.kind === kind)])),
         unsupported: claims.filter(claim => !CLAIM_KINDS.includes(claim.kind)),
         summaries: (() => {
-            const eligible = new Map(claims.filter(claim => claim.hasCurrentSupportGroup
+            const eligible = new Map(claims.filter(claim => claim.hasCurrentSupportGroup)
                 .map(claim => [claim.id, claim]));
             const chronological = [...memory.summaries].sort((a, b) => {
                 const ordinal = item => Number.isSafeInteger(item.chronology?.startOrdinal) ? item.chronology.startOrdinal :
