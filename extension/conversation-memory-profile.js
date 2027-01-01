@@ -814,6 +814,7 @@ export function createMemoryProfileAdapter({
                     // Bounded structured diagnostic, safe to surface in the UI and persist.
                     diagnostic: {
                         code: diagnostic.code,
+                        details: diagnostic.details || null,
                         httpStatus: diagnostic.httpStatus,
                         httpStatusText: diagnostic.httpStatusText,
                         phase: diagnostic.phase,
