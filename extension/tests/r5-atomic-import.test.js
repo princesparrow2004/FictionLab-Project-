@@ -283,3 +283,30 @@ test("r5.detach persists restored metadata when scenario lock cleanup fails", as
     assert.equal(persisted[1].functionlabScenarioDetached, undefined);
     assert.deepEqual(context.chatMetadata.functionlabScenarioBinding, originalBinding);
 });
+
+
+test("r5.atomic reports when durable metadata rollback also fails", async () => {
+    const source = structuredClone(await makeSource());
+    source.id = "scenario-metadata-rollback-failure";
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    let saveCalls = 0;
+    const context = makeContext({
+        async saveMetadata() {
+            saveCalls++;
+            if (saveCalls > 1) throw new Error("rollback metadata save rejected");
+        }
+    });
+    const failingStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write() { throw new Error("state write rejected"); },
+        resolveIdentity: resolvePlaythroughIdentity
+    };
+    await assert.rejects(
+        () => importScenarioAtomically(context, source, storage, { stateStore: failingStore }),
+        error => error.metadataRollbackError?.message === "rollback metadata save rejected" &&
+            /Durable metadata rollback failed/.test(error.message)
+    );
+    assert.equal(saveCalls, 2, "the initial metadata save and rollback save are both attempted");
+    assert.equal(context.chatMetadata.functionlabScenarioBinding, undefined,
+        "the in-memory metadata mirror is restored even when durable rollback fails");
+});
