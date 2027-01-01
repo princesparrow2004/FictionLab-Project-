@@ -402,3 +402,23 @@ Changed production/test files: `extension/fictionlab-ui.js`, `extension/index.js
 
 **Exact-SHA CI evidence:** pending push to `main` and GitHub Actions verification against the resulting commit SHA.
 
+
+
+---
+
+## 2027-01-01 follow-up — full scenario-runtime audit
+
+**Disposition:** R5 automated implementation remains present, but full R5 acceptance remains pending live SillyTavern/Android and visual-parity evidence. The following additional defects were found after the earlier repair record and corrected directly on `main`:
+
+1. **Startup restore epoch fence:** the startup path fenced after scenario resolution but not after `loadChatState()`. It now revalidates the captured chat epoch and identity after state loading and suppresses stale errors as well as stale successful publication. Added a regression for the required ordering.
+2. **Atomic storage rollback:** the import path checked for an existing blueprint after binding had already written it, and omitted raw-source rollback. Both atomic bind helpers now snapshot all affected blueprint/raw-source/normalized-index/resolved-image records before mutation and restore previous values or remove newly-created records on failure. Rollback failures are surfaced in structured error details. Added failure-injection tests for newly-created and pre-existing records.
+3. **Concurrent same-chat imports:** overlapping imports could leave a superseded scenario lock after one binding won. Imports are now serialized per validated playthrough identity within the current JavaScript runtime. Regression coverage verifies the superseded lock is released and the final binding remains exclusively locked.
+4. **Detach failure persistence:** if lock cleanup failed after detached metadata had been saved, only the in-memory metadata was restored. The catch path now attempts to persist the restored binding and detached marker state; a second persistence failure is reported distinctly. Added failure-injection coverage.
+5. **IndexedDB blocked-open lifecycle:** if a blocked lock-store open later succeeded after the caller had already received an error, the late connection is now closed.
+6. **Backup restore cleanup:** superseded-lock cleanup now occurs as non-fatal post-commit cleanup. A cleanup error no longer rolls back metadata after durable playthrough state has already been replaced.
+
+**Ownership policy reconciliation:** the later schema-v7 scenario-lock architecture is authoritative: one scenario ID is exclusively owned by one chat. Tests and assignment wording now require the second chat to fail closed until the owner detaches. Distinct scenarios remain independently usable by different chats. This supersedes the earlier generic test wording about two chats sharing one immutable blueprint.
+
+**Verification:** exact-SHA Actions run #1742 verified the pre-correction SHA `365f40af8e185aeef5ebd5f16563081f1a221f70` with 1,076/1,076 tests passing. A new run against the final post-correction SHA is required; the previous result does not verify these changes. No local Node run or live SillyTavern/browser/Android visual test is claimed.
+
+**Residual boundary:** the per-chat import queue is process-local. Concurrent same-chat mutations from separate browser tabs are not serialized by this queue. A durable cross-tab operation lease would be required if simultaneous multi-tab editing of the same chat is a supported use case.
