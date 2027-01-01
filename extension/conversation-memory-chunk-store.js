@@ -1380,8 +1380,10 @@ export function createConversationMemoryChunkStore(options = {}) {
                     Array.isArray(item.uncertainty)&&item.uncertainty.length<=100&&item.uncertainty.every(x=>typeof x==="string"&&x.length<=1000)&&
                     Array.isArray(item.speakerAttribution)&&item.speakerAttribution.length<=100&&item.speakerAttribution.every(a=>{
                         const ref=a?.sourceRange,source=ref&&availableRanges.get(JSON.stringify([ref.messageId,ref.sourceHash,ref.chatId,ref.branchId,ref.start,ref.end]));
-                        return item.claimIds.includes(a?.claimId)&&source&&source.sourceSpeakerStatus==="known"&&
-                            a.speakerId===(source.sourceSpeakerId??null)&&a.speakerLabel===(source.sourceSpeaker||null);
+                        return item.claimIds.includes(a?.claimId)&&source&&["host-message-id","unique-host-name","host-active-character"].includes(source.sourceSpeakerStatus)&&
+                            typeof source.sourceSpeakerId==="string"&&source.sourceSpeakerId.length>0&&
+                            typeof source.sourceSpeaker==="string"&&source.sourceSpeaker.length>0&&
+                            a.speakerId===source.sourceSpeakerId&&a.speakerLabel===source.sourceSpeaker;
                     })&&
                     Array.isArray(item.dialogueReferences)&&item.dialogueReferences.length<=100&&item.dialogueReferences.every(d=>{
                         const ref=d?.sourceRange,source=ref&&availableRanges.get(JSON.stringify([ref.messageId,ref.sourceHash,ref.chatId,ref.branchId,ref.start,ref.end]));
