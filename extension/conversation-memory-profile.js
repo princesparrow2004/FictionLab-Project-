@@ -8,7 +8,7 @@ export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
 export const DEFAULT_MEMORY_GENERATION_SETTINGS = Object.freeze({
     temperature: 0.2,
     topP: 1,
-    topK: 40,
+    topK: 0,
     minP: 0,
     repetitionPenalty: 1,
     frequencyPenalty: 0,
@@ -56,7 +56,7 @@ function normalizeGenerationSettings(input = {}) {
     return {
         temperature: number("temperature", 0.2, 0, 2),
         topP: number("topP", 1, 0, 1),
-        topK: number("topK", 40, 0, 1000, true),
+        topK: number("topK", 0, 0, 1000, true),
         minP: number("minP", 0, 0, 1),
         repetitionPenalty: number("repetitionPenalty", 1, 0, 3),
         frequencyPenalty: number("frequencyPenalty", 0, -2, 2),
@@ -149,7 +149,15 @@ function buildSamplerPayload(family, settings, profile = undefined) {
         presence_penalty: settings.presencePenalty
     };
     if (settings.useGenerationParameters) {
-        for (const key of keys) payload[key] = values[key];
+        for (const key of keys) {
+            // Keep Mnemos-compatible defaults: top-k/min-p are disabled at zero,
+            // and repetition penalty 1 is neutral, so omit them unless explicitly
+            // changed. Providers that expose these controls can still opt in.
+            if (key === "top_k" && settings.topK === 0) continue;
+            if (key === "min_p" && settings.minP === 0) continue;
+            if ((key === "repetition_penalty" || key === "rep_pen") && settings.repetitionPenalty === 1) continue;
+            payload[key] = values[key];
+        }
     }
     if (family.family === "chat-completion" && settings.useGenerationParameters) {
         // Match Mnemos' isolated Connection Profile controls. Auto is represented
