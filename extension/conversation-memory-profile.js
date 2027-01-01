@@ -610,7 +610,7 @@ export function createMemoryProfileAdapter({
                 const payload = buildSamplerPayload(family, generation, profile);
                 phase = "transport";
                 const response = await Promise.race([
-                    service.sendRequest(profileId, structured ? String(prompt || "") + "\n\n" + KNOWLEDGE_RESPONSE_INSTRUCTIONS : prompt, generation.maxTokens, {
+                    service.sendRequest(profileId, structured ? String(prompt || "") + "\n\n" + KNOWLEDGE_RESPONSE_INSTRUCTIONS : prompt, generation.useGenerationParameters ? generation.maxTokens : 4096, {
                         stream: false,
                         signal: controller.signal,
                         extractData: true,
@@ -690,7 +690,7 @@ export function createMemoryProfileAdapter({
             // The host request service owns its transport deadline. The adapter
             // still forwards cancellation; racing a second timer here can expire
             // a healthy provider request while the host is serializing its prompt.
-            const response=await service.sendRequest(profileId,prompt,settings.maxTokens,
+            const response=await service.sendRequest(profileId,prompt,settings.useGenerationParameters ? settings.maxTokens : 4096,
                 {stream:false,signal:controller.signal,extractData:true,includePreset:false,includeInstruct:false,instructSettings:{}},
                 buildSamplerPayload(family,settings,service.getProfile(profileId)));
             const raw=typeof response==="string"?response:response?.content;if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response"};

@@ -131,6 +131,7 @@ test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent
         sources: collected.sources, sourceFingerprint: collected.sourceFingerprint + "-defaults" });
     assert.equal(providerDefaults.status, "success");
     const defaultsPayload = h.calls[1][4];
+    assert.equal(h.calls[1][2], 4096);
     assert.equal(defaultsPayload.temperature, undefined);
     assert.equal(defaultsPayload.top_p, undefined);
     assert.equal(defaultsPayload.reasoning_effort, undefined);
