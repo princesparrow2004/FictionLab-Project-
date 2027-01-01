@@ -137,6 +137,7 @@ test("r5.isolation detach during import prevents stale write from republishing",
     // The stale import continuation must fail closed on a detached chat.
     await assert.rejects(importPromise, /detached/);
     assert.equal(ctx.chatMetadata.functionlabScenarioBinding, undefined, "detached chat has no active binding republished");
+    assert.equal(ctx.chatMetadata.functionlabScenarioDetached, true, "the newer detach marker must survive import rollback");
 });
 
 // ---------------------------------------------------------------------------
