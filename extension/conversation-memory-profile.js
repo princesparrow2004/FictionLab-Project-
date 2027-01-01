@@ -344,7 +344,8 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
     const providerToStable = new Map();
     const acceptedIds = new Set(acceptedClaims.map(claim => claim.id));
     for (const proposal of proposals) {
-        const relation = proposal.relation == null
+        const relation = proposal.relation == null ||
+            (typeof proposal.relation === "string" && !proposal.relation.trim())
             ? { type: "none", targetClaimId: null }
             : (typeof proposal.relation === "string"
                 ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
