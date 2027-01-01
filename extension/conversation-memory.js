@@ -209,7 +209,7 @@ async function resolveMemoryRegexer(options = {}) {
         // SillyTavern 1.20.2 exports this from its built-in Regex engine module.
         // Dynamic import keeps the extension usable on hosts where that module
         // is unavailable; generic non-narrative markup cleanup remains active.
-        memoryRegexEnginePromise = import("/scripts/extensions/regex/engine.js")
+        memoryRegexEnginePromise = import("../../../regex/engine.js")
             .then(module => typeof module.getRegexedString === "function" ? module.getRegexedString : null)
             .catch(() => null);
     }
