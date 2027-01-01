@@ -115,20 +115,23 @@ test("r5.isolation detach during import prevents stale write from republishing",
     const ctx = makeContext("chat-detach");
 
     // Pause during the blueprint write.
-    let release;
+    let release, markWriteStarted;
     const paused = new Promise(res => { release = res; });
+    const writeStarted = new Promise(res => { markWriteStarted = res; });
     const pauseStorage = createBlueprintStorage({ memoryOnly: true });
     const origSet = pauseStorage.setItem.bind(pauseStorage);
     pauseStorage.setItem = async (key, value) => {
         if (key.includes("blueprints.v2:") && !key.includes(":normalized-index")) {
+            markWriteStarted();
             await paused;
         }
         return origSet(key, value);
     };
 
     const importPromise = importScenarioAtomically(ctx, source, pauseStorage, importOpts());
+    await writeStarted;
 
-    // Detach while the import is paused.
+    // Detach while the blueprint write is genuinely pending.
     ctx.chatMetadata.functionlabScenarioDetached = true;
     ctx.chatMetadata.functionlabScenarioBinding = undefined;
 
