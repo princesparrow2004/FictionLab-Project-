@@ -49,6 +49,9 @@ function aliasOccurs(text, alias) {
     const needle = normalizeAlias(alias);
     return Boolean(needle && (" " + normalizeAlias(text) + " ").includes(" " + needle + " "));
 }
+function isClaimedCanonicalCharacterId(value) {
+    return typeof value === "string" && /^(?:char|character)[_:][a-z0-9:_-]+$/i.test(value.trim());
+}
 function uniqueRegistry(source) {
     if (!Array.isArray(source?.characterRegistry) || source.characterRegistryTrusted !== true) return null;
     const byId = new Map();
@@ -475,6 +478,7 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         kind,
         index,
         reason,
+        diagnosticReason: resolution?.status === "ambiguous" ? "ambiguous_character_candidate" : "unresolved_character_candidate",
         skippable: true,
         ...(bounded(candidate, 240) ? { candidate } : {}),
         ...(resolution?.reason ? { disambiguation: resolution.reason } : {}),
@@ -513,6 +517,9 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
         }
         const character = resolveCandidate(item.characterCandidate, checked.groups, sourceMap, disambiguationContext);
         if (!character.id) {
+            if (isClaimedCanonicalCharacterId(item.characterCandidate)) {
+                reject("observation", index, "observation-character-identity-mismatch"); continue;
+            }
             // An unresolvable ambiguous alias (zero prior unambiguous mentions
             // or a same-turn tie) or a genuinely unresolved candidate (unnamed
             // background NPC) skips ONLY this record as a structured warning
@@ -567,9 +574,11 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
                 ));
                 continue;
             }
-            // Claimed a known character ID that does not match the claim's
-            // reported speaker → fail closed (fabricated identity).
-            if (providerKnown) { reject("disclosure", index, "provider-or-recipient-identity-mismatch"); continue; }
+            // Claimed a known or canonical character ID that does not exist or
+            // does not match the claim's reported speaker → fail closed.
+            if (providerKnown || isClaimedCanonicalCharacterId(item.providerCandidate)) {
+                reject("disclosure", index, "provider-or-recipient-identity-mismatch"); continue;
+            }
             // Unresolvable ambiguous alias (no prior mention or same-turn tie)
             // or genuinely unresolved candidate (unnamed background NPC) →
             // skip ONLY this record as a structured warning, keep the chunk.
@@ -584,6 +593,9 @@ export async function validateProposedKnowledgeRecords(proposals, acceptedClaims
                 const unresolvedIndex = recipients.findIndex(result => !result.id);
                 const unresolvedCandidate = unresolvedIndex >= 0 ? item.recipientCandidates[unresolvedIndex] : undefined;
                 const unresolvedResult = unresolvedIndex >= 0 ? recipients[unresolvedIndex] : null;
+                if (isClaimedCanonicalCharacterId(unresolvedCandidate)) {
+                    reject("disclosure", index, "provider-or-recipient-identity-mismatch"); continue;
+                }
                 // Unresolvable ambiguous alias or unnamed background NPC → skip.
                 skipped.push(buildSkippedIdentityWarning(
                     "disclosure", index, "provider-or-recipient-identity-unresolved",

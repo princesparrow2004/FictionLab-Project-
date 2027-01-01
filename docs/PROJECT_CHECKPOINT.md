@@ -1,5 +1,14 @@
 # FictionLab Project Checkpoint
 
+## Live extraction fix: incidental candidate isolation & post-response error classification — 2027-01-01
+
+- **Bug A — Non-registry / incidental speaker candidates (`extension/conversation-memory-knowledge.js`, `extension/conversation-memory-profile.js`):**
+  - Added `isClaimedCanonicalCharacterId()` so falsely claimed canonical IDs (`char_*` / `character:*`) on observations, disclosure providers, or disclosure recipients still fail closed into `rejected` (`*-identity-mismatch`), while plain unresolved names/roles (such as incidental unnamed NPC `"Attendant"`) isolate and skip only that single record into `skipped` / `knowledgeSkipped` with structured `diagnosticReason` (`"unresolved_character_candidate"` or `"ambiguous_character_candidate"`).
+  - Updated `KNOWLEDGE_RESPONSE_INSTRUCTIONS` in `extension/conversation-memory-profile.js` to instruct the model that `characterCandidate`, `providerCandidate`, and `recipientCandidates` must refer to known/named characters rather than generic unnamed background roles (e.g., `"Attendant"`, `"Porter"`).
+- **Bug B — Post-response validation error misclassification (`extension/conversation-memory-profile.js`):**
+  - Updated `diagnosticMessage()` and `buildDiagnostic()` so errors thrown after a valid provider response (`phase === "parsing"` or `phase === "extraction"`) are never misclassified as `unknown-provider-error`: parsing errors classify as `invalid-response`, extraction errors without `code: "invalid-response"` classify as `post-response-validation-error`, and sanitized error messages/details (`validation`, `errorName`, `errorCode`) are preserved.
+- **Verification:** `node --check` passed on `extension/conversation-memory-knowledge.js` and `extension/conversation-memory-profile.js`; `node --test extension/tests/conversation-memory-knowledge.test.js extension/tests/conversation-memory-profile.test.js` = 98/98 passing (0 failed/skipped/cancelled/todo), including new coverage for the live `claim_1..claim_5` / `"Attendant"` disclosure case, fabricated canonical `char_*` IDs, and post-response extraction error classification. `origin/backup/pre-r3-prompt-assembler` verified untouched at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4`. Exact-SHA GitHub Actions CI verification follows push to `origin/main`.
+
 ## Core-file audit & full-history backward name disambiguation — 2027-01-01
 
 - Audited the 5 core files (`extension/index.js`, `extension/runtime-contract.js`, `extension/scenario-lock-store.js`, `extension/conversation-memory-profile.js`, `extension/conversation-memory-knowledge.js`) for chat/character switch races, storage/IndexedDB lock/rollback bugs, and overly rigid LLM extraction validation rules. `extension/scenario-lock-store.js` required no changes.

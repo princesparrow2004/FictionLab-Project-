@@ -1341,3 +1341,81 @@ test("buildDiagnostic does not coerce null or empty error status to HTTP 0", asy
     }
 });
 
+test("adapter isolates incidental 'Attendant' disclosure from finishReason STOP response while keeping claims and sibling observation", async () => {
+    const registry = [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross", "Julian"] }];
+    const sources = [
+        { messageId: "65ca5043-c0e2-45b6-a245-84b2c23f1742", sourceOrdinal: 0, chatId: "chat-a", branchId: "branch-a", sourceHash: "h0", role: "user", speaker: "Julian Cross", speakerId: "character:julian.png", speakerStatus: "resolved-from-host-registry", recipientId: null, characterRegistry: registry, characterRegistryTrusted: true, text: "Name: Julian Cross\nAge: 18\nTaking a standard war scholarship to Lunmere, he arrives on the island with 40 crowns saved from odd jobs." },
+        { messageId: "30f77b2e-cf2b-49dc-a908-ae476a331ddf", sourceOrdinal: 1, chatId: "chat-a", branchId: "branch-a", sourceHash: "h1", role: "assistant", speaker: "Julian Cross", speakerId: "character:julian.png", speakerStatus: "resolved-from-host-registry", recipientId: null, characterRegistry: registry, characterRegistryTrusted: true, text: "A porter seized his single trunk before he could object and hefted it toward the funicular steps" },
+        { messageId: "ddf1a951-6c3f-4294-83a7-41e206b0cbc2", sourceOrdinal: 2, chatId: "chat-a", branchId: "branch-a", sourceHash: "h2", role: "user", speaker: "Julian Cross", speakerId: "character:julian.png", speakerStatus: "resolved-from-host-registry", recipientId: null, characterRegistry: registry, characterRegistryTrusted: true, text: "\"How much?\" Julian asked, while pulling out his papers and handed them to the attendant." },
+        { messageId: "28eb0953-fddb-4745-8510-57908dff91bc", sourceOrdinal: 3, chatId: "chat-a", branchId: "branch-a", sourceHash: "h3", role: "assistant", speaker: "Attendant", speakerId: null, speakerStatus: "unresolved-host-identity", recipientId: "character:julian.png", characterRegistry: registry, characterRegistryTrusted: true, text: "[Attendant] (Bored, squinting at the page): \"Two bits the head, one bit a trunk. Scholarship letters ride same as anyone else.\"" }
+    ];
+    const ownedRanges = sources.map(s => ({ messageId: s.messageId, chatId: "chat-a", branchId: "branch-a", sourceHash: s.sourceHash, start: 0, end: s.text.length }));
+    const identity = { valid: true, scopeKind: "chat", scopeId: "chat-a", chatId: "chat-a", branchId: "branch-a", storageKey: "chat-a:branch-a" };
+    const h = harness({
+        sendRequest: () => Promise.resolve({
+            finishReason: "STOP",
+            content: JSON.stringify({
+                claims: [
+                    { id: "claim_1", kind: "fact", text: "Julian Cross is 18.", subject: "Julian Cross", certainty: "explicit", polarity: "affirmative", supportGroups: [[{ messageId: sources[0].messageId, evidenceQuote: "Name: Julian Cross\nAge: 18" }]] },
+                    { id: "claim_2", kind: "event", text: "Julian Cross arrives with 40 crowns.", subject: "Julian Cross", certainty: "explicit", polarity: "affirmative", supportGroups: [[{ messageId: sources[0].messageId, evidenceQuote: "Taking a standard war scholarship to Lunmere, he arrives on the island with 40 crowns saved from odd jobs." }]] },
+                    { id: "claim_3", kind: "event", text: "A porter seizes Julian's trunk.", subject: "Julian Cross", certainty: "explicit", polarity: "affirmative", supportGroups: [[{ messageId: sources[1].messageId, evidenceQuote: sources[1].text }]] },
+                    { id: "claim_4", kind: "event", text: "Julian hands his papers to the attendant and asks about the fare.", subject: "Julian Cross", certainty: "explicit", polarity: "affirmative", supportGroups: [[{ messageId: sources[2].messageId, evidenceQuote: sources[2].text }]] },
+                    { id: "claim_5", kind: "fact", text: "The attendant states the funicular fare.", subject: "Attendant", certainty: "explicit", polarity: "affirmative", supportGroups: [[{ messageId: sources[3].messageId, evidenceQuote: sources[3].text }]] }
+                ],
+                observations: [{
+                    claimId: "claim_4", characterCandidate: "Julian", mode: "participated",
+                    scope: "Julian hands his papers to the attendant and speaks to him.",
+                    limitations: [], supportGroups: [[{ messageId: sources[2].messageId, evidenceQuote: sources[2].text }]]
+                }],
+                disclosures: [{
+                    claimId: "claim_5", providerCandidate: "Attendant", recipientCandidates: ["Julian Cross"],
+                    channel: "spoken", supportGroups: [[{ messageId: sources[3].messageId, evidenceQuote: sources[3].text }]]
+                }],
+                knowledgeTransitions: []
+            })
+        })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const result = await h.adapter.requestMemory({
+        prompt: "extract", identity, sources, sourceFingerprint: "fp-attendant-live",
+        structured: true, ownedRanges
+    });
+    assert.equal(result.status, "success", JSON.stringify(result));
+    assert.equal(result.claims.length, 5);
+    assert.equal(result.knowledge.observations.length, 1);
+    assert.equal(result.knowledge.disclosures.length, 0);
+    assert.equal(result.knowledgeSkipped?.length, 1);
+    assert.equal(result.knowledgeSkipped[0].kind, "disclosure");
+    assert.equal(result.knowledgeSkipped[0].candidate, "Attendant");
+    assert.equal(result.knowledgeSkipped[0].diagnosticReason, "unresolved_character_candidate");
+});
+
+test("post-response validation/extraction error is never misclassified as unknown-provider-error", async () => {
+    const h = harness({
+        sendRequest: () => Promise.resolve({
+            finishReason: "STOP",
+            // Valid JSON root with a claims array containing a non-object element triggers
+            // a runtime TypeError inside extraction (proposal.sceneKey) without an error code.
+            content: JSON.stringify({ claims: [null], observations: [], disclosures: [], knowledgeTransitions: [] })
+        })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const ownedRanges = collected.sources.map(s => ({
+        messageId: s.messageId, chatId: h.identity.chatId, branchId: h.identity.branchId,
+        sourceHash: s.sourceHash, start: 0, end: s.text.length
+    }));
+    const result = await h.adapter.requestMemory({
+        prompt: "extract", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint + "-post-resp-err",
+        structured: true, ownedRanges
+    });
+    assert.notEqual(result.status, "unknown-provider-error");
+    assert.equal(result.status, "post-response-validation-error");
+    assert.equal(result.diagnostic.phase, "extraction");
+    assert.equal(result.diagnostic.code, "post-response-validation-error");
+    assert.equal(result.diagnostic.details?.validation, "post-response-extraction");
+    assert.match(result.diagnostic.message, /Post-response validation failed/i);
+});
+
+

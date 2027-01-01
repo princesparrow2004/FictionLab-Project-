@@ -328,10 +328,10 @@ Return one JSON object with exactly these top-level arrays: claims, observations
 Knowledge proposals are evidence-linked candidates only. Never infer that a character knows, witnessed, read, heard, received or acquired information from presence, role, speaker labels, addressee/recipient metadata, group membership, adjacency, chronology alone or model confidence. Never propose state "knows" or "unaware". Preserve uncertainty.
 
 Observation proposal shape:
-{"claimId":"the matching claims[].id from this same response (temporary reference)","characterCandidate":"name appearing in cited evidence","mode":"saw|heard|overheard|read|participated|explicitly-narrated","scope":"only the exact externally supported content","limitations":["explicitly supported limitation"],"supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
+{"claimId":"the matching claims[].id from this same response (temporary reference)","characterCandidate":"known/named character appearing in cited evidence (omit generic unnamed background roles such as Attendant or Porter)","mode":"saw|heard|overheard|read|participated|explicitly-narrated","scope":"only the exact externally supported content","limitations":["explicitly supported limitation"],"supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
 
 Disclosure proposal shape:
-{"claimId":"the matching claims[].id from this same response (temporary reference)","providerCandidate":"speaker name appearing in evidence","recipientCandidates":["one explicit recipient name"],"channel":"spoken|written|observed-action|explicitly-narrated","supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
+{"claimId":"the matching claims[].id from this same response (temporary reference)","providerCandidate":"known/named speaker appearing in evidence (do not emit generic unnamed background roles such as Attendant or Porter)","recipientCandidates":["one explicit known/named recipient name"],"channel":"spoken|written|observed-action|explicitly-narrated","supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
 
 Knowledge transition proposal shape:
 {"claimId":"the matching claims[].id from this same response (temporary reference)","characterCandidate":"character name appearing in cited evidence","state":"believes|suspects|mistaken|unknown","acquisition":{"kind":"observation|disclosure","characterCandidate":"the acquisition character name","supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]},"supportGroups":[[{"messageId":"source message ID","evidenceQuote":"exact source slice"}]]}
@@ -426,6 +426,7 @@ function diagnosticMessage(code, httpStatus, provider) {
         case "timeout": return "The provider request timed out.";
         case "cancelled": return "The provider request was cancelled.";
         case "invalid-response": return "The provider returned an invalid or unparseable response.";
+        case "post-response-validation-error": return "Post-response validation failed.";
         case "missing-profile": return "No Memory profile is selected.";
         case "unsupported-profile": return "The selected Memory profile is not supported for Memory generation.";
         case "manager-disabled": return "SillyTavern Connection Manager is not available.";
@@ -513,6 +514,8 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
     else if (rawCode === "unsupported-host-api") code = "unsupported-host-api";
     else if (rawCode === "invalid-response") code = "invalid-response";
     else if (rawCode === "profile-unavailable") code = "profile-unavailable";
+    else if (currentPhase === "parsing") code = "invalid-response";
+    else if (currentPhase === "extraction") code = "post-response-validation-error";
     else if (status === 401 || /invalid[_ -]?api[_ -]?key|unauthorized|authentication/i.test(rawCode)
         || /invalid[_ -]?api[_ -]?key|unauthorized|authentication|credential/i.test(message)) code = "authentication-failed";
     else if (status === 403 || /forbidden|permission[_ -]?denied|not[_ -]?authorized/i.test(rawCode)
@@ -531,14 +534,25 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
     else if (error?.name === "TypeError" && /fetch|network|socket/i.test(error?.message || "")) code = "network-error";
     else code = "unknown-provider-error";
 
+    const details = ["claim-source-evidence", "knowledge-plane"].includes(error?.details?.validation)
+        ? error.details
+        : ((currentPhase === "parsing" || currentPhase === "extraction")
+            ? {
+                validation: currentPhase === "extraction" ? "post-response-extraction" : "post-response-parsing",
+                errorName: sanitizeDiagnosticString(error?.name || "Error"),
+                ...(rawCode ? { errorCode: sanitizeDiagnosticString(rawCode) } : {})
+            }
+            : null);
+
     return {
         code,
         httpStatus: Number.isFinite(status) ? status : null,
         httpStatusText: null,
         phase: currentPhase,
         provider,
-        message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider) + (code === "invalid-response" && message ? " " + message : "")),
-        details: ["claim-source-evidence", "knowledge-plane"].includes(error?.details?.validation) ? error.details : null,
+        message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider) +
+            ((code === "invalid-response" || code === "post-response-validation-error") && message ? " " + message : "")),
+        details,
         retryable: RETRYABLE_CODES.has(code)
     };
 }

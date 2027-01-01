@@ -902,3 +902,116 @@ test("validateKnowledgePlane accepts concise summarized observation scope at dur
     assert.equal(durable.valid, true, JSON.stringify(durable.errors));
 });
 
+test("disclosure with unnamed incidental providerCandidate 'Attendant' is skipped while sibling observation and claims remain valid", async () => {
+    const m1 = source("65ca5043-c0e2-45b6-a245-84b2c23f1742", "Name: Julian Cross\nAge: 18\nTaking a standard war scholarship to Lunmere, he arrives on the island with 40 crowns saved from odd jobs.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross", "Julian"] }],
+        characterRegistryTrusted: true
+    });
+    const m2 = source("30f77b2e-cf2b-49dc-a908-ae476a331ddf", "A porter seized his single trunk before he could object and hefted it toward the funicular steps", 1, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross", "Julian"] }],
+        characterRegistryTrusted: true
+    });
+    const m3 = source("ddf1a951-6c3f-4294-83a7-41e206b0cbc2", "\"How much?\" Julian asked, while pulling out his papers and handed them to the attendant.", 2, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross", "Julian"] }],
+        characterRegistryTrusted: true
+    });
+    const m4 = source("28eb0953-fddb-4745-8510-57908dff91bc", "[Attendant] (Bored, squinting at the page): \"Two bits the head, one bit a trunk. Scholarship letters ride same as anyone else.\"", 3, {
+        speaker: "Attendant", speakerId: null, speakerStatus: "unresolved-host-identity",
+        recipientId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross", "Julian"] }],
+        characterRegistryTrusted: true
+    });
+    const sources = [m1, m2, m3, m4];
+    const ownedRanges = sources.map(src => owned(src));
+    const c1End = "Name: Julian Cross\nAge: 18".length;
+    const c2Start = m1.text.indexOf("Taking a standard");
+    const claim1 = { ...claim("claim_1", [[ref(m1, 0, c1End)]]), kind: "fact" };
+    const claim2 = claim("claim_2", [[ref(m1, c2Start, m1.text.length)]]);
+    const claim3 = claim("claim_3", [[ref(m2)]]);
+    const claim4 = claim("claim_4", [[ref(m3)]]);
+    const claim5 = { ...claim("claim_5", [[ref(m4)]]), kind: "fact", reportedSpeakerCharacterId: null, reportedSpeakerStatus: "unresolved-host-identity" };
+
+    const result = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: "claim_4",
+            characterCandidate: "Julian",
+            mode: "participated",
+            scope: "Julian hands his papers to the attendant and speaks to him.",
+            limitations: [],
+            supportGroups: proposalGroups([[ref(m3)]])
+        }],
+        disclosures: [{
+            claimId: "claim_5",
+            providerCandidate: "Attendant",
+            recipientCandidates: ["Julian Cross"],
+            channel: "spoken",
+            supportGroups: proposalGroups([[ref(m4)]])
+        }],
+        knowledgeTransitions: []
+    }, [claim1, claim2, claim3, claim4, claim5], identity, sources, ownedRanges);
+
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted.observations.length, 1);
+    assert.equal(result.accepted.observations[0].claimId, "claim_4");
+    assert.equal(result.accepted.observations[0].characterId, "character:julian.png");
+    assert.equal(result.accepted.disclosures.length, 0);
+    assert.equal(result.skipped.length, 1);
+    assert.equal(result.skipped[0].kind, "disclosure");
+    assert.equal(result.skipped[0].candidate, "Attendant");
+    assert.equal(result.skipped[0].diagnosticReason, "unresolved_character_candidate");
+    assert.match(result.skipped[0].reason, /identity-unresolved/);
+});
+
+test("falsely claimed canonical char_* IDs fail closed instead of skipping", async () => {
+    const src = source("m-fake-id", "char_fake_999 spoke to Julian Cross about the fare.", 0, {
+        speaker: "Julian Cross", speakerId: "character:julian.png",
+        recipientId: "character:julian.png",
+        characterRegistry: [{ id: "character:julian.png", name: "Julian Cross", aliases: ["Julian Cross"] }],
+        characterRegistryTrusted: true
+    });
+    const ev = claim("event-fake-id", [[ref(src)]]);
+    ev.reportedSpeakerCharacterId = "character:julian.png";
+    ev.reportedSpeakerStatus = "resolved-from-host-registry";
+
+    const obs = await validateProposedKnowledgeRecords({
+        observations: [{
+            claimId: ev.id, characterCandidate: "char_fake_999", mode: "saw",
+            scope: "char_fake_999 spoke", limitations: [], supportGroups: proposalGroups([[ref(src)]])
+        }],
+        disclosures: [], knowledgeTransitions: []
+    }, [ev], identity, [src], [owned(src)]);
+    assert.equal(obs.skipped.length, 0);
+    assert.equal(obs.rejected.length, 1);
+    assert.equal(obs.rejected[0].reason, "observation-character-identity-mismatch");
+
+    const prov = await validateProposedKnowledgeRecords({
+        observations: [],
+        disclosures: [{
+            claimId: ev.id, providerCandidate: "char_fake_999",
+            recipientCandidates: ["Julian Cross"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(src)]])
+        }],
+        knowledgeTransitions: []
+    }, [ev], identity, [src], [owned(src)]);
+    assert.equal(prov.skipped.length, 0);
+    assert.equal(prov.rejected.length, 1);
+    assert.equal(prov.rejected[0].reason, "provider-or-recipient-identity-mismatch");
+
+    const rec = await validateProposedKnowledgeRecords({
+        observations: [],
+        disclosures: [{
+            claimId: ev.id, providerCandidate: "Julian Cross",
+            recipientCandidates: ["char_fake_999"], channel: "spoken",
+            supportGroups: proposalGroups([[ref(src)]])
+        }],
+        knowledgeTransitions: []
+    }, [ev], identity, [src], [owned(src)]);
+    assert.equal(rec.skipped.length, 0);
+    assert.equal(rec.rejected.length, 1);
+    assert.equal(rec.rejected[0].reason, "provider-or-recipient-identity-mismatch");
+});
+
+
