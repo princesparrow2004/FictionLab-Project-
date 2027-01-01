@@ -167,18 +167,18 @@ function resolveHostSpeaker(message, role, identity, registry, options) {
 }
 
 function stripNonNarrativeMarkup(value) {
-    let text = String(value ?? "").replace(/<!--[\\s\\S]*?-->/gu, "");
+    let text = String(value ?? "").replace(/<!--[\s\S]*?-->/gu, "");
     // Match semantic control/reasoning element names, not individual preset tags.
     // This intentionally removes the entire block, including nested payloads.
     const nonNarrativeName = /(?:think|thought|reason|analysis|scratch|internal|tracker|status|metadata|meta|tool|function|easel|engine|render|ui|state|json)/iu;
-    const pairedElement = /<([A-Za-z][A-Za-z0-9:._-]*)(?:\\s[^<>]*?)?>([\\s\\S]*?)<\\/\\1\\s*>/giu;
+    const pairedElement = /<([A-Za-z][A-Za-z0-9:._-]*)(?:\s[^<>]*?)?>([\s\S]*?)<\/\1\s*>/giu;
     for (let pass = 0; pass < 8; pass++) {
         const next = text.replace(pairedElement, (whole, name) => nonNarrativeName.test(name) ? "" : whole);
         if (next === text) break;
         text = next;
     }
     // Strip remaining markup wrappers while retaining their narrative text.
-    return text.replace(/<\\/?[A-Za-z][A-Za-z0-9:._-]*(?:\\s[^<>]*?)?\\s*\\/?>/gu, "");
+    return text.replace(/<\/?[A-Za-z][A-Za-z0-9:._-]*(?:\s[^<>]*?)?\s*\/?>/gu, "");
 }
 
 function canonicalMemoryMessageText(message, role, index, chat, options) {
