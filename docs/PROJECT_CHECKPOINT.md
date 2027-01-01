@@ -1412,7 +1412,7 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 **Finding:** `enqueue(identity)` could call `pump()` while `pumpTask` was still active. If the active chunk completed and enqueued follow-up work during the current pump's finalization window, the enqueue reused the old promise. The old finalizer then set `pumpTask = null` without draining the remaining queue. A durable job could remain visibly queued without a provider request until another wakeup.
 
-**Correction:** `extension/conversation-memory-chunk-worker.js` now checks the queue and available concurrency after clearing `pumpTask` and schedules a follow-up pump when work remains. Enqueue-triggered pump rejections are reported instead of becoming unhandled promise rejections.
+**Correction:** `extension/conversation-memory-chunk-worker.js` now checks the queue and available concurrency after clearing `pumpTask` and schedules a follow-up pump when work remains. Enqueue-triggered pump rejections are reported instead of becoming unhandled promise rejections. It tracks identities in preparation so a dequeued job is reported as `planning-extraction`, not `idle`, while durable setup is pending.
 
 **Regression:** `extension/tests/conversation-memory-chunk-worker.test.js` adds a concurrency-one, multi-chunk test with immediately completing provider calls and asserts that every chunk reaches completion despite the enqueue/finalizer race.
 
