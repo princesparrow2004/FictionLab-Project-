@@ -1366,7 +1366,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const hierarchyValid = generatedHierarchy.length<=1000 && generatedHierarchy.every(item =>
                     item && typeof item.id==="string" && item.id.startsWith("memory-summary:") &&
                     ["scene","chapter","arc","volume"].includes(item.kind) && item.chatId===identity.chatId && item.branchId===identity.branchId &&
-                    item.sourceFingerprint===sourceFingerprint && item.pipelineVersion===pipelineVersion+"-hierarchy" &&
+                    item.sourceFingerprint===sourceFingerprint && item.pipelineVersion===pipelineVersion+"-hierarchy-narrative-v2" &&
                     typeof item.summary==="string" && item.summary.length>0 && item.summary.length<=6000 &&
                     typeof item.text==="string" && item.text===item.summary && item.modelVersion===MEMORY_MODEL_VERSION &&
                     Array.isArray(item.claimIds) && item.claimIds.length>0 && item.claimIds.every(id=>availableClaimIds.has(id)) &&
