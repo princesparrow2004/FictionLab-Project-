@@ -426,6 +426,7 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
         kind: "extract", sourceFingerprint: captured.sourceFingerprint,
         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
     });
+    let memoryResponse = null;
     const worker = createConversationMemoryChunkWorker({
         getContext: () => context,
         store: {
@@ -433,7 +434,14 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
             async readLedger() { return { status: "missing", record: null }; }
         },
         jobs, chunkStore,
-        profileAdapter: adapter,
+        profileAdapter: {
+            getSelection: () => adapter.getSelection(),
+            requestMemory: async args => {
+                memoryResponse = await adapter.requestMemory(args);
+                return memoryResponse;
+            },
+            requestHierarchy: args => adapter.requestHierarchy(args)
+        },
         concurrency: 1, leaseMs: 60000, timeoutMs: 30000
     });
     t.after(() => worker.stop());
@@ -445,6 +453,11 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
     assert.equal(status.state, "completed", JSON.stringify(status));
     assert.equal(memoryCalls, 1, "the Gemini STOP memory response must be parsed once");
     assert.equal(hierarchyCalls, 2, "scene and chapter hierarchy responses must pass through the production adapter");
+    assert.equal(memoryResponse.status, "success");
+    assert.equal(memoryResponse.claims.length, 5);
+    assert.equal(memoryResponse.knowledge.observations.length, 1);
+    assert.equal(memoryResponse.extractionPartial, undefined);
+    assert.equal(memoryResponse.extractionSkipped, undefined);
     const listedJobs = await jobs.list(identity);
     assert.equal(listedJobs.status, "valid");
     assert.equal(listedJobs.jobs[0].status, "completed");
