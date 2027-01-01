@@ -1649,4 +1649,14 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - Hierarchy summaries append known canonical message speakers as scene participants. The model is instructed to identify explicitly present/participating characters in natural prose and not count mere mentions as presence.
 - Retrieval, compaction validation and prompt dependency fencing no longer require a `verified` or `manual` grounding status. They continue to require structured records and source support; chat/branch identity, source fingerprint, erasure projection, exact source ranges and generation fencing remain enforced.
 - Bumped the hierarchy pipeline version so old tagged summaries are regenerated rather than silently reused. Added regression assertions for plain narrative summaries, speaker inclusion and compaction of source-backed legacy-unverified entries.
-- **Verification pending:** exact-SHA GitHub Actions must pass on the implementation commit before acceptance. Memory-panel copy and manual-review affordance remain a UI follow-up.
+- **Superseded:** the follow-up UI commit removed the manual-review affordance and verification-oriented reader labels; the acceptance record below is authoritative.
+
+
+## R6 narrative-memory simplification — accepted 2027-01-02
+
+- Summaries are natural-language narrative, not rendered claim ledgers. Bracketed source-attestation, certainty, polarity, relation, visibility and rumour labels are excluded from summary prose. The fallback summary projection uses plain text and real line breaks.
+- Extraction infers scene boundaries automatically from continuity, place, time, cast and situation changes, assigning stable scene/chapter keys without a user review step.
+- Hierarchy summaries cover important events, actions, dialogue, decisions, discoveries, relationships, consequences and unresolved threads. Known source speakers are appended as `Present in scene`; the model is instructed to separately list explicitly present non-speaking characters under `Other explicitly present`, excluding characters who are merely mentioned.
+- Source-backed entries are eligible for retrieval, compaction and summary projection when their exact source support remains current. A `verified` or `manual` status is no longer an eligibility gate. Edited entries do not receive a replacement `legacy-unverified` status, and previous entries are reused when their source message IDs and hashes still match.
+- Manual-review API and UI action were removed. Existing persisted status fields and the legacy `claims` storage array remain readable for backward compatibility; they do not control narrative inclusion or appear as claim-versus-fact labels in the Memory panel or AI summary text. Source identity, exact ranges/hashes, chat/branch isolation, erasure projection and generation fencing remain enforced.
+- **Exact-SHA verification:** implementation commit `f64bbb65cb7f7a18b8196f8181b2f687294b6b4c`; GitHub Actions run `53196635316` — success. All focused regression suites, full extension test suite, and JavaScript syntax check passed.
