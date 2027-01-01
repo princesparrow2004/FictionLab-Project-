@@ -42,6 +42,20 @@ function sourceTextMap(sources) {
     }]));
 }
 
+function sanitizeDiagnosticText(value, fallback = "", maxLength = 220) {
+    if (typeof value !== "string") return fallback;
+    let text = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+    text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+        .replace(/Authorization\s*:\s*\S+/gi, "Authorization: [redacted]")
+        .replace(/(?:sk-or-v1-|gsk-|sk-)[A-Za-z0-9_-]{16,}/g, "[redacted]")
+        .replace(/AIza[A-Za-z0-9_-]{20,}/g, "[redacted]")
+        .replace(/\b(api[_-]?key|apikey|access[_-]?token|secret|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+        .replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&\s]+/gi, "$1=[redacted]")
+        .trim();
+    if (!text) return fallback;
+    return text.length > maxLength ? text.slice(0, maxLength).replace(/\s+$/, "") + "…" : text;
+}
+
 /** Gate 3: durable, independently leased provider work for each planned chunk. */
 export function createConversationMemoryChunkWorker(options = {}) {
     const getContext = options.getContext;
@@ -276,21 +290,23 @@ export function createConversationMemoryChunkWorker(options = {}) {
 
     function buildTerminalRecord(code, retryable, diagnostic) {
         const normalizedCode = code || "unknown-provider-error";
+        const safeDiagnostic = diagnostic ? {
+            code: normalizedCode,
+            httpStatus: Number.isFinite(diagnostic.httpStatus) ? diagnostic.httpStatus : null,
+            httpStatusText: sanitizeDiagnosticText(diagnostic.httpStatusText, "", 80) || null,
+            phase: sanitizeDiagnosticText(diagnostic.phase, "worker", 40),
+            provider: sanitizeDiagnosticText(diagnostic.provider, "", 40) || null,
+            message: sanitizeDiagnosticText(diagnostic.message || diagnostic.detail, normalizedCode),
+            details: diagnostic.details || null,
+            retryable: diagnostic.retryable === true
+        } : null;
         return {
             state: normalizedCode === "cancelled" ? "cancelled" : (retryable ? "retry-scheduled" : "failed"),
             progress: null,
-            error: (diagnostic && diagnostic.message) || normalizedCode,
+            error: safeDiagnostic?.message || normalizedCode,
+            statusError: safeDiagnostic?.message || normalizedCode,
             errorCode: normalizedCode,
-            diagnostic: diagnostic ? {
-                code: diagnostic.code,
-                httpStatus: diagnostic.httpStatus,
-                httpStatusText: diagnostic.httpStatusText,
-                phase: diagnostic.phase,
-                provider: diagnostic.provider,
-                message: diagnostic.message,
-                details: diagnostic.details || null,
-                retryable: diagnostic.retryable
-            } : null
+            diagnostic: safeDiagnostic
         };
     }
 
@@ -329,7 +345,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
             try { await chunkStore.cleanupGeneration(session.identity, session.generationId); }
             catch (error) { report(error?.code || "storage-error", session.identity); }
             try {
-                await jobs.fail(session.identity, session.job.jobId, session.job.leaseToken, record.errorCode, { retryable });
+                await jobs.fail(session.identity, session.job.jobId, session.job.leaseToken, record.errorCode, {
+                    retryable, diagnosticMessage: record.diagnostic?.message || null
+                });
             } catch (error) { report(error?.code || "storage-error", session.identity); }
             // Only update lastTerminal and clear retry timers if no newer session
             // epoch owns this identity.
@@ -495,8 +513,13 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 report("provider-aborted", identity);
                 await failSession(session, "provider-aborted", false, abortDiagnostic);
             } else if (!retryable) {
-                const errDiagnostic = error?.diagnostic || null;
-                const sessionCode = (errDiagnostic && errDiagnostic.code) || code;
+                const sessionCode = error?.diagnostic?.code || code;
+                const errDiagnostic = error?.diagnostic || {
+                    code: sessionCode,
+                    message: sanitizeDiagnosticText(error?.message, "Chunk validation or publication failed (" + sessionCode + ")."),
+                    phase: error?.code === "invalid-chunk-result" ? "persistence" : "worker",
+                    provider: null, retryable: false, details: null
+                };
                 claimSessionTerminal(session, sessionCode, false, errDiagnostic);
                 abortSession(session, sessionCode === "cancelled" ? "cancelled" : "generation-failed");
                 try {
@@ -820,8 +843,9 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     if (failedJobs.length > 0) {
                         const latest = failedJobs[0];
                         const errorCode = latest.lastErrorCode || "unknown";
-                        return { state: "failed", progress: null, error: errorCode, errorCode,
-                            diagnostic: { code: errorCode, message: errorCode, phase: "unknown",
+                        const message = sanitizeDiagnosticText(latest.lastErrorMessage, errorCode);
+                        return { state: "failed", progress: null, error: message, statusError: message, errorCode,
+                            diagnostic: { code: errorCode, message, phase: "persisted",
                                 provider: null, retryable: RETRYABLE.has(errorCode), details: null,
                                 httpStatus: null, httpStatusText: null } };
                     }
