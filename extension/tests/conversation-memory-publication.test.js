@@ -228,8 +228,11 @@ test("completion barrier resolves an earlier observation into a later cross-chun
     const text = Array.from({ length: 120 }, (_, index) =>
         "Mira opened vault segment " + String(index).padStart(3, "0") +
         "; Mira still remembers the silver key and the eastern passage. ").join("");
-    const h = await makeHarness({ manualClaim: false, text, crossChunkAcquisition: true });
-    assert.ok(h.planned.chunks.length >= 2);
+    const h = await makeHarness({
+        manualClaim: false, text, crossChunkAcquisition: true, maxPromptCharacters: 8000
+    });
+    assert.equal(h.planned.chunks.length, 2,
+        "this fixture intentionally spans exactly two owner chunks");
     const result = await publish(h);
     assert.equal(result.status, "published");
     const saved = await h.memory.read(h.identity);
