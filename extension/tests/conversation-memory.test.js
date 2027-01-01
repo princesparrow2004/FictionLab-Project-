@@ -1282,7 +1282,7 @@ test("canonical Memory sources apply SillyTavern prompt regex cleaning and remov
     const context = {
         chatId: "regex-cleaning-chat", characterId: 0, characters: [{ avatar: "regex-cleaning.png" }],
         chatMetadata: { integrity: "regex-cleaning-branch" },
-        chat: [{ mes: 'The story begins.\\n<build>The city is still being built.</build>\\n<custom_thinking_panel>private payload</custom_thinking_panel><custom_thinking_panel><custom_thinking_panel>nested private payload</custom_thinking_panel>more private</custom_thinking_panel>\\n<!-- tracker comment -->\\n<scene_tracker>huge tracker payload</scene_tracker>\\nThe door opens.',
+        chat: [{ mes: 'The story begins.\\n<build>The city is still being built.</build>\\n<custom_thinking_panel>private payload</custom_thinking_panel><custom_thinking_panel><custom_thinking_panel>nested private payload</custom_thinking_panel>more private</custom_thinking_panel>\\n<!-- tracker comment -->\\n<scene_tracker>huge tracker payload</scene_tracker>\\n<fengine>engine reasoning payload</fengine><sola_easel>rendering panel payload</sola_easel>\\nThe door opens.',
             is_user: false, name: "Julian", extra: { fictionlabMemorySourceId: "regex-cleaning-source" } }]
     };
     const identity = resolveConversationMemoryIdentity(context);
@@ -1303,6 +1303,8 @@ test("canonical Memory sources apply SillyTavern prompt regex cleaning and remov
     assert.equal(captured.sources[0].text.includes("more private"), false);
     assert.equal(captured.sources[0].text.includes("tracker comment"), false);
     assert.equal(captured.sources[0].text.includes("huge tracker payload"), false);
+    assert.equal(captured.sources[0].text.includes("engine reasoning payload"), false);
+    assert.equal(captured.sources[0].text.includes("rendering panel payload"), false);
     assert.equal(captured.sources[0].text.includes("The door opens."), true);
     const withoutRegex = await collectConversationSources(context.chat, identity, context);
     assert.notEqual(captured.sources[0].sourceHash, withoutRegex.sources[0].sourceHash);
