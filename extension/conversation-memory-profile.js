@@ -713,7 +713,35 @@ export function createMemoryProfileAdapter({
         return settings;
     }
 
-    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkLeaseToken, timeoutMs: requestTimeoutMs, structured = false, ownedRanges = [], priorClaims = [] } = {}) {
+    /**
+     * Derives deterministic, conversation-scoped, chunk-context-derived fallback
+     * hierarchy keys for claims the provider did not populate. Fallback keys are
+     * generated here from the chat/branch identity plus the chunk's owned source
+     * ranges, so they are retry-stable and collision-resistant across
+     * conversations and retries. Never trusts LLM-invented IDs: explicitly
+     * supplied (even malformed) hierarchy values are left untouched for
+     * downstream validation to accept or reject.
+     */
+    async function deriveFallbackHierarchyKeys(identity, { chunkId, chunkOrdinal, ownedRanges = [] } = {}) {
+        const conversationScope = [
+            String(identity?.chatId ?? ""),
+            String(identity?.branchId ?? "")
+        ].join("::");
+        const chunkContext = [
+            String(chunkId ?? ""),
+            String(Number.isSafeInteger(chunkOrdinal) ? chunkOrdinal : 0)
+        ].join(":");
+        const owned = (Array.isArray(ownedRanges) ? ownedRanges : [])
+            .map(range => [String(range?.messageId ?? ""), String(range?.start ?? ""), String(range?.end ?? "")].join(":"))
+            .join("|");
+        const digest = await sha256Hex([conversationScope, chunkContext, owned].join("::"));
+        return {
+            sceneKey: "fl-scene:" + digest.slice(0, 32),
+            chapterKey: "fl-chapter:" + digest.slice(32, 64)
+        };
+    }
+
+    async function requestMemory({ prompt, identity, sources, sourceFingerprint, signal, generationId, chunkId, chunkOrdinal, chunkLeaseToken, timeoutMs: requestTimeoutMs, structured = false, ownedRanges = [], priorClaims = [] } = {}) {
         if (!identity?.valid || typeof identity.chatId !== "string" || typeof sourceFingerprint !== "string" || !Array.isArray(sources)) {
             return { status: "invalid-request", error: "A valid chat identity, source fingerprint and source snapshot are required." };
         }
@@ -794,16 +822,28 @@ export function createMemoryProfileAdapter({
                     throw Object.assign(new Error("Legacy claim-only requests cannot publish knowledge-plane records."), { code: "invalid-response" });
                 }
                 phase = "extraction";
+                // Generate deterministic, conversation-scoped, chunk-context-derived
+                // fallback hierarchy keys at the trusted adapter boundary for any
+                // claim the provider did not populate. Explicitly supplied hierarchy
+                // values (even malformed ones) are preserved for downstream
+                // validation; only missing/empty keys receive a fallback.
+                const fallbackKeys = await deriveFallbackHierarchyKeys(identity, { chunkId, chunkOrdinal, ownedRanges });
+                const hasExplicitKey = value => typeof value === "string" && value.trim().length > 0;
+                const proposals = parsed.claims.map(proposal => ({
+                    ...proposal,
+                    sceneKey: hasExplicitKey(proposal.sceneKey) ? proposal.sceneKey : fallbackKeys.sceneKey,
+                    chapterKey: hasExplicitKey(proposal.chapterKey) ? proposal.chapterKey : fallbackKeys.chapterKey
+                }));
                 const grounded = structured
-                    ? await validateStructuredMemoryClaims(parsed.claims, sources, identity, ownedRanges, priorClaims)
+                    ? await validateStructuredMemoryClaims(proposals, sources, identity, ownedRanges, priorClaims)
                     : await validateGroundedMemoryClaims(parsed.claims, sources, identity);
-                if (grounded.rejected.length || grounded.accepted.length !== parsed.claims.length) {
+                if (grounded.rejected.length || grounded.accepted.length !== proposals.length) {
                     const rejectionDetails = grounded.rejected.slice(0, 20).map(item =>
                         "claim[" + item.index + "]" + (item.id ? " id=" + String(item.id).slice(0, 100) : "") +
                         ": " + (Array.isArray(item.errors) ? item.errors : ["unspecified validation failure"]).join("; ")
                     ).join(" | ");
                     const detail = rejectionDetails || "The validator accepted " + grounded.accepted.length +
-                        " of " + parsed.claims.length + " claims.";
+                        " of " + proposals.length + " claims.";
                     console.warn("[FictionLab] Structured memory claim validation rejected provider claims.", grounded.rejected);
                     throw Object.assign(new Error("Memory source/evidence validation rejected " +
                         grounded.rejected.length + " claim(s): " + detail), {
@@ -820,7 +860,7 @@ export function createMemoryProfileAdapter({
                         observations: parsed.observations,
                         disclosures: parsed.disclosures,
                         knowledgeTransitions: parsed.knowledgeTransitions
-                    }, parsed.claims, grounded.accepted)
+                    }, proposals, grounded.accepted)
                     : { observations: [], disclosures: [], knowledgeTransitions: [] };
                 const knowledge = await validateProposedKnowledgeRecords(normalizedKnowledge,
                     grounded.accepted, identity, sources, ownedRanges);

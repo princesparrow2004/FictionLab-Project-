@@ -721,6 +721,22 @@ export function renderScenarioViewInto(container, source, context, store) {
                     const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
                     if (!record) throw new Error("Unknown record ID.");
                     container.insertAdjacentHTML("beforeend", renderEntryEditor({ mode: "edit", record, types: FICTIONLAB_RECORD_TYPES }));
+                    // Wait for the Edit Entry form to mount in the DOM, then
+                    // smoothly scroll the drawer's scroll container so the form
+                    // is visible without moving the background SillyTavern page.
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    const editor = container.querySelector("#fl-entry-editor");
+                    const panel = document.getElementById("fl-runtime-panel");
+                    if (editor && panel) {
+                        const editorRect = editor.getBoundingClientRect();
+                        const panelRect = panel.getBoundingClientRect();
+                        const editorTop = editorRect.top - panelRect.top + panel.scrollTop;
+                        const editorBottom = editorRect.bottom - panelRect.top + panel.scrollTop;
+                        const alreadyVisible = editorTop >= 0 && editorBottom <= panelRect.height;
+                        if (!alreadyVisible) {
+                            panel.scrollTo({ top: editorTop, behavior: "smooth" });
+                        }
+                    }
                     return;
                 }
                 if (action === "close-editor" || action === "cancel-delete") {

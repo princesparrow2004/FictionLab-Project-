@@ -1421,3 +1421,42 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 
 **Final source/test verification:** run #1786 checked out `646171d0aebe3740f76f0b9541ea9cc7684bbe72` exactly and passed 1,086/1,086 tests, zero failures. This run includes startup/detach race handling, complete blueprint/sidecar rollback snapshots, durable backup-restore metadata rollback, same-chat import serialization, scope-aware scenario locks, the R6 chunk-worker pump restart, and preflight status reporting. The remaining acceptance boundary is live host/provider/Android and R5 visual parity.
+
+
+## R6/R4B corrective implementation — Memory generation bug fixes — 2027-01-01
+
+**Status:** IMPLEMENTED on `main` at baseline `b7862456b0a795902d06411676a228359d99fceb`, worked directly on `main` (no branches); `backup/pre-r3-prompt-assembler` verified unchanged at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` before and after implementation. All existing safeguards preserved (structured evidence validation, source fingerprints, chat/branch isolation, revision/lease fencing, erasure ledger, atomic publication, independent Memory profile isolation).
+
+**Four live-testing bugs fixed:**
+
+1. **Stable sceneKey and chapterKey required** — `extension/conversation-memory-profile.js`: added `deriveFallbackHierarchyKeys()` at the trusted adapter boundary (`requestMemory`). Before structured validation, any provider claim missing `sceneKey`/`chapterKey` receives a deterministic, conversation-scoped, chunk-context-derived, retry-stable fallback key (`fl-scene:<sha256 hex>`, `fl-chapter:<sha256 hex>`) derived from chatId+branchId+chunkId+chunkOrdinal+owned source ranges. Explicitly supplied hierarchy values (even malformed ones) are preserved for downstream validation; the validator is not weakened. `mapProviderKnowledgeClaimReferences` now receives the fallback-enriched `proposals` (not raw `parsed.claims`) so `sceneKey.trim()`/`chapterKey.trim()` never throw on undefined keys.
+
+2. **Working progression bar** — `extension/conversation-memory-ui.js` + `extension/style.css`: `renderExecutionStatus()` now wires a real progress bar (fill width + percentage label) to authoritative chunk/job progress state. `queued` and first-chunk-in-flight render indeterminate; subsequent chunks render `completed/total`; completion renders 100%; failure/cancellation stops with the actual error. Retried chunks are not double-counted (completed reflects persisted results).
+
+3. **Stale "already in progress" notice on terminal failure** — `extension/conversation-memory-ui.js`: `refreshExecutionStatus()` clears `notice` whenever execution reaches a terminal state (`failed`/`cancelled`/`completed`), and stops polling. A `statusEpoch` guard plus terminal-state regression protection prevents stale asynchronous polling responses from overwriting newer terminal states.
+
+4. **Auto-scroll when opening Edit Entry** — `extension/index.js`: after inserting the Edit Entry editor dialog, waits for it to mount (`requestAnimationFrame`), then smoothly scrolls the drawer scroll container (`#fl-runtime-panel`) so the form is visible, without scrolling the background SillyTavern page and without scrolling when already visible.
+
+**Files modified (6):**
+- `extension/conversation-memory-profile.js` — bug 1 (fallback hierarchy keys at adapter boundary)
+- `extension/conversation-memory-ui.js` — bugs 2 & 3 (progress bar, terminal notice clearing, stale-poll guard)
+- `extension/index.js` — bug 4 (Edit Entry auto-scroll)
+- `extension/style.css` — progress bar fill/indeterminate styles
+- `extension/tests/conversation-memory-profile.test.js` — +5 bug 1 regression tests (fallback generation, explicit preservation, malformed rejection, cross-conversation isolation, deterministic retry)
+- `extension/tests/conversation-memory-ui.test.js` — +8 bug 2/3 regression tests (progress bar width/pct, indeterminate queued/first-chunk, 100% completion, cancelled error, notice cleared on failure/completion, stale-poll non-regression)
+
+**New tests:** 13 total regression tests.
+
+**Regression coverage:** malformed hierarchy input; explicit hierarchy preservation; deterministic retry behavior; cross-conversation key isolation; concurrency and out-of-order status updates for progress; terminal failure and completion both clear stale notices.
+
+**Local verification:** `node --check` on all modified JavaScript files passed. Targeted suites: `conversation-memory-profile.test.js` 58/58 passing; `conversation-memory-ui.test.js` 16/16 passing. Full suite not run locally per checkpoint policy (1,086-test suite executed via GitHub Actions).
+
+**Known limitations / deviations from live evidence:**
+- Bug 4 (drawer auto-scroll) requires a live SillyTavern DOM; structural correctness is verified by code inspection and syntax check.
+- Live SillyTavern provider extraction (37-claim live test referenced in the assignment) remains a host/device verification step deferred until after this checkpoint.
+- Exact-SHA GitHub Actions verification is pending push to `main`.
+
+**Repository:** `princesparrow2004/FictionLab-Project-`
+**Branch:** `main`
+**Implementation SHA:** pending push to `main` (baseline `b7862456b0a795902d06411676a228359d99fceb`)
+**Protected backup:** `backup/pre-r3-prompt-assembler` at `a269b3c16aa1c09efc79e5d09001d4e43442b3b4` — verified unchanged, never modified/merged/pushed.

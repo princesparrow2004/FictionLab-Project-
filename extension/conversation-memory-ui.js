@@ -80,12 +80,28 @@ function renderExecutionStatus(status, memory) {
     const error = status.error || null;
     const diagnostic = status.diagnostic || null;
     let progressHtml = "";
-    if (progress && typeof progress === "object" && Number.isFinite(progress.completed) && Number.isFinite(progress.total) && progress.total > 0) {
-        const pct = Math.round((progress.completed / progress.total) * 100);
-        progressHtml = `<span class="fl-memory-progress" aria-label="${escapeHtml(stateLabel)} progress">${escapeHtml(pct)}%</span>`;
+    const hasProgress = progress && typeof progress === "object" && Number.isFinite(progress.completed) && Number.isFinite(progress.total) && progress.total > 0;
+    if (hasProgress || state === "queued" || state === "completed") {
+        const completed = hasProgress ? progress.completed : 0;
+        const total = hasProgress ? progress.total : 0;
+        const running = hasProgress ? progress.running : 0;
+        const waiting = hasProgress ? progress.waiting : 0;
+        // First chunk in flight is an active indeterminate step; subsequent
+        // chunks report completed/total. Completion is 100%. Retried chunks are
+        // not double-counted because completed reflects persisted chunk results.
+        const isFirstChunkActive = completed === 0 && (running > 0 || waiting > 0);
+        const isIndeterminate = state === "queued" || isFirstChunkActive;
+        let pct = 0;
+        if (state === "completed") pct = 100;
+        else if (!isIndeterminate && total > 0) pct = Math.round((completed / total) * 100);
+        const indeterminateClass = isIndeterminate ? " fl-memory-progress-indeterminate" : "";
+        const pctText = isIndeterminate ? "—" : String(pct) + "%";
+        progressHtml = `<span class="fl-memory-progress" aria-label="${escapeHtml(stateLabel)} progress">
+            <span class="fl-memory-progress-bar"><span class="fl-memory-progress-fill${indeterminateClass}" style="width: ${pct}%"></span></span>
+            <span class="fl-memory-progress-pct">${escapeHtml(pctText)}</span></span>`;
     }
     let errorHtml = "";
-    if (error && status.state === "failed") {
+    if (error && (status.state === "failed" || status.state === "cancelled")) {
         // Surface the sanitized human-readable diagnostic message when available,
         // otherwise fall back to the stored error code text. Never show both raw
         // code fragments concatenated together.
@@ -185,7 +201,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
     if (typeof getContext !== "function" || !store) throw new Error("Conversation Memory UI requires the existing context and persistent store.");
     let state = { status: "loading", identity: null, memory: null, sources: [], error: "", notice: "", execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: false, busy: false };
     let busy = false, render = () => {}, refreshEpoch = 0, operationEpoch = 0;
-    let pollTimer = null, pollEpoch = 0;
+    let pollTimer = null, pollEpoch = 0, statusEpoch = 0;
     const resolvedPollIntervalMs = Number.isFinite(Number(pollIntervalMs)) && Number(pollIntervalMs) > 0
         ? Number(pollIntervalMs) : 1000;
     const identityNow = () => resolveConversationMemoryIdentity(getContext() || {});
@@ -211,17 +227,29 @@ export function createConversationMemoryController({ getContext, store, onStatus
     }
     async function refreshExecutionStatus(identity) {
         if (!runtime || typeof runtime.getStatus !== "function") return;
+        // Each refresh takes an epoch so a stale asynchronous response cannot
+        // overwrite a newer terminal state once a subsequent refresh has begun.
+        const epoch = ++statusEpoch;
         try {
             // runtime.getStatus is async: await the real worker state instead of
             // interpreting a pending Promise as idle.
             const status = await runtime.getStatus(identity);
             if (!isCurrent(identity)) return;
-            publish({ ...state, execution: {
-                state: status.state || "idle",
+            if (epoch !== statusEpoch) return;
+            const incomingState = status.state || "idle";
+            const isTerminal = TERMINAL_EXECUTION_STATES.has(incomingState);
+            // Never let a stale non-terminal response regress an already-terminal state.
+            if (TERMINAL_EXECUTION_STATES.has(state.execution.state) && !isTerminal) return;
+            const executionPatch = {
+                state: incomingState,
                 progress: status.progress || null,
                 error: status.error || null,
                 diagnostic: status.diagnostic || null
-            }, automaticGeneration: status.automaticGeneration !== false });
+            };
+            // Clear stale "already in progress" notices whenever a job reaches a
+            // terminal state so the UI never shows an outdated in-progress banner.
+            const noticePatch = isTerminal ? { notice: "" } : {};
+            publish({ ...state, execution: executionPatch, ...noticePatch, automaticGeneration: status.automaticGeneration !== false });
         } catch { /* status reads are advisory only */ }
     }
 

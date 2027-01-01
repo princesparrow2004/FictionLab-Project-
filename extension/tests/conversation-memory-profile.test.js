@@ -495,6 +495,130 @@ test("duplicate requests for the same chat/source fingerprint share one provider
     assert.equal((await second).status, "success");
 });
 
+function structuredOwnedRanges(collected, identity) {
+    return collected.sources.map(source => ({
+        messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: identity.chatId, branchId: identity.branchId,
+        start: 0, end: source.text.length, sourceOrdinal: source.sourceOrdinal
+    }));
+}
+
+function structuredClaim(source, identity, overrides = {}) {
+    return {
+        id: "claim-1", kind: "fact", text: "Alice lives in Oslo.",
+        certainty: "explicit", polarity: "affirmative",
+        supportGroups: [[{ messageId: source.messageId, sourceHash: source.sourceHash,
+            chatId: identity.chatId, branchId: identity.branchId,
+            evidenceQuote: "Alice lives in Oslo." }]],
+        ...overrides
+    };
+}
+
+test("adapter generates deterministic fallback sceneKey/chapterKey when provider omits them (structured)", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({ claims: [structuredClaim(collected.sources[0], h.identity)] }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const ownedRanges = structuredOwnedRanges(collected, h.identity);
+    const result = await h.adapter.requestMemory({
+        prompt: "return claims", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges
+    });
+    assert.equal(result.status, "success");
+    assert.equal(result.claims.length, 1);
+    assert.ok(result.claims[0].sceneKey, "fallback sceneKey must be generated");
+    assert.ok(result.claims[0].chapterKey, "fallback chapterKey must be generated");
+    assert.match(result.claims[0].sceneKey, /^fl-scene:[0-9a-f]{32}$/);
+    assert.match(result.claims[0].chapterKey, /^fl-chapter:[0-9a-f]{32}$/);
+});
+
+test("adapter preserves explicitly supplied sceneKey/chapterKey (structured)", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({ claims: [structuredClaim(collected.sources[0], h.identity, {
+            sceneKey: "explicit-scene", chapterKey: "explicit-chapter"
+        })] }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const ownedRanges = structuredOwnedRanges(collected, h.identity);
+    const result = await h.adapter.requestMemory({
+        prompt: "return claims", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges
+    });
+    assert.equal(result.status, "success");
+    assert.equal(result.claims[0].sceneKey, "explicit-scene");
+    assert.equal(result.claims[0].chapterKey, "explicit-chapter");
+});
+
+test("adapter rejects malformed explicitly supplied sceneKey (structured)", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({ claims: [structuredClaim(collected.sources[0], h.identity, {
+            sceneKey: "x".repeat(200), chapterKey: "explicit-chapter"
+        })] }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const ownedRanges = structuredOwnedRanges(collected, h.identity);
+    const result = await h.adapter.requestMemory({
+        prompt: "return claims", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges
+    });
+    assert.equal(result.status, "invalid-response");
+    assert.ok(result.diagnostic.details.rejected.some(item =>
+        item.errors.some(error => error.includes("Stable sceneKey and chapterKey are required") ||
+            error.includes("Optional hierarchy grouping key is malformed"))),
+        "malformed sceneKey must be rejected: " + JSON.stringify(result.diagnostic.details.rejected));
+});
+
+test("adapter fallback keys are isolated across conversations (structured)", async () => {
+    const makeHarnessForChat = (chatId, branchId) => {
+        const h = harness();
+        h.identity = resolveConversationMemoryIdentity({ chatId, characterId: 0, characters: [{ avatar: "a.png" }], chatMetadata: { integrity: branchId } });
+        h.chat = [{ mes: "Alice lives in Oslo.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } }];
+        h.ready = collectConversationSources(h.chat, h.identity).then(result => { h.sourceHash = result.sources[0].sourceHash; return result; });
+        return h;
+    };
+    const hA = makeHarnessForChat("chat-A", "branch-A");
+    const hB = makeHarnessForChat("chat-B", "branch-B");
+    await hA.adapter.selectProfile("memory-profile");
+    await hB.adapter.selectProfile("memory-profile");
+    const [collectedA, collectedB] = await Promise.all([hA.ready, hB.ready]);
+    const ownedRangesA = structuredOwnedRanges(collectedA, hA.identity);
+    const ownedRangesB = structuredOwnedRanges(collectedB, hB.identity);
+    hA.service.sendRequest = async () => ({ content: JSON.stringify({ claims: [structuredClaim(collectedA.sources[0], hA.identity)] }) });
+    hB.service.sendRequest = async () => ({ content: JSON.stringify({ claims: [structuredClaim(collectedB.sources[0], hB.identity)] }) });
+    const resultA = await hA.adapter.requestMemory({
+        prompt: "return claims", identity: hA.identity, sources: collectedA.sources,
+        sourceFingerprint: collectedA.sourceFingerprint, structured: true, ownedRanges: ownedRangesA
+    });
+    const resultB = await hB.adapter.requestMemory({
+        prompt: "return claims", identity: hB.identity, sources: collectedB.sources,
+        sourceFingerprint: collectedB.sourceFingerprint, structured: true, ownedRanges: ownedRangesB
+    });
+    assert.equal(resultA.status, "success");
+    assert.equal(resultB.status, "success");
+    assert.notEqual(resultA.claims[0].sceneKey, resultB.claims[0].sceneKey, "cross-conversation sceneKey isolation");
+    assert.notEqual(resultA.claims[0].chapterKey, resultB.claims[0].chapterKey, "cross-conversation chapterKey isolation");
+});
+
+test("adapter fallback keys are deterministic and retry-stable across repeated requests (structured)", async () => {
+    const h = harness({
+        sendRequest: async () => ({ content: JSON.stringify({ claims: [structuredClaim(collected.sources[0], h.identity)] }) })
+    });
+    await h.adapter.selectProfile("memory-profile");
+    const collected = await h.ready;
+    const ownedRanges = structuredOwnedRanges(collected, h.identity);
+    const args = { prompt: "return claims", identity: h.identity, sources: collected.sources,
+        sourceFingerprint: collected.sourceFingerprint, structured: true, ownedRanges };
+    const result1 = await h.adapter.requestMemory(args);
+    const result2 = await h.adapter.requestMemory(args);
+    assert.equal(result1.status, "success");
+    assert.equal(result2.status, "success");
+    assert.equal(result1.claims[0].sceneKey, result2.claims[0].sceneKey, "retry-stable sceneKey");
+    assert.equal(result1.claims[0].chapterKey, result2.claims[0].chapterKey, "retry-stable chapterKey");
+});
+
 test("malformed or stale-evidence responses are rejected before any memory commit", async () => {
     const h = harness({ sendRequest: () => Promise.resolve({ content: "not-json" }) });
     await h.adapter.selectProfile("memory-profile");

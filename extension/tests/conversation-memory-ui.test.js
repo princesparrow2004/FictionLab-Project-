@@ -223,3 +223,126 @@ test("execution status renders a single Failed prefix and safely escapes diagnos
     assert.doesNotMatch(markup, /<provider>/);
     assert.match(markup, /claim\[0\]: Evidence evidenceQuote has no unique exact match/);
 });
+
+test("execution status renders a progress bar with width and percentage from chunk state", () => {
+    const context = makeContext("ui-progress", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, sources: [], memory: createEmptyConversationMemory(identity),
+        execution: { state: "extracting-chunks", progress: { completed: 2, total: 5, running: 0, waiting: 0, failed: 0, planned: 0 }, error: null },
+        automaticGeneration: true, profileSupported: true
+    });
+    assert.match(markup, /fl-memory-progress-bar/);
+    assert.match(markup, /fl-memory-progress-fill/);
+    assert.match(markup, /style="width: 40%"/);
+    assert.match(markup, /fl-memory-progress-pct">40%<\/span>/);
+});
+
+test("execution status shows indeterminate progress for queued state", () => {
+    const context = makeContext("ui-queued", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, sources: [], memory: createEmptyConversationMemory(identity),
+        execution: { state: "queued", progress: null, error: null },
+        automaticGeneration: true, profileSupported: true
+    });
+    assert.match(markup, /fl-memory-progress-indeterminate/);
+    assert.match(markup, /fl-memory-progress-pct">—<\/span>/);
+});
+
+test("execution status shows indeterminate progress for first chunk in flight", () => {
+    const context = makeContext("ui-first-chunk", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, sources: [], memory: createEmptyConversationMemory(identity),
+        execution: { state: "extracting-chunks", progress: { completed: 0, total: 5, running: 1, waiting: 0, failed: 0, planned: 0 }, error: null },
+        automaticGeneration: true, profileSupported: true
+    });
+    assert.match(markup, /fl-memory-progress-indeterminate/);
+});
+
+test("execution status shows 100% progress on completion", () => {
+    const context = makeContext("ui-complete", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, sources: [], memory: createEmptyConversationMemory(identity),
+        execution: { state: "completed", progress: null, error: null },
+        automaticGeneration: true, profileSupported: true
+    });
+    assert.match(markup, /style="width: 100%"/);
+    assert.match(markup, /fl-memory-progress-pct">100%<\/span>/);
+});
+
+test("execution status renders error for cancelled terminal state", () => {
+    const context = makeContext("ui-cancelled", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({
+        status: "ready", identity, sources: [], memory: createEmptyConversationMemory(identity),
+        execution: { state: "cancelled", error: "cancelled by user", errorCode: "cancelled" },
+        automaticGeneration: true, profileSupported: true
+    });
+    assert.match(markup, /fl-memory-error/);
+    assert.match(markup, /cancelled by user/);
+});
+
+test("UI clears the already-in-progress notice on terminal failure", async () => {
+    const context = makeContext("ui-notice-fail", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    const statuses = [
+        { state: "queued", progress: null, error: null },
+        { state: "failed", progress: null, error: "provider timeout" }
+    ];
+    const runtime = makeRuntime({ forceResult: { status: "deduplicated", job: {} }, statuses });
+    const { controller, published } = makeController({ runtime, store, getContext: () => context, pollIntervalMs: 10 });
+    await controller.forceGenerateMemories();
+    // The deduplicated result sets the in-progress notice.
+    assert.ok(published.some(p => p.notice && p.notice.includes("already in progress")),
+        "in-progress notice must be set on deduplicated: " + JSON.stringify(published.map(p => p.notice)));
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const final = controller.getState();
+    assert.equal(final.execution.state, "failed");
+    assert.equal(final.notice, "", "in-progress notice must be cleared on terminal failure");
+});
+
+test("UI clears the already-in-progress notice on terminal completion", async () => {
+    const context = makeContext("ui-notice-complete", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    const statuses = [
+        { state: "queued", progress: null, error: null },
+        { state: "completed", progress: null, error: null }
+    ];
+    const runtime = makeRuntime({ forceResult: { status: "deduplicated", job: {} }, statuses });
+    const { controller, published } = makeController({ runtime, store, getContext: () => context, pollIntervalMs: 10 });
+    await controller.forceGenerateMemories();
+    assert.ok(published.some(p => p.notice && p.notice.includes("already in progress")),
+        "in-progress notice must be set on deduplicated");
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const final = controller.getState();
+    assert.equal(final.execution.state, "completed");
+    assert.equal(final.notice, "", "in-progress notice must be cleared on terminal completion");
+});
+
+test("UI does not let stale non-terminal polling overwrite a terminal state", async () => {
+    const context = makeContext("ui-stale", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    // First poll returns failed (terminal), a later stale poll returns extracting-chunks.
+    const statuses = [
+        { state: "queued", progress: null, error: null },
+        { state: "failed", progress: null, error: "provider timeout" }
+    ];
+    const runtime = makeRuntime({ forceResult: { status: "queued", job: {} }, statuses });
+    const { controller, published } = makeController({ runtime, store, getContext: () => context, pollIntervalMs: 10 });
+    await controller.forceGenerateMemories();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const final = controller.getState();
+    assert.equal(final.execution.state, "failed", "terminal failed state must not be regressed by stale polling");
+    const failedPublish = published.find(p => p.execution && p.execution.state === "failed");
+    assert.ok(failedPublish, "failed state must be published");
+    // No later publish may restore a non-terminal state after failure.
+    const afterFailed = published.slice(published.indexOf(failedPublish) + 1);
+    assert.ok(afterFailed.every(p => !p.execution || p.execution.state === "failed"),
+        "no non-terminal state after terminal failure: " + JSON.stringify(afterFailed.map(p => p.execution && p.execution.state)));
+});
