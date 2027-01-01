@@ -477,11 +477,17 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         return { code: "cancelled", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
             message: diagnosticMessage("cancelled", null, provider), retryable: false };
     }
-    if (error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
-        /(?:the )?operation was aborted|request was aborted|abort(?:ed)?error/i.test(String(error?.message || ""))) {
+    const abortMessage = String(error?.message || "").trim();
+    const hostServerAbort = error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
+        /generation failed\\s*[:：-]?\\s*(?:the )?operation was aborted/i.test(abortMessage);
+    if (hostServerAbort) {
         return { code: "provider-aborted", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
-            message: sanitizeDiagnosticString(error?.message) || "Provider request was aborted by the host server.",
+            message: sanitizeDiagnosticString(abortMessage) || "Provider request was aborted by the host server.",
             details: { cause: "host-server-abort" }, retryable: false };
+    }
+    if (/^(?:the )?operation was aborted\\.?$/i.test(abortMessage) || /^(?:the )?request was aborted\\.?$/i.test(abortMessage)) {
+        return { code: "cancelled", httpStatus: null, httpStatusText: null, phase: currentPhase, provider,
+            message: diagnosticMessage("cancelled", null, provider), retryable: false };
     }
     const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status ?? error?.error?.status);
     const rawCode = String(error?.code || error?.error?.code || "").toLowerCase();
