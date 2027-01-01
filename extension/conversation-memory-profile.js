@@ -229,7 +229,8 @@ function responseFinishReason(result) {
         result?.finish_reason, result?.finishReason,
         result?.choices?.[0]?.finish_reason, result?.choices?.[0]?.finishReason,
         result?.data?.finish_reason, result?.data?.choices?.[0]?.finish_reason,
-        result?.response?.finish_reason, result?.response?.choices?.[0]?.finish_reason
+        result?.response?.finish_reason, result?.response?.choices?.[0]?.finish_reason,
+        result?.candidates?.[0]?.finishReason
     ].find(value => typeof value === "string") || null;
 }
 
@@ -244,6 +245,9 @@ function responseText(result, depth = 0) {
     if (typeof result !== "object") return null;
     for (const candidate of [
         result.content, result.output_text, result.text,
+        // Google AI Studio/Gemini returns candidate content as parts. Read only
+        // each part's text; thoughtSignature and other metadata are not content.
+        result.candidates?.[0]?.content?.parts,
         result.choices?.[0]?.message?.content, result.choices?.[0]?.text,
         result.data?.choices?.[0]?.message?.content, result.data?.choices?.[0]?.text,
         result.response?.choices?.[0]?.message?.content, result.response?.choices?.[0]?.text
