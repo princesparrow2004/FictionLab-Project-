@@ -299,15 +299,26 @@ function parseStructuredResponse(result) {
         throw Object.assign(new Error("Memory response parsing failed: JSON syntax error" + detail + "; response may be malformed or truncated."), { code: "invalid-response" });
     }
     const knowledgeKeys = ["observations", "disclosures", "knowledgeTransitions"];
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.claims) ||
-        knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key) && parsed[key] !== null && !Array.isArray(parsed[key])) ||
-        parsed.claims.length > 2000 ||
-        (Array.isArray(parsed.observations) && parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations) ||
-        (Array.isArray(parsed.disclosures) && parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures) ||
-        (Array.isArray(parsed.knowledgeTransitions) && parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions)) {
-        throw Object.assign(new Error("Memory response parsing failed: JSON object is missing bounded claims or required knowledge arrays."), { code: "invalid-response" });
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw Object.assign(new Error("Memory response parsing failed: the JSON root must be an object."), { code: "invalid-response" });
     }
-    for (const key of knowledgeKeys) if (parsed[key] == null) parsed[key] = [];
+    if (!Array.isArray(parsed.claims)) {
+        throw Object.assign(new Error("Memory response parsing failed: field 'claims' must be an array."), { code: "invalid-response" });
+    }
+    if (parsed.claims.length > 2000) {
+        throw Object.assign(new Error("Memory response parsing failed: field 'claims' exceeds its 2,000-item limit."), { code: "invalid-response" });
+    }
+    for (const key of knowledgeKeys) {
+        if (parsed[key] !== undefined && parsed[key] !== null && !Array.isArray(parsed[key])) {
+            throw Object.assign(new Error("Memory response parsing failed: optional field '" + key + "' must be an array or null."), { code: "invalid-response" });
+        }
+        const limit = key === "observations" ? KNOWLEDGE_LIMITS.maxObservations :
+            key === "disclosures" ? KNOWLEDGE_LIMITS.maxDisclosures : KNOWLEDGE_LIMITS.maxTransitions;
+        if (Array.isArray(parsed[key]) && parsed[key].length > limit) {
+            throw Object.assign(new Error("Memory response parsing failed: field '" + key + "' exceeds its " + limit + "-item limit."), { code: "invalid-response" });
+        }
+        if (parsed[key] == null) parsed[key] = [];
+    }
     return parsed;
 }
 
@@ -525,7 +536,7 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         phase: currentPhase,
         provider,
         message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider) + (code === "invalid-response" && message ? " " + message : "")),
-        details: error?.details?.validation === "claim-source-evidence" ? error.details : null,
+        details: ["claim-source-evidence", "knowledge-plane"].includes(error?.details?.validation) ? error.details : null,
         retryable: RETRYABLE_CODES.has(code)
     };
 }
@@ -813,7 +824,16 @@ export function createMemoryProfileAdapter({
                 const knowledge = await validateProposedKnowledgeRecords(normalizedKnowledge,
                     grounded.accepted, identity, sources, ownedRanges);
                 if (knowledge.rejected.length) {
-                    throw Object.assign(new Error("Memory response failed complete knowledge-plane validation."), { code: "invalid-response" });
+                    const rejected = knowledge.rejected.slice(0, 20).map(item => ({
+                        index: item.index, kind: item.kind || "knowledge",
+                        errors: [String(item.reason || "knowledge-record-rejected").slice(0, 500)]
+                    }));
+                    const detail = rejected.map(item => item.kind + "[" + item.index + "]: " + item.errors.join("; ")).join(" | ");
+                    throw Object.assign(new Error("Memory knowledge-plane validation rejected " +
+                        knowledge.rejected.length + " record(s): " + detail), {
+                        code: "invalid-response",
+                        details: { validation: "knowledge-plane", rejectedCount: knowledge.rejected.length, rejected }
+                    });
                 }
                 return { status: "success", profileId, sourceFingerprint, claims: grounded.accepted,
                     knowledge: knowledge.accepted };
