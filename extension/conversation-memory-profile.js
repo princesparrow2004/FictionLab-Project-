@@ -278,7 +278,7 @@ function extractJsonObject(raw) {
     return cleaned.slice(start);
 }
 
-function parseStructuredResponse(result, requireKnowledge = true) {
+function parseStructuredResponse(result) {
     const finishReason = responseFinishReason(result);
     if (finishReason?.toLowerCase() === "length") {
         throw Object.assign(new Error("Memory response was truncated: provider finish_reason=length (completion-token limit reached)."), { code: "invalid-response" });
@@ -299,16 +299,15 @@ function parseStructuredResponse(result, requireKnowledge = true) {
         throw Object.assign(new Error("Memory response parsing failed: JSON syntax error" + detail + "; response may be malformed or truncated."), { code: "invalid-response" });
     }
     const knowledgeKeys = ["observations", "disclosures", "knowledgeTransitions"];
-    const hasKnowledgeFields = parsed && knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.claims) ||
-        knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key) && !Array.isArray(parsed[key])) ||
+        knowledgeKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key) && parsed[key] !== null && !Array.isArray(parsed[key])) ||
         parsed.claims.length > 2000 ||
         (Array.isArray(parsed.observations) && parsed.observations.length > KNOWLEDGE_LIMITS.maxObservations) ||
         (Array.isArray(parsed.disclosures) && parsed.disclosures.length > KNOWLEDGE_LIMITS.maxDisclosures) ||
         (Array.isArray(parsed.knowledgeTransitions) && parsed.knowledgeTransitions.length > KNOWLEDGE_LIMITS.maxTransitions)) {
         throw Object.assign(new Error("Memory response parsing failed: JSON object is missing bounded claims or required knowledge arrays."), { code: "invalid-response" });
     }
-    for (const key of knowledgeKeys) if (!Array.isArray(parsed[key])) parsed[key] = [];
+    for (const key of knowledgeKeys) if (parsed[key] == null) parsed[key] = [];
     return parsed;
 }
 
