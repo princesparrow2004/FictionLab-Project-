@@ -1593,7 +1593,7 @@ if (typeof globalThis.jQuery === "function") {
             renderBlueprintViewer();
             const resolution = await resolveScenarioBlueprint(nextContext, getBlueprintStorage());
             if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
-            activeRawSourceHash = nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
+            activeRawSourceHash = resolution.source ? (nextContext.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null) : null;
             let stateLoad = null;
             if (resolution.source) stateLoad = await loadChatState(nextContext, resolution.source);
             if (eventEpoch !== chatEpoch || eventChatKey !== getChatKey(getContext())) return;
@@ -1701,7 +1701,7 @@ if (typeof globalThis.jQuery === "function") {
         }
         try {
             const resolution = await resolveScenarioBlueprint(context, getBlueprintStorage());
-            activeRawSourceHash = context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null;
+            activeRawSourceHash = resolution.source ? (context.chatMetadata?.functionlabScenarioBinding?.rawSourceHash || null) : null;
             const stateLoad = resolution.source ? await loadChatState(context, resolution.source) : null;
             blueprint = resolution.source && stateLoad?.state ? deepFreeze(resolution.source) : null;
             blueprintLoadError = resolution.error || (resolution.source && !stateLoad?.state
