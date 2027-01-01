@@ -5,8 +5,7 @@ import { mergeStructuredChunkClaims } from "./conversation-memory-structured.js"
 
 export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-3";
 
-const DEFAULT_LEASE_MS = 240000;
-const DEFAULT_TIMEOUT_MS = 180000;
+const DEFAULT_RUNTIME_SETTINGS = Object.freeze({ concurrency: 2, leaseMs: 240000, timeoutMs: 180000, maxPromptCharacters: 60000 });
 const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api"]);
 const RETRYABLE = new Set(["timeout", "network-error", "rate-limited", "provider-server-error", "provider-error", "storage-error"]);
 const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model"]);
@@ -49,9 +48,22 @@ export function createConversationMemoryChunkWorker(options = {}) {
     const chunkStore = options.chunkStore;
     const profileAdapter = options.profileAdapter;
     const now = options.now || (() => new Date().toISOString());
-    const concurrency = Math.max(1, Math.min(6, Number(options.concurrency) || 2));
-    const leaseMs = Number(options.leaseMs) || DEFAULT_LEASE_MS;
-    const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS;
+    const getRuntimeSettings = typeof options.getRuntimeSettings === "function" ? options.getRuntimeSettings : () => ({
+        workerConcurrency: options.concurrency ?? DEFAULT_RUNTIME_SETTINGS.concurrency,
+        workerLeaseMs: options.leaseMs ?? DEFAULT_RUNTIME_SETTINGS.leaseMs,
+        providerTimeoutMs: options.timeoutMs ?? DEFAULT_RUNTIME_SETTINGS.timeoutMs,
+        maxPromptCharacters: options.maxPromptCharacters ?? DEFAULT_RUNTIME_SETTINGS.maxPromptCharacters
+    });
+    const readRuntimeSettings = () => {
+        const value = getRuntimeSettings() || {};
+        const concurrency = Math.max(1, Math.min(6, Math.round(Number(value.workerConcurrency ?? value.concurrency) || DEFAULT_RUNTIME_SETTINGS.concurrency)));
+        const timeoutMs = Math.max(1000, Math.min(300000, Math.round(Number(value.providerTimeoutMs ?? value.timeoutMs) || DEFAULT_RUNTIME_SETTINGS.timeoutMs)));
+        const leaseMs = Math.max(timeoutMs + 1000, Math.min(3600000, Math.round(Number(value.workerLeaseMs ?? value.leaseMs) || DEFAULT_RUNTIME_SETTINGS.leaseMs)));
+        const maxPromptCharacters = Math.max(1000, Math.min(250000, Math.round(Number(value.maxPromptCharacters) || DEFAULT_RUNTIME_SETTINGS.maxPromptCharacters)));
+        return { concurrency, leaseMs, timeoutMs, maxPromptCharacters };
+    };
+    const initialSettings = readRuntimeSettings();
+    const { leaseMs, timeoutMs } = initialSettings;
     const owner = options.owner || "fictionlab-r4b-chunk-worker";
     const onError = options.onError || (() => {});
     const sessions = new Map();
@@ -165,6 +177,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
         try {
             planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
                 priorClaims,
+                maxPromptCharacters: runtimeSettings.maxPromptCharacters,
                 reusedRanges: memoryRead.status === "valid" ? memoryRead.record.memory.extractionCoverage || [] : []
             });
         } catch (error) {
@@ -333,7 +346,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             if (stopped || session.lost || controller.signal.aborted) return;
             const response = await profileAdapter.requestMemory({
                 prompt: plannedChunk.prompt, identity, sources: session.sources,
-                sourceFingerprint: parentLease.sourceFingerprint, signal: controller.signal, timeoutMs,
+                sourceFingerprint: parentLease.sourceFingerprint, signal: controller.signal, timeoutMs: session.runtimeSettings.timeoutMs,
                 generationId: session.generationId, chunkId: chunk.chunkId, chunkLeaseToken: chunk.leaseToken,
                 chunkOrdinal: chunk.ordinal, structured: true,
                 ownedRanges: chunk.ownedRanges, priorClaims: session.priorClaims
@@ -544,7 +557,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
     async function pump() {
         if (pumpTask) return pumpTask;
         pumpTask = (async () => {
-            while (!stopped && active.size < concurrency && queue.length) {
+            while (!stopped && active.size < readRuntimeSettings().concurrency && queue.length) {
                 const identity = queue.shift();
                 queued.delete(identity.storageKey);
                 let session = sessions.get(identity.storageKey);
