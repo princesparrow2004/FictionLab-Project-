@@ -205,7 +205,7 @@ test("execution status labels knowledge-plane rejection details", () => {
                 details: { validation: "knowledge-plane", rejected: [{ index: 0, kind: "observation",
                     errors: ["observation-character-identity-unresolved"] }] } } }
     });
-    assert.match(markup, /observation\\[0\\]: observation-character-identity-unresolved/);
+    assert.match(markup, /observation\[0\]: observation-character-identity-unresolved/);
 });
 
 test("execution status renders a single Failed prefix and safely escapes diagnostic text", () => {
