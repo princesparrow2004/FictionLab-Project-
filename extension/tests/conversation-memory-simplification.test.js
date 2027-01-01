@@ -3,8 +3,14 @@ import assert from "node:assert/strict";
 import {
     validateStructuredMemoryClaims, MEMORY_MODEL_VERSION
 } from "../conversation-memory-structured.js";
+import { IDBFactory } from "fake-indexeddb";
+import { createConversationMemoryChunkWorker, MEMORY_CHUNK_PIPELINE_VERSION } from "../conversation-memory-chunk-worker.js";
+import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
+import { createConversationMemoryChunkStore } from "../conversation-memory-chunk-store.js";
+import { FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "../storage-schema.js";
+import { renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 import { validateProposedKnowledgeRecords } from "../conversation-memory-knowledge.js";
-import { resolveConversationMemoryIdentity } from "../conversation-memory.js";
+import { resolveConversationMemoryIdentity, collectConversationSources, createEmptyConversationMemory } from "../conversation-memory.js";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 
 const identity = resolveConversationMemoryIdentity({
@@ -322,4 +328,155 @@ test("existing persisted memory records remain readable", async () => {
     const { validateConversationMemory } = await import("../conversation-memory.js");
     const validation = validateConversationMemory(memory, identity);
     assert.equal(validation.valid, true, validation.errors.join("; "));
+});
+
+
+test("R6 live Gemini STOP payload publishes five claims, an Attendant-unresolved claim, knowledge and summaries end-to-end", async t => {
+    const indexedDB = new IDBFactory();
+    const profile = {
+        id: "r6-live-gemini-profile", name: "Gemini regression profile",
+        api: "openai", model: "gemini-2.5-flash",
+        "secret-id": "host-secret-reference",
+        apiMap: { selected: "openai", source: "makersuite" }
+    };
+    const context = {
+        chatId: "r6-live-gemini-chat", characterId: 0,
+        characters: [{ avatar: "r6-live-mira.png", name: "Mira" }],
+        chatMetadata: { integrity: "r6-live-gemini-branch" },
+        extensionSettings: {
+            connectionManager: { selectedProfile: "active-chat-profile", profiles: [profile] },
+            fictionlab: {}
+        },
+        chat: [
+            { mes: "Mira keeps the brass key in her coat.", is_user: false, name: "Mira",
+                extra: { fictionlabMemorySourceId: "r6-live-m1" } },
+            { mes: "Mira promises to return the key before dawn.", is_user: false, name: "Mira",
+                extra: { fictionlabMemorySourceId: "r6-live-m2" } },
+            { mes: "Mira tells the guard that the key is hidden in the garden.", is_user: false, name: "Mira",
+                extra: { fictionlabMemorySourceId: "r6-live-m3" } },
+            { mes: "The Attendant carries a tray into the room.", is_user: false, name: "Mira",
+                extra: { fictionlabMemorySourceId: "r6-live-m4" } },
+            { mes: "Mira places the brass key beneath the blue book.", is_user: false, name: "Mira",
+                extra: { fictionlabMemorySourceId: "r6-live-m5" } }
+        ]
+    };
+    const identity = resolveConversationMemoryIdentity(context);
+    const captured = await collectConversationSources(context.chat, identity, context);
+    const byId = id => ({ messageId: id });
+    const providerPayload = {
+        claims: [
+            { id: "c1", kind: "fact", text: "Mira keeps the brass key in her coat.", subject: "Mira",
+                supportGroups: [byId("r6-live-m1")] },
+            { id: "c2", kind: "promise", text: "Mira promises to return the key before dawn.", subject: "Mira",
+                supportGroups: [byId("r6-live-m2")] },
+            { id: "c3", kind: "event", text: "Mira tells the guard that the key is hidden in the garden.", subject: "Mira",
+                supportGroups: [byId("r6-live-m3")] },
+            { id: "c4", kind: "event", text: "A tray is carried into the room.", subject: "Attendant",
+                supportGroups: [byId("r6-live-m4")] },
+            { id: "c5", kind: "fact", text: "Mira places the brass key beneath the blue book.", subject: "Mira",
+                supportGroups: [byId("r6-live-m5")] }
+        ],
+        observations: [{
+            claimId: "c3", characterCandidate: "Mira", mode: "participated",
+            scope: "Mira participated in a conversation about the key's location.",
+            supportGroups: [byId("r6-live-m3")]
+        }],
+        disclosures: [],
+        knowledgeTransitions: []
+    };
+    let providerCalls = 0;
+    const service = {
+        getSupportedProfiles: () => [profile],
+        getProfile: id => id === profile.id ? profile : null,
+        validateProfile: () => profile.apiMap,
+        sendRequest: async () => {
+            providerCalls++;
+            return {
+                candidates: [{
+                    finishReason: "STOP",
+                    content: { parts: [{ text: JSON.stringify(providerPayload) }] }
+                }]
+            };
+        }
+    };
+    const adapter = createMemoryProfileAdapter({
+        getContext: () => context,
+        loadService: async () => ({ ConnectionManagerRequestService: service })
+    });
+    await adapter.selectProfile(profile.id);
+    const jobs = createConversationMemoryJobStore({ indexedDB });
+    const chunkStore = createConversationMemoryChunkStore({ indexedDB });
+    await jobs.enqueue(identity, {
+        kind: "extract", sourceFingerprint: captured.sourceFingerprint,
+        pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION
+    });
+    const worker = createConversationMemoryChunkWorker({
+        getContext: () => context,
+        store: {
+            async read() { return { status: "missing", record: null }; },
+            async readLedger() { return { status: "missing", record: null }; }
+        },
+        jobs, chunkStore,
+        // Deliberately omit requestHierarchy: durable publication still builds
+        // deterministic scene/chapter summaries from the five accepted claims.
+        profileAdapter: {
+            getSelection: () => adapter.getSelection(),
+            requestMemory: args => adapter.requestMemory(args)
+        },
+        concurrency: 1, leaseMs: 60000, timeoutMs: 30000
+    });
+    t.after(() => worker.stop());
+
+    await worker.wake(identity);
+    await worker.flush();
+
+    const status = await worker.getStatus(identity);
+    assert.equal(status.state, "completed", JSON.stringify(status));
+    assert.equal(providerCalls, 1, "the exact STOP response must be parsed once");
+    const listedJobs = await jobs.list(identity);
+    assert.equal(listedJobs.status, "valid");
+    assert.equal(listedJobs.jobs[0].status, "completed");
+
+    const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("Could not open regression database."));
+    });
+    const record = await new Promise((resolve, reject) => {
+        const request = db.transaction("conversationMemories", "readonly")
+            .objectStore("conversationMemories").get(identity.storageKey);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error("Could not read published memory."));
+    });
+    db.close();
+
+    assert.ok(record?.memory, "the worker must publish a durable memory envelope");
+    assert.equal(record.memory.claims.length, 5, "all five usable claims must publish");
+    assert.ok(record.memory.summaries.length > 0, "deterministic summaries must publish with the claims");
+    const c4 = record.memory.claims.find(claim => claim.text === "A tray is carried into the room.");
+    assert.ok(c4, "c4 must not be dropped because its subject is a generic background role");
+    assert.equal(c4.subjectCandidate, "Attendant");
+    assert.equal(c4.subject, null);
+    assert.equal(c4.subjectCharacterId, null);
+    assert.equal(c4.subjectAttributionStatus, "not-named-in-claim");
+    const c3 = record.memory.claims.find(claim => claim.text ===
+        "Mira tells the guard that the key is hidden in the garden.");
+    assert.ok(c3, "c3 must survive normalization");
+    const observation = record.memory.knowledgePlane?.observations?.find(item => item.claimId === c3.id);
+    assert.ok(observation, "the messageId-only c3 observation must publish");
+    assert.equal(observation.admissionStatus, "source-grounded-review-required");
+    assert.equal(observation.characterId, "character:r6-live-mira.png");
+});
+
+test("execution UI renders sanitized statusError and diagnostic.detail when message is absent", () => {
+    const memory = createEmptyConversationMemory(identity);
+    const html = renderConversationMemoryMarkup({
+        status: "ready", memory, identity, sources: [], profileSupported: true,
+        execution: {
+            state: "failed", error: "invalid-response", errorCode: "invalid-response",
+            statusError: null,
+            diagnostic: { code: "invalid-response", detail: "Structured claim attribution mismatch: subjectStatus." }
+        }
+    });
+    assert.match(html, /Structured claim attribution mismatch: subjectStatus/);
 });
