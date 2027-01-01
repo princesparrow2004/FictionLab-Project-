@@ -1717,11 +1717,16 @@ if (typeof globalThis.jQuery === "function") {
         conversationMemoryStore = memoryStore;
         const memoryJobs = createConversationMemoryJobStore();
         const memoryChunks = createConversationMemoryChunkStore();
+        let memoryController;
         const profileAdapter = createMemoryProfileAdapter({
             getContext,
             onSelectionChanged: () => {
                 const identity = resolveConversationMemoryIdentity(getContext());
                 if (identity.valid) void memoryWorker.profileChanged(identity);
+                // Keep the Conversation Memory UI's profileSupported in sync with
+                // the live selection immediately, without waiting for load() or a
+                // chat reload. Safe before the controller is mounted (undefined).
+                memoryController?.onProfileSelectionChanged?.();
             }
         });
         conversationMemoryProfileAdapter = profileAdapter;
@@ -1746,7 +1751,7 @@ if (typeof globalThis.jQuery === "function") {
         const memoryPanel = document.getElementById("fl-memory-panel");
         if (memoryPanel) {
             mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), profileAdapter);
-            mountConversationMemoryUI({
+            memoryController = mountConversationMemoryUI({
                 root: memoryPanel, getContext, store: memoryStore, runtime: memoryRuntime,
                 profileAdapter,
                 onAutomaticGenerationChange: (enabled) => {

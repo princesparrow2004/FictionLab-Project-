@@ -9,7 +9,7 @@ export const DEFAULT_MEMORY_RUNTIME_SETTINGS = Object.freeze({
     workerConcurrency: 2,
     providerTimeoutMs: 180000,
     workerLeaseMs: 240000,
-    maxPromptCharacters: 60000
+    maxPromptCharacters: 12000
 });
 
 function normalizeRuntimeSettings(input = {}) {
@@ -36,8 +36,8 @@ export const DEFAULT_MEMORY_GENERATION_SETTINGS = Object.freeze({
     repetitionPenalty: 1,
     frequencyPenalty: 0,
     presencePenalty: 0,
-    maxTokens: 600,
-    reasoningMode: "auto",
+    maxTokens: 8192,
+    reasoningMode: "none",
     geminiSafetyMode: "default",
     useGenerationParameters: true
 });
@@ -188,7 +188,7 @@ function buildSamplerPayload(family, settings, profile = undefined) {
         // Match Mnemos' isolated Connection Profile controls. Auto is represented
         // by an empty reasoning_effort so no reasoning mode is forced.
         payload.reasoning_effort = settings.reasoningMode === "auto" ? "" : settings.reasoningMode;
-        if (["makersuite", "vertexai"].includes(family.provider) &&
+        if (["makersuite", "vertexai"].includes(family.source) &&
             ["block-none", "off"].includes(settings.geminiSafetyMode)) {
             const threshold = settings.geminiSafetyMode === "block-none" ? "BLOCK_NONE" : "OFF";
             payload.safetySettings = [
@@ -208,9 +208,9 @@ function buildSamplerPayload(family, settings, profile = undefined) {
     // OpenRouter provider-routing overrides are passed through isolated per
     // request. They come from the saved Memory profile only (validated at
     // selection time), never from active chat settings, and are not merged into
-    // the host's active connection. `family.provider` holds the isolated source
+    // the host's active connection. `family.source` holds the isolated source
     // as returned by inspectProfile (validateProfile source).
-    if (family.provider === "openrouter" && profile) {
+    if (family.source === "openrouter" && profile) {
         const rawProviders = profile["openrouter-providers"];
         if (rawProviders !== undefined && rawProviders !== null && String(rawProviders).trim()) {
             try {
@@ -634,6 +634,7 @@ export function createMemoryProfileAdapter({
             name: String(profile.name || profile.label || profile.id),
             model: String(profile.model || ""),
             family: family.family,
+            source: family.source,
             provider: family.source,
             providerLabel: family.source === "custom"
                 ? String(profile["custom-connection"]?.provider?.label || "Custom provider")
@@ -917,7 +918,7 @@ export function createMemoryProfileAdapter({
                     knowledge: knowledge.accepted,
                     ...(skipped.length ? { knowledgeSkipped: skipped } : {}) };
             } catch (error) {
-                const diagnostic = buildDiagnostic(error, timedOut, signal, phase, family?.provider);
+                const diagnostic = buildDiagnostic(error, timedOut, signal, phase, family?.source);
                 return {
                     status: diagnostic.code,
                     error: diagnostic.message,
@@ -965,7 +966,7 @@ export function createMemoryProfileAdapter({
             const candidate=extractJsonObject(raw);if(!candidate)return{status:"invalid-response",error:"Hierarchy response parsing failed: no JSON object found in provider content."};
             let record;try{record=JSON.parse(candidate);}catch(error){return{status:"invalid-response",error:"Hierarchy response parsing failed: JSON syntax error; response may be malformed or truncated."};}
             return{status:"success",record};
-          }catch(error){const diagnostic=buildDiagnostic(error,false,signal,"transport",family?.provider);return{status:diagnostic.code,error:diagnostic.message,code:diagnostic.code,diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,httpStatusText:diagnostic.httpStatusText,phase:diagnostic.phase,provider:diagnostic.provider,message:diagnostic.message,retryable:diagnostic.retryable}};}finally{signal?.removeEventListener?.("abort",abort);}
+          }catch(error){const diagnostic=buildDiagnostic(error,false,signal,"transport",family?.source);return{status:diagnostic.code,error:diagnostic.message,code:diagnostic.code,diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,httpStatusText:diagnostic.httpStatusText,phase:diagnostic.phase,provider:diagnostic.provider,message:diagnostic.message,retryable:diagnostic.retryable}};}finally{signal?.removeEventListener?.("abort",abort);}
         })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}
     }
 
@@ -980,7 +981,7 @@ export function createMemoryProfileAdapter({
             const family = inspectProfile(profile, service);
             return {
                 profileId, model: String(profile.model || ""),
-                providerFamily: family.family, provider: family.provider,
+                providerFamily: family.family, provider: family.source,
                 endpointHash: await sha256Hex(String(profile["api-url"] || "")),
                 generationSettings: getGenerationSettings()
             };
@@ -1033,7 +1034,7 @@ export function createMemoryProfileAdapter({
                 catch (error) { return { status: "invalid-response", error: "Compaction response parsing failed: JSON syntax error; response may be malformed or truncated." }; }
                 return { status: "success", record };
             } catch (error) {
-                const diagnostic = buildDiagnostic(error, false, signal, "transport", family?.provider);
+                const diagnostic = buildDiagnostic(error, false, signal, "transport", family?.source);
                 return { status: diagnostic.code, error: diagnostic.message, code: diagnostic.code,
                     diagnostic: { code: diagnostic.code, httpStatus: diagnostic.httpStatus,
                         httpStatusText: diagnostic.httpStatusText, phase: diagnostic.phase,

@@ -83,7 +83,7 @@ test("Memory generation settings survive adapter recreation after explicit Save"
     const expected = first.saveGenerationSettings();
     assert.ok(persistedSettings, "Save must invoke SillyTavern's persistence hook");
     assert.deepEqual(persistedSettings.fictionlab.memoryGeneration, expected);
-    assert.equal(expected.maxTokens, 64000, "explicit Save must preserve values above the former 8192 cap");
+    assert.equal(expected.maxTokens, 64000, "explicit Save must preserve user-configured values above the default");
     assert.equal(persistedSettings.fictionlab.memoryProfileId, "memory-profile");
 
     // Simulate a full SillyTavern restart: construct a new adapter against the
@@ -207,8 +207,8 @@ test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent
     const h = harness();
     assert.deepEqual(h.adapter.getGenerationSettings(), {
         temperature: 0.2, topP: 1, topK: 0, minP: 0, repetitionPenalty: 1,
-        frequencyPenalty: 0, presencePenalty: 0, maxTokens: 600,
-        reasoningMode: "auto", geminiSafetyMode: "default", useGenerationParameters: true
+        frequencyPenalty: 0, presencePenalty: 0, maxTokens: 8192,
+        reasoningMode: "none", geminiSafetyMode: "default", useGenerationParameters: true
     });
     await h.adapter.selectProfile("memory-profile");
     const collected = await h.ready;
@@ -216,18 +216,18 @@ test("Mnemos-compatible Connection Profile defaults and Gemini controls are sent
         sources: collected.sources, sourceFingerprint: collected.sourceFingerprint });
     assert.equal(result.status, "success");
     const payload = h.calls[0][4];
-    assert.equal(h.calls[0][2], 600);
+    assert.equal(h.calls[0][2], 8192);
     assert.equal(payload.temperature, 0.2);
     assert.equal(payload.top_p, 1);
     assert.equal(payload.frequency_penalty, 0);
     assert.equal(payload.presence_penalty, 0);
-    assert.equal(payload.reasoning_effort, "");
+    assert.equal(payload.reasoning_effort, "none", "default reasoning mode is none and is sent as reasoning_effort");
     h.adapter.updateGenerationSettings({ useGenerationParameters: false });
     const providerDefaults = await h.adapter.requestMemory({ prompt: "x", identity: h.identity,
         sources: collected.sources, sourceFingerprint: collected.sourceFingerprint + "-defaults" });
     assert.equal(providerDefaults.status, "success");
     const defaultsPayload = h.calls[1][4];
-    assert.equal(h.calls[1][2], 600, "disabling sampler overrides must not replace the configured response-token limit");
+    assert.equal(h.calls[1][2], 8192, "disabling sampler overrides must not replace the configured response-token limit");
     assert.equal(defaultsPayload.temperature, undefined);
     assert.equal(defaultsPayload.top_p, undefined);
     assert.equal(defaultsPayload.reasoning_effort, undefined);

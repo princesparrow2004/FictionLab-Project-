@@ -201,7 +201,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
     if (typeof getContext !== "function" || !store) throw new Error("Conversation Memory UI requires the existing context and persistent store.");
     let state = { status: "loading", identity: null, memory: null, sources: [], error: "", notice: "", execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: false, busy: false };
     let busy = false, render = () => {}, refreshEpoch = 0, operationEpoch = 0;
-    let pollTimer = null, pollEpoch = 0, statusEpoch = 0;
+    let pollTimer = null, pollEpoch = 0, statusEpoch = 0, selectionEpoch = 0;
     const resolvedPollIntervalMs = Number.isFinite(Number(pollIntervalMs)) && Number(pollIntervalMs) > 0
         ? Number(pollIntervalMs) : 1000;
     const identityNow = () => resolveConversationMemoryIdentity(getContext() || {});
@@ -209,8 +209,12 @@ export function createConversationMemoryController({ getContext, store, onStatus
         const current = identityNow();
         return current.valid && identity?.valid && current.storageKey === identity.storageKey;
     };
+    // Reads the live profile selection from the adapter so profileSupported is
+    // always derived from the current selection, never restored from a stale
+    // closure or an in-flight load that started before a selection change.
+    const profileSupportedNow = () => typeof profileAdapter?.getSelection === "function" && Boolean(profileAdapter.getSelection());
     const publish = next => {
-        state = next; render(state);
+        state = { ...next, profileSupported: profileSupportedNow() }; render(state);
         try { onStatus(state); } catch { /* observers cannot affect storage */ }
         return state;
     };
@@ -289,23 +293,27 @@ export function createConversationMemoryController({ getContext, store, onStatus
     async function load() {
         stopPolling();
         const epoch = ++refreshEpoch, identity = identityNow();
+        // A profile selection change while load() is in flight must not let this
+        // stale load restore the previous profile's supported state.
+        const selectionAtStart = selectionEpoch;
         if (!identity.valid) return publish({ status: "identity-unavailable", identity, error: identity.error });
         publish({ status: "loading", identity, memory: null, sources: [], error: "", notice: "",
-            execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
+            execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: profileSupportedNow() });
         try {
             const [loaded, collected] = await Promise.all([readCurrent(identity), collectReadOnlySources(identity)]);
-            if (epoch !== refreshEpoch || !isCurrent(identity)) return { status: "stale-chat" };
+            if (epoch !== refreshEpoch || selectionEpoch !== selectionAtStart || !isCurrent(identity)) return { status: "stale-chat" };
             if (loaded.status !== "valid") return publish({ ...loaded, identity, sources: [], memory: null,
-                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
-            const profileSupported = typeof profileAdapter?.getSelection === "function" && Boolean(profileAdapter.getSelection());
+                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: profileSupportedNow() });
+            const profileSupported = profileSupportedNow();
             await refreshExecutionStatus(identity);
+            if (epoch !== refreshEpoch || selectionEpoch !== selectionAtStart || !isCurrent(identity)) return { status: "stale-chat" };
             return publish({ status: "ready", identity, memory: loaded.memory, revision: loaded.revision,
                 sources: collected.sources, error: "", notice: "",
                 execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported });
         } catch (error) {
-            if (epoch !== refreshEpoch || !isCurrent(identity)) return { status: "stale-chat" };
+            if (epoch !== refreshEpoch || selectionEpoch !== selectionAtStart || !isCurrent(identity)) return { status: "stale-chat" };
             return publish({ status: "error", identity, memory: null, sources: [], error: error?.message || String(error),
-                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: state.profileSupported });
+                execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: profileSupportedNow() });
         }
     }
     async function mutate(mutator, notice, afterCommit = null) {
@@ -508,6 +516,15 @@ export function createConversationMemoryController({ getContext, store, onStatus
         if (typeof onAutomaticGenerationChange !== "function") return;
         onAutomaticGenerationChange(enabled === true);
     }
+    // Called by the host whenever the user selects or clears the Memory profile
+    // (including while a load() is in flight). Re-synchronizes profileSupported
+    // immediately and re-renders Generate Memories availability without waiting
+    // for load() or a chat reload. The selectionEpoch guard in load() ensures a
+    // stale in-flight load cannot restore the old profile state afterward.
+    function onProfileSelectionChanged() {
+        selectionEpoch++;
+        publish({ ...state, profileSupported: profileSupportedNow() });
+    }
     function bind(root) {
         render = next => {
             const content = root.querySelector("#fl-memory-content");
@@ -548,7 +565,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
     }
     return Object.freeze({
         bind, load, editClaim, reviewClaim, deleteClaim, eraseClaim, rebuildSummaries, forceGenerateMemories,
-        setAutomaticGeneration, getState: () => state,
+        setAutomaticGeneration, getState: () => state, onProfileSelectionChanged,
         onChatChange: () => { refreshEpoch++; operationEpoch++; void load(); }
     });
 }
