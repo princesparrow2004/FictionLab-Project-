@@ -531,13 +531,16 @@ export function createMemoryProfileAdapter({
         return context.extensionSettings.fictionlab;
     }
 
-    function saveSettings() {
+    function saveSettings({ required = false } = {}) {
         const context = getContext() || {};
         const save = context.saveSettingsDebounced || globalThis.saveSettingsDebounced;
         if (typeof save !== "function") {
-            throw Object.assign(new Error("SillyTavern settings persistence is unavailable; Memory settings remain in memory only."), {
-                code: "settings-save-unavailable"
-            });
+            if (required) {
+                throw Object.assign(new Error("SillyTavern settings persistence is unavailable; Memory settings remain in memory only."), {
+                    code: "settings-save-unavailable"
+                });
+            }
+            return false;
         }
         save.call(context);
         return true;
@@ -647,7 +650,7 @@ export function createMemoryProfileAdapter({
             ...(values && typeof values === "object" ? values : {})
         });
         settingsRoot().memoryGeneration = settings;
-        saveSettings();
+        saveSettings({ required: true });
         return settings;
     }
 
