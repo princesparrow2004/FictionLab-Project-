@@ -120,7 +120,7 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
             certainty: claim.certainty, polarity: claim.polarity,
             eventTime: claim.eventTime ?? null, temporalQualifier: claim.temporalQualifier ?? null,
             threadId: claim.threadId ?? null,
-            
+            sourceContentStatus: "source-linked",
             relation: structuredClone(claim.relation),
             attribution: structuredClone(claim.attribution),
             subject: claim.subject ?? null, subjectCharacterId: claim.subjectCharacterId ?? null,
