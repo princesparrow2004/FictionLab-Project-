@@ -352,7 +352,7 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
                 extra: { fictionlabMemorySourceId: "r6-live-m1" } },
             { mes: "Mira promises to return the key before dawn.", is_user: false, name: "Mira",
                 extra: { fictionlabMemorySourceId: "r6-live-m2" } },
-            { mes: "Mira tells the guard that the key is hidden in the garden.", is_user: false, name: "Mira",
+            { mes: "Mira tells the guard that the key is hidden in the garden. " + "The guard nods. ".repeat(180), is_user: false, name: "Mira",
                 extra: { fictionlabMemorySourceId: "r6-live-m3" } },
             { mes: "The Attendant carries a tray into the room.", is_user: false, name: "Mira",
                 extra: { fictionlabMemorySourceId: "r6-live-m4" } },
