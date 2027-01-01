@@ -384,19 +384,35 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
         disclosures: [],
         knowledgeTransitions: []
     };
-    let providerCalls = 0;
+    let memoryCalls = 0, hierarchyCalls = 0;
+    const geminiResponse = value => ({
+        candidates: [{
+            finishReason: "STOP",
+            content: { parts: [{ text: JSON.stringify(value) }] }
+        }]
+    });
     const service = {
         getSupportedProfiles: () => [profile],
         getProfile: id => id === profile.id ? profile : null,
         validateProfile: () => profile.apiMap,
-        sendRequest: async () => {
-            providerCalls++;
-            return {
-                candidates: [{
-                    finishReason: "STOP",
-                    content: { parts: [{ text: JSON.stringify(providerPayload) }] }
-                }]
-            };
+        sendRequest: async (_profileId, prompt) => {
+            if (prompt.startsWith("Generate one grounded ")) {
+                hierarchyCalls++;
+                const match = prompt.match(/^Generate one grounded (scene|chapter|arc|volume) summary\\./);
+                const input = JSON.parse(prompt.slice(prompt.indexOf("\\n") + 1));
+                const ordinals = input.sourceRanges.map(range => range.sourceOrdinal);
+                return geminiResponse({
+                    summary: (match?.[1] || "hierarchy") + " summary covering " + input.expectedClaimIds.length + " claims.",
+                    claimIds: input.expectedClaimIds,
+                    childIds: input.expectedChildIds,
+                    sourceRanges: input.sourceRanges,
+                    chronology: { startOrdinal: Math.min(...ordinals), endOrdinal: Math.max(...ordinals) },
+                    unresolvedThreads: [], uncertainty: [], speakerAttribution: [],
+                    contradictions: [], dialogueReferences: []
+                });
+            }
+            memoryCalls++;
+            return geminiResponse(providerPayload);
         }
     };
     const adapter = createMemoryProfileAdapter({
@@ -417,12 +433,7 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
             async readLedger() { return { status: "missing", record: null }; }
         },
         jobs, chunkStore,
-        // Deliberately omit requestHierarchy: durable publication still builds
-        // deterministic scene/chapter summaries from the five accepted claims.
-        profileAdapter: {
-            getSelection: () => adapter.getSelection(),
-            requestMemory: args => adapter.requestMemory(args)
-        },
+        profileAdapter: adapter,
         concurrency: 1, leaseMs: 60000, timeoutMs: 30000
     });
     t.after(() => worker.stop());
@@ -432,7 +443,8 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
 
     const status = await worker.getStatus(identity);
     assert.equal(status.state, "completed", JSON.stringify(status));
-    assert.equal(providerCalls, 1, "the exact STOP response must be parsed once");
+    assert.equal(memoryCalls, 1, "the Gemini STOP memory response must be parsed once");
+    assert.equal(hierarchyCalls, 2, "scene and chapter hierarchy responses must pass through the production adapter");
     const listedJobs = await jobs.list(identity);
     assert.equal(listedJobs.status, "valid");
     assert.equal(listedJobs.jobs[0].status, "completed");
