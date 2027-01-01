@@ -29,12 +29,20 @@ export function createScenarioLockStore(options = {}) {
     let databasePromise;
     function open() {
         if (!databasePromise) databasePromise = new Promise((resolve, reject) => {
+            let wasBlocked = false;
             const request = indexedDB.open(FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION);
             request.onupgradeneeded = () => ensureFictionLabDatabaseSchema(request.result, request.transaction);
             request.onerror = () => reject(request.error || new Error("Could not open scenario lock storage."));
-            request.onblocked = () => reject(Object.assign(new Error("Scenario lock database upgrade is blocked."), { code: "blocked" }));
+            request.onblocked = () => {
+                wasBlocked = true;
+                reject(Object.assign(new Error("Scenario lock database upgrade is blocked."), { code: "blocked" }));
+            };
             request.onsuccess = () => {
                 const db = request.result;
+                // A blocked open can still later succeed after another tab closes.
+                // The caller has already received a rejection; close this late
+                // connection rather than leaking it and blocking future upgrades.
+                if (wasBlocked) { db.close(); return; }
                 db.onversionchange = () => { db.close(); databasePromise = null; };
                 resolve(db);
             };
