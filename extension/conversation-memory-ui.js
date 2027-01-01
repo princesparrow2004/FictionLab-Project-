@@ -95,7 +95,9 @@ function renderExecutionStatus(status, memory) {
         ).join(" | ") : "";
         const displayMessage = rejectionDetails && !String(rawMessage).includes(rejectionDetails)
             ? String(rawMessage) + " Validation details: " + rejectionDetails : String(rawMessage);
-        const humanMessage = escapeHtml(displayMessage.replace(/^(?:\s*Failed\s*:\s*)+/i, "").trim());
+        const humanMessage = escapeHtml(displayMessage
+            .replace(/^(?:\s*Failed\s*:\s*)+/i, "")
+            .replace(/^\s*Failed\s+Failed\s*:\s*/i, "").trim());
         errorHtml = `<span class="fl-memory-error" role="alert"><span class="fl-memory-error-label">${escapeHtml(STATE_LABELS.failed)}:</span><span class="fl-memory-error-detail">${humanMessage}</span></span>`;
     }
     return `<section class="fl-memory-execution" aria-label="Memory generation execution status">
