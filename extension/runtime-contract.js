@@ -206,7 +206,9 @@ export async function detachScenarioFromChat(context, clearPrompts, options = {}
     if (typeof clearPrompts === "function") clearPrompts(context);
     try {
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
-        if (previousBinding?.blueprintId) await getScenarioLockStore(options).release(context, previousBinding.blueprintId);
+        const lockStore = getScenarioLockStore(options);
+        if (typeof lockStore.releaseAll === "function") await lockStore.releaseAll(context);
+        else if (previousBinding?.blueprintId) await lockStore.release(context, previousBinding.blueprintId);
     } catch (error) {
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
