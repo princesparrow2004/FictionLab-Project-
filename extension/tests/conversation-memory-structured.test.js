@@ -239,7 +239,7 @@ test("contradictions and explicit user corrections remain separate, linked claim
     const scene = summaries.summaries.find(item => item.kind === "scene");
     assert.ok(scene.text.includes("Mira returned the key."));
     assert.ok(scene.text.includes("Mira did not return the key."));
-    assert.ok(scene.text.includes("[correction]"));
+    assert.ok(!scene.text.includes("[correction]"));
 });
 
 
@@ -460,7 +460,7 @@ test("chapter parts own deterministic scene parents across splits and boundary c
     const sceneParts = first.summaries.filter(item => item.kind === "scene");
     assert.equal(chapterParts.length, 2);
     assert.ok(first.summaries.every(item => !item.text.includes("[source-attested; truth unverified]")));
-    assert.ok(first.summaries.some(item => item.text.includes("Mira")));
+    assert.ok(first.summaries.every(item => !/\[(?:source-attested|negative|reported|correction)/i.test(item.text)));
     assert.ok(sceneParts.some(item => item.parentId === chapterParts[0].id));
     assert.ok(sceneParts.some(item => item.parentId === chapterParts[1].id));
     for (const scene of sceneParts) {
@@ -617,7 +617,7 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         owner: "cross-chunk-test", leaseMs: 12000, kind: "extract", pipelineVersion: "r4b-chunk-2"
     });
     const planned = await planConversationMemoryChunks(captured.sources, resolved, captured.sourceFingerprint,
-        { maxPromptCharacters: 3000 });
+        { maxPromptCharacters: 1500 });
     assert.equal(planned.chunks.length, 2);
     const generation = await chunks.createGeneration(resolved, parent.job, planned.manifest, {
         baseMemoryRevision: initialMemory.record.revision,
@@ -1283,9 +1283,9 @@ test("visibility metadata is additive, quote-grounded, and independent of audien
     assert.equal(result.accepted[2].circulationOrigin, "Dorm B");
     assert.equal(result.accepted[0].circulationOrigin, undefined);
     const summaries = buildIncrementalMemorySummaries([], result.accepted, { sourceFingerprint: "a".repeat(64) }).summaries;
-    assert.ok(summaries.some(summary => summary.text.includes("[public]")));
-    assert.ok(summaries.some(summary => summary.text.includes("[private | location: Locked Study]")));
-    assert.ok(summaries.some(summary => summary.text.includes("[rumor | origin: Dorm B]")));
+    assert.ok(summaries.every(summary => !/\[(?:public|private|rumor)/i.test(summary.text)));
+    assert.equal(result.accepted[1].visibilityLocation, "Locked Study");
+    assert.equal(result.accepted[2].circulationOrigin, "Dorm B");
 });
 
 test("visibility metadata is normalized from proposal without requiring evidence quote grounding", async () => {
@@ -1347,7 +1347,8 @@ test("visibility metadata survives memory validation, summary hashing and retrie
         sourceFingerprint: memory.sourceFingerprint
     }).summaries;
     assert.equal(validateConversationMemory(memory, identity).valid, true);
-    assert.ok(memory.summaries[0].text.includes("[private | location: Locked Study]"));
+    assert.ok(!memory.summaries[0].text.includes("[private | location: Locked Study]"));
+    assert.equal(memory.claims[0].visibility, "private");
     const tampered = structuredClone(memory);
     tampered.claims[0].visibility = "public";
     assert.equal(validateConversationMemory(tampered, identity).valid, false);
