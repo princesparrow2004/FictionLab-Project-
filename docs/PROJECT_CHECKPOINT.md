@@ -1,3 +1,26 @@
+## R6 memory summary and provenance UX correction — 2027-01-02
+
+**Status:** implemented directly on `main`; exact-final-SHA GitHub Actions verification is pending. Do not mark accepted until the workflow checks out the final SHA and all focused/full-suite/syntax steps pass with zero failures, skips or cancellations.
+
+**Live audit findings:**
+- New structured claims use canonical message-level source provenance. The provider no longer has to return a verbatim evidence quote; the extractor reconstructs the owned source slice. This is source linkage, not semantic proof or manual review. The UI previously displayed these claims as unverified when source state could not be confirmed, and treated current source-attested claims as ineligible for summaries.
+- Production already generates LLM scene/chapter hierarchy summaries through `buildModelGeneratedHierarchy()`. The UI incorrectly replaced each generated narrative with joined claim text, hiding the narrative.
+- Summary headers exposed opaque internal IDs. Provenance rendered the complete message-level source slice inline.
+- The current HEAD's Actions run #1837 checked out exact SHA `96c22a2596daf5b5d5a8e23e6276d63fff439027`; focused Conversation Memory tests failed 1/299 because a stale assertion expected `lastErrorMessage` to be absent, while the implementation intentionally persists explicit `null`. The assertion was corrected; this correction still requires fresh CI verification.
+
+**Corrections:**
+- Distinguish current source-attested structured claims in the UI from manually reviewed claims. This is a derived presentation/summary-eligibility state only; it does not mark claims manually reviewed, change durable verification status, or make edited/stale claims eligible.
+- Include only current source-attested, verified, or manually reviewed claims in summary projections. Edited/unavailable source claims remain excluded. When a projection loses claims, mark it as claim-projection mode so stale narrative text cannot continue referring to removed claims.
+- Preserve generated hierarchy narrative when all of its referenced claims remain eligible. Do not replace it with joined claim text.
+- Render chronological human-readable Scene/Chapter/Arc/Volume labels rather than internal summary IDs.
+- Collapse long source excerpts behind a nested disclosure and show a bounded 320-character preview.
+- Correct the retry-job regression to expect the explicit null diagnostic field.
+- Added UI regressions for source-attested eligibility, narrative preservation, readable titles, bounded excerpts, and automatic summary rebuilding without manual approval.
+
+**Security and correctness invariants:** source-attested is not manual review; truth remains unverified. Edited/stale claims are not automatically re-admitted. Permanent erasure and lifecycle reconciliation continue to remove/rebuild summary material from surviving claims. Existing chat/branch identity, source hash, generation fencing, and durable publication checks are unchanged.
+
+**Verification blocker:** the connected GitHub actions interface exposes run/job/log reads but no workflow-dispatch operation. API-created commits in this session have not started push runs. The final pushed SHA must still be dispatched through the repository's `workflow_dispatch` input `target_sha`, then exact checkout SHA, every job step, test counts, and raw logs must be inspected. No local Node/runtime tests were run.
+
 ## R6 follow-up — provider evidence contract, durable attribution parity and diagnostics (2027-01-02)
 
 **Status:** implementation committed directly to main through code/test SHA 72140fa54b1b2678a2b4cbe2fef1e3e2d6f0a5fb. Acceptance remains **pending exact-SHA test and CI verification**. The literal Termux JSON was not present in the retrieved conversation; the regression is a reconstructed fixture matching the reported Gemini response shape and key c1–c5 / Attendant / c3-observation details, not a byte-for-byte replay.
