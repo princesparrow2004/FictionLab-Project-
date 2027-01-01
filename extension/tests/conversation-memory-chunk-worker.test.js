@@ -709,3 +709,25 @@ test("chunk worker restarts its pump when a completed chunk enqueues work during
         "all chunks must drain even when enqueue races with the active pump's finalizer");
     assert.equal(status.state, "completed");
 });
+
+
+test("chunk worker reports planning while the dequeued job is still preparing", async t => {
+    let releaseRead, markReadStarted;
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    const readStarted = new Promise(resolve => { markReadStarted = resolve; });
+    const h = makeHarness({
+        messageCount: 2,
+        messageLength: 40000,
+        readGate,
+        onReadStarted: markReadStarted
+    });
+    t.after(() => h.worker.stop());
+    const waking = h.worker.wake(h.identity);
+    await readStarted;
+    const status = await h.worker.getStatus(h.identity);
+    assert.equal(status.state, "planning-extraction",
+        "a dequeued identity awaiting durable preparation must not be reported as idle");
+    releaseRead();
+    await waking;
+    await h.worker.flush();
+});
