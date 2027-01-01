@@ -1128,3 +1128,14 @@ The smallest robust host change is an invocation-scoped generation context share
 - **E — Dark-theme form controls:** clean dark-theme CSS rules scoped to FictionLab's root containers (`#fl-runtime-panel`, `.fl-memory-panel`, `#fl-memory-content`): checkboxes render at compact native dimensions (`width: auto; height: auto;`); text/number inputs, selects and textareas render with dark backgrounds (`#141519` / `#1b1d23`), `#2a2d36` borders and light text; buttons (including disabled) render with dark backgrounds, clear borders and readable light text.
 - **Tests:** added regression coverage for async and sync `worker.getStatus()`, immediate `Queued` after enqueue, `Queued → extracting → publishing → completed`, `Queued → failed`, worker wakeup rejection, provider timeout and retry, one-message / three-message / greeting-swipe / empty-source conversations reaching a terminal state, chat switching during polling, worker restart and recovery, duplicate manual requests, erasure during extraction, and CSS source-level verification of checkbox/dark-form-control rules.
 
+
+
+## R6 follow-up — chunk-worker wakeup/pump finalization race — 2027-01-01
+
+A full production-path audit of `extension/conversation-memory-chunk-worker.js` found that a chunk could finish and enqueue follow-up work while the current pump was still marked active. That enqueue would observe the existing `pumpTask`; the pump's finalizer then cleared `pumpTask` without restarting when `queue` still contained work. This could leave a durable job displayed as queued with no active provider request until another wakeup.
+
+**Correction:** the pump finalizer now checks the remaining queue and available concurrency after clearing `pumpTask`, then schedules a fresh pump. Internal enqueue-triggered pump rejections are explicitly reported rather than becoming unhandled promise rejections.
+
+**Regression:** `extension/tests/conversation-memory-chunk-worker.test.js` adds a multi-chunk, concurrency-one test with immediately completing provider calls and asserts every chunk reaches completed despite enqueue/finalizer overlap.
+
+**Verification:** a new exact-SHA Actions run is required for the final audit commit. The prior R6 baseline run does not verify this correction. Live SillyTavern/provider/Android verification remains deferred.
