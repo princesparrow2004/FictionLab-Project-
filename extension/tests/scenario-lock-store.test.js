@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { IDBFactory } from "fake-indexeddb";
+import { createScenarioLockStore } from "../scenario-lock-store.js";
+
+const context = (chatId, avatar = "character.webp") => ({
+    chatId, characterId: "c1", characters: { c1: { avatar } }, chatMetadata: {}
+});
+
+test("scenario lock is exclusive across chats regardless of content hash", async () => {
+    const indexedDB = new IDBFactory();
+    const locks = createScenarioLockStore({ indexedDB });
+    await locks.claim(context("chat-a"), "scenario-1", "hash-a");
+    await assert.rejects(locks.claim(context("chat-b"), "scenario-1", "hash-b"), error =>
+        error.code === "scenario-locked" && error.lock.chatId === "chat-a");
+});
+
+test("same owner can re-claim a scenario and the lock survives store recreation", async () => {
+    const indexedDB = new IDBFactory();
+    const first = createScenarioLockStore({ indexedDB });
+    const owner = context("chat-a");
+    const claim = await first.claim(owner, "scenario-1", "hash-a");
+    assert.equal(claim.created, true);
+    const second = createScenarioLockStore({ indexedDB });
+    const repeated = await second.claim(owner, "scenario-1", "hash-b");
+    assert.equal(repeated.created, false);
+    assert.equal(repeated.lock.ownerKey, claim.lock.ownerKey);
+    await assert.rejects(second.claim(context("chat-b"), "scenario-1", "hash-a"), { code: "scenario-locked" });
+});
+
+test("concurrent claims from independent tabs have exactly one winner", async () => {
+    const indexedDB = new IDBFactory();
+    const left = createScenarioLockStore({ indexedDB });
+    const right = createScenarioLockStore({ indexedDB });
+    const outcomes = await Promise.allSettled([
+        left.claim(context("chat-a"), "scenario-race", "hash"),
+        right.claim(context("chat-b"), "scenario-race", "hash")
+    ]);
+    assert.equal(outcomes.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(outcomes.filter(result => result.status === "rejected" && result.reason.code === "scenario-locked").length, 1);
+});
+
+test("only the owning chat can release a scenario lock", async () => {
+    const indexedDB = new IDBFactory();
+    const locks = createScenarioLockStore({ indexedDB });
+    await locks.claim(context("chat-a"), "scenario-1", "hash");
+    assert.equal(await locks.release(context("chat-b"), "scenario-1"), false);
+    assert.equal(await locks.release(context("chat-a"), "scenario-1"), true);
+    assert.equal((await locks.claim(context("chat-b"), "scenario-1", "hash")).created, true);
+});
+
+test("scenario locking fails closed without persistent IndexedDB", () => {
+    assert.throws(() => createScenarioLockStore({ indexedDB: null }), { code: "unavailable" });
+});
