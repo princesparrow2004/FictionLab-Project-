@@ -44,9 +44,9 @@ export function mountMemoryProfileUI(root, adapter) {
                     </label>
                 </div>
                 <div class="fl-memory-profile-quick-modes">
-                    <button type="button" data-memory-quick-mode="gemini-block-none">Gemini BLOCK_NONE</button>
-                    <button type="button" data-memory-quick-mode="gemini-off">Gemini OFF</button>
-                    <button type="button" data-memory-quick-mode="reasoning-none">Reasoning: None</button>
+                    <button type="button" class="menu_button" data-memory-quick-mode="gemini-block-none">Gemini BLOCK_NONE</button>
+                    <button type="button" class="menu_button" data-memory-quick-mode="gemini-off">Gemini OFF</button>
+                    <button type="button" class="menu_button" data-memory-quick-mode="reasoning-none">Reasoning: None</button>
                 </div>
                 <p>These settings do not inherit chat presets or chat sampler values. Unsupported fields are omitted for the selected provider. Gemini safety settings apply only to Google Gemini profiles.</p>
             </details>
