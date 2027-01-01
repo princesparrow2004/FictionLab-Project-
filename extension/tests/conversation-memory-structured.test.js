@@ -148,6 +148,15 @@ test("missing optional relation defaults to no relation", async () => {
     assert.equal(result.accepted[0].relation.type, "none");
 });
 
+test("empty optional relation defaults to no relation", async () => {
+    const src = source("empty-optional-relation", "Julian holds the silver key.", 0);
+    const claim = proposal(src);
+    claim.relation = "   ";
+    const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted[0].relation.type, "none");
+});
+
 test("evidence resolver rejects normalized quotations that occur more than once", async () => {
     const src = source("m2-ambiguous", "Mira said “the silver key”; later she repeated “the silver key”.", 0);
     const claim = proposal(src, { quote: '"the silver key"' });
