@@ -383,8 +383,9 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
     const previousBinding = metadata.functionlabScenarioBinding;
     const previousState = metadata.functionlabPlaythroughState;
     const previousDetached = metadata.functionlabScenarioDetached;
-    let wroteBlueprint = false, wroteRaw = false, previousRaw = null;
+    let wroteBlueprint = false, wroteRaw = false, previousRaw = null, lockClaim = null;
     try {
+        lockClaim = await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).claim(context, nextBinding.blueprintId, nextBinding.contentHash);
         const existing = await storage.getItem(key);
         if (existing && await sha256Hex(typeof existing === "string" ? existing : JSON.stringify(existing)) !== nextBinding.contentHash) throw new Error("An existing blueprint version conflicts with the backup.");
         if (!existing) { await storage.setItem(key, JSON.stringify(source)); wroteBlueprint = true; }
@@ -396,6 +397,9 @@ export async function restoreScenarioBackup(context, backup, storage, options = 
         await replaceChatState(context, source, nextState, { store: options.stateStore, rawRecovery: [{ key: "pre-restore-metadata", raw: previousState ?? null }] });
         return { source, binding: nextBinding, state: nextState, chatId: currentChatId };
     } catch (error) {
+        if (lockClaim?.created && previousBinding?.blueprintId !== nextBinding.blueprintId) {
+            try { await getScenarioLockStore({ ...options, volatileStorage: storage?.volatileStorage === true, volatileKey: storage }).release(context, nextBinding.blueprintId); } catch {}
+        }
         if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
