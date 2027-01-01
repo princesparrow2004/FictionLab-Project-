@@ -297,12 +297,16 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
-        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
+        let metadataRollbackError = null;
+        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
+        catch (rollbackError) { metadataRollbackError = { message: rollbackError?.message || String(rollbackError) }; }
         const wrappedError = Object.assign(
-            new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved: " + (error?.message || error) +
-                (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "")),
+            new Error("Scenario re-import failed; the previous chat binding and playthrough state were restored in memory: " + (error?.message || error) +
+                (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
+                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
-            rollbackFailures.length ? { rollbackFailures } : {}
+            rollbackFailures.length ? { rollbackFailures } : {},
+            metadataRollbackError ? { metadataRollbackError } : {}
         );
         throw wrappedError;
     }
@@ -370,12 +374,16 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         if (previousState === undefined) delete metadata.functionlabPlaythroughState; else metadata.functionlabPlaythroughState = previousState;
         if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
         if (previousRawHash === undefined) delete metadata.functionlabRawSourceHash; else metadata.functionlabRawSourceHash = previousRawHash;
-        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); } catch {}
+        let metadataRollbackError = null;
+        try { if (typeof context.saveMetadata === "function") await context.saveMetadata(); }
+        catch (rollbackError) { metadataRollbackError = { message: rollbackError?.message || String(rollbackError) }; }
         const wrappedError = Object.assign(
-            new Error("Scenario import failed atomically; the previous chat binding and playthrough state were preserved: " + (error?.message || error) +
-                (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "")),
+            new Error("Scenario import failed; the previous chat binding and playthrough state were restored in memory: " + (error?.message || error) +
+                (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
+                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
-            rollbackFailures.length ? { rollbackFailures } : {}
+            rollbackFailures.length ? { rollbackFailures } : {},
+            metadataRollbackError ? { metadataRollbackError } : {}
         );
         throw wrappedError;
     }
