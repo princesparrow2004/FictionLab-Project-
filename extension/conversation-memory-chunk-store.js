@@ -155,17 +155,10 @@ function validChunkSet(records, generation) {
 }
 
 function hasCharacterMention(quote, alias) {
-    if (typeof quote !== "string" || typeof alias !== "string" || !alias) return false;
-    const text = quote.toLocaleLowerCase(), needle = alias.toLocaleLowerCase();
-    const word = value => Boolean(value) && /[\p{L}\p{N}_]/u.test(value);
-    let offset = text.indexOf(needle);
-    while (offset >= 0) {
-        const before = offset > 0 ? text[offset - 1] : "";
-        const after = text[offset + needle.length] || "";
-        if (!word(before) && !word(after)) return true;
-        offset = text.indexOf(needle, offset + 1);
-    }
-    return false;
+    if (typeof quote !== "string" || typeof alias !== "string" || !alias.trim()) return false;
+    const normalize = value => " " + String(value).toLocaleLowerCase().normalize("NFKC")
+        .replace(/[^\p{L}\p{N}_]+/gu, " ").trim() + " ";
+    return normalize(quote).includes(normalize(alias));
 }
 function allPersistedCharacters(sourceTexts) {
     const values = sourceTexts instanceof Map ? [...sourceTexts.values()] : Object.values(sourceTexts || {});
@@ -206,8 +199,20 @@ function resolvePersistedCharacter(candidate, groups, sourceTexts, requireReport
         results.push({ ...perReference[0], evidence: perReference.flatMap(item => item.evidence) });
     }
     const resolved = results.filter(item => item.id);
-    if (!resolved.length) return results.find(item => item.status === "ambiguous") ||
-        results[0] || { id: null, name: null, status: "unresolved", evidence: [] };
+    if (!resolved.length) {
+        // Match resolveAcrossSupportGroups() so legitimate unresolved roles do
+        // not change status between extraction and durable persistence.
+        const statuses = results.map(item => item.status);
+        const mentioned = (Array.isArray(groups) ? groups : []).flat().some(ref =>
+            hasCharacterMention(ref.evidenceQuote, candidate));
+        const inClaim = requireReported || (typeof claimText === "string" && hasCharacterMention(claimText, candidate));
+        const status = statuses.includes("ambiguous") ? "ambiguous" :
+            !mentioned ? "not-mentioned-in-evidence" :
+            !inClaim ? "not-named-in-claim" :
+            requireReported && statuses.includes("reported-speech-not-established") ? "reported-speech-not-established" :
+            statuses.includes("role-not-established") ? "role-not-established" : "unresolved";
+        return { id: null, name: null, status, evidence: [] };
+    }
     if (new Set(resolved.map(item => item.id)).size !== 1) return { id: null, name: null, status: "ambiguous", evidence: [] };
     return { ...resolved[0], evidence: resolved.flatMap(item => item.evidence) };
 }
