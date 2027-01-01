@@ -418,3 +418,48 @@ test("summary rebuild keeps current source-attested claims without marking them 
     assert.equal(persisted.claims[0].groundingStatus, "verified");
     assert.notEqual(persisted.claims[0].groundingStatus, "manual");
 });
+
+
+test("deleting one claim invalidates its old narrative so deleted material is not displayed", async () => {
+    const context = makeContext("ui-delete-narrative", [
+        { mes: "Secret event happened.", is_user: true, extra: { fictionlabMemorySourceId: "source-secret" } },
+        { mes: "Public event happened.", is_user: true, extra: { fictionlabMemorySourceId: "source-public" } }
+    ]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(context.chat, identity, context);
+    const byId = new Map(collected.sources.map(source => [source.messageId, source]));
+    const memory = createEmptyConversationMemory(identity);
+    for (const [id, messageId, text] of [
+        ["secret", "source-secret", "Secret event happened."],
+        ["public", "source-public", "Public event happened."]
+    ]) {
+        const source = byId.get(messageId);
+        memory.claims.push({
+            id, kind: "event", text, groundingStatus: "verified",
+            supportGroups: [[{
+                messageId, sourceHash: source.sourceHash,
+                chatId: identity.chatId, branchId: identity.branchId,
+                evidenceQuote: source.text, evidenceHash: "evidence-" + id
+            }]]
+        });
+    }
+    memory.summaries.push({
+        id: "legacy-scene", kind: "scene", claimIds: ["secret", "public"],
+        text: "The secret event and public event both occurred."
+    });
+    let persisted = structuredClone(memory);
+    const store = {
+        async read() { return { status: "valid", record: { revision: 1, memory: structuredClone(persisted) } }; },
+        async write(_identity, next) { persisted = structuredClone(next); return { revision: 2 }; }
+    };
+    const controller = createConversationMemoryController({ getContext: () => context, store });
+    await controller.load();
+    await controller.deleteClaim("secret");
+    const state = controller.getState();
+    const markup = renderConversationMemoryMarkup({ ...state, status: "ready" });
+    assert.deepEqual(persisted.summaries[0].claimIds, ["public"]);
+    assert.equal(persisted.summaries[0].projectionMode, "claims");
+    assert.doesNotMatch(markup, /The secret event and public event both occurred/);
+    assert.doesNotMatch(markup, /Secret event happened/);
+    assert.match(markup, /Public event happened/);
+});
