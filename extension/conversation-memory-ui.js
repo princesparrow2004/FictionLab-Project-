@@ -45,11 +45,14 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         const sourceStates = sourceStatesByGroup.flat();
         const hasCurrentSupportGroup = sourceStatesByGroup.some(group => group.every(item => item.status === "current"));
         const effectiveGrounding = claim.groundingStatus === "manual" ? "manual" :
+            claim.sourceContentStatus === "source-attested-truth-not-established" && hasCurrentSupportGroup ? "source-attested" :
             claim.groundingStatus === "verified" && hasCurrentSupportGroup ? "verified" : "legacy-unverified";
         return {
             ...claim, sourceStates, effectiveGrounding,
             groundingLabel: effectiveGrounding === "verified" ? "Verified evidence span" :
-                effectiveGrounding === "manual" ? "Manually reviewed" : "Unverified — source evidence is stale or unavailable",
+                effectiveGrounding === "manual" ? "Manually reviewed" :
+                effectiveGrounding === "source-attested" ? "Source-linked · not manually reviewed" :
+                "Unverified — source evidence is stale or unavailable",
             sourceLabel: sourceStates.some(x => x.status === "edited") ? "Source edited — evidence stale" :
                 sourceStates.some(x => x.status === "deleted") ? "Source deleted — claim no longer grounded" :
                 sourceStates.some(x => x.status === "deleted-preserved") ? "Source deleted — preserved by policy" :
@@ -61,12 +64,38 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         claims,
         groups: Object.fromEntries(CLAIM_KINDS.map(kind => [kind, claims.filter(claim => claim.kind === kind)])),
         unsupported: claims.filter(claim => !CLAIM_KINDS.includes(claim.kind)),
-        summaries: memory.summaries.map(summary => {
-            const byId = new Map(claims.filter(claim => claim.effectiveGrounding === "verified" || claim.effectiveGrounding === "manual")
+        summaries: (() => {
+            const eligible = new Map(claims.filter(claim =>
+                ["verified", "manual", "source-attested"].includes(claim.effectiveGrounding))
                 .map(claim => [claim.id, claim]));
-            const claimIds = summary.claimIds.filter(id => byId.has(id));
-            return { ...summary, claimIds, text: claimIds.map(id => byId.get(id).text).filter(Boolean).join("\\n") };
-        })
+            const chronological = [...memory.summaries].sort((a, b) => {
+                const ordinal = item => Number.isSafeInteger(item.chronology?.startOrdinal) ? item.chronology.startOrdinal :
+                    Math.min(...(item.sourceRanges || []).map(range => Number.isSafeInteger(range.sourceOrdinal) ? range.sourceOrdinal : 0));
+                return ordinal(a) - ordinal(b) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
+            });
+            const counters = new Map(), labels = new Map();
+            for (const summary of chronological) {
+                const kind = ["scene", "chapter", "arc", "volume"].includes(summary.kind) ? summary.kind : "summary";
+                const ordinal = (counters.get(kind) || 0) + 1;
+                counters.set(kind, ordinal);
+                labels.set(summary.id, kind[0].toUpperCase() + kind.slice(1) + " " + ordinal +
+                    (Number.isSafeInteger(summary.partIndex) && summary.partIndex > 0 ? " · Part " + (summary.partIndex + 1) : ""));
+            }
+            return memory.summaries.map(summary => {
+                const claimIds = summary.claimIds.filter(id => eligible.has(id));
+                const allNarrativeClaimsEligible = summary.projectionMode !== "claims" &&
+                    claimIds.length === summary.claimIds.length && claimIds.length > 0;
+                const projection = claimIds.map(id => {
+                    const claim = eligible.get(id);
+                    const qualifier = claim.sourceContentStatus === "source-attested-truth-not-established"
+                        ? "[source-attested; truth unverified] " : "";
+                    return qualifier + (claim.text || "");
+                }).filter(Boolean).join("\\n");
+                return { ...summary, claimIds, displayTitle: labels.get(summary.id) || "Summary",
+                    text: allNarrativeClaimsEligible && typeof summary.text === "string" && summary.text.trim()
+                        ? summary.text : projection };
+            });
+        })()
     };
 }
 
@@ -155,19 +184,26 @@ export function renderConversationMemoryMarkup(state) {
         (canGenerate && !busy ? "" : " disabled") +
         ' class="menu_button">Generate Memories</button>';
     html += '<span role="status" aria-live="polite">' + escapeHtml(state.notice || "") + '</span></div>';
-    html += '<p class="fl-memory-explanation">Independent Memory generation uses the selected saved Memory profile and never changes the active chat connection. Claims are validated against exact source evidence before publication. Manual generation processes the recent conversation history, not merely the last message.</p>';
+    html += '<p class="fl-memory-explanation">Independent Memory generation uses the selected saved Memory profile and never changes the active chat connection. Extracted claims are linked to current source messages; their meaning remains unverified until manually reviewed. Manual generation processes the recent conversation history, not merely the last message.</p>';
     html += '<section class="fl-memory-api" aria-label="Memory API status"><strong>Automatic memory generation is connected.</strong><p>FictionLab uses SillyTavern\u2019s public but undocumented ConnectionManagerRequestService to send generation requests to an independently selected saved profile. The active chat connection, credentials and sampler settings are never switched. Provider-enforced JSON schema support is not assumed; all responses are validated after return against exact source evidence and spans.</p></section>';
     for (const kind of CLAIM_KINDS) {
         const group = view.groups[kind];
         html += '<section class="fl-memory-kind"><h4>' + KIND_LABELS[kind] + ' (' + group.length + ')</h4>';
         if (!group.length) html += '<p class="fl-memory-empty">No ' + KIND_LABELS[kind].toLowerCase() + ' saved.</p>';
         for (const claim of group) {
-            const statusClass = claim.groundingStatus === "verified" ? "verified" : claim.groundingStatus === "manual" ? "manual" : "unverified";
+            const statusClass = claim.effectiveGrounding === "verified" ? "verified" :
+                claim.effectiveGrounding === "manual" ? "manual" :
+                claim.effectiveGrounding === "source-attested" ? "source-attested" : "unverified";
             const provenance = claim.sourceStates.map(item => {
                 const ref = item.ref;
+                const excerpt = typeof ref.evidenceQuote === "string" ? ref.evidenceQuote : "";
+                const preview = excerpt.length > 320 ? excerpt.slice(0, 320).trimEnd() + "…" : excerpt;
+                const fullExcerpt = excerpt.length > 320
+                    ? '<details class="fl-memory-full-evidence"><summary>Show full source excerpt (' + excerpt.length + ' characters)</summary><blockquote>' + escapeHtml(excerpt) + '</blockquote></details>'
+                    : "";
                 return '<li><strong>' + escapeHtml(item.status.replaceAll("-", " ")) + '</strong> · message ' +
                     escapeHtml(ref.messageId) + ' · revision ' + escapeHtml(ref.sourceHash) +
-                    (ref.evidenceQuote ? '<blockquote>' + escapeHtml(ref.evidenceQuote) + '</blockquote>' : "") + '</li>';
+                    (excerpt ? '<blockquote>' + escapeHtml(preview) + '</blockquote>' + fullExcerpt : "") + '</li>';
             }).join("");
             html += '<article class="fl-memory-claim" data-claim-id="' + escapeHtml(claim.id) + '">' +
                 '<div class="fl-memory-claim-head"><strong>' + escapeHtml(claim.text) + '</strong>' +
@@ -190,11 +226,11 @@ export function renderConversationMemoryMarkup(state) {
         for (const claim of view.unsupported) html += '<p>' + escapeHtml(claim.kind) + ': ' + escapeHtml(claim.text) + '</p>';
         html += "</details>";
     }
-    html += '<section class="fl-memory-summaries"><h4>Scene and chapter summaries</h4>';
+    html += '<section class="fl-memory-summaries"><h4>Story hierarchy summaries</h4>';
     if (!view.summaries.length) html += '<p class="fl-memory-empty">No scene or chapter summaries saved.</p>';
-    for (const summary of view.summaries) html += '<article><strong>' + escapeHtml(summary.kind === "scene" ? "Scene" : "Chapter") +
-        ' · ' + escapeHtml(summary.id) + '</strong><p>' + escapeHtml(summary.text || "No verified or manually reviewed claims in this summary.") + '</p></article>';
-    html += '<button type="button" data-memory-action="rebuild">Rebuild summary projections from eligible claims</button></section>';
+    for (const summary of view.summaries) html += '<article><strong>' + escapeHtml(summary.displayTitle) +
+        '</strong><p>' + escapeHtml(summary.text || "No current source-linked or manually reviewed claims in this summary.") + '</p></article>';
+    html += '<button type="button" data-memory-action="rebuild">Rebuild summaries from current source-linked claims</button></section>';
     html += '<p class="fl-memory-error" role="alert" data-memory-error>' + escapeHtml(state.error || "") + '</p>';
     return html;
 }
