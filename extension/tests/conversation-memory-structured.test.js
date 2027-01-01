@@ -107,6 +107,34 @@ test("evidence resolver normalizes outer quotes, smart quotes and whitespace wit
     assert.equal(src.text.slice(ref.start, ref.end), ref.evidenceQuote);
     assert.equal(ref.evidenceQuote, "Two bits the head,\none bit a trunk.  Scholarship letters ride same as anyone else.");
 });
+test("evidence resolver preserves a literal leading dialogue quote instead of stripping it as a wrapper", async () => {
+    const exact = '"How much?" Julian asked, while pulling out his papers and handed it to the attendant.';
+    const src = source("gemini-leading-quote", exact, 0);
+    const claim = proposal(src, { quote: exact });
+    const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted.length, 1);
+    assert.equal(result.accepted[0].supportGroups[0][0].evidenceQuote, exact);
+});
+
+test("evidence resolver accepts an additional provider quote wrapper without losing source quote characters", async () => {
+    const exact = '"How much?" Julian asked, while pulling out his papers and handed it to the attendant.';
+    const src = source("gemini-wrapped-quote", exact, 0);
+    const claim = proposal(src, { quote: '"' + exact + '"' });
+    const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted[0].supportGroups[0][0].evidenceQuote, exact);
+});
+
+test("missing optional relation defaults to no relation", async () => {
+    const src = source("optional-relation", "Mira holds the silver key.", 0);
+    const claim = proposal(src);
+    delete claim.relation;
+    const result = await validateStructuredMemoryClaims([claim], [src], identity, [owned(src)]);
+    assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
+    assert.equal(result.accepted[0].relation.type, "none");
+});
+
 test("evidence resolver rejects normalized quotations that occur more than once", async () => {
     const src = source("m2-ambiguous", "Mira said “the silver key”; later she repeated “the silver key”.", 0);
     const claim = proposal(src, { quote: '"the silver key"' });
