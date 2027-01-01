@@ -167,17 +167,17 @@ function resolveHostSpeaker(message, role, identity, registry, options) {
 }
 
 function stripNonNarrativeMarkup(value) {
-    const text = String(value ?? "").replace(/<!--[\\s\\S]*?-->/gu, "");
+    const text = String(value ?? "").replace(/<!--[\s\S]*?-->/gu, "");
     const nonNarrativeName = /(?:think|thought|reason|analysis|scratch|internal|tracker|status|metadata|meta|tool|function|easel|engine|render|ui|state|json)/iu;
     const voidElements = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
-    const tag = /<\\/?([A-Za-z][A-Za-z0-9:._-]*)(?:\\s[^<>]*?)?\\s*\\/?>/gu;
+    const tag = /<\/?([A-Za-z][A-Za-z0-9:._-]*)(?:\s[^<>]*?)?\s*\/?>/gu;
     const stack = [];
     let hiddenDepth = 0, cursor = 0, output = "";
     for (const match of text.matchAll(tag)) {
         if (hiddenDepth === 0) output += text.slice(cursor, match.index);
         const name = match[1].toLowerCase();
-        const closing = /^<\\//u.test(match[0]);
-        const selfClosing = /\\/\\s*>$/u.test(match[0]) || voidElements.has(name);
+        const closing = /^<\//u.test(match[0]);
+        const selfClosing = /\/\s*>$/u.test(match[0]) || voidElements.has(name);
         if (closing) {
             for (let i = stack.length - 1; i >= 0; i--) {
                 const entry = stack.pop();
