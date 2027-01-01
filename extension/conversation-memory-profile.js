@@ -520,7 +520,7 @@ function buildDiagnostic(error, timedOut, externalSignal, phase, providerSource)
         phase: currentPhase,
         provider,
         message: sanitizeDiagnosticString(diagnosticMessage(code, status, provider) + (code === "invalid-response" && message ? " " + message : "")),
-        details: error?.details && typeof error.details === "object" ? error.details : null,
+        details: error?.details?.validation === "claim-source-evidence" ? error.details : null,
         retryable: RETRYABLE_CODES.has(code)
     };
 }
@@ -793,8 +793,8 @@ export function createMemoryProfileAdapter({
                         code: "invalid-response",
                         details: { validation: "claim-source-evidence", rejectedCount: grounded.rejected.length,
                             rejected: grounded.rejected.slice(0, 20).map(item => ({
-                                index: item.index, id: item.id || null,
-                                errors: Array.isArray(item.errors) ? item.errors.slice(0, 10) : []
+                                index: item.index, id: typeof item.id === "string" ? item.id.slice(0, 100) : null,
+                                errors: Array.isArray(item.errors) ? item.errors.slice(0, 10).map(error => String(error).slice(0, 500)) : []
                             })) }
                     });
                 }
