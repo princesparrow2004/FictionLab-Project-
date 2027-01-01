@@ -1282,7 +1282,7 @@ test("canonical Memory sources apply SillyTavern prompt regex cleaning and remov
     const context = {
         chatId: "regex-cleaning-chat", characterId: 0, characters: [{ avatar: "regex-cleaning.png" }],
         chatMetadata: { integrity: "regex-cleaning-branch" },
-        chat: [{ mes: 'The story begins.\\n<custom_thinking_panel>private payload</custom_thinking_panel><custom_thinking_panel><custom_thinking_panel>nested private payload</custom_thinking_panel>more private</custom_thinking_panel>\\n<!-- tracker comment -->\\n<scene_tracker>huge tracker payload</scene_tracker>\\nThe door opens.',
+        chat: [{ mes: 'The story begins.\\n<build>The city is still being built.</build>\\n<custom_thinking_panel>private payload</custom_thinking_panel><custom_thinking_panel><custom_thinking_panel>nested private payload</custom_thinking_panel>more private</custom_thinking_panel>\\n<!-- tracker comment -->\\n<scene_tracker>huge tracker payload</scene_tracker>\\nThe door opens.',
             is_user: false, name: "Julian", extra: { fictionlabMemorySourceId: "regex-cleaning-source" } }]
     };
     const identity = resolveConversationMemoryIdentity(context);
@@ -1297,6 +1297,7 @@ test("canonical Memory sources apply SillyTavern prompt regex cleaning and remov
     assert.equal(call.placement, 2);
     assert.equal(call.options.isPrompt, true);
     assert.equal(captured.sources[0].text.includes("The story opens."), true);
+    assert.equal(captured.sources[0].text.includes("The city is still being built."), true);
     assert.equal(captured.sources[0].text.includes("private payload"), false);
     assert.equal(captured.sources[0].text.includes("nested private payload"), false);
     assert.equal(captured.sources[0].text.includes("more private"), false);
