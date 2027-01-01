@@ -24,7 +24,7 @@ function harness(text = "Mira promised to return the silver key tomorrow.") {
     return { indexedDB, now, advance: ms => { clock += ms; }, context, identity, jobs, chunks };
 }
 
-async function createFixture(h, { maxPromptCharacters = 1500, parentLeaseMs = 10000 } = {}) {
+async function createFixture(h, { maxPromptCharacters = 2500, parentLeaseMs = 10000 } = {}) {
     const captured = await collectConversationSources(h.context.chat, h.identity);
     const planned = await planConversationMemoryChunks(captured.sources, h.identity, captured.sourceFingerprint,
         { maxPromptCharacters });
