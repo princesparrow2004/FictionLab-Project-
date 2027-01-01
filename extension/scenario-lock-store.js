@@ -3,16 +3,23 @@ import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 
 function ownerFor(context) {
     const identity = resolvePlaythroughIdentity(context);
-    const chatId = String(context?.chatId ?? context?.chatMetadata?.chatId ??
-        (typeof context?.getCurrentChatId === "function" ? context.getCurrentChatId() : "") ??
-        context?.currentChatId ?? context?.chat_id ?? "").trim();
+    let chatId = "";
+    const accessors = [
+        () => context?.chatId,
+        () => context?.chatMetadata?.chatId,
+        () => typeof context?.getCurrentChatId === "function" ? context.getCurrentChatId() : undefined,
+        () => context?.currentChatId,
+        () => context?.chat_id
+    ];
+    for (const read of accessors) {
+        let value;
+        try { value = read(); } catch { value = undefined; }
+        if (value !== null && value !== undefined && String(value).trim()) { chatId = String(value).trim(); break; }
+    }
     if (!chatId) throw Object.assign(new Error(identity.error || "A stable chat ID is required for scenario ownership."), { code: "identity-unavailable" });
     const scopeKind = identity.valid ? identity.scopeKind : (context?.groupId != null ? "group" : "chat");
     const scopeId = identity.valid ? identity.scopeId : String(context?.groupId ?? "");
-    return {
-        ownerKey: JSON.stringify(["chat", chatId]),
-        scopeKind, scopeId, chatId
-    };
+    return { ownerKey: JSON.stringify(["chat", chatId]), scopeKind, scopeId, chatId };
 }
 
 export function createScenarioLockStore(options = {}) {
