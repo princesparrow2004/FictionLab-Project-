@@ -2,6 +2,7 @@ import { createInitialState } from "./lore-engine.js";
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
 import { getBlueprintIdentity } from "./playthrough-state.js";
 import { resolvePlaythroughIdentity } from "./playthrough-store.js";
+import { getScenarioLockStore } from "./scenario-lock-store.js";
 import { readChatState, persistChatState, loadChatState, invalidateChatState, replaceChatState, createChatSnapshot, restoreChatSnapshot, resetChatState } from "./playthrough-runtime.js";
 
 const BLUEPRINT_PREFIX = "functionlab.blueprints.v2:";
@@ -153,6 +154,8 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     const contentHash = await sha256Hex(serialized);
     const key = blueprintKey(scenarioId, contentHash);
     const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : (typeof options.rawSourceHash === "string" ? options.rawSourceHash : null);
+    const lockStore = getScenarioLockStore(options);
+    await lockStore.claim(context, scenarioId, contentHash);
     try {
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
@@ -192,10 +195,19 @@ export function getVisibleBlueprintRecords(source, playthroughState) {
 export async function detachScenarioFromChat(context, clearPrompts) {
     if (!context) throw new Error("An active chat context is required to detach a scenario.");
     const metadata = context.chatMetadata || (context.chatMetadata = {});
+    const previousBinding = metadata.functionlabScenarioBinding;
+    const previousDetached = metadata.functionlabScenarioDetached;
     delete metadata.functionlabScenarioBinding;
     metadata.functionlabScenarioDetached = true;
     if (typeof clearPrompts === "function") clearPrompts(context);
-    if (typeof context.saveMetadata === "function") await context.saveMetadata();
+    try {
+        if (typeof context.saveMetadata === "function") await context.saveMetadata();
+        if (previousBinding?.blueprintId) await getScenarioLockStore().release(context, previousBinding.blueprintId);
+    } catch (error) {
+        if (previousBinding === undefined) delete metadata.functionlabScenarioBinding; else metadata.functionlabScenarioBinding = previousBinding;
+        if (previousDetached === undefined) delete metadata.functionlabScenarioDetached; else metadata.functionlabScenarioDetached = previousDetached;
+        throw error;
+    }
     return metadata;
 }
 
@@ -411,6 +423,14 @@ export async function resolveScenarioBlueprint(context, storage = createBlueprin
     const migrated = migrateChatState(context);
     if (migrated && typeof context.saveMetadata === "function") await context.saveMetadata();
     if (binding.chatId !== getChatKey(context)) return { source: null, error: null };
+    try {
+        const lock = await getScenarioLockStore().claim(context, binding.blueprintId, binding.contentHash);
+        if (lock?.lock?.ownerKey && lock.lock.chatId !== getChatKey(context)) {
+            return { source: null, error: "This scenario is locked to another chat. Open its owning chat or detach the scenario there first." };
+        }
+    } catch (error) {
+        return { source: null, error: "FictionLab could not verify the persistent scenario lock: " + (error?.message || error) };
+    }
     if (binding.characterAvatar) {
         const activeAvatar = context.characters?.[context.characterId]?.avatar;
         if (activeAvatar && String(binding.characterAvatar) !== String(activeAvatar)) return { source: null, error: null };
