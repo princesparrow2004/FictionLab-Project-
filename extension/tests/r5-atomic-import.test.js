@@ -261,3 +261,25 @@ test("r5.atomic legacy atomic bind restores newly-created records when metadata 
     assert.equal(await storage.getItem(baseKey + ":raw-source:" + rawSourceHash), null);
     assert.equal(await storage.getItem(baseKey + ":normalized-index:v1"), null);
 });
+
+
+test("r5.detach persists restored metadata when scenario lock cleanup fails", async () => {
+    const context = makeContext();
+    const originalBinding = { chatId: "chat-atomic", blueprintId: "scenario-detach-cleanup", contentHash: "hash" };
+    context.chatMetadata.functionlabScenarioBinding = originalBinding;
+    const persisted = [];
+    context.saveMetadata = async () => { persisted.push(structuredClone(context.chatMetadata)); };
+    const lockStore = {
+        async releaseAll() { throw new Error("deliberate lock cleanup failure"); }
+    };
+    await assert.rejects(
+        () => detachScenarioFromChat(context, null, { lockStore }),
+        /deliberate lock cleanup failure/
+    );
+    assert.equal(persisted.length, 2, "metadata restoration is saved after the first detached save");
+    assert.equal(persisted[0].functionlabScenarioDetached, true);
+    assert.equal(persisted[0].functionlabScenarioBinding, undefined);
+    assert.deepEqual(persisted[1].functionlabScenarioBinding, originalBinding);
+    assert.equal(persisted[1].functionlabScenarioDetached, undefined);
+    assert.deepEqual(context.chatMetadata.functionlabScenarioBinding, originalBinding);
+});
