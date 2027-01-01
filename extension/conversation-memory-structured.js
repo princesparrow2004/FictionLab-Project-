@@ -74,9 +74,10 @@ function normalizeEvidenceQuote(value) {
 }
 function evidenceQuoteCandidates(value) {
     const raw = normalizeEvidenceQuote(value);
-    const candidates = [raw];
-    // Some providers wrap a quote in another matching quote pair. Keep the
-    // literal candidate first: a source message may itself begin/end in quotes.
+    const candidates = [];
+    // A symmetric pair can be provider-added quote punctuation. Try its
+    // unwrapped content after the exact-source fast path above; asymmetric
+    // source text such as '"How much?" Julian asked...' is never unwrapped.
     const pairs = { '"': '"', "'": "'", "“": "”", "‘": "’" };
     const first = String(value ?? "").trim()[0];
     const last = String(value ?? "").trim().at(-1);
@@ -84,6 +85,7 @@ function evidenceQuoteCandidates(value) {
         const unwrapped = normalizeEvidenceQuote(raw.slice(1, -1));
         if (unwrapped && unwrapped !== raw) candidates.push(unwrapped);
     }
+    candidates.push(raw);
     return candidates;
 }
 function normalizedSourceRange(text, start, end) {
