@@ -49,6 +49,7 @@ export function mountMemoryProfileUI(root, adapter) {
                     <button type="button" class="menu_button" data-memory-quick-mode="reasoning-none">Reasoning: None</button>
                 </div>
                 <p>These settings do not inherit chat presets or chat sampler values. Unsupported fields are omitted for the selected provider. Gemini safety settings apply only to Google Gemini profiles.</p>
+                <button type="button" class="menu_button" data-memory-save-settings>Save Memory Settings</button>
             </details>
         </section>`;
     const select = root.querySelector("[data-memory-profile]");
@@ -57,6 +58,7 @@ export function mountMemoryProfileUI(root, adapter) {
     const settingControls = [...root.querySelectorAll("[data-memory-setting]")];
     const generationEnabled = root.querySelector("[data-memory-generation-enabled]");
     const quickModeButtons = [...root.querySelectorAll("[data-memory-quick-mode]")];
+    const saveButton = root.querySelector("[data-memory-save-settings]");
 
     function showStatus(message) { status.textContent = String(message || ""); }
 
@@ -143,6 +145,19 @@ export function mountMemoryProfileUI(root, adapter) {
             ? "Memory-only generation parameters enabled."
             : "Memory-only generation parameters disabled; the saved profile uses provider defaults.");
     });
+    saveButton?.addEventListener("click", () => {
+        try {
+            const values = Object.fromEntries(controls.map(control => [control.dataset.memorySampler, Number(control.value)]));
+            for (const control of settingControls) values[control.dataset.memorySetting] = control.value;
+            values.useGenerationParameters = generationEnabled?.checked !== false;
+            const settings = adapter.saveGenerationSettings(values);
+            renderSettings();
+            showStatus("Memory settings saved to SillyTavern extension settings. They will be restored when SillyTavern restarts.");
+        } catch (error) {
+            showStatus(error?.message || String(error));
+        }
+    });
+
     for (const button of quickModeButtons) {
         button.addEventListener("click", () => {
             const settings = adapter.updateGenerationSettings({
