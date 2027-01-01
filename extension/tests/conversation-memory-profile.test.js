@@ -369,7 +369,7 @@ test("Text Completion profile maps only backend-allowed Memory sampler fields", 
     assert.equal(result.status, "success");
     const payload = h.calls[0][4];
     assert.equal(payload.temperature, 0.2);
-    assert.equal(payload.top_p, 0.9);
+    assert.equal(payload.top_p, 1);
     assert.equal(payload.top_k, 40);
     assert.equal(payload.min_p, 0);
     assert.equal(payload.rep_pen, 1);
@@ -524,25 +524,25 @@ test("every declared Text Completion backend mapping is enumerated as supported"
 
 test("Chat Completion sampler payloads include only allowed fields per provider", async () => {
     const cases = [
-        { source: "openai", model: "gpt-4.1-mini", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+        { source: "openai", model: "gpt-4.1-mini", expected: { temperature: 0.2, top_p: 1, frequency_penalty: 0, presence_penalty: 0 },
             excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
-        { source: "openrouter", model: "openrouter-model", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+        { source: "openrouter", model: "openrouter-model", expected: { temperature: 0.2, top_p: 1, frequency_penalty: 0, presence_penalty: 0 },
             excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
-        { source: "deepseek", model: "deepseek-chat", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+        { source: "deepseek", model: "deepseek-chat", expected: { temperature: 0.2, top_p: 1, frequency_penalty: 0, presence_penalty: 0 },
             excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
-        { source: "mistralai", model: "mistral-large", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+        { source: "mistralai", model: "mistral-large", expected: { temperature: 0.2, top_p: 1, frequency_penalty: 0, presence_penalty: 0 },
             excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
-        { source: "groq", model: "groq-model", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+        { source: "groq", model: "groq-model", expected: { temperature: 0.2, top_p: 1, frequency_penalty: 0, presence_penalty: 0 },
             excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
-        { source: "xai", model: "grok-beta", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+        { source: "xai", model: "grok-beta", expected: { temperature: 0.2, top_p: 1, frequency_penalty: 0, presence_penalty: 0 },
             excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] },
-        { source: "claude", model: "claude-3-5-sonnet", expected: { temperature: 0.2, top_p: 0.9, top_k: 40 },
+        { source: "claude", model: "claude-3-5-sonnet", expected: { temperature: 0.2, top_p: 1, top_k: 40 },
             excluded: ["frequency_penalty", "presence_penalty", "min_p", "repetition_penalty", "rep_pen"] },
-        { source: "makersuite", model: "gemini-3.5-flash-lite", expected: { temperature: 0.2, top_p: 0.9 },
+        { source: "makersuite", model: "gemini-3.5-flash-lite", expected: { temperature: 0.2, top_p: 1 },
             excluded: ["top_k", "frequency_penalty", "presence_penalty", "repetition_penalty", "rep_pen", "min_p"] },
-        { source: "vertexai", model: "gemini-3.5-flash-lite", expected: { temperature: 0.2, top_p: 0.9 },
+        { source: "vertexai", model: "gemini-3.5-flash-lite", expected: { temperature: 0.2, top_p: 1 },
             excluded: ["top_k", "frequency_penalty", "presence_penalty", "repetition_penalty", "rep_pen", "min_p"] },
-        { source: "azure_openai", model: "gpt-4.1-mini", expected: { temperature: 0.2, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0 },
+        { source: "azure_openai", model: "gpt-4.1-mini", expected: { temperature: 0.2, top_p: 1, frequency_penalty: 0, presence_penalty: 0 },
             excluded: ["top_k", "min_p", "repetition_penalty", "rep_pen"] }
     ];
     for (const { source, model, expected, excluded } of cases) {
@@ -579,7 +579,7 @@ test("NanoGPT is an isolated OpenAI-compatible chat backend with no saved-endpoi
     const payload = h.calls[h.calls.length - 1][4];
     // NanoGPT sends the general OpenAI sampler surface plus NanoGPT-specific body params.
     assert.equal(payload.temperature, 0.2);
-    assert.equal(payload.top_p, 0.9);
+    assert.equal(payload.top_p, 1);
     assert.equal(payload.top_k, 40);
     assert.equal(payload.min_p, 0);
     assert.equal(payload.repetition_penalty, 1);
@@ -592,15 +592,15 @@ test("NanoGPT is an isolated OpenAI-compatible chat backend with no saved-endpoi
 
 test("Text Completion sampler payloads include only backend-allowed fields per provider", async () => {
     const cases = [
-        { type: "koboldcpp", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, rep_pen: 1 },
+        { type: "koboldcpp", expected: { temperature: 0.2, top_p: 1, top_k: 40, min_p: 0, rep_pen: 1 },
             excluded: ["frequency_penalty", "presence_penalty", "repetition_penalty"] },
-        { type: "ooba", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+        { type: "ooba", expected: { temperature: 0.2, top_p: 1, top_k: 40, min_p: 0, repetition_penalty: 1 },
             excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] },
-        { type: "tabby", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+        { type: "tabby", expected: { temperature: 0.2, top_p: 1, top_k: 40, min_p: 0, repetition_penalty: 1 },
             excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] },
-        { type: "aphrodite", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+        { type: "aphrodite", expected: { temperature: 0.2, top_p: 1, top_k: 40, min_p: 0, repetition_penalty: 1 },
             excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] },
-        { type: "vllm", expected: { temperature: 0.2, top_p: 0.9, top_k: 40, min_p: 0, repetition_penalty: 1 },
+        { type: "vllm", expected: { temperature: 0.2, top_p: 1, top_k: 40, min_p: 0, repetition_penalty: 1 },
             excluded: ["rep_pen", "frequency_penalty", "presence_penalty"] }
     ];
     for (const { type, expected, excluded } of cases) {
