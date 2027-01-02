@@ -93,6 +93,7 @@ export function createScenarioLockStore(options = {}) {
                 const current = request.result || null;
                 const matches = current && expectedLock &&
                     current.ownerKey === expectedLock.ownerKey &&
+                    current.scopeKind === expectedLock.scopeKind && current.scopeId === expectedLock.scopeId &&
                     current.updatedAt === expectedLock.updatedAt &&
                     current.contentHash === expectedLock.contentHash &&
                     (!expectedLock.lockToken || current.lockToken === expectedLock.lockToken);
@@ -145,6 +146,7 @@ export function createScenarioLockStore(options = {}) {
                 const current = request.result || null;
                 if (!current) return;
                 if (!expectedLock || current.ownerKey !== expectedLock.ownerKey ||
+                    current.scopeKind !== expectedLock.scopeKind || current.scopeId !== expectedLock.scopeId ||
                     current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash ||
                     (expectedLock.lockToken && current.lockToken !== expectedLock.lockToken)) {
                     failure = Object.assign(new Error("Scenario lock changed; refusing to delete a newer lock."), { code: "scenario-lock-changed" });
@@ -223,7 +225,9 @@ return Object.freeze({
     async rebind(context, scenarioId, contentHash, expectedLock) {
         const owner = ownerFor(context), key = String(scenarioId), current = volatileLocks.get(key) || null;
         if (!current || !expectedLock || current.ownerKey !== expectedLock.ownerKey ||
-            current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash) {
+            current.scopeKind !== expectedLock.scopeKind || current.scopeId !== expectedLock.scopeId ||
+            current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash ||
+            (expectedLock.lockToken && current.lockToken !== expectedLock.lockToken)) {
             throw Object.assign(new Error("Scenario ownership changed while rebinding. Refresh the saved-scenario list and try again."), { code: "scenario-lock-changed", lock: current });
         }
         const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), acquiredAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lockToken: createLockToken() };
@@ -241,7 +245,9 @@ return Object.freeze({
     async removeOrphan(scenarioId, expectedLock) {
         const key = String(scenarioId), current = volatileLocks.get(key) || null;
         if (!current) return false;
-        if (!expectedLock || current.ownerKey !== expectedLock.ownerKey || current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash) {
+        if (!expectedLock || current.ownerKey !== expectedLock.ownerKey || current.scopeKind !== expectedLock.scopeKind ||
+            current.scopeId !== expectedLock.scopeId || current.updatedAt !== expectedLock.updatedAt ||
+            current.contentHash !== expectedLock.contentHash || (expectedLock.lockToken && current.lockToken !== expectedLock.lockToken)) {
             throw Object.assign(new Error("Scenario lock changed; refusing to delete a newer lock."), { code: "scenario-lock-changed" });
         }
         volatileLocks.delete(key); return true;
