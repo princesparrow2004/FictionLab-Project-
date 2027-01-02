@@ -533,6 +533,7 @@ test("a greeting or swipe message is a valid source and reaches a terminal state
     const context = {
         chatId: "swipe-chat", characterId: 0, characters: [{ avatar: "swipe.png" }],
         chatMetadata: { integrity: "swipe-branch" },
+        extensionSettings: { fictionlab: { memoryExtractGreeting: true } },
         chat: [{
             mes: "Hello there.", is_user: false, name: "Hero", swipe_id: 1,
             swipes: ["Hello there.", "Changed greeting."],
