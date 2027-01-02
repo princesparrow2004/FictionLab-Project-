@@ -43,7 +43,8 @@ function createMemoryAdapter() {
     return {
         async setItem(key, value) { values.set(key, value); return value; },
         async removeItem(key) { values.delete(key); },
-        async getItem(key) { return values.has(key) ? values.get(key) : null; }
+        async getItem(key) { return values.has(key) ? values.get(key) : null; },
+        async keys() { return [...values.keys()]; }
     };
 }
 
@@ -81,8 +82,80 @@ function createIndexedDbAdapter(indexedDb = globalThis.indexedDB) {
     return {
         setItem: (key, value) => transact("readwrite", store => store.put(value, key)),
         removeItem: key => transact("readwrite", store => store.delete(key)),
-        getItem: key => transact("readonly", store => store.get(key))
+        getItem: key => transact("readonly", store => store.get(key)),
+        keys: async () => {
+            const db = await open();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction("blueprints", "readonly");
+                const request = tx.objectStore("blueprints").getAllKeys();
+                request.onsuccess = () => resolve(request.result || []);
+                request.onerror = () => reject(request.error || new Error("Could not enumerate saved scenario storage."));
+            });
+        }
     };
+}
+
+/** Enumerate only complete, hash-verified saved scenario blueprints. */
+export async function listSavedScenarioBlueprints(context, storage = createBlueprintStorage()) {
+    if (!context) throw new Error("An active chat context is required to list saved scenarios.");
+    if (typeof storage?.keys !== "function") return [];
+    const keys = await storage.keys();
+    const candidates = (Array.isArray(keys) ? keys : [])
+        .filter(key => typeof key === "string" && key.startsWith(BLUEPRINT_PREFIX))
+        .map(key => {
+            const suffix = key.slice(BLUEPRINT_PREFIX.length);
+            const split = suffix.lastIndexOf(":");
+            if (split < 1) return null;
+            const encodedId = suffix.slice(0, split), contentHash = suffix.slice(split + 1);
+            if (!/^[a-f0-9]{64}$/i.test(contentHash)) return null;
+            try { return { key, blueprintId: decodeURIComponent(encodedId), contentHash }; } catch { return null; }
+        }).filter(Boolean);
+    const unique = new Map();
+    for (const item of candidates) {
+        if (unique.has(item.key)) continue;
+        const raw = await storage.getItem(item.key);
+        if (!raw) continue;
+        let source;
+        try { source = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { continue; }
+        if (!source || !Array.isArray(source.lorePieces) ||
+            String(source.id ?? source.displayName ?? "") !== item.blueprintId ||
+            await sha256Hex(JSON.stringify(source)) !== item.contentHash) continue;
+        const lock = await getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage })
+            .verify(context, item.blueprintId);
+        unique.set(item.key, { blueprintId: item.blueprintId, contentHash: item.contentHash,
+            displayName: String(source.displayName ?? source.name ?? item.blueprintId), recordCount: source.lorePieces.length,
+            lockedElsewhere: !lock.ok, lock: lock.lock, source });
+    }
+    return [...unique.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+/** Delete one saved blueprint and its derived/raw records after explicit user confirmation. */
+export async function deleteSavedScenarioBlueprint(context, blueprintId, contentHash, storage = createBlueprintStorage(), options = {}) {
+    if (options.confirmed !== true) throw new Error("Deleting a saved scenario requires explicit confirmation.");
+    const id = String(blueprintId || ""), hash = String(contentHash || "");
+    if (!id || !/^[a-f0-9]{64}$/i.test(hash)) throw new Error("A valid saved scenario identity is required.");
+    const base = blueprintKey(id, hash);
+    if (typeof storage?.keys !== "function") throw new Error("This storage adapter cannot safely enumerate scenario records.");
+    const lockStore = getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage });
+    const status = await lockStore.verify(context, id);
+    let rebind = null, claimed = null;
+    try {
+        if (!status.ok) rebind = await lockStore.rebind(context, id, hash, status.lock);
+        else claimed = await lockStore.claim(context, id, hash);
+        const keys = (await storage.keys()).filter(key => key === base || (typeof key === "string" && key.startsWith(base + ":")));
+        if (!keys.includes(base)) throw new Error("Saved scenario blueprint was not found; no records were deleted.");
+        for (const key of keys) await storage.removeItem(key);
+        await lockStore.release(context, id);
+        return { deleted: true, removedRecords: keys.length, blueprintId: id };
+    } catch (error) {
+        if (rebind) {
+            try { await lockStore.restoreRebind(context, id, rebind.lock, rebind.previous); }
+            catch (rollbackError) { throw Object.assign(new Error((error?.message || error) + " Lock rollback failed: " + (rollbackError?.message || rollbackError)), { cause: error, rollbackError }); }
+        } else if (claimed?.created) {
+            try { await lockStore.release(context, id); } catch {}
+        }
+        throw error;
+    }
 }
 
 export function createBlueprintStorage(options = {}) {
