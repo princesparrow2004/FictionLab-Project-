@@ -193,7 +193,8 @@ test("opening greeting extraction setting controls eligibility, prompt text and 
 
     assert.equal(disabled.sources[0].sourceKind, "greeting");
     assert.equal(disabled.sources[0].extractionEligible, false);
-    assert.equal(disabled.sources[0].text, "", "disabled greeting text must not enter extraction prompts");
+    assert.equal(disabled.sources[0].text, "The heir's identity is a closely guarded secret.",
+        "canonical transcript text must remain available to dialogue and evidence subsystems");
     assert.equal(enabled.sources[0].sourceKind, "greeting");
     assert.equal(enabled.sources[0].extractionEligible, true);
     assert.equal(enabled.sources[0].text, "The heir's identity is a closely guarded secret.");
