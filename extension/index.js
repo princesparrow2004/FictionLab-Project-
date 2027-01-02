@@ -960,7 +960,7 @@ async function renderUnboundSavedScenarios(container, context) {
     container.innerHTML = '<div class="fl-empty-state"><p class="fl-empty">Loading saved FictionLab scenarios…</p></div>';
     try {
         const items = await listSavedScenarioBlueprints(context, storage);
-        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext()) || context !== getContext()) return;
+        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext())) return;
         savedScenarioViewStates.set(container, { context, chatKey, items });
         container.innerHTML = renderSavedScenarioList(items);
         if (container.dataset.flSavedScenarioActionsWired !== "true") {
@@ -968,7 +968,8 @@ async function renderUnboundSavedScenarios(container, context) {
                 const button = event.target.closest("[data-fl-saved-action]");
                 if (!button) return;
                 const state = savedScenarioViewStates.get(container);
-                if (!state || state.context !== getContext() || state.chatKey !== getChatKey(getContext())) return;
+                if (!state || state.chatKey !== getChatKey(getContext())) return;
+                const activeContext = getContext();
                 const row = button.closest("[data-fl-saved-scenario][data-fl-saved-hash]");
                 const item = state.items.find(entry => entry.blueprintId === row?.getAttribute("data-fl-saved-scenario") &&
                     entry.contentHash === row?.getAttribute("data-fl-saved-hash"));
@@ -988,8 +989,8 @@ async function renderUnboundSavedScenarios(container, context) {
                     if (action === "delete") {
                         const owner = item.lockedElsewhere ? " Its existing lock belongs to chat " + String(item.lock?.chatId || "unknown") + "." : "";
                         if (!globalThis.confirm("Permanently delete the saved scenario “" + item.displayName + "” and its stored source, index and assets?" + owner + " This cannot be undone.")) return;
-                        await deleteSavedScenarioBlueprint(state.context, item.blueprintId, item.contentHash, storage, { confirmed: true });
-                        await renderUnboundSavedScenarios(container, state.context);
+                        await deleteSavedScenarioBlueprint(activeContext, item.blueprintId, item.contentHash, storage, { confirmed: true });
+                        await renderUnboundSavedScenarios(container, activeContext);
                     }
                 } catch (error) {
                     console.error("[FictionLab] Saved scenario action failed:", error);
