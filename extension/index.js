@@ -956,12 +956,14 @@ export function renderScenarioViewInto(container, source, context, store) {
 async function renderUnboundSavedScenarios(container, context) {
     const epoch = chatEpoch;
     const chatKey = getChatKey(context);
+    const identityKey = resolvePlaythroughIdentity(context).storageKey;
     const storage = getBlueprintStorage();
     container.innerHTML = '<div class="fl-empty-state"><p class="fl-empty">Loading saved FictionLab scenarios…</p></div>';
     try {
         const items = await listSavedScenarioBlueprints(context, storage);
-        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext())) return;
-        savedScenarioViewStates.set(container, { context, chatKey, items });
+        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext()) ||
+            identityKey !== resolvePlaythroughIdentity(getContext()).storageKey) return;
+        savedScenarioViewStates.set(container, { context, chatKey, identityKey, items });
         container.innerHTML = renderSavedScenarioList(items);
         if (container.dataset.flSavedScenarioActionsWired !== "true") {
             container.addEventListener("click", async event => {
@@ -970,6 +972,7 @@ async function renderUnboundSavedScenarios(container, context) {
                 const state = savedScenarioViewStates.get(container);
                 if (!state || state.chatKey !== getChatKey(getContext())) return;
                 const activeContext = getContext();
+                if (state.identityKey !== resolvePlaythroughIdentity(activeContext).storageKey) return;
                 const row = button.closest("[data-fl-saved-scenario][data-fl-saved-hash]");
                 const item = state.items.find(entry => entry.blueprintId === row?.getAttribute("data-fl-saved-scenario") &&
                     entry.contentHash === row?.getAttribute("data-fl-saved-hash"));
@@ -1001,7 +1004,8 @@ async function renderUnboundSavedScenarios(container, context) {
             container.dataset.flSavedScenarioActionsWired = "true";
         }
     } catch (error) {
-        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext())) return;
+        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext()) ||
+            identityKey !== resolvePlaythroughIdentity(getContext()).storageKey) return;
         container.innerHTML = renderErrorState("Saved scenarios could not be loaded: " + (error?.message || error));
     }
 }
