@@ -140,15 +140,20 @@ export async function deleteSavedScenarioBlueprint(context, blueprintId, content
     const status = await lockStore.verify(context, id);
     let rebind = null, claimed = null;
     const snapshot = new Map();
+    // Locks are scenario-ID scoped, while saved blueprints are content-hash
+    // versioned. Never disturb a lock that belongs to a different saved version.
+    const lockCoversThisVersion = !status.lock || status.lock.contentHash === hash;
     try {
-        if (!status.ok) rebind = await lockStore.rebind(context, id, hash, status.lock);
-        else claimed = await lockStore.claim(context, id, hash);
+        if (lockCoversThisVersion && !status.ok) rebind = await lockStore.rebind(context, id, hash, status.lock);
+        else if (lockCoversThisVersion) claimed = await lockStore.claim(context, id, hash);
         const keys = (await storage.keys()).filter(key => key === base || (typeof key === "string" && key.startsWith(base + ":")));
         if (!keys.includes(base)) throw new Error("Saved scenario blueprint was not found; no records were deleted.");
         for (const key of keys) snapshot.set(key, await storage.getItem(key));
         for (const key of keys) await storage.removeItem(key);
-        const released = await lockStore.release(context, id, rebind?.lock || claimed?.lock || null);
-        if (!released) throw Object.assign(new Error("Scenario lock changed during deletion; saved records were restored."), { code: "scenario-lock-changed" });
+        if (rebind || claimed) {
+            const released = await lockStore.release(context, id, rebind?.lock || claimed?.lock || null);
+            if (!released) throw Object.assign(new Error("Scenario lock changed during deletion; saved records were restored."), { code: "scenario-lock-changed" });
+        }
         return { deleted: true, removedRecords: keys.length, blueprintId: id };
     } catch (error) {
         const storageRollbackFailures = [];
