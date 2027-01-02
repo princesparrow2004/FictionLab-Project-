@@ -358,6 +358,8 @@ Knowledge transition proposal shape:
 Every claimId must identify a claim in this same response. The acquisition descriptor may cite source evidence from any message in the canonical source snapshot, including earlier chunks; it only identifies a persisted candidate and does not prove acquisition or grant knowledge. Support groups are optional provider metadata listing source message IDs; the adapter derives all identity and provenance fields, including canonical message-level provenance anchors. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. Optional hierarchy grouping may be proposed on claims with bounded arcKey and volumeKey strings (maximum 120 characters each). A volumeKey requires an arcKey. These are model-proposed organizational boundaries, not facts; do not infer them from timestamps, chapter names, message counts or arbitrary grouping rules. Omit both keys when no explicit grouping proposal is supported.
 `;
 
+export const KNOWLEDGE_RESPONSE_INSTRUCTIONS_LENGTH = KNOWLEDGE_RESPONSE_INSTRUCTIONS.length + 2;
+
 // Keep this stable-ID projection byte-for-byte aligned with
 // validateStructuredMemoryClaims via the shared computeStructuredClaimId helper.
 // When a providerIdMap from validateStructuredMemoryClaims is supplied it is
@@ -981,26 +983,54 @@ export function createMemoryProfileAdapter({
     }
 
 
-    async function requestHierarchy({kind,input,identity,sourceFingerprint,signal}={}) {
+    async function requestHierarchy({kind,input,identity,sourceFingerprint,signal,timeoutMs: requestTimeoutMs}={}) {
         if(!["scene","chapter","arc","volume"].includes(kind)||!identity?.valid||typeof sourceFingerprint!=="string"||!input||typeof input!=="object")return{status:"invalid-request"};
         if(signal?.aborted)return{status:"cancelled"};const profileId=getSelection();if(!profileId)return{status:"missing-profile"};
         const key=identity.storageKey+":"+sourceFingerprint+":hierarchy:"+kind+":"+(input.expectedChildIds||input.expectedClaimIds||[]).join(",");
         if(inFlight.has(key))return inFlight.get(key);
-        const task=(async()=>{let timer=null;let family=null;const controller=new AbortController();const abort=()=>controller.abort(signal?.reason||"cancelled");signal?.addEventListener?.("abort",abort,{once:true});
-          try{const service=await getService();const profiles=service.getSupportedProfiles();if(!Array.isArray(profiles)||!profiles.some(p=>p?.id===profileId))return{status:"missing-profile"};
-            family=inspectProfile(service.getProfile(profileId),service);const settings=getGenerationSettings();
-            const prompt="Generate one grounded "+kind+" summary. Return JSON only with these fields exactly: summary (string), claimIds (must equal input.expectedClaimIds verbatim), childIds (must equal input.expectedChildIds verbatim), sourceRanges (must equal input.sourceRanges verbatim preserving every field), chronology ({startOrdinal: min sourceOrdinal in sourceRanges, endOrdinal: max sourceOrdinal in sourceRanges}), unresolvedThreads (array of non-empty strings or []), uncertainty (array of non-empty strings or []), speakerAttribution (array of objects with exactly claimId, speakerId, speakerLabel, sourceRange, or []), contradictions (array or []), dialogueReferences (array or []). Include all expected references exactly once; never invent support, chronology, attribution or dialogue. Each speakerAttribution item must use claimId from expectedClaimIds, speakerId and speakerLabel copied exactly from the canonical sourceRange speaker metadata, and the complete matching sourceRange copied verbatim from input.sourceRanges; the range must belong to that claim. Omit an attribution whenever the source speaker is unknown, unresolved, generic or cannot be matched exactly. Speaker attribution is optional source metadata only; do not generate participant inventories, presence labels, attendance lists, or “Present in scene” / “Other explicitly present” sections. Do not infer presence or participation from speaker metadata, mentions, or source ranges. Describe characters and their actions naturally in the narrative only when the source supports them. Preserve uncertainty and contradictions. Write thorough natural-language prose covering important events, actions, dialogue, decisions, discoveries, relationships, consequences and unresolved threads. Preserve what characters say or believe through ordinary attribution, not unverified/source-attested/reported/rumour/inferred/claim labels.\n"+JSON.stringify(input);
-            // The host request service owns its transport deadline. The adapter
-            // still forwards cancellation; racing a second timer here can expire
-            // a healthy provider request while the host is serializing its prompt.
-            const response=await service.sendRequest(profileId,prompt,settings.maxTokens,
-                {stream:false,signal:controller.signal,extractData: false,includePreset:false,includeInstruct:false,instructSettings:{}},
-                buildSamplerPayload(family,settings,service.getProfile(profileId)));
-            const raw=responseText(response);if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response",error:"Hierarchy response parsing failed: empty, non-text or oversized provider content."};
-            const candidate=extractJsonObject(raw);if(!candidate)return{status:"invalid-response",error:"Hierarchy response parsing failed: no JSON object found in provider content."};
-            let record;try{record=JSON.parse(candidate);}catch(error){return{status:"invalid-response",error:"Hierarchy response parsing failed: JSON syntax error; response may be malformed or truncated."};}
-            return{status:"success",record};
-          }catch(error){const diagnostic=buildDiagnostic(error,false,signal,"transport",family?.source);return{status:diagnostic.code,error:diagnostic.message,code:diagnostic.code,diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,httpStatusText:diagnostic.httpStatusText,phase:diagnostic.phase,provider:diagnostic.provider,message:diagnostic.message,retryable:diagnostic.retryable}};}finally{signal?.removeEventListener?.("abort",abort);}
+        const task=(async()=>{
+            let timer=null, timedOut=false, family=null;
+            const controller=new AbortController();const abort=()=>controller.abort(signal?.reason||"cancelled");signal?.addEventListener?.("abort",abort,{once:true});
+            const effectiveTimeoutMs = Number.isSafeInteger(requestTimeoutMs) && requestTimeoutMs > 0
+                ? Math.min(300000, Math.max(1000, requestTimeoutMs)) : timeoutMs;
+            const timeout = new Promise((_, reject) => {
+                timer = setTimer(() => {
+                    timedOut = true;
+                    controller.abort("memory-timeout");
+                    reject(Object.assign(new Error("Memory provider request timed out."), { code: "memory-timeout" }));
+                }, effectiveTimeoutMs);
+            });
+            const aborted = new Promise((_, reject) => {
+                const abortListener = () => reject(Object.assign(new Error("Memory provider request was cancelled."), { name: "AbortError", code: "cancelled" }));
+                if (controller.signal.aborted) abortListener();
+                else controller.signal.addEventListener("abort", abortListener, { once: true });
+            });
+            void aborted.catch(() => {}); void timeout.catch(() => {});
+            try {
+                const service=await getService();const profiles=service.getSupportedProfiles();if(!Array.isArray(profiles)||!profiles.some(p=>p?.id===profileId))return{status:"missing-profile"};
+                family=inspectProfile(service.getProfile(profileId),service);if (controller.signal.aborted) throw Object.assign(new Error("Memory provider request was cancelled before provider dispatch."), { name: "AbortError" });
+                const settings=getGenerationSettings();
+                const prompt="Generate one grounded "+kind+" summary. Return JSON only with these fields exactly: summary (string), claimIds (must equal input.expectedClaimIds verbatim), childIds (must equal input.expectedChildIds verbatim), sourceRanges (must equal input.sourceRanges verbatim preserving every field), chronology ({startOrdinal: min sourceOrdinal in sourceRanges, endOrdinal: max sourceOrdinal in sourceRanges}), unresolvedThreads (array of non-empty strings or []), uncertainty (array of non-empty strings or []), speakerAttribution (array of objects with exactly claimId, speakerId, speakerLabel, sourceRange, or []), contradictions (array or []), dialogueReferences (array or []). Include all expected references exactly once; never invent support, chronology, attribution or dialogue. Each speakerAttribution item must use claimId from expectedClaimIds, speakerId and speakerLabel copied exactly from the canonical sourceRange speaker metadata, and the complete matching sourceRange copied verbatim from input.sourceRanges; the range must belong to that claim. Omit an attribution whenever the source speaker is unknown, unresolved, generic or cannot be matched exactly. In particular, never put generic unnamed background roles such as Attendant, Porter or Conductor in speakerAttribution; mention them in narrative prose and the final “Other explicitly present:” sentence instead. Preserve uncertainty and contradictions. Write thorough natural-language prose covering important events, actions, dialogue, decisions, discoveries, relationships, consequences and unresolved threads. Identify characters explicitly present or participating; do not count mere mentions as presence. End the summary with a sentence beginning “Other explicitly present:” listing non-speaking participants supported by the source, or “Other explicitly present: none established.” Preserve what characters say or believe through ordinary attribution, not unverified/source-attested/reported/rumour/inferred/claim labels.\n"+JSON.stringify(input);
+                const response=await Promise.race([
+                    service.sendRequest(profileId,prompt,settings.maxTokens,
+                        {stream:false,signal:controller.signal,extractData: false,includePreset:false,includeInstruct:false,instructSettings:{}},
+                        buildSamplerPayload(family,settings,service.getProfile(profileId))),
+                    timeout, aborted
+                ]);
+                const finishReason = responseFinishReason(response);
+                if (["length","max_tokens","max-tokens","maxtokens"].includes(String(finishReason || "").toLowerCase())) {
+                    const message = "Hierarchy response was truncated: provider finish_reason=" + finishReason + " (completion-token limit reached).";
+                    return { status: "invalid-response", error: message, code: "invalid-response",
+                        diagnostic: { code: "invalid-response", message: sanitizeDiagnosticText(message), phase: "transport", provider: family?.source || null, httpStatus: null, httpStatusText: null, retryable: false, details: null } };
+                }
+                const raw=responseText(response);if(typeof raw!=="string"||!raw.trim()||raw.length>250000)return{status:"invalid-response",error:"Hierarchy response parsing failed: empty, non-text or oversized provider content."};
+                const candidate=extractJsonObject(raw);if(!candidate)return{status:"invalid-response",error:"Hierarchy response parsing failed: no JSON object found in provider content."};
+                let record;try{record=JSON.parse(candidate);}catch(error){return{status:"invalid-response",error:"Hierarchy response parsing failed: JSON syntax error; response may be malformed or truncated."};}
+                return{status:"success",record};
+            }catch(error){const diagnostic=buildDiagnostic(error,timedOut,signal,"transport",family?.source);return{status:diagnostic.code,error:diagnostic.message,code:diagnostic.code,diagnostic:{code:diagnostic.code,httpStatus:diagnostic.httpStatus,httpStatusText:diagnostic.httpStatusText,phase:diagnostic.phase,provider:diagnostic.provider,message:diagnostic.message,retryable:diagnostic.retryable}};}finally{
+                if (timer !== null) clearTimer(timer);
+                signal?.removeEventListener?.("abort",abort);
+            }
         })();inFlight.set(key,task);try{return await task;}finally{if(inFlight.get(key)===task)inFlight.delete(key);}
     }
 
@@ -1022,7 +1052,7 @@ export function createMemoryProfileAdapter({
         } catch { return null; }
     }
 
-    async function requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation, signal } = {}) {
+    async function requestCompaction({ input, identity, sourceFingerprint, fenceHash, generation, signal, timeoutMs: requestTimeoutMs } = {}) {
         if (!identity?.valid || typeof sourceFingerprint !== "string" || !/^[a-f0-9]{64}$/i.test(sourceFingerprint) ||
             typeof fenceHash !== "string" || !/^[a-f0-9]{64}$/i.test(fenceHash) ||
             !Number.isSafeInteger(generation) || generation < 1 || input?.status !== "ok" ||
@@ -1036,15 +1066,31 @@ export function createMemoryProfileAdapter({
         const key = identity.storageKey + ":" + sourceFingerprint + ":r4c:" + generation + ":" + fenceHash;
         if (inFlight.has(key)) return inFlight.get(key);
         const task = (async () => {
-            let family = null;
+            let timer = null, timedOut = false, family = null;
             const controller = new AbortController();
             const abort = () => controller.abort(signal?.reason || "cancelled");
             signal?.addEventListener?.("abort", abort, { once: true });
+            const effectiveTimeoutMs = Number.isSafeInteger(requestTimeoutMs) && requestTimeoutMs > 0
+                ? Math.min(300000, Math.max(1000, requestTimeoutMs)) : timeoutMs;
+            const timeout = new Promise((_, reject) => {
+                timer = setTimer(() => {
+                    timedOut = true;
+                    controller.abort("memory-timeout");
+                    reject(Object.assign(new Error("Memory provider request timed out."), { code: "memory-timeout" }));
+                }, effectiveTimeoutMs);
+            });
+            const aborted = new Promise((_, reject) => {
+                const abortListener = () => reject(Object.assign(new Error("Memory provider request was cancelled."), { name: "AbortError", code: "cancelled" }));
+                if (controller.signal.aborted) abortListener();
+                else controller.signal.addEventListener("abort", abortListener, { once: true });
+            });
+            void aborted.catch(() => {}); void timeout.catch(() => {});
             try {
                 const service = await getService();
                 const profiles = service.getSupportedProfiles();
                 if (!Array.isArray(profiles) || !profiles.some(item => item?.id === profileId)) return { status: "missing-profile" };
                 family = inspectProfile(service.getProfile(profileId), service);
+                if (controller.signal.aborted) throw Object.assign(new Error("Memory provider request was cancelled before provider dispatch."), { name: "AbortError" });
                 const settings = getGenerationSettings();
                 const prompt = [
                     "Compact only the supplied validated claim segments. Return JSON only with a segments array.",
@@ -1055,10 +1101,19 @@ export function createMemoryProfileAdapter({
                     "Fence: " + fenceHash + " | generation: " + generation,
                     JSON.stringify(input)
                 ].join("\n");
-                const response = await service.sendRequest(profileId, prompt, settings.maxTokens,
-                    { stream: false, signal: controller.signal, extractData: false,
-                        includePreset: false, includeInstruct: false, instructSettings: {} },
-                    buildSamplerPayload(family, settings, service.getProfile(profileId)));
+                const response = await Promise.race([
+                    service.sendRequest(profileId, prompt, settings.maxTokens,
+                        { stream: false, signal: controller.signal, extractData: false,
+                            includePreset: false, includeInstruct: false, instructSettings: {} },
+                        buildSamplerPayload(family, settings, service.getProfile(profileId))),
+                    timeout, aborted
+                ]);
+                const finishReason = responseFinishReason(response);
+                if (["length","max_tokens","max-tokens","maxtokens"].includes(String(finishReason || "").toLowerCase())) {
+                    const message = "Compaction response was truncated: provider finish_reason=" + finishReason + " (completion-token limit reached).";
+                    return { status: "invalid-response", error: message, code: "invalid-response",
+                        diagnostic: { code: "invalid-response", message: sanitizeDiagnosticText(message), phase: "transport", provider: family?.source || null, httpStatus: null, httpStatusText: null, retryable: false, details: null } };
+                }
                 const raw = responseText(response);
                 if (typeof raw !== "string" || !raw.trim() || raw.length > 250000) return { status: "invalid-response", error: "Compaction response parsing failed: empty, non-text or oversized provider content." };
                 const candidate = extractJsonObject(raw);
@@ -1068,12 +1123,13 @@ export function createMemoryProfileAdapter({
                 catch (error) { return { status: "invalid-response", error: "Compaction response parsing failed: JSON syntax error; response may be malformed or truncated." }; }
                 return { status: "success", record };
             } catch (error) {
-                const diagnostic = buildDiagnostic(error, false, signal, "transport", family?.source);
+                const diagnostic = buildDiagnostic(error, timedOut, signal, "transport", family?.source);
                 return { status: diagnostic.code, error: diagnostic.message, code: diagnostic.code,
                     diagnostic: { code: diagnostic.code, httpStatus: diagnostic.httpStatus,
                         httpStatusText: diagnostic.httpStatusText, phase: diagnostic.phase,
                         provider: diagnostic.provider, message: diagnostic.message, retryable: diagnostic.retryable } };
             } finally {
+                if (timer !== null) clearTimer(timer);
                 signal?.removeEventListener?.("abort", abort);
             }
         })();

@@ -29,6 +29,10 @@ export function createConversationMemoryRuntime(options = {}) {
     const onError = options.onError || (() => {});
     const queues = new Map();
     const listeners = [];
+    const debounceTimers = new Map();
+    const debounceMs = Number.isFinite(options.debounceMs) && options.debounceMs > 0 ? Math.round(options.debounceMs) : 1500;
+    const DEBOUNCED_EVENTS = new Set(["MESSAGE_RECEIVED", "MESSAGE_UPDATED", "MESSAGE_EDITED", "MESSAGE_SENT"]);
+    const previousSourceHashes = new Map();
     let started = false;
     let lifecycleEpoch = 0;
     let activeStorageKey = null;
@@ -90,7 +94,17 @@ export function createConversationMemoryRuntime(options = {}) {
         const result = reconcileConversationMemory(memory, collected.sources, {
             identity, preserveDeleted, sourceFingerprint: collected.sourceFingerprint, now
         });
-        const dialogue = await reconcileDialogueSources(result.memory.dialoguePlane, identity, collected.sources);
+        const previousHashes = previousSourceHashes.get(identity.storageKey) || new Map();
+        const changedMessageIds = new Set();
+        for (const source of collected.sources) {
+            const previousHash = previousHashes.get(source.messageId);
+            if (previousHash === undefined || previousHash !== source.sourceHash) changedMessageIds.add(source.messageId);
+        }
+        for (const messageId of previousHashes.keys()) {
+            if (!collected.sources.some(source => source.messageId === messageId)) changedMessageIds.add(messageId);
+        }
+        previousSourceHashes.set(identity.storageKey, new Map(collected.sources.map(source => [source.messageId, source.sourceHash])));
+        const dialogue = await reconcileDialogueSources(result.memory.dialoguePlane, identity, collected.sources, { changedMessageIds });
         if (!["reconciled", "capacity-review-required"].includes(dialogue.status)) {
             return { status: "dialogue-reconciliation-failed", dialogueStatus: dialogue.status, dialogueDiagnostics: dialogue.diagnostics || null };
         }
@@ -167,6 +181,10 @@ export function createConversationMemoryRuntime(options = {}) {
         const context = getContext();
         const identity = currentIdentity(context);
         if (!identity.valid) throw new Error(identity.error || "A valid chat and branch identity is required.");
+        // Forced regeneration runs immediately and cancels any pending debounce
+        // timer for this storageKey so it is not coalesced away.
+        const debounce = debounceTimers.get(identity.storageKey);
+        if (debounce) { clearTimeout(debounce.timer); debounceTimers.delete(identity.storageKey); }
         if (!Array.isArray(context.chat)) throw new Error("Chat transcript is unavailable.");
         const collected = await collectConversationSources(context.chat, identity, context);
         // Persist newly assigned fictionlabMemorySourceIds when message provenance
@@ -187,7 +205,7 @@ export function createConversationMemoryRuntime(options = {}) {
         await jobs.invalidate(identity, collected.sourceFingerprint);
         const enqueued = await jobs.enqueue(identity, {
             kind: "extract", sourceFingerprint: collected.sourceFingerprint,
-            pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION, force: true
+            pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION, force: true, forceRegenerate: true
         });
         // The job is durably queued even if the worker cannot wake immediately.
         // Wake failures are reported but never fail a successful enqueue or are
@@ -270,7 +288,27 @@ export function createConversationMemoryRuntime(options = {}) {
         lifecycleEpoch++;
         activeStorageKey = identity.storageKey;
         worker?.activate?.(identity);
-        return enqueue(identity.storageKey, reason, lifecycleEpoch);
+        const storageKey = identity.storageKey;
+        if (DEBOUNCED_EVENTS.has(reason)) {
+            // Trailing debounce: rapid back-to-back automatic events coalesce into
+            // a single processCurrentChat call once the burst settles.
+            const previous = debounceTimers.get(storageKey);
+            if (previous) clearTimeout(previous.timer);
+            let timerResolve;
+            const promise = new Promise(resolve => { timerResolve = resolve; });
+            const timer = setTimeout(() => {
+                debounceTimers.delete(storageKey);
+                timerResolve();
+                enqueue(storageKey, reason, lifecycleEpoch);
+            }, debounceMs);
+            debounceTimers.set(storageKey, { timer, promise });
+            return Promise.resolve({ status: "debounced" });
+        }
+        // Chat/structural events run immediately and cancel any pending debounce
+        // for the old event so the latest authoritative state is not delayed.
+        const previousTimer = debounceTimers.get(storageKey);
+        if (previousTimer) { clearTimeout(previousTimer.timer); debounceTimers.delete(storageKey); }
+        return enqueue(storageKey, reason, lifecycleEpoch);
     }
 
     function start() {
@@ -308,6 +346,10 @@ export function createConversationMemoryRuntime(options = {}) {
 
     async function flush() {
         while (queues.size) await Promise.all([...queues.values()]);
+        if (debounceTimers.size) {
+            await Promise.all([...debounceTimers.values()].map(entry => entry.promise));
+            while (queues.size) await Promise.all([...queues.values()]);
+        }
     }
 
     return Object.freeze({ start, stop, schedule, flush, forceGenerate, setAutomaticGenerationSetting, isAutomaticGenerationEnabled, getStatus });

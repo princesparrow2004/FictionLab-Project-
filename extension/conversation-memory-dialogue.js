@@ -1002,13 +1002,33 @@ export function reconcileDialoguePlaneSources(plane, currentSources, identity) {
  * This is called by the production transcript runtime, not by UI/manual APIs.
  * Routine turns are deliberately excluded from durable dialogue storage.
  */
-export async function reconcileDialogueSources(plane, identity, sources) {
+export async function reconcileDialogueSources(plane, identity, sources, options = {}) {
     if (!identity?.valid || !Array.isArray(sources) || (plane && !sameIdentity(plane.identity, identity))) {
         return { status: "invalid-source", plane };
     }
     let next = reconcileDialoguePlaneSources(plane || createEmptyDialoguePlane(identity), sources, identity);
     if (next.classifierVersion !== DIALOGUE_CLASSIFIER_VERSION) next = { ...next, classifierVersion: DIALOGUE_CLASSIFIER_VERSION, revision: next.revision + 1 };
     const sourceMap = new Map(sources.map(source => [source.messageId, source]));
+    // When a caller supplies changedMessageIds, only re-run the expensive
+    // classifyDialogueUnit scanning on those messages (plus their immediate
+    // ±6 source-ordinal callback context). Stale/deleted entries are still
+    // pruned across all sources below; unchanged turns are skipped on routine
+    // appends. When omitted, scanIds stays null and full-scan behavior is kept.
+    const changedIds = options && options.changedMessageIds ? options.changedMessageIds : null;
+    let scanIds = null;
+    if (changedIds && typeof changedIds.size === "number" && changedIds.size > 0) {
+        scanIds = new Set();
+        for (const id of changedIds) scanIds.add(String(id));
+        const byOrdinal = [...sources].sort((a, b) => Number.isSafeInteger(a.sourceOrdinal) && Number.isSafeInteger(b.sourceOrdinal) ? a.sourceOrdinal - b.sourceOrdinal : 0);
+        const indexOf = new Map(byOrdinal.map((source, index) => [source.messageId, index]));
+        const addContext = (centerIndex) => {
+            for (let o = Math.max(0, centerIndex - 6); o <= Math.min(byOrdinal.length - 1, centerIndex + 6); o++) scanIds.add(byOrdinal[o].messageId);
+        };
+        for (const id of changedIds) {
+            const idx = indexOf.get(String(id));
+            if (idx != null) addContext(idx);
+        }
+    }
     const reviewItems = (Array.isArray(next.reviewItems) ? next.reviewItems : []).filter(item => {
         const source = sourceMap.get(item.messageId);
         return source && source.chatId === identity.chatId && source.branchId === identity.branchId &&
@@ -1105,6 +1125,7 @@ export async function reconcileDialogueSources(plane, identity, sources) {
         index = end;
     }
     for (const source of sources) {
+        if (scanIds && !scanIds.has(source.messageId)) continue;
         if (groupedSources.has(source.messageId) || rejectedGroupSources.has(source.messageId) || typeof source.text !== "string" || !source.text.trim()) continue;
         const ranges = quoteRanges(source.text);
         const spans = ranges.length ? ranges : (source.text.length <= DIALOGUE_LIMITS.maxExcerptLength ? [[0, source.text.length]] : callbackSentenceSpans(source.text).map(item => [item.start, item.end]));

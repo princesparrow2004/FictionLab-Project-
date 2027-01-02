@@ -27,7 +27,12 @@ function retryDelay(attempt) {
 }
 function safeCode(value) {
     if (value === "post-response-validation-error") return "post-response-validation-error";
-    if (INVALID_RESULTS.has(value) || PERMANENT_PROVIDER_ERRORS.has(value)) return "invalid-response";
+    if (INVALID_RESULTS.has(value)) return "invalid-response";
+    // Preserve machine-readable permanent provider codes instead of collapsing
+    // them into a generic "invalid-response" (R6G.7). All other codes fall
+    // through to ERROR_MAP or "provider-error".
+    if (value === "authentication-failed" || value === "authorization-failed" ||
+        value === "unsupported-model" || value === "invalid-request") return value;
     return ERROR_MAP.get(value) || "provider-error";
 }
 
@@ -200,7 +205,8 @@ export function createConversationMemoryChunkWorker(options = {}) {
             planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
                 priorClaims,
                 maxPromptCharacters: runtimeSettings.maxPromptCharacters,
-                reusedRanges: memoryRead.status === "valid" ? memoryRead.record.memory.extractionCoverage || [] : []
+                reusedRanges: memoryRead.status === "valid" ? memoryRead.record.memory.extractionCoverage || [] : [],
+                ignoreReusedRanges: job.forceRegenerate === true
             });
         } catch (error) {
             if (stopped) return null;
@@ -246,7 +252,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
             previousClaims: memoryRead.status === "valid" ? memoryRead.record.memory.claims : [],
             previousSummaries: memoryRead.status === "valid" ? memoryRead.record.memory.summaries : [],
             planned: planned.chunks, sources: captured.sources, sourceTexts: sourceTextMap(captured.sources),
-            priorClaims,
+            priorClaims, phase: "extracting", publishing: false,
             parentRenewal: null, lost: false,
             terminal: null, terminalPromise: null, sessionEpoch: ++sessionSequence
         };
@@ -465,7 +471,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                         ? new Date(Date.parse(now()) + retryDelay(chunk.attempts)).toISOString() : null });
                 return;
             }
-            const liveContext = session.context;
+            const liveContext = getContext(session.identity);
             const liveIdentity = resolveConversationMemoryIdentity(liveContext || {});
             if (!liveIdentity.valid || liveIdentity.storageKey !== identity.storageKey || !Array.isArray(liveContext.chat)) {
                 await invalidateSession(session, "");
@@ -567,109 +573,140 @@ export function createConversationMemoryChunkWorker(options = {}) {
         }
         const chunks = listed.chunks;
         if (chunks.every(chunk => chunk.status === "completed")) {
-            const context = getContext(session.identity);
-            const resolved = resolveConversationMemoryIdentity(context || {});
-            if (!resolved.valid || resolved.storageKey !== session.identity.storageKey || !Array.isArray(context.chat)) {
-                await invalidateSession(session, "");
-                return;
-            }
-            const finalSources = await collectConversationSources(context.chat, session.identity, context);
-            if (stopped || session.lost) return;
-            if (finalSources.sourceFingerprint !== session.job.sourceFingerprint) {
-                await invalidateSession(session, finalSources.sourceFingerprint);
-                return;
-            }
-            const merged = mergeStructuredChunkClaims(chunks.map(item => item.resultClaims || []));
-            if (merged.conflicts.length) {
-                const diagnostic = { code: "invalid-response", message: "Cross-chunk claim merge conflict: " + merged.conflicts.map(c => c.reason || "conflict").join("; "), phase: "extraction", provider: null, retryable: false, details: { conflicts: merged.conflicts.slice(0, 5) }, httpStatus: null, httpStatusText: null };
-                await failSession(session, "invalid-response", false, diagnostic);
-                return;
-            }
-            const currentSources = new Map(finalSources.sources.map(item => [item.messageId, item.sourceHash]));
-            const reusable = (session.previousClaims || []).filter(claim =>
-                (claim.supportGroups || []).some(group => group.length && group.every(ref => currentSources.get(ref.messageId) === ref.sourceHash)));
-            const combined = mergeStructuredChunkClaims([reusable, merged.claims]);
-            if (combined.conflicts.length) {
-                const diagnostic = { code: "invalid-response", message: "Cross-chunk claim merge conflict with prior claims: " + combined.conflicts.map(c => c.reason || "conflict").join("; "), phase: "extraction", provider: null, retryable: false, details: { conflicts: combined.conflicts.slice(0, 5) }, httpStatus: null, httpStatusText: null };
-                await failSession(session, "invalid-response", false, diagnostic);
-                return;
-            }
-            // Production adapters expose requestHierarchy. Older injected worker
-            // test doubles without that capability retain the pre-Slice-4 projection;
-            // the production adapter never takes this compatibility path.
-            const hierarchy = typeof profileAdapter.requestHierarchy === "function"
-                ? await buildModelGeneratedHierarchy({claims:combined.claims,identity:session.identity,
-                    sourceFingerprint:finalSources.sourceFingerprint,profileAdapter,
-                    previousSummaries:session.previousSummaries,
-                    pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy-narrative-v3-no-participant-inventory"})
-                : {status:"success",summaries:[]};
-            if (stopped || session.lost || hierarchy.status !== "success") {
-                const hierarchyDiagnostic = hierarchy.error ? {
-                    code: hierarchy.status || "invalid-response",
-                    message: String(hierarchy.error),
-                    phase: "extraction",
-                    provider: null,
-                    retryable: ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status),
-                    details: null, httpStatus: null, httpStatusText: null
-                } : null;
-                if (!stopped && !session.lost) await failSession(session, hierarchy.status || "invalid-response",
-                    ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status), hierarchyDiagnostic);
-                return;
-            }
-            let publication;
+            if (session.publishing) return;
+            session.publishing = true;
             try {
-                if (typeof chunkStore.publishGeneration === "function") {
-                    publication = await chunkStore.publishGeneration(session.identity, session.job, session.generationId, {
+                const context = getContext(session.identity);
+                const resolved = resolveConversationMemoryIdentity(context || {});
+                if (!resolved.valid || resolved.storageKey !== session.identity.storageKey || !Array.isArray(context.chat)) {
+                    await invalidateSession(session, "");
+                    return;
+                }
+                const finalSources = await collectConversationSources(context.chat, session.identity, context);
+                if (stopped || session.lost) return;
+                if (finalSources.sourceFingerprint !== session.job.sourceFingerprint) {
+                    await invalidateSession(session, finalSources.sourceFingerprint);
+                    return;
+                }
+                const finalizePublication = async (publication) => {
+                    if (publication?.status === "published" || publication?.status === "already-published" ||
+                        (typeof chunkStore.publishGeneration !== "function" && publication?.status === "ready_to_publish")) {
+                        const current = sessions.get(session.identity.storageKey);
+                        if (!current || current === session || current.sessionEpoch <= session.sessionEpoch) {
+                            const previous = lastTerminal.get(session.identity.storageKey);
+                            if (!previous || (previous.sessionEpoch ?? 0) <= session.sessionEpoch) {
+                                lastTerminal.set(session.identity.storageKey, { state: "completed", progress: null, error: null, sessionEpoch: session.sessionEpoch });
+                            }
+                            const timer = retryTimers.get(session.identity.storageKey);
+                            if (timer) {
+                                clearTimeout(timer);
+                                retryTimers.delete(session.identity.storageKey);
+                            }
+                        }
+                        closeSession(session);
+                        return true;
+                    }
+                    if (publication?.status === "parent-lease-lost" || publication?.status === "generation-invalid") {
+                        session.lost = true;
+                        closeSession(session);
+                        if (publication.status === "parent-lease-lost") void recoverParent(session.identity);
+                        return true;
+                    }
+                    if (publication?.status === "memory-revision-conflict" ||
+                        publication?.status === "erasure-ledger-conflict") {
+                        await failSession(session, "storage-error", true);
+                        await scheduleParentRetry(session.identity);
+                        return true;
+                    }
+                    await failSession(session, "invalid-response", false, { code: "invalid-response", message: "Memory publication was not accepted by the host store.", phase: "publishing", provider: null, retryable: false, details: null, httpStatus: null, httpStatusText: null });
+                    return true;
+                };
+                if (chunks.length === 0) {
+                    const hasEligible = finalSources.sources.some(source => source.extractionEligible !== false);
+                    if (session.job.forceRegenerate === true && hasEligible) {
+                        await failSession(session, "invalid-response", false, {
+                            code: "invalid-response",
+                            message: "Forced regeneration planned zero chunks despite eligible sources.",
+                            phase: "extracting", provider: null, retryable: false, details: null,
+                            httpStatus: null, httpStatusText: null
+                        });
+                        return;
+                    }
+                    // No eligible sources to extract: complete cleanly with empty
+                    // claims/summaries (manual claims are preserved by the store).
+                    session.phase = "publishing";
+                    await finalizePublication(await chunkStore.publishGeneration(session.identity, session.job, session.generationId, {
                         pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION,
                         sourceFingerprint: finalSources.sourceFingerprint,
                         sourceTexts: sourceTextMap(finalSources.sources),
-                        generatedHierarchy: hierarchy.summaries
-                    });
-                } else {
-                    // Compatibility for Gate 3 unit doubles; the production store
-                    // always provides Gate 4 atomic publication.
-                    publication = await chunkStore.markReadyToPublish(session.identity, session.job, session.generationId);
+                        generatedHierarchy: []
+                    }));
+                    return;
                 }
-            } catch (error) {
-                report(error?.code || "storage-error", session.identity);
-                // A transaction/storage interruption leaves the complete chunk
-                // generation durable. Lease expiry lets a replacement worker
-                // reclaim the parent and retry this barrier without provider work.
-                closeSession(session);
-                await scheduleParentRetry(session.identity);
-                return;
-            }
-            if (publication?.status === "published" || publication?.status === "already-published" ||
-                (typeof chunkStore.publishGeneration !== "function" && publication?.status === "ready_to_publish")) {
-                const current = sessions.get(session.identity.storageKey);
-                if (!current || current === session || current.sessionEpoch <= session.sessionEpoch) {
-                    const previous = lastTerminal.get(session.identity.storageKey);
-                    if (!previous || (previous.sessionEpoch ?? 0) <= session.sessionEpoch) {
-                        lastTerminal.set(session.identity.storageKey, { state: "completed", progress: null, error: null, sessionEpoch: session.sessionEpoch });
-                    }
-                    const timer = retryTimers.get(session.identity.storageKey);
-                    if (timer) {
-                        clearTimeout(timer);
-                        retryTimers.delete(session.identity.storageKey);
-                    }
+                session.phase = "summarizing";
+                const merged = mergeStructuredChunkClaims(chunks.map(item => item.resultClaims || []));
+                if (merged.conflicts.length) {
+                    const diagnostic = { code: "invalid-response", message: "Cross-chunk claim merge conflict: " + merged.conflicts.map(c => c.reason || "conflict").join("; "), phase: "extraction", provider: null, retryable: false, details: { conflicts: merged.conflicts.slice(0, 5) }, httpStatus: null, httpStatusText: null };
+                    await failSession(session, "invalid-response", false, diagnostic);
+                    return;
                 }
-                closeSession(session);
-                return;
+                const currentSources = new Map(finalSources.sources.map(item => [item.messageId, item.sourceHash]));
+                const reusable = (session.previousClaims || []).filter(claim =>
+                    (claim.supportGroups || []).some(group => group.length && group.every(ref => currentSources.get(ref.messageId) === ref.sourceHash)));
+                const combined = mergeStructuredChunkClaims([reusable, merged.claims]);
+                if (combined.conflicts.length) {
+                    const diagnostic = { code: "invalid-response", message: "Cross-chunk claim merge conflict with prior claims: " + combined.conflicts.map(c => c.reason || "conflict").join("; "), phase: "extraction", provider: null, retryable: false, details: { conflicts: combined.conflicts.slice(0, 5) }, httpStatus: null, httpStatusText: null };
+                    await failSession(session, "invalid-response", false, diagnostic);
+                    return;
+                }
+                const hierarchy = typeof profileAdapter.requestHierarchy === "function"
+                    ? await buildModelGeneratedHierarchy({claims:combined.claims,identity:session.identity,
+                        sourceFingerprint:finalSources.sourceFingerprint,profileAdapter,
+                        previousSummaries:session.previousSummaries,
+                        pipelineVersion: SUMMARY_PIPELINE_VERSION,
+                        forceRegenerate: session.job.forceRegenerate === true})
+                    : {status:"success",summaries:[]};
+                if (stopped || session.lost || hierarchy.status !== "success") {
+                    const hierarchyDiagnostic = hierarchy.error ? {
+                        code: hierarchy.status || "invalid-response",
+                        message: String(hierarchy.error),
+                        phase: "extraction",
+                        provider: null,
+                        retryable: ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status),
+                        details: null, httpStatus: null, httpStatusText: null
+                    } : null;
+                    if (!stopped && !session.lost) await failSession(session, hierarchy.status || "invalid-response",
+                        ["timeout","provider-error","network-error","rate-limited"].includes(hierarchy.status), hierarchyDiagnostic);
+                    return;
+                }
+                session.phase = "publishing";
+                let publication;
+                try {
+                    if (typeof chunkStore.publishGeneration === "function") {
+                        publication = await chunkStore.publishGeneration(session.identity, session.job, session.generationId, {
+                            pipelineVersion: MEMORY_CHUNK_PIPELINE_VERSION,
+                            sourceFingerprint: finalSources.sourceFingerprint,
+                            sourceTexts: sourceTextMap(finalSources.sources),
+                            generatedHierarchy: hierarchy.summaries
+                        });
+                    } else {
+                        // Compatibility for Gate 3 unit doubles; the production store
+                        // always provides Gate 4 atomic publication.
+                        publication = await chunkStore.markReadyToPublish(session.identity, session.job, session.generationId);
+                    }
+                } catch (error) {
+                    report(error?.code || "storage-error", session.identity);
+                    // A transaction/storage interruption leaves the complete chunk
+                    // generation durable. Lease expiry lets a replacement worker
+                    // reclaim the parent and retry this barrier without provider work.
+                    closeSession(session);
+                    await scheduleParentRetry(session.identity);
+                    return;
+                }
+                await finalizePublication(publication);
+            } finally {
+                if (!session.lost && !session.terminal) session.publishing = false;
             }
-            if (publication?.status === "parent-lease-lost" || publication?.status === "generation-invalid") {
-                session.lost = true;
-                closeSession(session);
-                if (publication.status === "parent-lease-lost") void recoverParent(session.identity);
-                return;
-            }
-            if (publication?.status === "memory-revision-conflict" ||
-                publication?.status === "erasure-ledger-conflict") {
-                await failSession(session, "storage-error", true);
-                await scheduleParentRetry(session.identity);
-                return;
-            }
-            await failSession(session, "invalid-response", false, { code: "invalid-response", message: "Memory publication was not accepted by the host store.", phase: "publishing", provider: null, retryable: false, details: null, httpStatus: null, httpStatusText: null });
-            return;
         }
         if (chunks.some(chunk => chunk.status === "failed" || chunk.status === "cancelled" || chunk.status === "stale")) {
             // If an owning processChunk task already claimed a terminal outcome or is
@@ -876,14 +913,16 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 const progress = total > 0 ? { completed, total, running, waiting, failed, planned } : null;
                 if (failed > 0) {
                     const failedChunk = chunks.find(item => item.status === "failed" || item.status === "cancelled" || item.status === "stale");
+                    const terminal = lastTerminal.get(identity.storageKey);
+                    const diagnosticMessage = (terminal && terminal.sessionEpoch === session.sessionEpoch && terminal.diagnostic?.message) || null;
                     return { state: "failed", progress,
-                        error: "one or more chunks failed",
-                        errorCode: failedChunk?.lastErrorCode || "provider-error" };
+                        error: diagnosticMessage || failedChunk?.lastErrorMessage || "one or more chunks failed",
+                        errorCode: (failedChunk?.lastErrorCode && failedChunk.lastErrorCode !== "unknown") ? failedChunk.lastErrorCode : (terminal?.errorCode || "provider-error") };
                 }
                 if (waiting > 0) return { state: "retry-scheduled", progress, error: null };
                 if (running > 0) return { state: "extracting-chunks", progress, error: null };
                 if (planned > 0 || completed === 0) return { state: "planning-extraction", progress, error: null };
-                if (completed === total && total > 0) return { state: "publishing", progress, error: null };
+                if (completed === total && total > 0) return { state: session.phase === "summarizing" ? "generating-summaries" : "publishing", progress, error: null };
             }
         } catch { /* storage read cannot fail the status report */ }
         return { state: "idle", progress: null, error: null };

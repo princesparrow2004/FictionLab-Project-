@@ -55,13 +55,14 @@ function rangePromptLength(range, source) {
 
 // Measures the exact serialized prompt size. It scans source text in place and
 // never creates candidate slices, escaped strings, or oversized prompt objects.
-function serializedPromptLength(ranges, sourcesById, identity, fingerprint, priorClaimsJson, schema) {
+function serializedPromptLength(ranges, sourcesById, identity, fingerprint, priorClaimsJson, schema, extraSuffixCharacters = 0) {
     let length = PROMPT_PREFIX.length +
         '{"identity":{"chatId":'.length + jsonStringLength(identity.chatId) +
         ',"branchId":'.length + jsonStringLength(identity.branchId) +
         '},"priorClaims":'.length + priorClaimsJson.length +
         ',"schema":'.length + jsonStringLength(schema) +
-        ',"sources":['.length + ']}'.length + PROMPT_SUFFIX.length;
+        ',"sources":['.length + ']}'.length + PROMPT_SUFFIX.length +
+        extraSuffixCharacters;
     for (let i = 0; i < ranges.length; i++) {
         const range = ranges[i];
         const source = sourcesById.get(range.messageId);
@@ -74,10 +75,10 @@ function serializedPromptLength(ranges, sourcesById, identity, fingerprint, prio
 }
 
 // Finds the largest Unicode-safe end offset in one pass, without candidate strings.
-function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint, priorClaimsJson, schema, maxEnd = source.text.length) {
+function largestFittingEnd(source, start, maxPromptCharacters, sourcesById, identity, fingerprint, priorClaimsJson, schema, extraSuffixCharacters = 0, maxEnd = source.text.length) {
     const emptyRange = { messageId: source.messageId, sourceHash: source.sourceHash,
         chatId: source.chatId, branchId: source.branchId, start, end: start };
-    const baseLength = serializedPromptLength([emptyRange], sourcesById, identity, fingerprint, priorClaimsJson, schema);
+    const baseLength = serializedPromptLength([emptyRange], sourcesById, identity, fingerprint, priorClaimsJson, schema, extraSuffixCharacters);
     // Reserve the maximum possible digit width for ownedEnd; its final value can
     // have more digits than the empty-range placeholder used for the base length.
     const endDigitAllowance = Math.max(0, String(maxEnd).length - String(start).length);
@@ -152,6 +153,11 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     }
     const plannerVersion = options.plannerVersion ?? PLANNER_VERSION;
     if (typeof plannerVersion !== "string" || !plannerVersion) fail("invalid-version", "Planner version is required.");
+    const extraSuffixCharacters = options.extraSuffixCharacters ?? 0;
+    if (!Number.isSafeInteger(extraSuffixCharacters) || extraSuffixCharacters < 0) {
+        fail("invalid-limit", "Extra suffix characters is invalid.");
+    }
+    const ignoreReusedRanges = options.ignoreReusedRanges === true;
     const priorInput = Array.isArray(options.priorClaims) ? options.priorClaims : [];
     let priorClaims = priorInput.slice(-80).map(claim => ({
         id: String(claim.id || "").slice(0, 160), kind: String(claim.kind || "fact").slice(0, 40),
@@ -178,11 +184,11 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     const originalSourcesById = new Map(sources.map(source => [source.messageId, source]));
     const chunks = [];
     let owned = [];
-    const fits = ranges => serializedPromptLength(ranges, sourcesById, identity, sourceFingerprint, priorClaimsJson, schema) <= maxPromptCharacters;
+    const fits = ranges => serializedPromptLength(ranges, sourcesById, identity, sourceFingerprint, priorClaimsJson, schema, extraSuffixCharacters) <= maxPromptCharacters;
     const flush = () => { if (owned.length) { chunks.push(owned); owned = []; } };
     const reusable = [];
     const reusedBySource = new Map();
-    for (const candidate of Array.isArray(options.reusedRanges) ? options.reusedRanges : []) {
+    for (const candidate of Array.isArray(options.reusedRanges) && !ignoreReusedRanges ? options.reusedRanges : []) {
         const source = sourcesById.get(candidate?.messageId);
         if (!source || candidate.sourceHash !== source.sourceHash || candidate.chatId !== identity.chatId ||
             candidate.branchId !== identity.branchId || candidate.schemaHash !== schemaHash ||
@@ -221,7 +227,7 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
             if (fits([...owned, whole])) { owned.push(whole); offset = segmentEnd; continue; }
             if (owned.length) { flush(); continue; }
             const end = largestFittingEnd(source, offset, maxPromptCharacters, sourcesById, identity,
-                sourceFingerprint, priorClaimsJson, schema, segmentEnd);
+                sourceFingerprint, priorClaimsJson, schema, extraSuffixCharacters, segmentEnd);
             if (end <= offset) fail("message-too-large", "A single Unicode code point cannot fit within the serialized prompt bound.");
             owned.push({ ...whole, end });
             offset = end;

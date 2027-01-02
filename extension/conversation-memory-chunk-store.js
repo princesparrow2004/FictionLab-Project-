@@ -4,6 +4,8 @@ import { resolveCharacterRole } from "./conversation-memory-attribution.js";
 import { validateConversationMemory } from "./conversation-memory.js";
 import { MEMORY_MODEL_VERSION, MEMORY_CLAIM_KINDS, buildIncrementalMemorySummaries, mergeStructuredChunkClaims, reconcileStructuredClaimAttribution } from "./conversation-memory-structured.js";
 import { createEmptyKnowledgePlane, validateKnowledgePlane, reconcileKnowledgePlane, resolveKnowledgeAcquisitionReferences, validateKnowledgeChunkRecords, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
+import { SUMMARY_PIPELINE_VERSION } from "./conversation-memory-shared.js";
+import { createEmptyDialoguePlane } from "./conversation-memory-dialogue.js";
 
 const ACTIVE_GENERATIONS = new Set(["planned", "running", "ready_to_publish"]);
 const TERMINAL_GENERATIONS = new Set(["completed", "cancelled", "stale", "failed"]);
@@ -1367,7 +1369,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                 const hierarchyValid = generatedHierarchy.length<=1000 && generatedHierarchy.every(item =>
                     item && typeof item.id==="string" && item.id.startsWith("memory-summary:") &&
                     ["scene","chapter","arc","volume"].includes(item.kind) && item.chatId===identity.chatId && item.branchId===identity.branchId &&
-                    item.sourceFingerprint===sourceFingerprint && item.pipelineVersion===pipelineVersion+"-hierarchy-narrative-v3-no-participant-inventory" &&
+                    item.sourceFingerprint===sourceFingerprint && item.pipelineVersion===SUMMARY_PIPELINE_VERSION &&
                     typeof item.summary==="string" && item.summary.length>0 && item.summary.length<=6000 &&
                     typeof item.text==="string" && item.text===item.summary && item.modelVersion===MEMORY_MODEL_VERSION &&
                     Array.isArray(item.claimIds) && item.claimIds.length>0 && item.claimIds.every(id=>availableClaimIds.has(id)) &&
@@ -1445,6 +1447,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                         chatId: identity.chatId, branchId: identity.branchId
                     },
                     sourceFingerprint, claims, summaries, extractionCoverage, knowledgePlane,
+                    dialoguePlane: previous.dialoguePlane ?? createEmptyDialoguePlane(identity),
                     pendingGeneration: null, updatedAt: now()
                 };
                 const validation = validateConversationMemory(nextMemory, identity);

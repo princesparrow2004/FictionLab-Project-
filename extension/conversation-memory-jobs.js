@@ -57,7 +57,8 @@ function validJob(job, identity) {
             (typeof job.lastErrorMessage === "string" && job.lastErrorMessage.length <= 220)) &&
         (job.status !== "retry_wait" || Number.isFinite(Date.parse(job.nextRunAt))) &&
         (job.status !== "running" || (typeof job.leaseToken === "string" && typeof job.leaseUntil === "string" &&
-            Number.isFinite(Date.parse(job.leaseUntil)) && typeof job.leaseOwner === "string")));
+            Number.isFinite(Date.parse(job.leaseUntil)) && typeof job.leaseOwner === "string")) &&
+        (job.forceRegenerate === undefined || typeof job.forceRegenerate === "boolean"));
 }
 
 function createToken() {
@@ -145,7 +146,7 @@ export function createConversationMemoryJobStore(options = {}) {
         }
     }
 
-    async function enqueue(identity, { kind = "extract", sourceFingerprint, pipelineVersion = "1", maxAttempts = 5, force = false } = {}) {
+    async function enqueue(identity, { kind = "extract", sourceFingerprint, pipelineVersion = "1", maxAttempts = 5, force = false, forceRegenerate = force } = {}) {
         if (!validIdentity(identity)) throw Object.assign(new Error("A valid chat identity is required."), { code: "identity-unavailable" });
         if (!["extract", "summarize"].includes(kind) || typeof sourceFingerprint !== "string" ||
             !sourceFingerprint.trim() || typeof pipelineVersion !== "string" || !pipelineVersion.trim() ||
@@ -186,6 +187,7 @@ export function createConversationMemoryJobStore(options = {}) {
                 ...identityFields(identity), jobId, kind, sourceFingerprint, pipelineVersion,
                 status: "pending", attempts: 0, maxAttempts, nextRunAt: timestamp,
                 leaseToken: null, leaseUntil: null, lastErrorCode: null, lastErrorMessage: null,
+                forceRegenerate: forceRegenerate === true,
                 createdAt: timestamp, updatedAt: timestamp, completedAt: null
             };
             store.put(job);
