@@ -402,43 +402,14 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
         sendRequest: async (_profileId, prompt) => {
             if (prompt.startsWith("Generate one grounded ")) {
                 hierarchyCalls++;
-                const match = prompt.match(/^Generate one grounded (scene|chapter|arc|volume) summary\./);
                 const input = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
-                const ordinals = input.sourceRanges.map(range => range.sourceOrdinal);
-                const attributionFor = label => {
-                    const sourceRange = input.sourceRanges.find(range =>
-                        range.sourceSpeaker === label && ["host-message-id", "unique-host-name", "host-active-character"].includes(range.sourceSpeakerStatus));
-                    if (!sourceRange) return null;
-                    const claim = input.claims.find(candidate =>
-                        (candidate.supportGroups || []).flat().some(ref =>
-                            ref.messageId === sourceRange.messageId && ref.sourceHash === sourceRange.sourceHash &&
-                            ref.chatId === sourceRange.chatId && ref.branchId === sourceRange.branchId &&
-                            ref.start === sourceRange.start && ref.end === sourceRange.end));
-                    return claim ? { claimId: claim.id, speakerId: sourceRange.sourceSpeakerId,
-                        speakerLabel: sourceRange.sourceSpeaker, sourceRange } : null;
-                };
-                const dialogueClaim = input.claims.find(candidate =>
-                    (candidate.supportGroups || []).flat().some(ref => typeof ref.evidenceQuote === "string" && ref.evidenceQuote));
-                const dialogueRef = dialogueClaim?.supportGroups?.flat().find(ref =>
-                    typeof ref.evidenceQuote === "string" && ref.evidenceQuote);
-                const speakerAttribution = [attributionFor("Celeste"), attributionFor("Ama")].filter(Boolean);
-                speakerAttribution.push({ speaker: "Attendant", target: "the attendant carrying the tray" });
                 return geminiResponse({
                     summary: "Celeste crosses the platform. Ama notices her arrival. The attendant blocks the way while a porter moves a trunk and the conductor rings a handbell.",
-                    claimIds: input.expectedClaimIds,
-                    childIds: input.expectedChildIds,
-                    sourceRanges: input.sourceRanges,
-                    chronology: { startOrdinal: Math.min(...ordinals), endOrdinal: Math.max(...ordinals) },
+                    title: "Key mystery",
+                    location: null,
+                    namedCharacters: [],
                     unresolvedThreads: ["The key's final destination remains unresolved."],
-                    uncertainty: ["The attendant's identity is not established."],
-                    speakerAttribution,
-                    contradictions: [],
-                    dialogueReferences: dialogueClaim && dialogueRef ? [{
-                        claimId: dialogueClaim.id, quote: dialogueRef.evidenceQuote,
-                        sourceRange: input.sourceRanges.find(range =>
-                            range.messageId === dialogueRef.messageId && range.sourceHash === dialogueRef.sourceHash &&
-                            range.start === dialogueRef.start && range.end === dialogueRef.end)
-                    }] : []
+                    contradictions: []
                 });
             }
             memoryCalls++;
@@ -516,9 +487,9 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
     assert.match(narrativeHierarchy.summary, /porter/i);
     assert.match(narrativeHierarchy.summary, /conductor/i);
     assert.ok(narrativeHierarchy.unresolvedThreads.includes("The key's final destination remains unresolved."));
-    assert.ok(narrativeHierarchy.dialogueReferences.length > 0);
+    assert.deepEqual(narrativeHierarchy.dialogueReferences, []);
     assert.deepEqual(new Set(narrativeHierarchy.speakerAttribution.map(item => item.speakerLabel)),
-        new Set(["Celeste", "Ama"]));
+        new Set(["Celeste", "Ama", "Mira"]));
     assert.ok(narrativeHierarchy.speakerAttribution.every(item =>
         item.speakerId && item.sourceRange && ["host-message-id", "unique-host-name", "host-active-character"].includes(item.sourceRange.sourceSpeakerStatus)));
     assert.ok(narrativeHierarchy.speakerAttribution.every(item => item.speakerLabel !== "Attendant"));

@@ -4,7 +4,7 @@
 // validateStructuredMemoryClaims and mapProviderKnowledgeClaimReferences
 // can never diverge on canonical claim identifiers.
 
-export const SUMMARY_PIPELINE_VERSION = "r4b-chunk-4-hierarchy-v4";
+export const SUMMARY_PIPELINE_VERSION = "r4b-chunk-4-hierarchy-v5-slim";
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 const MAX_CLAIM_TEXT = 2000;

@@ -509,27 +509,16 @@ test("real profile adapter and chunk worker validate and atomically publish prov
                         const input = JSON.parse(text.slice(text.indexOf("\n") + 1));
                         if (malformedHierarchyKind === kind) {
                             malformedHierarchyCalls++;
-                            return { content: JSON.stringify({
-                                summary: "Malformed response must not publish.",
-                                claimIds: input.expectedClaimIds,
-                                sourceRanges: input.sourceRanges,
-                                childIds: input.expectedChildIds,
-                                chronology: { startOrdinal: 999, endOrdinal: 999 },
-                                unresolvedThreads: [], uncertainty: [], speakerAttribution: [],
-                                contradictions: [], dialogueReferences: []
-                            }) };
+                            // An empty summary fails slim-hierarchy validation, so the job must fail.
+                            return { content: JSON.stringify({ summary: "" }) };
                         }
                         return { content: JSON.stringify({
                             summary: kind + " summary grounded in its own provider request.",
-                            claimIds: input.expectedClaimIds,
-                            sourceRanges: input.sourceRanges,
-                            childIds: input.expectedChildIds,
-                            chronology: {
-                                startOrdinal: Math.min(...input.sourceRanges.map(item => item.sourceOrdinal)),
-                                endOrdinal: Math.max(...input.sourceRanges.map(item => item.sourceOrdinal))
-                            },
-                            unresolvedThreads: [], uncertainty: [], speakerAttribution: [],
-                            contradictions: [], dialogueReferences: []
+                            title: kind + " title",
+                            location: null,
+                            namedCharacters: [],
+                            unresolvedThreads: [],
+                            contradictions: []
                         }) };
                     }
                                     const sources = context.chat.map(item => [

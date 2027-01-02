@@ -511,8 +511,8 @@ export function validateConversationMemory(memory, identity) {
                 typeof summary.text !== "string" || summary.text.length > 10000 ||
                 (summary.sourceFingerprint !== memory.sourceFingerprint) ||
                 (summary.schemaVersion !== undefined && summary.schemaVersion !== 1) ||
-                (summary.groupingKey !== undefined && summary.groupingKey !== summary.key) ||
-                (summary.partIndex !== undefined && summary.partIndex !== summary.part) ||
+                (summary.groupingKey !== undefined && (typeof summary.groupingKey !== "string" || !summary.groupingKey.trim() || summary.groupingKey.length > 120)) ||
+                (summary.partIndex !== undefined && !Number.isSafeInteger(summary.partIndex)) ||
                 (summary.origin != null && !["model", "deterministic"].includes(summary.origin)) ||
                 (summary.title != null && (typeof summary.title !== "string" || summary.title.length > 160)) ||
                 (summary.location != null && (typeof summary.location !== "string" || summary.location.length > 120)) ||
@@ -747,11 +747,11 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         const legacySummaries = summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION);
         const deterministicPrevious = summaries.filter(summary => !isModelGeneratedSummary(summary));
         const preservedModelGenerated = preserveModelGeneratedSummaries(memory.summaries, nextClaims, identity);
-        const rebuilt = preservedModelGenerated.length
-            ? { summaries: [], changedIds: [], removedIds: [] }
-            : buildIncrementalMemorySummaries(deterministicPrevious, nextClaims, {
-                sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, now: options.now
-            });
+        const coveredClaimIds = new Set(preservedModelGenerated.flatMap(s => s.claimIds));
+        const uncoveredClaims = nextClaims.filter(c => !coveredClaimIds.has(c.id));
+        const rebuilt = buildIncrementalMemorySummaries(deterministicPrevious, uncoveredClaims, {
+            sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, now: options.now
+        });
         const retainedLegacy = legacySummaries.map(summary => {
             const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
             return { ...summary, claimIds,
