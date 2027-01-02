@@ -330,9 +330,12 @@ export async function collectConversationSources(chat, identity, options = {}) {
         // original text remains in the hash, while the eligibility bit changes
         // the source revision so prior greeting claims are invalidated on toggle.
         const sourceHashPayload = { role, speaker, speakerId: hostSpeaker.id, recipientId, text };
-        if (sourceKind === "greeting") {
+        if (sourceKind === "greeting" && !extractionEligible) {
+            // Preserve the established hash for eligible greetings so existing
+            // manifests and evidence remain valid. Only the excluded state needs
+            // a distinct revision to invalidate claims extracted while enabled.
             sourceHashPayload.sourceKind = sourceKind;
-            sourceHashPayload.extractionEligible = extractionEligible;
+            sourceHashPayload.extractionEligible = false;
         }
         const sourceHash = await sha256Hex(JSON.stringify(sourceHashPayload));
         const dialogueSourceHash = await sha256Hex(JSON.stringify({ role, text }));
