@@ -309,15 +309,9 @@ export async function collectConversationSources(chat, identity, options = {}) {
         const recipientId = typeof recipient === "string" && characterRegistry.some(item =>
             item.id === recipient || item.id === "character:" + recipient) ?
             (characterRegistry.find(item => item.id === recipient || item.id === "character:" + recipient)?.id || null) : null;
-        // sourceHash is computed from message-level fields ONLY. The full
-        // characterRegistry is deliberately NOT embedded so unrelated SillyTavern
-        // character cards never invalidate sourceHash / sourceFingerprint.
-        const sourceHash = await sha256Hex(JSON.stringify({ role, speaker, speakerId: hostSpeaker.id,
-            recipientId, text }));
-        const dialogueSourceHash = await sha256Hex(JSON.stringify({ role, text }));
-        // Tag source eligibility without omitting ineligible messages: sourceOrdinal
-        // and messageIndex stay contiguous so provenance/deletion/coverage invariants
-        // remain intact.
+        // Keep source ordinals and message IDs stable. The greeting preference is
+        // read from an explicit option when supplied, otherwise from the persisted
+        // FictionLab extension settings exposed by the SillyTavern context.
         let sourceKind = "narrative";
         let extractionEligible = true;
         if (role === "system") {
@@ -325,14 +319,27 @@ export async function collectConversationSources(chat, identity, options = {}) {
             extractionEligible = false;
         } else if (index === 0 && role === "assistant") {
             sourceKind = "greeting";
-            extractionEligible = options.extractGreeting === true;
+            extractionEligible = typeof options.extractGreeting === "boolean"
+                ? options.extractGreeting
+                : options.extensionSettings?.fictionlab?.memoryExtractGreeting === true;
         } else if (isOOCMessageText(text)) {
             sourceKind = "ooc";
             extractionEligible = false;
         }
+        // A disabled opening greeting must not enter extraction prompts. Its
+        // original text remains in the hash, while the eligibility bit changes
+        // the source revision so prior greeting claims are invalidated on toggle.
+        const sourceHashPayload = { role, speaker, speakerId: hostSpeaker.id, recipientId, text };
+        if (sourceKind === "greeting") {
+            sourceHashPayload.sourceKind = sourceKind;
+            sourceHashPayload.extractionEligible = extractionEligible;
+        }
+        const sourceHash = await sha256Hex(JSON.stringify(sourceHashPayload));
+        const dialogueSourceHash = await sha256Hex(JSON.stringify({ role, text }));
+        const extractionText = sourceKind === "greeting" && !extractionEligible ? "" : text;
         sources.push({
             messageId: id, sourceHash, dialogueSourceHash, role, speaker, speakerId: hostSpeaker.id,
-            speakerStatus: hostSpeaker.status, recipientId, characterRegistry, characterRegistryTrusted, text,
+            speakerStatus: hostSpeaker.status, recipientId, characterRegistry, characterRegistryTrusted, text: extractionText,
             sourceKind, extractionEligible,
             chatId: identity.chatId, branchId: identity.branchId,
             messageIndex: index, sourceOrdinal: sources.length
