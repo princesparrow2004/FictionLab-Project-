@@ -139,21 +139,30 @@ export async function deleteSavedScenarioBlueprint(context, blueprintId, content
     const lockStore = getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage });
     const status = await lockStore.verify(context, id);
     let rebind = null, claimed = null;
+    const snapshot = new Map();
     try {
         if (!status.ok) rebind = await lockStore.rebind(context, id, hash, status.lock);
         else claimed = await lockStore.claim(context, id, hash);
         const keys = (await storage.keys()).filter(key => key === base || (typeof key === "string" && key.startsWith(base + ":")));
         if (!keys.includes(base)) throw new Error("Saved scenario blueprint was not found; no records were deleted.");
+        for (const key of keys) snapshot.set(key, await storage.getItem(key));
         for (const key of keys) await storage.removeItem(key);
         await lockStore.release(context, id);
         return { deleted: true, removedRecords: keys.length, blueprintId: id };
     } catch (error) {
+        const storageRollbackFailures = [];
+        for (const [key, value] of snapshot) {
+            try { await storage.setItem(key, value); }
+            catch (rollbackError) { storageRollbackFailures.push({ key, message: rollbackError?.message || String(rollbackError) }); }
+        }
         if (rebind) {
             try { await lockStore.restoreRebind(context, id, rebind.lock, rebind.previous); }
-            catch (rollbackError) { throw Object.assign(new Error((error?.message || error) + " Lock rollback failed: " + (rollbackError?.message || rollbackError)), { cause: error, rollbackError }); }
+            catch (rollbackError) { throw Object.assign(new Error((error?.message || error) + " Lock rollback failed: " + (rollbackError?.message || rollbackError) +
+                (storageRollbackFailures.length ? " Storage rollback failed for " + storageRollbackFailures.length + " record(s)." : "")), { cause: error, rollbackError, storageRollbackFailures }); }
         } else if (claimed?.created) {
             try { await lockStore.release(context, id); } catch {}
         }
+        if (storageRollbackFailures.length) throw Object.assign(new Error((error?.message || error) + " Storage rollback failed for " + storageRollbackFailures.length + " record(s)."), { cause: error, storageRollbackFailures });
         throw error;
     }
 }
