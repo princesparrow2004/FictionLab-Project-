@@ -1699,3 +1699,17 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 
 **Exact-SHA GitHub Actions CI verification pending push to `origin/main`.**
 
+
+## Scenario orphan-lock recovery and saved blueprint management — 2027-01-02
+
+**Status:** IMPLEMENTED on `main`; exact-SHA CI verification in progress. Local execution is unavailable in the current editing environment, so no local test or syntax-check result is claimed.
+
+**Changes:**
+- `extension/scenario-lock-store.js` — added IndexedDB and volatile-store compare-and-swap rebind, rollback, and orphan-lock removal operations. A rebind requires the exact previously observed lock owner, timestamp, and content hash; stale concurrent changes are rejected.
+- `extension/runtime-contract.js` — atomic import now rejects cross-chat ownership unless `forceRebind: true` is explicitly supplied. A confirmed rebind retains its exact CAS token through the import, and failures restore the previous owner rather than releasing or overwriting a newer lock. Wrapped errors preserve the lock metadata required by the UI confirmation. Added verified saved-blueprint enumeration and confirmed deletion of a blueprint plus all keys under its exact content-hash prefix; storage records are snapshotted and restored if deletion fails.
+- `extension/index.js` — importing a locked scenario now asks for explicit confirmation naming the owning chat. When the current chat has no binding, the Scenario View enumerates saved blueprints and offers Bind to this chat and Delete saved scenario. Bind confirmation explicitly states that playthrough state is not transferred. Async list/action handlers are fenced against chat changes.
+- `extension/fictionlab-ui.js` — added escaped saved-scenario list rendering.
+- `extension/tests/scenario-lock-store.test.js` — added CAS rebind/rollback and stale-lock deletion tests.
+- `extension/tests/r5-atomic-import.test.js` — added cross-chat force-rebind, per-chat state isolation, rollback, saved-scenario enumeration, confirmation requirement, orphan deletion, and malformed/hash-mismatch filtering regressions.
+
+**Known verification issue during implementation:** CI run #1902 exposed two force-rebind regressions: the wrapper dropped the lock object from the thrown error, and the bind path re-claimed the just-rebound lock, changing the CAS timestamp and preventing rollback. Both defects were corrected in subsequent commits. The final exact-SHA run is pending; acceptance remains blocked until it passes.
