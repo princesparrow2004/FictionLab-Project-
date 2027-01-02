@@ -159,7 +159,7 @@ export function createScenarioLockStore(options = {}) {
             tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario lock deletion failed."));
         });
     }
-    async function release(context, scenarioId) {
+    async function release(context, scenarioId, expectedLock = null) {
         const owner = ownerFor(context), db = await open();
         return new Promise((resolve, reject) => {
             const tx = db.transaction("scenarioLocks", "readwrite");
@@ -168,7 +168,7 @@ export function createScenarioLockStore(options = {}) {
             const request = store.get(String(scenarioId));
             request.onsuccess = () => {
                 const current = request.result;
-                if (sameOwner(current, owner)) { store.delete(String(scenarioId)); released = true; }
+                if (sameOwner(current, owner) && (!expectedLock?.lockToken || current.lockToken === expectedLock.lockToken)) { store.delete(String(scenarioId)); released = true; }
             };
             request.onerror = () => { failure = request.error; };
             tx.oncomplete = () => resolve(released);
@@ -252,9 +252,9 @@ return Object.freeze({
         }
         volatileLocks.delete(key); return true;
     },
-    async release(context, scenarioId) {
+    async release(context, scenarioId, expectedLock = null) {
         const owner = ownerFor(context), current = volatileLocks.get(String(scenarioId));
-        if (!sameOwner(current, owner)) return false;
+        if (!sameOwner(current, owner) || (expectedLock?.lockToken && current.lockToken !== expectedLock.lockToken)) return false;
         volatileLocks.delete(String(scenarioId)); return true;
     },
     async releaseAll(context) {
