@@ -5,9 +5,12 @@ import {
     createEmptyKnowledgePlane, validateKnowledgePlane, reconcileKnowledgePlane, eraseKnowledgeRecords,
     applyKnowledgeErasureLedger as filterKnowledgePlaneByErasureLedger
 } from "./conversation-memory-knowledge.js";
+import { isModelGeneratedSummary } from "./conversation-memory-shared.js";
 
 export const CONVERSATION_MEMORY_SCHEMA_VERSION = 1;
 export const MEMORY_SOURCE_ID_FIELD = "fictionlabMemorySourceId";
+
+export { isModelGeneratedSummary };
 
 function encodeKeyPart(value) {
     const bytes = new TextEncoder().encode(String(value));
@@ -107,11 +110,13 @@ export function ensureMessageProvenance(chat, options = {}) {
     return { changed, messageIds };
 }
 
-function buildCharacterRegistry(characters) {
+function buildCharacterRegistryFromList(list) {
     const byId = new Map();
-    for (const character of Array.isArray(characters) ? characters : []) {
-        if (!character || typeof character !== "object" || typeof character.avatar !== "string" || !character.avatar.trim()) continue;
-        const id = "character:" + character.avatar;
+    for (const character of Array.isArray(list) ? list : []) {
+        if (!character || typeof character !== "object") continue;
+        const avatar = typeof character.avatar === "string" ? character.avatar : "";
+        if (!avatar.trim()) continue;
+        const id = typeof character.id === "string" && character.id.trim() ? character.id : "character:" + avatar;
         const name = typeof character.name === "string" ? character.name.trim() : "";
         const aliases = [...new Set([name, ...(Array.isArray(character.aliases) ? character.aliases : []),
             ...(Array.isArray(character.alternate_names) ? character.alternate_names : [])]
@@ -119,11 +124,46 @@ function buildCharacterRegistry(characters) {
         const existing = byId.get(id);
         const names = [...new Set([existing?.name, name].filter(Boolean))].sort((a, b) => a.localeCompare(b));
         byId.set(id, {
-            id, name: names[0] || "",
+            id, name: names[0] || "", avatar,
             aliases: [...new Set([...(existing?.aliases || []), ...aliases])].sort((a, b) => a.localeCompare(b))
         });
     }
     return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * Builds a character registry scoped to the active chat/scenario. Unrelated
+ * installed SillyTavern character cards are never auto-included, so they
+ * cannot invalidate memories or disable the knowledge plane for other chats.
+ *
+ * The scoped list is derived from:
+ *  - group scope: member avatars from options.groups matching scopeId/groupId.
+ *  - the active chat's characters (options.characters) in full.
+ *  - any options.scenarioCharacters records with type === "character".
+ *  - active user persona (options.name1) when non-empty.
+ */
+function buildCharacterRegistry(characters, options = {}) {
+    const { scopeKind, scopeId, name1, groups, scenarioCharacters } = options;
+    let scoped = [];
+    if (scopeKind === "group" && Array.isArray(groups)) {
+        const group = groups.find(g => g && (g.groupId === scopeId || g.id === scopeId));
+        if (group && Array.isArray(group.members)) {
+            scoped = group.members.filter(c => c && typeof c.avatar === "string" && c.avatar.trim());
+        }
+    }
+    // The active chat's character list is always included in full.
+    if (Array.isArray(characters)) {
+        scoped = [...scoped, ...characters];
+    } else if (characters && typeof characters === "object") {
+        scoped = [...scoped, ...Object.values(characters)];
+    }
+    if (Array.isArray(scenarioCharacters)) {
+        scoped = [...scoped, ...scenarioCharacters.filter(c => c && c.type === "character")];
+    }
+    if (typeof name1 === "string" && name1.trim()) {
+        scoped.push({ avatar: name1, name: name1.trim() });
+    }
+    return buildCharacterRegistryFromList(scoped);
 }
 
 function characterRegistryIsComplete(characters) {
@@ -235,11 +275,23 @@ function canonicalMemoryMessageText(message, role, index, chat, regexer) {
     return stripNonNarrativeMarkup(text);
 }
 
+function isOOCMessageText(text) {
+    const trimmed = String(text ?? "").trim();
+    if (!trimmed) return false;
+    // No dialogue quotes: OOC marker text must not contain spoken dialogue.
+    if (/["\u201C\u201D\u2018\u2019]/.test(trimmed)) return false;
+    return /^\s*(?:\(\s*OOC\b|\[\s*OOC\b|\/\/\s*OOC\b)/i.test(trimmed);
+}
+
 export async function collectConversationSources(chat, identity, options = {}) {
     if (!identity?.valid) throw new Error(identity?.error || "Conversation memory identity unavailable.");
     const provenance = ensureMessageProvenance(chat, options);
-    const characterRegistry = buildCharacterRegistry(options.characters);
-    const characterRegistryTrusted = characterRegistryIsComplete(options.characters);
+    const characterRegistry = buildCharacterRegistry(options.characters, {
+        scopeKind: identity.scopeKind, scopeId: identity.scopeId,
+        characterId: options.characterId, name1: options.name1,
+        groups: options.groups, scenarioCharacters: options.scenarioCharacters
+    });
+    const characterRegistryTrusted = characterRegistryIsComplete(characterRegistry);
     const sources = [];
     const regexer = await resolveMemoryRegexer(options);
     for (let index = 0; index < (chat || []).length; index++) {
@@ -257,14 +309,31 @@ export async function collectConversationSources(chat, identity, options = {}) {
         const recipientId = typeof recipient === "string" && characterRegistry.some(item =>
             item.id === recipient || item.id === "character:" + recipient) ?
             (characterRegistry.find(item => item.id === recipient || item.id === "character:" + recipient)?.id || null) : null;
-        const attributionHash = JSON.stringify({ characterRegistry, speakerId: hostSpeaker.id,
-            speakerStatus: hostSpeaker.status, recipientId });
+        // sourceHash is computed from message-level fields ONLY. The full
+        // characterRegistry is deliberately NOT embedded so unrelated SillyTavern
+        // character cards never invalidate sourceHash / sourceFingerprint.
         const sourceHash = await sha256Hex(JSON.stringify({ role, speaker, speakerId: hostSpeaker.id,
-            attributionHash, text }));
+            recipientId, text }));
         const dialogueSourceHash = await sha256Hex(JSON.stringify({ role, text }));
+        // Tag source eligibility without omitting ineligible messages: sourceOrdinal
+        // and messageIndex stay contiguous so provenance/deletion/coverage invariants
+        // remain intact.
+        let sourceKind = "narrative";
+        let extractionEligible = true;
+        if (role === "system") {
+            sourceKind = "system";
+            extractionEligible = false;
+        } else if (index === 0 && role === "assistant") {
+            sourceKind = "greeting";
+            extractionEligible = options.extractGreeting === true;
+        } else if (isOOCMessageText(text)) {
+            sourceKind = "ooc";
+            extractionEligible = false;
+        }
         sources.push({
             messageId: id, sourceHash, dialogueSourceHash, role, speaker, speakerId: hostSpeaker.id,
             speakerStatus: hostSpeaker.status, recipientId, characterRegistry, characterRegistryTrusted, text,
+            sourceKind, extractionEligible,
             chatId: identity.chatId, branchId: identity.branchId,
             messageIndex: index, sourceOrdinal: sources.length
         });
@@ -272,7 +341,10 @@ export async function collectConversationSources(chat, identity, options = {}) {
     const sourceFingerprint = await sha256Hex(sources.map(source =>
         source.messageId + ":" + source.sourceHash
     ).join("\n"));
-    return { sources, sourceFingerprint, provenanceChanged: provenance.changed };
+    const registryFingerprint = await sha256Hex(JSON.stringify(characterRegistry.map(entry =>
+        entry.id + ":" + entry.name + ":" + JSON.stringify(entry.aliases)
+    ).join("\n")));
+    return { sources, sourceFingerprint, registryFingerprint, provenanceChanged: provenance.changed };
 }
 
 export function createEmptyConversationMemory(identity) {
@@ -328,6 +400,10 @@ export function validateConversationMemory(memory, identity) {
                 (claim.arcKey != null && (typeof claim.arcKey !== "string" || !claim.arcKey || claim.arcKey.length > 120)) ||
                 (claim.volumeKey != null && (typeof claim.volumeKey !== "string" || !claim.volumeKey || claim.volumeKey.length > 120)) ||
                 (claim.volumeKey && !claim.arcKey) ||
+                (claim.location != null && (typeof claim.location !== "string" || claim.location.length > 120)) ||
+                (claim.namedCharacters != null && (!Array.isArray(claim.namedCharacters) || claim.namedCharacters.length > 20 ||
+                    claim.namedCharacters.some(value => typeof value !== "string" || value.length > 100))) ||
+                (claim.isStaticProfile != null && typeof claim.isStaticProfile !== "boolean") ||
                 (claim.groupingStatus !== undefined && !["model-proposed", "not-proposed"].includes(claim.groupingStatus)) ||
                 !claim.attribution || !Array.isArray(claim.attribution.sourceSpeakers) ||
                 claim.attribution.sourceSpeakers.some(value => typeof value !== "string") ||
@@ -411,6 +487,7 @@ export function validateConversationMemory(memory, identity) {
                 ref.chatId !== identity.chatId || ref.branchId !== identity.branchId ||
                 (ref.evidenceQuote !== undefined && typeof ref.evidenceQuote !== "string") ||
                 (ref.evidenceHash !== undefined && typeof ref.evidenceHash !== "string") ||
+                (ref.evidenceAnchor !== undefined && !["exact-span", "message-fallback"].includes(ref.evidenceAnchor)) ||
                 (claim.modelVersion === MEMORY_MODEL_VERSION && (!Number.isSafeInteger(ref.start) ||
                     !Number.isSafeInteger(ref.end) || ref.start < 0 || ref.end <= ref.start ||
                     !Number.isSafeInteger(ref.sourceOrdinal) || typeof ref.sourceRole !== "string" ||
@@ -436,6 +513,12 @@ export function validateConversationMemory(memory, identity) {
                 (summary.schemaVersion !== undefined && summary.schemaVersion !== 1) ||
                 (summary.groupingKey !== undefined && summary.groupingKey !== summary.key) ||
                 (summary.partIndex !== undefined && summary.partIndex !== summary.part) ||
+                (summary.origin != null && !["model", "deterministic"].includes(summary.origin)) ||
+                (summary.title != null && (typeof summary.title !== "string" || summary.title.length > 160)) ||
+                (summary.location != null && (typeof summary.location !== "string" || summary.location.length > 120)) ||
+                (summary.namedCharacters != null && (!Array.isArray(summary.namedCharacters) || summary.namedCharacters.length > 30 ||
+                    summary.namedCharacters.some(value => typeof value !== "string" || value.length > 100))) ||
+                (summary.compressionWarning != null && typeof summary.compressionWarning !== "boolean") ||
                 !Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length ||
                 !Number.isSafeInteger(summary.revision) || summary.revision < 1 ||
                 typeof summary.createdAt !== "string" || !summary.createdAt ||
@@ -690,11 +773,6 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     };
 }
 
-export function isModelGeneratedSummary(summary) {
-    return Boolean(summary && typeof summary.id === "string" && summary.id.startsWith("memory-summary:") &&
-        summary.modelVersion === MEMORY_MODEL_VERSION && summary.key === undefined);
-}
-
 function summaryRangeKey(range) {
     return JSON.stringify([range.messageId, range.sourceHash, range.chatId, range.branchId, range.start, range.end]);
 }
@@ -867,6 +945,7 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
         claimHash: erasedHashes[index],
         sourceHashes: [...new Set(claim.supportGroups.flat().map(ref => ref.sourceHash))],
         evidenceHashes: [...new Set(await Promise.all(claim.supportGroups.flat()
+            .filter(ref => ref.evidenceAnchor !== "message-fallback")
             .map(ref => ref.evidenceQuote).filter(quote => typeof quote === "string" && quote.trim())
             .map(hashEvidenceQuote)))]
     })));
@@ -932,7 +1011,9 @@ export async function applyMemoryErasureLedger(memory, ledger) {
     const erasedEvidence = new Set((ledger?.tombstones || []).flatMap(item => item.evidenceHashes || []));
     const hashes = await Promise.all(memory.claims.map(hashMemoryClaim));
     const evidenceHashes = await Promise.all(memory.claims.map(async claim => Promise.all(
-        claim.supportGroups.flat().map(ref => ref.evidenceQuote)
+        claim.supportGroups.flat()
+            .filter(ref => ref.evidenceAnchor !== "message-fallback")
+            .map(ref => ref.evidenceQuote)
             .filter(quote => typeof quote === "string" && quote.trim()).map(hashEvidenceQuote)
     )));
     const retained = memory.claims.filter((claim, index) =>

@@ -105,6 +105,7 @@ async function projectWorldMemory(memory, ledger) {
     const evidenceHashes = await Promise.all(memory.claims.map(async claim => {
         const hashes = [];
         for (const group of claim.supportGroups) for (const ref of group) {
+            if (ref.evidenceAnchor === "message-fallback") continue;
             if (typeof ref.evidenceQuote === "string" && ref.evidenceQuote.trim()) {
                 hashes.push(await worldEvidenceHash(ref.evidenceQuote));
             }

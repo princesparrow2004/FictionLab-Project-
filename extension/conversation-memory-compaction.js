@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { isValidSummaryContentHash } from "./conversation-memory-shared.js";
 import { canonicalPromptFenceSerialization } from "./conversation-memory-prompt-fence.js";
 
 export const AI_COMPACTED_SUMMARY_PREFIX =
@@ -84,14 +85,7 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
             const actualRanges = summary.sourceRanges.map(stableRef).sort(rangeOrder);
             if (actualRanges.length !== summary.sourceRanges.length ||
                 canonicalPromptFenceSerialization(actualRanges) !== canonicalPromptFenceSerialization(expectedRanges)) return true;
-            const parentId = summary.parentId || null;
-            const validHashes = [
-                JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges }),
-                JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId }),
-                JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId,
-                    kind: summary.kind, key: summary.key, partIndex: summary.partIndex })
-            ];
-            return !validHashes.includes(summary.contentHash);
+            return !isValidSummaryContentHash(summary);
         })) return { status: "rejected", reason: "summary-range-not-current-or-validated", segments: [] };
         const refs = claim.supportGroups.flat().map(stableRef).sort((a, b) =>
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.messageId.localeCompare(b.messageId));

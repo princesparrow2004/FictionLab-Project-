@@ -2,6 +2,7 @@ import { collectConversationSources, resolveConversationMemoryIdentity } from ".
 import { planConversationMemoryChunks } from "./conversation-memory-chunk-planner.js";
 import { buildModelGeneratedHierarchy } from "./conversation-memory-hierarchy.js";
 import { mergeStructuredChunkClaims } from "./conversation-memory-structured.js";
+import { sanitizeDiagnosticText, SUMMARY_PIPELINE_VERSION } from "./conversation-memory-shared.js";
 
 export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-4";
 
@@ -55,21 +56,6 @@ function sourceTextMap(sources) {
     }]));
 }
 
-function sanitizeDiagnosticText(value, fallback = "", maxLength = 220) {
-    if (typeof value !== "string") return fallback;
-    let text = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
-    text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
-        .replace(/Authorization\s*:\s*\S+/gi, "Authorization: [redacted]")
-        .replace(/(?:sk-or-v1-|gsk-|sk-)[A-Za-z0-9_-]{16,}/g, "[redacted]")
-        .replace(/AIza[A-Za-z0-9_-]{20,}/g, "[redacted]")
-        .replace(/\b(api[_-]?key|apikey|access[_-]?token|secret|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
-        .replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&\s]+/gi, "$1=[redacted]")
-        .trim();
-    if (!text) return fallback;
-    return text.length > maxLength ? text.slice(0, maxLength).replace(/\s+$/, "") + "…" : text;
-}
-
-/** Gate 3: durable, independently leased provider work for each planned chunk. */
 export function createConversationMemoryChunkWorker(options = {}) {
     const getContext = options.getContext;
     const memoryStore = options.store;

@@ -2,6 +2,7 @@ import { validateGroundedMemoryClaims } from "./conversation-memory.js";
 import { validateStructuredMemoryClaims, computeStructuredClaimId } from "./conversation-memory-structured.js";
 import { validateProposedKnowledgeRecords, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
 import { sha256Hex } from "./runtime-contract.js";
+import { normalizeClaimFieldsForId, sanitizeDiagnosticText } from "./conversation-memory-shared.js";
 
 export const MEMORY_PROFILE_MIN_HOST_VERSION = "1.20.2";
 
@@ -338,7 +339,12 @@ Return one JSON object with exactly these top-level arrays: claims, observations
 Knowledge proposals are evidence-linked candidates only. Never infer that a character knows, witnessed, read, heard, received or acquired information from presence, role, speaker labels, addressee/recipient metadata, group membership, adjacency, chronology alone or model confidence. Never propose state "knows" or "unaware". Preserve uncertainty.
 
 Claim proposal shape:
-{"id":"provider-assigned temporary reference (unique within this response)","kind":"fact|event|decision|promise|relationship|goal|unresolved_thread","text":"the claim text","subject":"optional known/named character or null","reportedSpeaker":"optional known/named speaker or null","certainty":"explicit|reported|inferred|uncertain","polarity":"affirmative|negative|mixed|unknown","eventTime":"optional timestamp or null","temporalQualifier":"optional qualifier or null","sceneKey":"required stable key for the automatically detected scene","chapterKey":"required stable key for the broader narrative chapter","arcKey":"optional arc key or null","volumeKey":"optional volume key (requires arcKey) or null","relation":{"type":"none|correction|contradiction|update","targetClaimId":"optional referenced claim id or null"},"supportGroups":[{"messageId":"source message ID"}]}
+{"id":"provider-assigned temporary reference (unique within this response)","kind":"fact|event|decision|promise|relationship|goal|unresolved_thread","text":"the claim text","subject":"optional known/named character or null","reportedSpeaker":"optional known/named speaker or null","certainty":"explicit|reported|inferred|uncertain","polarity":"affirmative|negative|mixed|unknown","eventTime":"optional timestamp or null","temporalQualifier":"optional qualifier or null","sceneKey":"required stable key for the automatically detected scene","chapterKey":"required stable key for the broader narrative chapter","arcKey":"optional arc key or null","volumeKey":"optional volume key (requires arcKey) or null","relation":{"type":"none|correction|contradiction|update","targetClaimId":"optional referenced claim id or null"},"visibility":"optional public|private|rumor or null","supportGroups":[{"messageId":"source message ID","evidenceQuote":"short verbatim 1-2 sentence exact substring supporting this claim"}]}
+
+Extraction rules:
+- Do NOT extract static character-sheet/persona bios (age, height, build, hair/eye color, starting items/coins, static skill lists, personality trait lists, pre-story backstory) as episodic claims unless newly revealed, changed, or acted upon in dialogue/action during the scene. If a static attribute must be recorded at all, set "isStaticProfile": true on the claim.
+- Optional claim fields: "location": "current physical location where the action occurs (NOT a destination) or null", "namedCharacters": ["explicitly named characters active here, no generic crowds"].
+- Every evidenceQuote must be a short contiguous verbatim substring (1-2 sentences) of the cited source message, not a whole message.
 
 Observation proposal shape:
 {"claimId":"the matching claims[].id from this same response whose kind is \"event\" (temporary reference)","characterCandidate":"known/named character appearing in evidence (omit generic unnamed background roles such as Attendant or Porter)","mode":"saw|heard|overheard|read|participated|explicitly-narrated","scope":"supported content summary","limitations":["supported limitation"],"supportGroups":[{"messageId":"source message ID"}]}
@@ -354,7 +360,9 @@ Every claimId must identify a claim in this same response. The acquisition descr
 
 // Keep this stable-ID projection byte-for-byte aligned with
 // validateStructuredMemoryClaims via the shared computeStructuredClaimId helper.
-async function mapProviderKnowledgeClaimReferences(knowledge, proposals, acceptedClaims) {
+// When a providerIdMap from validateStructuredMemoryClaims is supplied it is
+// used directly so the two functions can never diverge on claim identifiers.
+async function mapProviderKnowledgeClaimReferences(knowledge, proposals, acceptedClaims, providerIdMap = null) {
     const providerToStable = new Map();
     const acceptedIds = new Set(acceptedClaims.map(claim => claim.id));
     for (const proposal of proposals) {
@@ -369,34 +377,32 @@ async function mapProviderKnowledgeClaimReferences(knowledge, proposals, accepte
         if (proposal.volumeKey != null && typeof proposal.volumeKey !== "string") continue;
         if (proposal.sceneKey != null && typeof proposal.sceneKey !== "string") continue;
         if (proposal.chapterKey != null && typeof proposal.chapterKey !== "string") continue;
-        const relation = proposal.relation == null ||
-            (typeof proposal.relation === "string" && !proposal.relation.trim())
-            ? { type: "none", targetClaimId: null }
-            : (typeof proposal.relation === "string"
-                ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
-                : proposal.relation);
-        const certainty = ["explicit", "reported", "inferred", "uncertain"].includes(proposal.certainty)
-            ? proposal.certainty : "uncertain";
-        const polarity = ["affirmative", "negative", "mixed", "unknown"].includes(proposal.polarity)
-            ? proposal.polarity : "unknown";
-        // Skip rejected proposals: their stable IDs are not in acceptedIds, and
-        // knowledge records referencing them will resolve to null claimId.
-        const stableId = await computeStructuredClaimId(proposal, {
-            certainty, polarity,
-            eventTime: proposal.eventTime ?? null,
-            temporalQualifier: proposal.temporalQualifier ?? null,
-            sceneKey: typeof proposal.sceneKey === "string" && proposal.sceneKey.length <= 120
-                ? proposal.sceneKey.trim() : null,
-            chapterKey: typeof proposal.chapterKey === "string" && proposal.chapterKey.length <= 120
-                ? proposal.chapterKey.trim() : null,
-            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
-            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
-            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
-            visibility: proposal.visibility === "public" || proposal.visibility === "private" ||
-                proposal.visibility === "rumor" ? proposal.visibility : null,
-            circulationOrigin: typeof proposal.circulationOrigin === "string" ? proposal.circulationOrigin : null,
-            visibilityLocation: typeof proposal.visibilityLocation === "string" ? proposal.visibilityLocation : null
-        });
+        let stableId = null;
+        if (providerIdMap && providerIdMap.has(proposal.id)) {
+            stableId = providerIdMap.get(proposal.id);
+        } else {
+            const normalized = normalizeClaimFieldsForId(proposal, {
+                sceneKey: typeof proposal.sceneKey === "string" && proposal.sceneKey.length <= 120
+                    ? proposal.sceneKey.trim() : null,
+                chapterKey: typeof proposal.chapterKey === "string" && proposal.chapterKey.length <= 120
+                    ? proposal.chapterKey.trim() : null,
+                visibility: proposal.visibility === "public" || proposal.visibility === "private" ||
+                    proposal.visibility === "rumor" ? proposal.visibility : null
+            });
+            const relation = proposal.relation == null ||
+                (typeof proposal.relation === "string" && !proposal.relation.trim())
+                ? { type: "none", targetClaimId: null }
+                : (typeof proposal.relation === "string"
+                    ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
+                    : proposal.relation);
+            stableId = await computeStructuredClaimId(proposal, {
+                ...normalized,
+                relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
+                visibility: normalized.visibility,
+                circulationOrigin: typeof proposal.circulationOrigin === "string" ? proposal.circulationOrigin : null,
+                visibilityLocation: typeof proposal.visibilityLocation === "string" ? proposal.visibilityLocation : null
+            });
+        }
         if (!acceptedIds.has(stableId)) continue;
         if (providerToStable.has(proposal.id) ||
             (acceptedIds.has(proposal.id) && proposal.id !== stableId)) {
@@ -477,21 +483,7 @@ function diagnosticMessage(code, httpStatus, provider) {
 // payloads or unbounded raw response bodies.
 function sanitizeDiagnosticString(value) {
     if (value === null || value === undefined) return "";
-    let text = String(value);
-    // Strip control characters except common whitespace.
-    text = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
-    // Redact credential-bearing patterns so diagnostics cannot become a key or
-    // token storage channel.
-    text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
-    text = text.replace(/Authorization\s*:\s*\S+/gi, "Authorization: [redacted]");
-    text = text.replace(/sk-[A-Za-z0-9]{16,}/g, "[redacted]");
-    text = text.replace(/gsk-[A-Za-z0-9]{16,}/g, "[redacted]");
-    text = text.replace(/sk-or-v1-[A-Za-z0-9]{16,}/g, "[redacted]");
-    text = text.replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&]+/gi, "$1=[redacted]");
-    if (text.length > DIAGNOSTIC_MESSAGE_MAX) {
-        text = text.slice(0, DIAGNOSTIC_MESSAGE_MAX).replace(/\s+$/, "") + "\u2026";
-    }
-    return text;
+    return sanitizeDiagnosticText(value, "", DIAGNOSTIC_MESSAGE_MAX);
 }
 
 const RETRYABLE_CODES = new Set(["timeout", "network-error", "rate-limited", "provider-server-error"]);
@@ -899,7 +891,7 @@ export function createMemoryProfileAdapter({
                         observations: Array.isArray(parsed.observations) ? parsed.observations : [],
                         disclosures: Array.isArray(parsed.disclosures) ? parsed.disclosures : [],
                         knowledgeTransitions: Array.isArray(parsed.knowledgeTransitions) ? parsed.knowledgeTransitions : []
-                    }, proposals, grounded.accepted)
+                    }, proposals, grounded.accepted, grounded.providerIdMap)
                     : { observations: [], disclosures: [], knowledgeTransitions: [] };
                 const knowledge = await validateProposedKnowledgeRecords(normalizedKnowledge,
                     grounded.accepted, identity, sources, ownedRanges);

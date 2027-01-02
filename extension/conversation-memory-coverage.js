@@ -1,4 +1,5 @@
 import { sha256Hex } from "./runtime-contract.js";
+import { isValidSummaryContentHash } from "./conversation-memory-shared.js";
 import { verifyDialogueArchiveForRendering } from "./conversation-memory-dialogue.js";
 
 const stableRange = ref => ({
@@ -68,13 +69,7 @@ export async function deriveWholeMessageCoverage({
             a.sourceOrdinal - b.sourceOrdinal || a.start - b.start || a.end - b.end || a.messageId.localeCompare(b.messageId));
         if (actual.length !== summary.sourceRanges.length || !same(actual, expected)) continue;
         const parentId = summary.parentId || null;
-        const validHashes = [
-            JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges }),
-            JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId }),
-            JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId,
-                kind: summary.kind, key: summary.key, partIndex: summary.partIndex })
-        ];
-        if (validHashes.includes(summary.contentHash)) validSummaries.set(summary.id, summary);
+        if (isValidSummaryContentHash(summary)) validSummaries.set(summary.id, summary);
     }
     const refsBySource = new Map();
     for (const claim of claims) {

@@ -1,5 +1,6 @@
 import { sha256Hex } from "./runtime-contract.js";
 import { resolveCharacterRole } from "./conversation-memory-attribution.js";
+import { normalizeClaimFieldsForId } from "./conversation-memory-shared.js";
 export const MEMORY_MODEL_VERSION = 2;
 export const MEMORY_CLAIM_KINDS = Object.freeze([
     "fact", "event", "decision", "promise", "relationship", "goal", "unresolved_thread"
@@ -249,24 +250,28 @@ export async function computeStructuredClaimId(proposal, {
     relation = { type: "none", targetClaimId: null },
     visibility = null, circulationOrigin = null, visibilityLocation = null
 } = {}) {
+    const normalized = normalizeClaimFieldsForId(proposal, {
+        sceneKey, chapterKey,
+        visibility,
+        priorIds: new Set()
+    });
     const subjectRaw = proposal.subject == null ? null : String(proposal.subject).trim();
     const subjectCandidate = subjectRaw == null ? null : subjectRaw.toLocaleLowerCase() || null;
     const reportedSpeakerRaw = proposal.reportedSpeaker == null ? null : String(proposal.reportedSpeaker).trim();
     const reportedSpeakerCandidate = reportedSpeakerRaw == null ? null : reportedSpeakerRaw.toLocaleLowerCase() || null;
-    const text = String(proposal.text ?? "").trim().normalize("NFKC").replace(/\s+/g, " ");
     return "memory-claim:" + await sha256Hex(JSON.stringify({
-        kind: proposal.kind, text,
+        kind: normalized.kind, text: normalized.text,
         subjectCandidate, reportedSpeakerCandidate,
-        certainty, polarity,
-        eventTime, temporalQualifier,
-        ...(sceneKey != null ? { sceneKey } : {}),
-        ...(chapterKey != null ? { chapterKey } : {}),
-        arcKey: arcKey == null ? null : arcKey.trim(),
-        volumeKey: volumeKey == null ? null : volumeKey.trim(),
-        relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
-        ...(visibility ? { visibility } : {}),
-        ...(circulationOrigin ? { circulationOrigin } : {}),
-        ...(visibilityLocation ? { visibilityLocation } : {})
+        certainty: normalized.certainty, polarity: normalized.polarity,
+        eventTime: normalized.eventTime, temporalQualifier: normalized.temporalQualifier,
+        ...(normalized.sceneKey != null ? { sceneKey: normalized.sceneKey } : {}),
+        ...(normalized.chapterKey != null ? { chapterKey: normalized.chapterKey } : {}),
+        arcKey: normalized.arcKey == null ? null : normalized.arcKey.trim(),
+        volumeKey: normalized.volumeKey == null ? null : normalized.volumeKey.trim(),
+        relation: { type: normalized.relation.type, targetClaimId: normalized.relation.targetClaimId ?? null },
+        ...(normalized.visibility ? { visibility: normalized.visibility } : {}),
+        ...(normalized.circulationOrigin ? { circulationOrigin: normalized.circulationOrigin } : {}),
+        ...(normalized.visibilityLocation ? { visibilityLocation: normalized.visibilityLocation } : {})
     }));
 }
 
@@ -337,7 +342,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const ranges = ownedBySource.get(source.messageId) || [];
         return ranges.some(range => String(source.text.slice(range.start, range.end)).trim().length > 0);
     }) : null;
-    const accepted = [], rejected = [], seen = new Set(), providerIds = new Set();
+    const accepted = [], rejected = [], seen = new Set(), providerIds = new Set(), providerIdMap = new Map();
     for (let index = 0; index < proposals.length; index++) {
         const proposal = proposals[index];
         const errors = [];
@@ -359,55 +364,48 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         }
         providerIds.add(proposal.id);
 
-        // Normalize optional epistemic metadata to safe defaults.
-        const certainty = CERTAINTY.has(proposal.certainty) ? proposal.certainty : "uncertain";
-        const polarity = POLARITY.has(proposal.polarity) ? proposal.polarity : "unknown";
-        const sceneKey = boundedString(proposal.sceneKey, 120) ? proposal.sceneKey.trim() : null;
-        const chapterKey = boundedString(proposal.chapterKey, 120) ? proposal.chapterKey.trim() : null;
-        const arcKey = (proposal.arcKey === null || proposal.arcKey === undefined)
-            ? null : (boundedString(proposal.arcKey, 120) ? proposal.arcKey.trim() : null);
-        let volumeKey = (proposal.volumeKey === null || proposal.volumeKey === undefined)
-            ? null : (boundedString(proposal.volumeKey, 120) ? proposal.volumeKey.trim() : null);
-        if (volumeKey && !arcKey) {
-            // Volume requires an arc; drop the orphaned volume key but keep the claim.
-            volumeKey = null;
-        }
+        // Normalize optional fields through the single shared canonicalizer so
+        // validateStructuredMemoryClaims and mapProviderKnowledgeClaimReferences
+        // can never diverge on claim identifiers. Visibility is deliberately
+        // grounded below (after exact-span evidence quotes are resolved) and
+        // re-fed into the claim ID computation with its final grounded value.
+        const normalized = normalizeClaimFieldsForId(proposal, {
+            sceneKey: proposal.sceneKey, chapterKey: proposal.chapterKey,
+            priorIds, visibility: proposal.visibility
+        });
+        const { kind: normalizedKind, text: normalizedText, certainty, polarity,
+            eventTime, temporalQualifier,
+            sceneKey, chapterKey, arcKey, volumeKey,
+            relation, visibility: rawVisibility, circulationOrigin: rawCirculationOrigin,
+            visibilityLocation: rawVisibilityLocation } = normalized;
+        const relationType = relation.type;
+        const relationTarget = relation.targetClaimId;
         const subject = (proposal.subject === null || proposal.subject === undefined)
             ? null : (boundedString(proposal.subject, 240, true) ? proposal.subject.trim() : null);
         const reportedSpeaker = (proposal.reportedSpeaker === null || proposal.reportedSpeaker === undefined)
             ? null : (boundedString(proposal.reportedSpeaker, 240, true) ? proposal.reportedSpeaker.trim() : null);
-        const eventTime = (proposal.eventTime === null || proposal.eventTime === undefined)
-            ? null : (boundedString(proposal.eventTime, 80, true) ? proposal.eventTime.trim() : null);
-        const temporalQualifier = (proposal.temporalQualifier === null || proposal.temporalQualifier === undefined)
-            ? null : (boundedString(proposal.temporalQualifier, 120, true) ? proposal.temporalQualifier.trim() : null);
 
-        // Normalize relationship: none/assert/new/support are independent
-        // assertions. Unknown/unresolved correction targets drop the relationship
-        // but retain the underlying claim.
-        let relationType = "none";
-        let relationTarget = null;
-        const rawRelation = proposal.relation;
-        if (rawRelation != null && typeof rawRelation === "object" && !Array.isArray(rawRelation)) {
-            const rt = typeof rawRelation.type === "string" ? rawRelation.type.trim() : "none";
-            if (RELATIONS.has(rt) || rt === "assert" || rt === "new" || rt === "support") {
-                relationType = RELATIONS.has(rt) ? rt : "none";
+        // Optional claim metadata.
+        const location = boundedString(proposal.location, 120, true)
+            ? String(proposal.location).trim() : null;
+        const namedCharacters = (() => {
+            if (!Array.isArray(proposal.namedCharacters)) return null;
+            const seen = new Set();
+            const out = [];
+            const crowd = new Set(["porters","newsboys","students","passengers","crowd","villagers","guards","servants","people"]);
+            for (const value of proposal.namedCharacters) {
+                if (typeof value !== "string") continue;
+                const name = value.trim();
+                if (!name || crowd.has(name.toLocaleLowerCase())) continue;
+                if (seen.has(name)) continue;
+                seen.add(name);
+                if (name.length > 100) continue;
+                out.push(name);
+                if (out.length >= 20) break;
             }
-            const tc = rawRelation.targetClaimId;
-            if (tc !== null && tc !== undefined && typeof tc === "string" && tc.trim() &&
-                boundedString(tc, 160) && priorIds.has(tc.trim()) && relationType !== "none") {
-                relationTarget = tc.trim();
-            } else if (relationType !== "none" && relationType !== "assert" && relationType !== "new" && relationType !== "support") {
-                // Unknown or unresolved correction target: drop the relationship
-                relationType = "none";
-            }
-        }
-
-        // Normalize optional visibility metadata.
-        let visibility = null;
-        if (proposal.visibility === "public" || proposal.visibility === "private" || proposal.visibility === "rumor") {
-            visibility = proposal.visibility;
-        }
-        let circulationOrigin = null, visibilityLocation = null;
+            return out.length ? out : null;
+        })();
+        const isStaticProfile = proposal.isStaticProfile === true;
 
         // Build canonical message-level provenance. supportGroups is optional
         // provider metadata; when absent or citing unrecognized messages, fall
@@ -419,20 +417,27 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const providerSupportGroups = rawSupportGroups.length && rawSupportGroups.every(ref =>
             ref && typeof ref === "object" && !Array.isArray(ref)) ? [rawSupportGroups] : rawSupportGroups;
         const hasSupportGroups = providerSupportGroups.length > 0;
-        if (hasSupportGroups) {
-            const sourceSpeakers = new Set();
-            for (let groupIndex = 0; groupIndex < providerSupportGroups.length; groupIndex++) {
-                const group = providerSupportGroups[groupIndex];
+        // Resolve exact-span evidence quotes. When the provider supplies a
+        // non-empty evidenceQuote that uniquely matches inside an owned range,
+        // store the exact span (evidenceAnchor: "exact-span"). Otherwise fall
+        // back to bounded message-level anchoring (evidenceAnchor:
+        // "message-fallback") with the evidenceQuote capped to <= 600 chars such
+        // that source.text.slice(start, end) === evidenceQuote ALWAYS holds.
+        function capEvidenceQuote(source, rangeStart, rangeEnd) {
+            const start = rangeStart;
+            const end = Math.min(rangeEnd, rangeStart + 600);
+            return { start, end, evidenceQuote: source.text.slice(start, end) };
+        }
+        if (providerSupportGroups.length > 0) {
+            for (const group of providerSupportGroups) {
                 const refs = [];
                 if (!Array.isArray(group) || !group.length || group.length > 40) continue;
                 let groupValid = true;
                 for (const ref of group) {
                     if (!ref || typeof ref !== "object" || Array.isArray(ref)) { groupValid = false; break; }
                     const source = sourceMap.get(ref.messageId);
-                    const ownedRanges = ownedBySource.get(ref.messageId);
-                    if (!source || !ownedRanges || !ownedRanges.length) {
-                        // Unrecognized or unowned message: cannot anchor this
-                        // reference inside this chunk's owned ranges.
+                    const ranges = ownedBySource.get(ref.messageId) || [];
+                    if (!source || !ranges.length) {
                         groupValid = false; break;
                     }
                     if (source.chatId !== identity.chatId || source.branchId !== identity.branchId) {
@@ -441,53 +446,80 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                     if (ref.sourceHash !== undefined && ref.sourceHash !== source.sourceHash) {
                         groupValid = false; break;
                     }
-                    // Canonical provenance: anchor within owned ranges; evidence
-                    // quotes are no longer required or verified here. Bound the
-                    // quoted span to the evidence-quote length limit at a UTF-16
-                    // boundary so oversized owned ranges never emit out-of-bound
-                    // or oversized quotes.
-                    const { start, end } = ownedBounds(source);
+                    const ownedRange = ranges[0];
+                    const rangeStart = Math.max(0, ownedRange.start);
+                    const rangeEnd = Math.min(source.text.length, ownedRange.end);
                     const speaker = source.speaker || (source.role === "user" ? "user" :
                         source.role === "assistant" ? "assistant" : "system");
-                    sourceSpeakers.add(speaker);
-                    const quotedEnd = Math.min(end, start + MAX_EVIDENCE_QUOTE_LENGTH);
-                    refs.push({
-                        messageId: source.messageId, sourceHash: source.sourceHash,
-                        chatId: identity.chatId, branchId: identity.branchId,
-                        start, end: quotedEnd, sourceOrdinal: source.sourceOrdinal,
-                        sourceRole: source.role || "unknown", sourceSpeaker: speaker,
-                        sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
-                        sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
-                        recipientId: source.recipientId || null,
-                        evidenceQuote: source.text.slice(start, quotedEnd)
-                    });
+                    const quote = typeof ref.evidenceQuote === "string" ? ref.evidenceQuote.trim() : "";
+                    const resolved = quote && quote.length <= 12000
+                        ? resolveProviderEvidenceRange(source, quote, ranges) : null;
+                    if (resolved) {
+                        // Exact-span match inside an owned range.
+                        refs.push({
+                            messageId: source.messageId, sourceHash: source.sourceHash,
+                            chatId: identity.chatId, branchId: identity.branchId,
+                            start: resolved.start, end: resolved.end, sourceOrdinal: source.sourceOrdinal,
+                            sourceRole: source.role || "unknown", sourceSpeaker: speaker,
+                            sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
+                            sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
+                            recipientId: source.recipientId || null,
+                            evidenceQuote: resolved.evidenceQuote, evidenceAnchor: "exact-span"
+                        });
+                    } else if (quote) {
+                        // Provider supplied a quote but it does not uniquely match:
+                        // cap the fallback preview to <= 600 chars so an oversized
+                        // owned range never copies thousands of chars onto a claim.
+                        const capped = capEvidenceQuote(source, rangeStart, rangeEnd);
+                        refs.push({
+                            messageId: source.messageId, sourceHash: source.sourceHash,
+                            chatId: identity.chatId, branchId: identity.branchId,
+                            start: capped.start, end: capped.end, sourceOrdinal: source.sourceOrdinal,
+                            sourceRole: source.role || "unknown", sourceSpeaker: speaker,
+                            sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
+                            sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
+                            recipientId: source.recipientId || null,
+                            evidenceQuote: capped.evidenceQuote, evidenceAnchor: "message-fallback"
+                        });
+                    } else {
+                        // Message-ID-only provenance: anchor to the complete bounded
+                        // owned range so the evidenceQuote is the actual source slice.
+                        refs.push({
+                            messageId: source.messageId, sourceHash: source.sourceHash,
+                            chatId: identity.chatId, branchId: identity.branchId,
+                            start: rangeStart, end: rangeEnd, sourceOrdinal: source.sourceOrdinal,
+                            sourceRole: source.role || "unknown", sourceSpeaker: speaker,
+                            sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
+                            sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
+                            recipientId: source.recipientId || null,
+                            evidenceQuote: source.text.slice(rangeStart, rangeEnd), evidenceAnchor: "message-fallback"
+                        });
+                    }
                 }
                 if (groupValid && refs.length === group.length) validGroups.push(refs);
             }
         }
         // Ground visibility, circulation origin and visibility location against
-        // the owned evidence quotes: drop ungrounded fields rather than
+        // the exact-span evidence quotes: drop ungrounded fields rather than
         // rejecting the whole claim.
+        let visibility = null, circulationOrigin = null, visibilityLocation = null;
         const normalizedVisibility = normalizeVisibility(proposal, validGroups);
         visibility = normalizedVisibility.visibility;
         circulationOrigin = normalizedVisibility.circulationOrigin;
         visibilityLocation = normalizedVisibility.visibilityLocation;
         if (!validGroups.length && primarySource) {
-            // Canonical provenance anchor on the primary source, bounded by
-            // owned ranges when available.
             const { start, end } = ownedBounds(primarySource);
             const speaker = primarySource.speaker || (primarySource.role === "user" ? "user" :
                 primarySource.role === "assistant" ? "assistant" : "system");
-            const quotedEnd = Math.min(end, start + MAX_EVIDENCE_QUOTE_LENGTH);
             validGroups.push([{
                 messageId: primarySource.messageId, sourceHash: primarySource.sourceHash,
                 chatId: identity.chatId, branchId: identity.branchId,
-                start, end: quotedEnd, sourceOrdinal: primarySource.sourceOrdinal,
+                start, end, sourceOrdinal: primarySource.sourceOrdinal,
                 sourceRole: primarySource.role || "unknown", sourceSpeaker: speaker,
                 sourceSpeakerId: primarySource.speakerId || (primarySource.role === "user" ? "host:user" : primarySource.role === "system" ? "host:system" : null),
                 sourceSpeakerStatus: primarySource.speakerStatus || "unresolved-host-identity",
                 recipientId: primarySource.recipientId || null,
-                evidenceQuote: primarySource.text.slice(start, quotedEnd)
+                evidenceQuote: primarySource.text.slice(start, end), evidenceAnchor: "message-fallback"
             }]);
         }
         if (!validGroups.length) {
@@ -518,6 +550,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             continue;
         }
         seen.add(stableClaimId);
+        providerIdMap.set(proposal.id, stableClaimId);
         const mentioned = new Set();
         for (const ref of orderedRefs) {
             const registry = sourceMap.get(ref.messageId)?.characterRegistry || [];
@@ -562,6 +595,9 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             visibility,
             ...(circulationOrigin ? { circulationOrigin } : {}),
             ...(visibilityLocation ? { visibilityLocation } : {}),
+            ...(location != null ? { location } : {}),
+            ...(namedCharacters ? { namedCharacters } : {}),
+            ...(isStaticProfile ? { isStaticProfile: true } : {}),
             certainty,
             polarity,
             eventTime,
@@ -577,7 +613,7 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             groundingStatus: "verified"
         });
     }
-    return { accepted, rejected };
+    return { accepted, rejected, providerIdMap };
 }
 
 /**
@@ -762,9 +798,10 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 continue;
             }
             const sameMeaning = ["kind", "text", "subjectCandidate", "reportedSpeakerCandidate", "certainty",
-                "polarity", "eventTime", "temporalQualifier", "sceneKey", "chapterKey", "arcKey", "volumeKey", "visibility", "circulationOrigin", "visibilityLocation"].every(key =>
+                "polarity", "eventTime", "temporalQualifier", "sceneKey", "chapterKey", "arcKey", "volumeKey", "visibility", "circulationOrigin", "visibilityLocation", "location", "isStaticProfile"].every(key =>
                 (current[key] ?? null) === (claim[key] ?? null)) &&
-                JSON.stringify(current.relation) === JSON.stringify(claim.relation);
+                JSON.stringify(current.relation) === JSON.stringify(claim.relation) &&
+                JSON.stringify(current.namedCharacters ?? null) === JSON.stringify(claim.namedCharacters ?? null);
             if (!sameMeaning ||
                 (current.subjectCharacterId && claim.subjectCharacterId && current.subjectCharacterId !== claim.subjectCharacterId) ||
                 (current.reportedSpeakerCharacterId && claim.reportedSpeakerCharacterId &&
@@ -807,6 +844,8 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
             const reportedSpeakerCharacterId = current.reportedSpeakerCharacterId &&
                 current.reportedSpeakerCharacterId === claim.reportedSpeakerCharacterId
                 ? current.reportedSpeakerCharacterId : null;
+            const mergedLocation = claim.location != null ? claim.location : current.location;
+            const mergedNamedChars = union(current.namedCharacters || [], claim.namedCharacters || []);
             merged.set(claim.id, {
                 ...current,
                 subject, subjectCharacterId,
@@ -860,7 +899,10 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                 },
                 supportGroups: combinedGroups,
                 firstSourceOrdinal: refs[0]?.sourceOrdinal ?? current.firstSourceOrdinal,
-                firstSourceOffset: refs[0]?.start ?? current.firstSourceOffset
+                firstSourceOffset: refs[0]?.start ?? current.firstSourceOffset,
+                ...(mergedLocation != null ? { location: mergedLocation } : {}),
+                ...(mergedNamedChars.length ? { namedCharacters: mergedNamedChars } : {}),
+                ...(current.isStaticProfile || claim.isStaticProfile ? { isStaticProfile: true } : {})
             });
         }
     }

@@ -1091,9 +1091,11 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
     const grounded = await validateStructuredMemoryClaims([proposalValue], [src], resolved, lease.chunk.ownedRanges, []);
     assert.equal(grounded.rejected.length, 0);
     const claim = structuredClone(grounded.accepted[0]);
-    // Role resolution now resolves the subject from host metadata during validation
-    assert.equal(claim.subjectCharacterId, "character:persisted-mira.png");
-    assert.equal(claim.subjectAttributionStatus, "resolved-from-host-registry-and-role-evidence");
+    // With exact-span evidence quotes, the conjunctive group's second quote
+    // ("Mira waited outside.") does not independently establish the claim's
+    // predicate ("promises"), so the subject is not role-resolved here.
+    assert.equal(claim.subjectCharacterId, null);
+    assert.equal(claim.subjectAttributionStatus, "role-not-established");
     claim.subjectCandidate = "Mira";
     claim.attribution.schemaVersion = 2;
     claim.subject = "Mira";
@@ -1234,13 +1236,16 @@ test("provider evidence quotes are accepted but full-message provenance is used 
     assert.equal(result.rejected.length, 0);
     assert.equal(result.accepted.length, 1);
     const ref = result.accepted[0].supportGroups[0][0];
-    // Full-message provenance anchor instead of evidenceQuote-based offset resolution
-    assert.equal(ref.start, 0);
-    assert.equal(ref.end, src.text.length);
+    // Exact-span evidence quote resolution: the provider quote maps to its
+    // exact location inside the owned range, not the full message.
+    assert.equal(ref.start, 5);
+    assert.equal(ref.end, 25);
+    assert.equal(ref.evidenceQuote, "found the silver key");
+    assert.equal(src.text.slice(ref.start, ref.end), ref.evidenceQuote);
+    assert.equal(ref.evidenceAnchor, "exact-span");
     assert.equal(ref.sourceHash, src.sourceHash);
     assert.equal(ref.chatId, identity.chatId);
     assert.equal(ref.branchId, identity.branchId);
-    assert.equal(ref.evidenceQuote, src.text);
 });
 
 test("claims with ambiguous or repeated quoted evidence are accepted without evidenceQuote-based rejection", async () => {

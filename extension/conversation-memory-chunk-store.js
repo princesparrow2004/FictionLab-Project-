@@ -259,8 +259,9 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
         "subject", "subjectCandidate", "subjectCharacterId", "subjectAttributionStatus", "subjectAttributionEvidence", "reportedSpeakerCandidate",
         "reportedSpeakerCharacterId", "reportedSpeakerStatus", "reportedSpeakerAttributionEvidence", "addresseeCharacterId", "mentionedCharacterIds",
         "participantCharacterIds", "participantAttributionStatus", "witnessCharacterIds", "sourceContentStatus", "attribution", "certainty", "polarity", "eventTime", "temporalQualifier", "sceneKey",
-        "chapterKey", "arcKey", "volumeKey", "groupingStatus", "visibility", "circulationOrigin", "visibilityLocation", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured"]);
-    const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceHash",
+        "chapterKey", "arcKey", "volumeKey", "groupingStatus", "visibility", "circulationOrigin", "visibilityLocation", "relation", "firstSourceOrdinal", "firstSourceOffset", "legacyUnstructured",
+        "location", "namedCharacters", "isStaticProfile"]);
+    const allowedRefKeys = new Set(["messageId", "sourceHash", "chatId", "branchId", "evidenceQuote", "evidenceAnchor", "evidenceHash",
         "start", "end", "sourceOrdinal", "sourceRole", "sourceSpeaker", "sourceSpeakerId", "sourceSpeakerStatus", "recipientId", "ownerChunkId"]);
     const sourceMetadata = new Map(generation.manifest.sources.map(source => [source.messageId, source]));
     const ownedByMessage = new Map();
@@ -363,10 +364,7 @@ function validateClaims(claims, generation, chunk, sourceTexts, persisted = fals
                     (supplied.speakerId != null && typeof supplied.speakerId !== "string") ||
                     !Array.isArray(supplied.characterRegistry) ||
                     sha256Sync(JSON.stringify({ role, speaker, speakerId: supplied.speakerId ?? null,
-                        attributionHash: JSON.stringify({ characterRegistry: supplied.characterRegistry || [],
-                            speakerId: supplied.speakerId ?? null,
-                            speakerStatus: supplied.speakerStatus || "unresolved-host-identity",
-                            recipientId: supplied.recipientId ?? null }), text: sourceText })) !== source.sourceHash) {
+                        recipientId: supplied.recipientId ?? null, text: sourceText })) !== source.sourceHash) {
                     fail("evidence-source-integrity", "Transient evidence source does not match the manifest source hash.");
                 }
                 const contained = structuredPipeline

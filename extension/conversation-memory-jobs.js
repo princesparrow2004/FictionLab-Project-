@@ -1,4 +1,5 @@
 import { ensureFictionLabDatabaseSchema, FICTIONLAB_DATABASE_NAME, FICTIONLAB_DATABASE_VERSION } from "./storage-schema.js";
+import { sanitizeDiagnosticText } from "./conversation-memory-shared.js";
 
 const ACTIVE = new Set(["pending", "running", "retry_wait", "ready_to_publish"]);
 const TERMINAL = new Set(["completed", "failed", "cancelled", "stale"]);
@@ -81,16 +82,7 @@ function normalizeErrorCode(value) {
 
 function sanitizeDiagnosticMessage(value) {
     if (typeof value !== "string") return null;
-    let message = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
-    message = message.replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
-        .replace(/Authorization\s*:\s*\S+/gi, "Authorization: [redacted]")
-        .replace(/(?:sk-or-v1-|gsk-|sk-)[A-Za-z0-9_-]{16,}/g, "[redacted]")
-        .replace(/AIza[A-Za-z0-9_-]{20,}/g, "[redacted]")
-        .replace(/\b(api[_-]?key|apikey|access[_-]?token|secret|token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
-        .replace(/[?&](api_key|apikey|access_token|secret|token|password)=[^&\s]+/gi, "$1=[redacted]")
-        .trim();
-    if (!message) return null;
-    return message.length > 220 ? message.slice(0, 219).replace(/\s+$/, "") + "…" : message;
+    return sanitizeDiagnosticText(value, null, 220) || null;
 }
 
 function jobKey(identity, kind, sourceFingerprint, pipelineVersion) {
