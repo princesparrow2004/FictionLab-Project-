@@ -2114,6 +2114,9 @@ if (typeof globalThis.jQuery === "function") {
         const INJECTION_SETTING_DEFAULTS = { memoryMaxPromptTokens: 1200, memoryRecentWindow: 8, memoryExtractGreeting: false, memoryCompactionEnabled: false };
         const injectionSettingsAdapter = Object.freeze({
             ...profileAdapter,
+            getCompactionAvailability() {
+                return hostGenerationDispatchCapability;
+            },
             getInjectionSettings() {
                 const s = getExtensionSettings();
                 return {
