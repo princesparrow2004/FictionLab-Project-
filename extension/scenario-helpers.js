@@ -72,6 +72,22 @@ export function buildScenarioImportConfirmation(context) {
  return `Import this scenario into ${characterName} / ${chatName}? The active chat context may be replaced; existing scenario blueprints and playthrough data will be retained.`;
 }
 
+/** Snapshot the pre-switch scenario binding/lock so a force rebind can be
+ *  validated against the exact previous state after startNewChat(). */
+function capturePreviousLock(context) {
+ const metadata = context && context.chatMetadata ? context.chatMetadata : {};
+ const binding = metadata.functionlabScenarioBinding;
+ if (!binding) return null;
+ return {
+  blueprintId: binding.blueprintId,
+  contentHash: binding.contentHash,
+  chatId: binding.chatId || null,
+  characterId: binding.characterId || null,
+  characterAvatar: binding.characterAvatar || null,
+  rawSourceHash: binding.rawSourceHash || null
+ };
+}
+
 export async function updateHostCharacterCardFromScenario(context, character, source, { fetchImpl = globalThis.fetch } = {}) {
  if (!character?.avatar) throw new Error("Host Character Card avatar is required for updating.");
  const headerFactory=context?.getRequestHeaders||globalThis.getRequestHeaders;
@@ -133,21 +149,20 @@ export async function startScenarioChatWithSource(source,deps) {
  }
  await selectCharacter(context,characterId);
  const selected=getContext();
- const shouldStartNewChat=cardVersionChanged || (Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user)));
- // Fence CHAT_CHANGED across both /newchat and the authorized atomic import.
- // The import's forceRebind CAS snapshot restores the prior owner if binding or
- // initial playthrough-state persistence fails; the fence is always released.
- if(shouldStartNewChat && typeof deps.beginChatTransition==="function")deps.beginChatTransition();
- try {
-  if(shouldStartNewChat)await startNewChat(selected);
-  const finalContext=getContext();
-  finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
-  await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash,...(shouldStartNewChat?{expectedRebindOwner:getChatKey(selected)}:{})});
-  if(deps.persistStateAfterBind!==false)await persistState(finalContext);
-  return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
- } finally {
-  if(shouldStartNewChat && typeof deps.endChatTransition==="function")await deps.endChatTransition();
- }
+ // Snapshot the pre-switch binding/lock before any chat switch so a force
+ // rebind can be validated against the exact previous state once the new chat
+ // is active and bindScenarioBlueprint() runs.
+ const previousLock = capturePreviousLock(selected);
+ const currentBinding = selected.chatMetadata?.functionlabScenarioBinding;
+ const rebinding = Boolean(currentBinding && currentBinding.blueprintId &&
+  currentBinding.blueprintId !== String(source.id??source.displayName??''));
+ if(cardVersionChanged || (Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user))))await startNewChat(selected);
+ const finalContext=getContext();
+ finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
+ await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash,
+  forceRebind: rebinding, expectedPreviousLock: rebinding ? previousLock : null});
+ await persistState(finalContext);
+ return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
 }
 
 export function resolveScenarioCoverUrl(source) {

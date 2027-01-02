@@ -1,6 +1,6 @@
 # FictionLab SillyTavern Runtime — Thin-Slice MVP
 
-**CI verification baseline:** main at f1c022a — **215/215 automated tests passing**. This is Node-level verification, not confirmation of live SillyTavern or Android runtime behaviour.
+**CI verification baseline:** the Node regression suite (`npm test`) passes with 0 failures. This is Node-level verification, not confirmation of live SillyTavern or Android runtime behaviour.
 
 This is an independent SillyTavern extension. It does not modify SillyTavern core and does not call FictionLab services.
 
@@ -144,9 +144,10 @@ Memory generation routes through SillyTavern's public `ConnectionManagerRequestS
   - `profileId` selects a saved connection profile; the host resolves endpoint, credentials and sampler isolation from that profile only.
   - `prompt` is the message(s) sent to the provider.
   - `maxTokens` maps to `max_tokens` in the request payload.
-  - `custom.stream=false`, `custom.signal` (AbortSignal), `custom.extractData=true`, `custom.includePreset=false`, `custom.includeInstruct=false`, `custom.instructSettings={}` prevent the host from inheriting the active chat preset/instruct/sampler settings.
+  - `custom.stream=false`, `custom.signal` (AbortSignal), `custom.extractData: false`, `custom.includePreset=false`, `custom.includeInstruct=false`, `custom.instructSettings={}` prevent the host from inheriting the active chat preset/instruct/sampler settings.
+    `extractData: false` is deliberate: the adapter inspects `finish_reason` and Gemini candidate parts directly rather than relying on host data extraction, so the raw candidate evidence is preserved for exact-span validation.
   - `overridePayload` is spread into the chat-completion payload (sampler fields, `provider` routing, etc.) and wins over profile defaults.
-- Response shape: `{ content: string, reasoning?: string }` when `extractData=true`; content is extracted by the host via `extractMessageFromData`.
+- Response shape: `{ content: string, reasoning?: string }` when `extractData: false`; content is read from the candidate parts directly rather than via `extractMessageFromData`.
 - Failure: the host throws plain `Error` objects on provider HTTP/transport failures. It does **not** attach an HTTP status code to the thrown error (verified against `ChatCompletionService.sendRequest` → `/api/backends/chat-completions/generate` → provider backend). Classification therefore derives from the error code/message, not a status header.
 - Abort propagation: the supplied `signal` aborts the host fetch; the adapter races a bounded timeout and an abort promise against `sendRequest`.
 
@@ -158,7 +159,7 @@ The reported `unknown-provider-error` for Google AI Studio / Makersuite Gemini 3
 
 Root cause: Gemini 3.5 Flash Lite and Gemini 4 models are "no sampling" models. The host's `sendMakerSuiteRequest` (`src/endpoints/backends/chat-completions.js`) deletes `temperature`, `topP`, `topK`, and `candidateCount` from the Gemini `generationConfig` for `noSamplingModel` models (`/gemini-3\.5-flash-lite/` and `/^gemini-4-/`). The FictionLab sampler allowlist for `makersuite`/`vertexai` already sends only `temperature` and `top_p` (no `top_k`), so the sampler payload is compatible. The `unknown-provider-error` classifies genuine provider HTTP/transport failures (network, 5xx, 401, etc.) and is now surfaced as a structured diagnostic rather than a generic message.
 
-The adapter continues to gate Gemini on a `gemini-*` model ID and sends no Gemini safety settings. `gemini-3.5-flash-lite` remains a supported configuration.
+The adapter continues to gate Gemini on a `gemini-*` model ID. Gemini safety settings are user-controlled through the Memory profile's `geminiSafetyMode` (`default`, `block-none`, or `off`): `default` sends no safety settings, while `block-none` / `off` emit `BLOCK_NONE` / `OFF` thresholds for Makersuite and Vertex AI. `gemini-3.5-flash-lite` remains a supported configuration.
 
 ### Provider diagnostics (sanitized)
 
@@ -193,6 +194,18 @@ Status text, progress percentages and error details are rendered in a `.fl-memor
 ### Memory profile checkbox
 
 The Memory panel checkboxes use compact native dimensions. The host stylesheet declares `input[type='checkbox'] { display: grid; width: var(--mainFontSize); ... }`, which a bare `width: auto` cannot override on a grid cell. FictionLab's scoped rule resets extension checkboxes to `display: inline-grid; place-content: center;` so they stay compact and aligned with their labels, without affecting unrelated checkboxes in the extension or SillyTavern core.
+
+### Redesigned Memory pipeline
+
+The Conversation Memory pipeline was redesigned in R6:
+
+- **Static cards and personas excluded from episodic summaries.** Character-sheet/persona bios (age, height, build, static skill lists, pre-story backstory) are not extracted as episodic claims unless newly revealed, changed, or acted upon; such static claims are marked `isStaticProfile` and excluded from Scene summaries. Evidence uses exact-span verbatim quotes (capped at 600 characters with full-message provenance fallback), and surgical erasure removes a single claim from a message without touching sibling claims from the same source.
+- **Scoped character registry.** The per-chat character registry is built only from the active chat's characters, scenario characters, and the active user persona (`name1`); unrelated installed SillyTavern cards never invalidate `sourceHash`/`sourceFingerprint` or disable the knowledge plane.
+- **Compressing Scene → Chapter → Arc → Volume hierarchy.** Summaries are generated bottom-up: Scene summaries cite exact claim spans, Chapter summaries receive child summaries only, and Arc/Volume consolidate children, with host-attached provenance (chronology, speaker attribution, source ranges) added server-side and structured location/cast chips. The LLM receives a slim payload (no `supportGroups`) and returns slim JSON (no `sourceRanges`/`claimIds` echo); boilerplate footers and generic crowds are stripped, static-profile-only scenes are skipped, and a soft contraction retry triggers when a draft exceeds its combined children.
+- **Non-blocking additive memory injection on stock SillyTavern.** Memory injection is additive and non-blocking on stock SillyTavern, gated by `memoryMaxPromptTokens`, `memoryRecentWindow`, and `memoryCompactionEnabled` (default `false`). Turns inside the recent window are excluded from compaction and `scan: false` keeps the raw transcript intact; the cache invalidates immediately on `write()`/`eraseClaims()`.
+- **Manual Generate Memories performs true forced regeneration.** `Generate Memories` re-extracts chunks on an unchanged chat via `forceRegenerate: true` / `ignoreReusedRanges: true`, bypassing cached summaries while preserving existing valid memory until atomic replacement.
+
+Node-level regression tests pass (`npm test`); live SillyTavern drawer mounting, provider behavior, and Android visual checks remain manual and are not covered by the Node suite.
 
 ### Provider compatibility
 

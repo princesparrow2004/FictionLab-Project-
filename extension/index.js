@@ -488,16 +488,17 @@ function resetScenarioViewTab() {
     scenarioViewActiveTab = "Details";
 }
 
-function resolvePersonaName(context = getContext()) {
+export function resolvePersonaName(context = getContext()) {
     if (!context || typeof context !== "object") return null;
-    // Inspect supported SillyTavern context properties for the active persona
-    // name. Do not assume a single property name.
-    for (const key of ["persona", "character", "personaName", "userName", "activePersona", "displayName"]) {
+    // SillyTavern's canonical active user persona name is context.name1 (the
+    // {{user}} persona). Check it first, then the other user-persona fields.
+    // Do NOT fall back to context.characters[].name: that is the bot character
+    // name, not the active user persona. Return null when no user persona
+    // string is present.
+    for (const key of ["name1", "personaName", "userName", "activePersona", "persona"]) {
         const value = context[key];
         if (typeof value === "string" && value.trim()) return value.trim();
     }
-    const character = context.characters?.[context.characterId];
-    if (character && typeof character.name === "string" && character.name.trim()) return character.name.trim();
     return null;
 }
 
@@ -1078,7 +1079,7 @@ function mountDrawer() {
         <label class="fl-primary-field">Mode
           <select id="fl-mode"><option value="full-match">Unlimited / Full-Match</option><option value="full-scenario">Full-Scenario</option></select>
         </label>
-        <button id="fl-inspect-button" class="menu_button" type="button">Inspect Activation Trace</button>\n        <button id="fl-preview-button" class="menu_button" type="button">Preview Injected Prompt</button>
+        <button id="fl-inspect-button" class="menu_button" type="button">Inspect Activation Trace</button>        <button id="fl-preview-button" class="menu_button" type="button">Preview Injected Prompt</button>
         <pre id="fl-runtime-trace"></pre>
         <details class="fl-advanced">
           <summary>Advanced &amp; Debug Overrides</summary>
@@ -2069,7 +2070,21 @@ if (typeof globalThis.jQuery === "function") {
             },
             onError: (_error, detail) => console.warn("[FictionLab] Conversation-memory reconciliation failed:", detail?.reason || detail?.code || "reconciliation-error")
         });
-        memoryRuntime.start();
+        // Defer memory startup reconciliation until SillyTavern has restored the
+        // chat transcript. An empty or missing chat on initial page load must
+        // not trigger saveChat() before host metadata is ready; listener
+        // registration still occurs so live message events are reconciled.
+        const startupContext = getContext();
+        if (Array.isArray(startupContext.chat) && startupContext.chat.length > 0) {
+            memoryRuntime.start();
+        } else {
+            const awaitChatReady = () => {
+                const current = getContext();
+                if (Array.isArray(current.chat) && current.chat.length > 0) { memoryRuntime.start(); return; }
+                setTimeout(awaitChatReady, 50);
+            };
+            setTimeout(awaitChatReady, 50);
+        }
         const memoryPanel = document.getElementById("fl-memory-panel");
         if (memoryPanel) {
             mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), injectionSettingsAdapter);

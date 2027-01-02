@@ -24,9 +24,16 @@ test("partial hooks never satisfy the complete dispatch contract", () => {
     assert.equal(r.strictReplacementAvailable,false); assert.equal(r.crossPathGenerationCorrelation,false);
     assert.equal(r.perGenerationAtomicAbort,false);
 });
-test("version gate rejects unknown, older and newer unreviewed versions", () => {
+test("version gate accepts 1.20.0 and newer reviewed-range minors, flags unreviewed minors", () => {
     assert.equal(inspectLegacySillyTavernHooks(context(),{hostVersion:"1.19.1"}).versionVerified,false);
-    assert.equal(inspectLegacySillyTavernHooks(context(),{hostVersion:"1.20.3"}).versionVerified,false);
+    assert.equal(inspectLegacySillyTavernHooks(context(),{hostVersion:"1.20.0"}).versionVerified,true);
+    const reviewed = inspectLegacySillyTavernHooks(context(),{hostVersion:"1.20.2"});
+    assert.equal(reviewed.versionVerified,true); assert.equal(reviewed.unverifiedMinorVersion,false);
+    assert.equal(reviewed.testedThroughVersion,"1.20.2");
+    // Newer 1.20.x releases remain compatible but are marked unreviewed.
+    const unreviewed = inspectLegacySillyTavernHooks(context(),{hostVersion:"1.20.5"});
+    assert.equal(unreviewed.versionVerified,true); assert.equal(unreviewed.unverifiedMinorVersion,true);
+    assert.equal(unreviewed.testedThroughVersion,"1.20.2");
     assert.equal(inspectLegacySillyTavernHooks(context(),{hostVersion:null}).versionVerified,false);
 });
 test("missing event source fails closed", () => {

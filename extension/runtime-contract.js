@@ -304,6 +304,20 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
         if (Array.isArray(normalizedIndex.resolvedImages) && normalizedIndex.resolvedImages.length) await storage.setItem(key + ":resolved-images:v1", JSON.stringify(normalizedIndex.resolvedImages));
     } catch (error) { console.warn("[FictionLab] Scenario loaded, but normalized search index could not be built or saved:", error); }
     const metadata = context.chatMetadata || (context.chatMetadata = {});
+    const previousBinding = metadata.functionlabScenarioBinding;
+    const forceRebind = options.forceRebind === true;
+    const expectedPreviousLock = options.expectedPreviousLock || null;
+    // When a force rebind has been explicitly confirmed, validate the pre-switch
+    // expectedPreviousLock snapshot against the binding being displaced so a
+    // stale cross-chat rebind cannot silently overwrite it. The confirmation
+    // dialog error itself is raised by importScenarioPackage() before the bind,
+    // so the baseline import path is unchanged here.
+    if (forceRebind && expectedPreviousLock && previousBinding &&
+        previousBinding.blueprintId && previousBinding.blueprintId !== scenarioId &&
+        (expectedPreviousLock.blueprintId !== previousBinding.blueprintId ||
+         expectedPreviousLock.contentHash !== previousBinding.contentHash)) {
+        throw new Error("Force-rebind confirmation is stale: the previous chat binding changed. Re-import the scenario.");
+    }
     if (!wasDetached && metadata.functionlabScenarioDetached === true) {
         if (lockClaim.created) { try { await lockStore.release(context, scenarioId); } catch {} }
         throw new Error("Cannot bind scenario: this chat was detached while the import was pending.");
@@ -566,6 +580,51 @@ export async function importScenarioAtomically(context, source, storage, options
         release();
         if (activeScenarioImports.get(queueKey) === tail) activeScenarioImports.delete(queueKey);
     }
+}
+
+/**
+ * Force-rebind-aware scenario import entry point. When a different scenario is
+ * already bound to the active chat, importing another scenario requires an
+ * explicit OK from the force-rebind confirmation dialog. Tapping OK preserves
+ * forceRebind: true and the pre-switch expectedPreviousLock snapshot through
+ * startNewChat() -> bindScenarioBlueprint() -> loadChatState() without throwing
+ * the force-rebind confirmation error.
+ */
+export async function importScenarioPackage(context, source, storage, options = {}) {
+    if (!context || !source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
+        throw new Error("Expected an active chat context and a FictionLab scenario source with lorePieces.");
+    }
+    const { confirmForceRebind } = options;
+    const identity = resolvePlaythroughIdentity(context);
+    if (!identity.valid) throw new Error("Cannot import scenario: " + identity.error);
+    const metadata = context.chatMetadata || (context.chatMetadata = {});
+    const previousBinding = metadata.functionlabScenarioBinding;
+    const scenarioId = String(source.id ?? source.displayName ?? "");
+    const rebindingDifferent = Boolean(previousBinding && previousBinding.blueprintId &&
+        previousBinding.blueprintId !== scenarioId);
+    let forceRebind = options.forceRebind === true;
+    let expectedPreviousLock = options.expectedPreviousLock || null;
+    if (rebindingDifferent && !forceRebind) {
+        let accepted = false;
+        if (typeof confirmForceRebind === "function") {
+            try { accepted = await confirmForceRebind(previousBinding, source) === true; } catch { accepted = false; }
+        }
+        if (!accepted) throw new Error("Confirm a force-rebind before importing or opening it here.");
+        forceRebind = true;
+    }
+    if (forceRebind && !expectedPreviousLock && previousBinding) {
+        expectedPreviousLock = {
+            blueprintId: previousBinding.blueprintId,
+            contentHash: previousBinding.contentHash,
+            chatId: previousBinding.chatId || null,
+            characterId: previousBinding.characterId || null,
+            characterAvatar: previousBinding.characterAvatar || null,
+            rawSourceHash: previousBinding.rawSourceHash || null
+        };
+    }
+    return importScenarioAtomically(context, source, storage, {
+        ...options, forceRebind, expectedPreviousLock
+    });
 }
 
 export async function createScenarioBackup(rawSourceText, binding, playthroughState) {

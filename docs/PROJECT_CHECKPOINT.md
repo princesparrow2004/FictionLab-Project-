@@ -31,6 +31,37 @@
 - No local Node/runtime tests were run; GitHub Actions is the verification evidence.
 
 
+## Part 6 of 6 — Host compatibility, force-rebind import, docs & e2e tests — 2027-01-02
+
+**Status:** implemented on `main`; local Node verification complete, exact-SHA GitHub Actions acceptance pending push to `origin/main`.
+
+**Changes by file:**
+
+- `extension/index.js`
+  - Removed the stray literal `\n` between `#fl-inspect-button` and `#fl-preview-button` in `mountDrawer()`'s HTML template.
+  - Fixed `resolvePersonaName(context)`: checks `context.name1` first (SillyTavern's canonical active user persona / `{{user}}`), then `personaName`, `userName`, `activePersona`, `persona`; no longer falls back to `character.name` (the bot character name); returns `null` when no user persona string is present. Exported for testability.
+  - Deferred `memoryRuntime.start()` startup reconciliation: it now only runs when `context.chat` is a non-empty array, retrying briefly until SillyTavern restores the transcript, so initial page load never calls `saveChat()` before host metadata is ready.
+- `extension/conversation-memory-sillytavern-adapter.js`
+  - Fixed `versionVerified` to `versionAtLeast(hostVersion, "1.20.0")` (no longer falsely rejecting SillyTavern 1.20.3+). Added informational `testedThroughVersion: "1.20.2"` and `unverifiedMinorVersion` boolean; a missing host version is treated as unreviewed rather than throwing.
+- `extension/runtime-contract.js`
+  - `bindScenarioBlueprint()` now accepts `forceRebind` and `expectedPreviousLock` and validates a confirmed force-rebind snapshot against the displaced binding (stale snapshots are rejected); the baseline import path is unchanged.
+  - Added `importScenarioPackage()`: force-rebind-aware import entry point. When a different scenario is already bound, it requires an explicit `confirmForceRebind()` OK; tapping OK preserves `forceRebind: true` and the pre-switch `expectedPreviousLock` snapshot through `startNewChat() -> bindScenarioBlueprint() -> loadChatState()` without throwing `"Confirm a force-rebind before importing or opening it here"`.
+- `extension/scenario-helpers.js`
+  - `startScenarioChatWithSource()` captures the pre-switch `expectedPreviousLock` snapshot before `startNewChat()` and threads `forceRebind: true` / `expectedPreviousLock` into `bindBlueprint()` on rebind.
+- `extension/README.md`
+  - Documented the actual `extractData: false` host request contract and why (finish_reason / Gemini candidate parts inspected directly).
+  - Updated Gemini safety settings wording for the user-controlled `geminiSafetyMode` (`default` / `block-none` / `off`).
+  - Documented the redesigned Memory pipeline (static cards/personas excluded from episodic summaries, exact-span quotes + surgical erasure, scoped character registry, Scene→Chapter→Arc→Volume hierarchy with host-owned provenance and location/cast chips, non-blocking additive injection on stock SillyTavern, forced `Generate Memories` regeneration); noted Node tests pass while live SillyTavern/Android checks remain manual.
+- `extension/tests/r6-part6-coverage.test.js` (new)
+  - 13 regression tests: force-rebind confirmation/preservation/staleness and `startScenarioChatWithSource` threading; `resolvePersonaName` (`name1` first, never `character.name`); source gating (system/ooc/greeting ineligible, contiguous `sourceOrdinal`); scoped `characterRegistry` sourceHash/sourceFingerprint stability; planner budget including `KNOWLEDGE_RESPONSE_INSTRUCTIONS_LENGTH` with no future-claim leak; hierarchy slim payload (no `supportGroups` to the LLM, chapter child summaries only); chunk worker `getStatus` contract.
+- `extension/tests/conversation-memory-sillytavern-adapter.test.js`
+  - Updated version-gate test: `1.20.0`+`20.5` are `versionVerified: true` with `testedThroughVersion: "1.20.2"` and `unverifiedMinorVersion` flags.
+
+**Local verification:** `npm test` = 1,250 passed, 0 failed, 0 cancelled, 0 skipped; `node --check` passed on all modified/added JS files. Local success is preliminary; exact-SHA CI acceptance follows the push to `origin/main`.
+
+**Manual smoke-test checklist:** import the Lunmare fixture → generate memories on a fresh chat → confirm Scene 1 is not Julian's bio, Chapter 1 is shorter than the combined scenes, no boilerplate footers, chips show `Calder's Rest harbour quay`, click Generate Memories again and confirm real regeneration.
+
+
 ## R6 follow-up — provider evidence contract, durable attribution parity and diagnostics (2027-01-02)
 
 **Status:** implementation committed directly to main through code/test SHA 72140fa54b1b2678a2b4cbe2fef1e3e2d6f0a5fb. Acceptance remains **pending exact-SHA test and CI verification**. The literal Termux JSON was not present in the retrieved conversation; the regression is a reconstructed fixture matching the reported Gemini response shape and key c1–c5 / Attendant / c3-observation details, not a byte-for-byte replay.
