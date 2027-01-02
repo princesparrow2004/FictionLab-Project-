@@ -41,6 +41,16 @@ export async function readAuthoritativeErasureLedger(identity) {
     return store.readLedger(identity);
 }
 
+// Key-sorted deep canonicalization. Ledger equality must not depend on
+// property insertion order, so an out-of-order but semantically identical
+// ledger is "stable" rather than falsely "inconsistent".
+function canonical(value) {
+    if (value === null || typeof value !== "object") return JSON.stringify(value);
+    if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+    const keys = Object.keys(value).sort();
+    return "{" + keys.map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+}
+
 export async function verifyAuthoritativeErasureLedgerRevision(identity, expectedLedger) {
     const expectedRevision = expectedLedger?.revision;
     if (!expectedLedger || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
@@ -61,7 +71,7 @@ export async function verifyAuthoritativeErasureLedgerRevision(identity, expecte
     // Equal revisions must identify equal canonical ledger state. This also
     // fails closed if an out-of-contract writer mutates tombstones without
     // advancing the revision.
-    if (JSON.stringify(current.record) !== JSON.stringify(expectedLedger)) {
+    if (canonical(current.record) !== canonical(expectedLedger)) {
         return { status: "inconsistent", revision: current.record.revision };
     }
     return { status: "stable", revision: current.record.revision };
@@ -170,6 +180,77 @@ export function createConversationMemoryStore(options = {}) {
     const getCanonicalSources = typeof options.getCanonicalSources === "function" ? options.getCanonicalSources : null;
     const queues = new Map();
     let databasePromise;
+    // In-memory read cache (max 8 entries, LRU) for read(identity). Cached
+    // entries store the fully validated + erasure-filtered snapshot keyed by
+    // the scalar revision/updatedAt fields of the memory and ledger records.
+    // Mutating writers (write, eraseClaims, restoreBackup) invalidate it.
+    const READ_CACHE_MAX = 8;
+    const readCache = new Map();
+
+    function ledgerHashOf(ledgerRecord) {
+        try {
+            let hash = 0;
+            const text = JSON.stringify(ledgerRecord || {});
+            for (let i = 0; i < text.length; i++) {
+                hash = ((hash << 5) - hash) + text.charCodeAt(i);
+                hash |= 0;
+            }
+            return hash.toString(36);
+        } catch {
+            return "null";
+        }
+    }
+
+    function readCacheKey(identity, memoryRecord, ledgerRecord) {
+        return [
+            identity.storageKey,
+            Number.isSafeInteger(memoryRecord?.revision) ? String(memoryRecord.revision) : "null",
+            typeof memoryRecord?.updatedAt === "string" ? memoryRecord.updatedAt : "null",
+            Number.isSafeInteger(ledgerRecord?.revision) ? String(ledgerRecord.revision) : "0",
+            ledgerHashOf(ledgerRecord)
+        ].join("|");
+    }
+
+    function readCacheGet(identity, memoryRecord, ledgerRecord) {
+        const key = readCacheKey(identity, memoryRecord, ledgerRecord);
+        const entry = readCache.get(key);
+        if (!entry) return null;
+        // Confirm every cache-validating field still matches the snapshot.
+        if (entry.storageKey !== identity.storageKey ||
+            entry.memoryRevision !== (Number.isSafeInteger(memoryRecord?.revision) ? memoryRecord.revision : null) ||
+            entry.memoryUpdatedAt !== (typeof memoryRecord?.updatedAt === "string" ? memoryRecord.updatedAt : null) ||
+            entry.ledgerRevision !== (Number.isSafeInteger(ledgerRecord?.revision) ? ledgerRecord.revision : null) ||
+            entry.ledgerUpdatedAt !== (typeof ledgerRecord?.updatedAt === "string" ? ledgerRecord.updatedAt : null)) {
+            readCache.delete(key);
+            return null;
+        }
+        // Refresh LRU order.
+        readCache.delete(key);
+        readCache.set(key, entry);
+        return entry;
+    }
+
+    function readCacheSet(identity, memoryRecord, ledgerRecord, record, filteredByLedger) {
+        const key = readCacheKey(identity, memoryRecord, ledgerRecord);
+        if (readCache.has(key)) {
+            readCache.delete(key);
+        } else if (readCache.size >= READ_CACHE_MAX) {
+            const firstKey = readCache.keys().next().value;
+            if (firstKey !== undefined) readCache.delete(firstKey);
+        }
+        readCache.set(key, {
+            storageKey: identity.storageKey,
+            memoryRevision: Number.isSafeInteger(memoryRecord?.revision) ? memoryRecord.revision : null,
+            memoryUpdatedAt: typeof memoryRecord?.updatedAt === "string" ? memoryRecord.updatedAt : null,
+            ledgerRevision: Number.isSafeInteger(ledgerRecord?.revision) ? ledgerRecord.revision : null,
+            ledgerUpdatedAt: typeof ledgerRecord?.updatedAt === "string" ? ledgerRecord.updatedAt : null,
+            record, filteredByLedger
+        });
+    }
+
+    function readCacheInvalidate() {
+        readCache.clear();
+    }
 
     function openDatabase() {
         if (!indexedDb) return Promise.reject(Object.assign(new Error("IndexedDB is unavailable."), { code: "unavailable" }));
@@ -344,14 +425,26 @@ export function createConversationMemoryStore(options = {}) {
                 return { status: "corrupt-ledger", record: null, error: "Memory erasure ledger is corrupt." };
             }
             if (!record) return { status: "missing", record: null };
+            // Cache lookup: bypass expensive validateConversationMemory() +
+            // applyMemoryErasureLedger() when the scalar snapshot fields match a
+            // previously validated entry. Always return a clone so callers cannot
+            // mutate cached state.
+            const cached = readCacheGet(identity, record, ledgerRecord);
+            if (cached) {
+                return { status: "valid", record: structuredClone(cached.record),
+                    filteredByLedger: Boolean(cached.filteredByLedger) };
+            }
             if (!validEnvelope(record, identity)) {
                 return { status: "corrupt", record: null, raw: record, error: "Stored conversation memory failed schema or identity validation." };
             }
             const ledger = ledgerRecord || emptyLedger(identity);
             const filteredMemory = await applyMemoryErasureLedger(record.memory, ledger);
+            const result = { ...record, memory: filteredMemory };
+            readCacheSet(identity, record, ledgerRecord, result,
+                filteredMemory.claims.length !== record.memory.claims.length);
             return {
                 status: "valid",
-                record: { ...record, memory: filteredMemory },
+                record: structuredClone(result),
                 filteredByLedger: filteredMemory.claims.length !== record.memory.claims.length
             };
         } catch (error) {
@@ -407,6 +500,7 @@ export function createConversationMemoryStore(options = {}) {
             throw Object.assign(new Error("Expected memory revision must be a non-negative integer."), { code: "invalid-revision" });
         }
         return enqueue(identity.storageKey, async () => {
+            readCacheInvalidate();
             const ledgerRead = await readLedger(identity);
             if (!["valid", "missing"].includes(ledgerRead.status)) {
                 throw Object.assign(new Error(ledgerRead.error || "Memory erasure ledger unavailable."), { code: ledgerRead.status });
@@ -554,6 +648,7 @@ export function createConversationMemoryStore(options = {}) {
     async function eraseClaims(identity, claimIds) {
         if (!identity?.valid) throw Object.assign(new Error(identity?.error || "Chat identity unavailable."), { code: "identity-unavailable" });
         return enqueue(identity.storageKey, async () => {
+            readCacheInvalidate();
             const [memoryRead, ledgerRead, backupsRead] = await Promise.all([read(identity), readLedger(identity), listBackups(identity)]);
             if (!["valid", "missing"].includes(memoryRead.status) ||
                 !["valid", "missing"].includes(ledgerRead.status) || backupsRead.status !== "valid") {
@@ -631,6 +726,7 @@ export function createConversationMemoryStore(options = {}) {
     async function restoreBackup(identity, backupId) {
         if (!identity?.valid) throw Object.assign(new Error(identity?.error || "Chat identity unavailable."), { code: "identity-unavailable" });
         return enqueue(identity.storageKey, async () => {
+            readCacheInvalidate();
             const [backupRead, memoryRead, ledgerRead] = await Promise.all([
                 readBackup(identity, backupId), read(identity), readLedger(identity)
             ]);

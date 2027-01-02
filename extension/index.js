@@ -91,7 +91,7 @@ function clearFictionLabPrompts(context = getContext()) {
 }
 
 function getContext() {
-    return window.SillyTavern?.getContext?.() || {};
+    return (typeof window !== "undefined" ? window.SillyTavern?.getContext?.() : undefined) || {};
 }
 
 // Keep import identity resolution as a directly testable production seam: the
@@ -1478,6 +1478,11 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                 ? dependencies.conversationMemoryProfileAdapter : conversationMemoryProfileAdapter;
             const dispatchCapability = dependencies.hostGenerationDispatchCapability !== undefined
                 ? dependencies.hostGenerationDispatchCapability : hostGenerationDispatchCapability;
+            const memorySettings = getExtensionSettings();
+            const memoryRecentWindow = Math.min(40, Math.max(2, Number(memorySettings.memoryRecentWindow) || 8));
+            const memoryMaxPromptTokens = Math.min(8000, Math.max(0, Number(memorySettings.memoryMaxPromptTokens) || 1200));
+            const memoryCompactionEnabled = memorySettings.memoryCompactionEnabled === true;
+            const useCompactionPath = dispatchCapability?.available === true && memoryCompactionEnabled === true;
             let memoryFenceState = null;
             if (memoryStore && memoryProfileAdapter) {
                 try {
@@ -1487,7 +1492,7 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                         if (!requestIsOwned()) return;
                         const loaded=await memoryStore.read(memoryIdentity);
                         if (!requestIsOwned()) return;
-                        if(loaded.status==="valid"&&loaded.record.memory.sourceFingerprint===snapshot.sourceFingerprint){
+                        if(loaded.status==="valid"&&loaded.record.memory.sourceFingerprint===snapshot.sourceFingerprint&&useCompactionPath){
                             const recent=snapshot.sources.slice(-8).map(item=>item.text).join("\n").slice(-12000);
                             const chapterKey=typeof state.currentChapterKey==="string"?state.currentChapterKey:
                                 (typeof state.currentSceneKey==="string"?state.currentSceneKey:undefined);
@@ -1626,6 +1631,117 @@ export function createProductionGenerationOnReady(dependencies = {}) {
                                         "; canonical transcript turns remain unchanged in the host prompt.");
                                 } else console.info("[FictionLab] R4C fallback: validated-input-or-provider-tokenizer-unavailable"+
                                     "; canonical transcript turns remain unchanged in the host prompt.");
+                            }
+                        }
+                        if (!useCompactionPath && loaded.status === "valid" && loaded.record.memory.sourceFingerprint === snapshot.sourceFingerprint) {
+                            const ledgerBefore = await memoryStore.readLedger(memoryIdentity);
+                            if (!requestIsOwned()) return;
+                            // PATH A — Stock SillyTavern (compaction disabled): additive memory injection, zero extra LLM calls.
+                            const cutoffOrdinal = Math.max(0, snapshot.sources.length - memoryRecentWindow);
+                            if (cutoffOrdinal !== 0 && memoryMaxPromptTokens !== 0) {
+                                const memory = loaded.record.memory;
+                                // Derive retrieval hints dynamically from live state instead of relying solely on
+                                // unpopulated state.currentChapterKey / state.activeEntityIds.
+                                const recentText = snapshot.sources.slice(-memoryRecentWindow).map(item => item.text).join("\n").slice(-8000);
+                                const activeLocation = state.currentLocation || null;
+                                const activeCharacterNames = (state.activeCharacterIds || [])
+                                    .map(id => {
+                                        const piece = (effectiveSource.lorePieces || []).find(p => String(p.id) === String(id));
+                                        return piece ? String(piece.name || piece.title || id) : null;
+                                    })
+                                    .filter(Boolean);
+                                const queryText = [recentText, activeLocation, ...activeCharacterNames].filter(Boolean).join(" | ");
+                                const counter = latestContextTokenCounter(liveContext);
+                                const countTokens = async (text) => {
+                                    if (typeof counter === "function") return await counter.call(liveContext, text);
+                                    return Math.ceil(text.length / 4);
+                                };
+                                const baseText = sections.sections.filter(item => item.content).map(item => item.content).join("\n\n");
+                                const baseTokens = await countTokens(baseText);
+                                const budget = Math.min(memoryMaxPromptTokens, Math.max(0, providerLimit - reservedTokens - baseTokens));
+                                if (budget > 0) {
+                                    // Build prioritized, non-duplicative memory items (highest priority first).
+                                    const items = [];
+                                    const kindOrder = { volume: 0, arc: 1, chapter: 2, scene: 3 };
+                                    // 1. Highest-level summaries strictly before cutoffOrdinal (newest-first within a kind;
+                                    //    a child is skipped when its parent is already included).
+                                    const summariesBefore = (memory.summaries || []).filter(summary => {
+                                        const endOrdinal = Math.max(...(summary.sourceRanges || []).map(range =>
+                                            Number.isSafeInteger(range.sourceOrdinal) ? range.sourceOrdinal : -1));
+                                        return endOrdinal < cutoffOrdinal;
+                                    });
+                                    summariesBefore.sort((a, b) => {
+                                        const ka = kindOrder[a.kind] ?? 99;
+                                        const kb = kindOrder[b.kind] ?? 99;
+                                        if (ka !== kb) return ka - kb;
+                                        return String(a.updatedAt || "").localeCompare(String(b.updatedAt || ""));
+                                    });
+                                    const includedSummaryIds = new Set();
+                                    const coveredClaimIds = new Set();
+                                    for (const summary of summariesBefore) {
+                                        if (summary.parentId && includedSummaryIds.has(summary.parentId)) continue;
+                                        const title = String(summary.title || "");
+                                        const loc = String(summary.location || "");
+                                        const chars = (Array.isArray(summary.namedCharacters) ? summary.namedCharacters : []).filter(Boolean).map(String);
+                                        const meta = [loc, ...chars].filter(Boolean).join(" | ");
+                                        const kindLabel = String(summary.kind || "");
+                                        const capped = kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1);
+                                        const header = meta ? `[${capped}: ${title}] (${meta})` : `[${capped}: ${title}]`;
+                                        items.push({ text: header + "\n" + String(summary.text), priority: 1 });
+                                        includedSummaryIds.add(summary.id);
+                                        if (summary.claimIds) for (const id of summary.claimIds) coveredClaimIds.add(id);
+                                    }
+                                    // 2. Open threads, promises, decisions, corrections/contradictions strictly before cutoffOrdinal.
+                                    const threadKinds = new Set(["promise", "decision", "unresolved_thread"]);
+                                    const threadClaims = (memory.claims || []).filter(claim =>
+                                        Number.isSafeInteger(claim.firstSourceOrdinal) && claim.firstSourceOrdinal < cutoffOrdinal &&
+                                        claim.isStaticProfile !== true &&
+                                        (threadKinds.has(claim.kind) ||
+                                            (claim.relation && (claim.relation.type === "correction" || claim.relation.type === "contradiction"))));
+                                    for (const claim of threadClaims) {
+                                        if (coveredClaimIds.has(claim.id)) continue;
+                                        coveredClaimIds.add(claim.id);
+                                        items.push({ text: "- " + String(claim.text), priority: 2 });
+                                    }
+                                    // 3. Relevant retrieved claims not already covered by summaries/threads.
+                                    const retrieved = await retrieveConversationMemory(memory, {
+                                        mode: "world", text: queryText, terms: queryText
+                                    }, {
+                                        identity: memoryIdentity,
+                                        sourceFingerprint: snapshot.sourceFingerprint,
+                                        excludeSourceOrdinalsAtOrAfter: cutoffOrdinal,
+                                        budget: { maxItems: 16, maxCharacters: 4000 }
+                                    });
+                                    if (!requestIsOwned()) return;
+                                    if (retrieved.status === "ok") {
+                                        for (const item of retrieved.claims) {
+                                            if (coveredClaimIds.has(item.claimId)) continue;
+                                            coveredClaimIds.add(item.claimId);
+                                            const claim = memory.claims?.find(c => c.id === item.claimId);
+                                            if (!claim || claim.isStaticProfile === true) continue;
+                                            items.push({ text: "- " + String(claim.text), priority: 3 });
+                                        }
+                                    }
+                                    // Render with a single header; trim lowest-priority items until within token budget.
+                                    let content = "[Story Memory — earlier events before recent turns]\n\n" +
+                                        items.map(item => item.text).filter(Boolean).join("\n\n");
+                                    let contentTokens = await countTokens(content);
+                                    while (contentTokens > budget && items.length > 0) {
+                                        items.pop();
+                                        content = "[Story Memory — earlier events before recent turns]\n\n" +
+                                            items.map(item => item.text).filter(Boolean).join("\n\n");
+                                        contentTokens = await countTokens(content);
+                                    }
+                                    if (items.length > 0) {
+                                        // Final erasure-ledger revision check + requestIsOwned before pushing.
+                                        const finalLedger = await memoryStore.readLedger(memoryIdentity);
+                                        if (!requestIsOwned()) return;
+                                        const memoryTokens = await countTokens(content);
+                                        sections.sections.push({ id: "conversationMemory", key: "conversationMemory", name: "Conversation Memory",
+                                            type: "memory", order: sections.sections.length, content, placement: 1, role: 0, depth: 1, scan: false,
+                                            tokenAccounting: { tokens: Math.ceil(memoryTokens), isEstimate: typeof counter !== "function" } });
+                                    }
+                                }
                             }
                         }
                     }

@@ -187,6 +187,8 @@ function validateRequest(query, options) {
     if (options.sourceFingerprint !== undefined &&
         (typeof options.sourceFingerprint !== "string" || !HASH.test(options.sourceFingerprint))) return false;
     if (options.countTokens !== undefined && typeof options.countTokens !== "function") return false;
+    if (options.excludeSourceOrdinalsAtOrAfter !== undefined &&
+        (!Number.isSafeInteger(options.excludeSourceOrdinalsAtOrAfter) || options.excludeSourceOrdinalsAtOrAfter < 0)) return false;
     if (options.budget !== undefined) {
         if (!plainObject(options.budget)) return false;
         for (const key of ["maxItems", "maxCharacters", "maxTokens"]) {
@@ -259,8 +261,23 @@ export async function retrieveConversationMemory(memory, query = {}, options = {
     const checked = validateConversationMemory(snapshot, identity);
     if (!checked.valid) return empty("invalid-snapshot", "memory-validation-failed");
 
+    // Optional non-duplication boundary: claims and summaries whose turns lie
+    // at or after this ordinal are already present verbatim in the recent
+    // window of the host prompt and must not be re-injected additively.
+    const excludeSourceOrdinalsAtOrAfter = Number.isSafeInteger(options.excludeSourceOrdinalsAtOrAfter) &&
+        options.excludeSourceOrdinalsAtOrAfter >= 0 ? options.excludeSourceOrdinalsAtOrAfter : null;
+    if (excludeSourceOrdinalsAtOrAfter !== null) {
+        snapshot.summaries = (snapshot.summaries || []).filter(summary => {
+            const endOrdinal = Math.max(...(summary.sourceRanges || []).map(range =>
+                Number.isSafeInteger(range.sourceOrdinal) ? range.sourceOrdinal : -1));
+            return endOrdinal < excludeSourceOrdinalsAtOrAfter;
+        });
+    }
+
     const claims = (snapshot.claims || []).filter(claim => claim?.modelVersion === MEMORY_MODEL_VERSION &&
-        Array.isArray(claim.supportGroups) && claim.supportGroups.length > 0);
+        Array.isArray(claim.supportGroups) && claim.supportGroups.length > 0 &&
+        (excludeSourceOrdinalsAtOrAfter === null ||
+            (Number.isSafeInteger(claim.firstSourceOrdinal) && claim.firstSourceOrdinal < excludeSourceOrdinalsAtOrAfter)));
     const explicitClaims = new Set([...(query.claimIds || []), ...(query.references?.claimIds || [])]);
     const explicitThreads = new Set([...(query.threadIds || []), ...(query.references?.threadIds || [])]);
     const explicitEntities = new Set([...(query.entityIds || []), ...(query.activeEntityIds || []),
