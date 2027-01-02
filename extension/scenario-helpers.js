@@ -156,13 +156,23 @@ export async function startScenarioChatWithSource(source,deps) {
  const currentBinding = selected.chatMetadata?.functionlabScenarioBinding;
  const rebinding = Boolean(currentBinding && currentBinding.blueprintId &&
   currentBinding.blueprintId !== String(source.id??source.displayName??''));
- if(cardVersionChanged || (Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user))))await startNewChat(selected);
- const finalContext=getContext();
- finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
- await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash,
-  forceRebind: rebinding, expectedPreviousLock: rebinding ? previousLock : null});
- await persistState(finalContext);
- return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
+ const shouldStartNewChat=cardVersionChanged || (Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user)));
+ // Fence CHAT_CHANGED across both /newchat and the authorized atomic import.
+ // The import's forceRebind CAS snapshot restores the prior owner if binding or
+ // initial playthrough-state persistence fails; the fence is always released.
+ if(shouldStartNewChat && typeof deps.beginChatTransition==="function")deps.beginChatTransition();
+ try {
+  if(shouldStartNewChat)await startNewChat(selected);
+  const finalContext=getContext();
+  finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
+  await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash,
+   forceRebind: rebinding, expectedPreviousLock: rebinding ? previousLock : null,
+   ...(shouldStartNewChat?{expectedRebindOwner:getChatKey(selected)}:{})});
+  if(deps.persistStateAfterBind!==false)await persistState(finalContext);
+  return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
+ } finally {
+  if(shouldStartNewChat && typeof deps.endChatTransition==="function")await deps.endChatTransition();
+ }
 }
 
 export function resolveScenarioCoverUrl(source) {
