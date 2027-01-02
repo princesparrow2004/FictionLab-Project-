@@ -1714,3 +1714,13 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - `extension/tests/r5-ui.test.js` — added saved-scenario action rendering and hostile-label escaping regression.
 
 **Verification:** CI run #1919 (`53265655222`) checked out exact SHA `7c283276cfe445db3097b96a50031b7483f68ebf` and passed. The complete extension suite passed **1,195/1,195 tests, zero failures**; all configured `node --check` syntax checks passed. Focused scenario compatibility, asset, UI and isolation regressions also passed. Earlier CI runs #1902–#1908 exposed and helped correct missing lock metadata propagation and an import re-claim that invalidated the rollback token; the accepted run includes those corrections.
+
+ 
+## Force-rebind new-chat transition race — 2027-01-02
+
+**Status:** Implemented; exact-SHA CI verification pending.
+
+- `extension/index.js` — fences `CHAT_CHANGED` while Start Scenario Chat creates the replacement chat and completes the authorized import. The deferred handler runs after the import finishes, so it validates the new owner rather than the transient old lock.
+- `extension/scenario-helpers.js` — brackets new-chat creation and binding in a `try/finally` transition fence. The binding callback performs an atomic `importScenarioAtomically(..., forceRebind: true)`; it does not separately persist state because the atomic import initializes and persists it in the same rollback boundary.
+- `extension/runtime-contract.js` — retains the exact CAS rebind snapshot and now reports lock-rollback failure explicitly instead of logging and silently hiding incomplete ownership restoration.
+- `extension/tests/r5-atomic-import.test.js` — simulates `CHAT_CHANGED` firing inside `startNewChat`, verifies no transient locked/unavailable error, and checks that only the new chat owns the lock.

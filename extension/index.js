@@ -49,6 +49,10 @@ let lastOverflowNotice = "";
 let lastInjectedPromptState = { sections: [] };
 let chatEpoch = 0;
 let activeChatKey = "";
+// CHAT_CHANGED is emitted synchronously by /newchat. Defer its lock check until
+// the authorized force-rebind import has committed or rolled back.
+let scenarioChatTransitionInProgress = false;
+let refreshChatAfterScenarioTransition = null;
 let conversationMemoryStore = null;
 let conversationMemoryProfileAdapter = null;
 let promptFenceGeneration = 0;
@@ -424,7 +428,7 @@ async function startScenarioChat(){const source=blueprint;if(!source)throw new E
             if (!character) throw new Error("Host Character Card is unavailable for updating.");
             await updateHostCharacterCardFromScenario(context, character, value, { fetchImpl: fetch });
         },
-        selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprintAtomically,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash,initializeState:true});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
+        selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:(context,value,storage,options)=>importScenarioAtomically(context,value,storage,{...options,forceRebind:true,initializeState:true}),persistState:persistChatState,persistStateAfterBind:false,getStorage:getBlueprintStorage,beginChatTransition:()=>{scenarioChatTransitionInProgress=true;},endChatTransition:async()=>{scenarioChatTransitionInProgress=false;await refreshChatAfterScenarioTransition?.();},getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash,initializeState:true});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
 
 function renderAdapterControls() {
     const pattern = document.getElementById("fl-date-pattern");
@@ -1801,6 +1805,7 @@ if (typeof globalThis.jQuery === "function") {
         const events = context.eventSource;
         const types = context.event_types || {};
         const onChange = async () => {
+            if (scenarioChatTransitionInProgress) return;
             chatEpoch++;
             for (const controller of activeCompactionControllers.values()) controller.abort("chat-changed");
             resetScenarioViewTab();
@@ -1837,6 +1842,7 @@ if (typeof globalThis.jQuery === "function") {
             renderPlaythroughSnapshots();
             renderScenarioView();
         };
+        refreshChatAfterScenarioTransition = onChange;
         for (const name of ["CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_ID_CHANGED"]) {
             const eventName = types[name] || name;
             try { events?.on?.(eventName, onChange); } catch { /* event availability differs by ST version */ }

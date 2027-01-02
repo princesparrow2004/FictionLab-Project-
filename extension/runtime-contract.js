@@ -409,11 +409,13 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         const wrappedError = Object.assign(
             new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved in memory: " + (error?.message || error) +
                 (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
-                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
+                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "") +
+                (lockRollbackError ? " Scenario lock rollback failed: " + lockRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
             error?.lock ? { lock: error.lock } : {},
             rollbackFailures.length ? { rollbackFailures } : {},
-            metadataRollbackError ? { metadataRollbackError } : {}
+            metadataRollbackError ? { metadataRollbackError } : {},
+            lockRollbackError ? { lockRollbackError } : {}
         );
         throw wrappedError;
     }
@@ -450,6 +452,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
     let storageSnapshot = null;
     let bindCompleted = false;
     let lockRebind = null;
+    let lockRollbackError = null;
     const lockStore = getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage });
     try {
         const lockStatus = await lockStore.verify(context, String(source.id ?? source.displayName ?? ""));
@@ -488,8 +491,14 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
         if (lockRebind) {
+            // rebind() returns the exact CAS rollback snapshot. Never silently
+            // discard a failed restoration: callers must know ownership may need
+            // manual recovery even though blueprint/state rollback still ran.
             try { await lockStore.restoreRebind(context, attemptedScenarioId, lockRebind.lock, lockRebind.previous); }
-            catch (rollbackError) { console.error("[FictionLab] Previous scenario lock could not be restored:", rollbackError); }
+            catch (rollbackError) {
+                lockRollbackError = { message: rollbackError?.message || String(rollbackError) };
+                console.error("[FictionLab] Previous scenario lock could not be restored:", rollbackError);
+            }
         } else if (bindCompleted && attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
             try { await lockStore.release(context, attemptedScenarioId); } catch {}
         }

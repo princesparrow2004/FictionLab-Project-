@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
 import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, detachScenarioFromChat, createBlueprintStorage, sha256Hex, listSavedScenarioBlueprints, deleteSavedScenarioBlueprint } from "../runtime-contract.js";
 import { parseAndPreserveFictionLabExport } from "../scenario-compatibility.js";
+import { startScenarioChatWithSource } from "../scenario-helpers.js";
 import fakeIDB from "fake-indexeddb";
 
 const FIXTURE_URL = new URL("../../fixtures/source-exports/lunmere_magic_academy_FictionLab_2084KB_1797645291263.json", import.meta.url);
@@ -400,4 +401,66 @@ test("deleting an older saved version does not release a lock for a different ac
         () => importScenarioAtomically(contender, structuredClone(activeSource), storage, { stateStore }),
         { code: "scenario-locked" }
     );
+});
+
+test("force-rebind CHAT_CHANGED during new-chat startup is fenced until atomic ownership transfer completes", async () => {
+    const source = { id: "chat-change-force-rebind", displayName: "Chat change race", lorePieces: [{ id: "l1", type: "lore", content: "Blueprint" }] };
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const previousOwner = makeContext({ chatId: "old-chat" });
+    await importScenarioAtomically(previousOwner, source, storage, { stateStore });
+
+    const newChat = makeContext({
+        chatId: "new-chat",
+        characters: { c1: { avatar: "avatar.webp", data: { extensions: { fictionlab: {} } } } },
+        chat: [{ is_user: true, mes: "Existing conversation" }]
+    });
+    let currentContext = previousOwner;
+    let transitionInProgress = false;
+    let unavailableError = null;
+    let chatChangedCalls = 0;
+    const chatChanged = async () => {
+        chatChangedCalls++;
+        if (transitionInProgress) return;
+        try {
+            await importScenarioAtomically(currentContext, structuredClone(source), storage, { stateStore });
+        } catch (error) {
+            if (/FictionLab scenario unavailable|locked to another/i.test(error.message)) unavailableError = error.message;
+            throw error;
+        }
+    };
+
+    const result = await startScenarioChatWithSource(structuredClone(source), {
+        getContext: () => currentContext,
+        findCharacter: async () => 0,
+        writeCharacterBinding: async () => {},
+        selectCharacter: async () => {},
+        startNewChat: async () => {
+            currentContext = newChat;
+            await chatChanged();
+        },
+        beginChatTransition: () => { transitionInProgress = true; },
+        endChatTransition: async () => { transitionInProgress = false; await chatChanged(); },
+        bindBlueprint: (context, value, targetStorage, options) =>
+            importScenarioAtomically(context, value, targetStorage, { ...options, stateStore, forceRebind: true }),
+        persistState: async () => { throw new Error("atomic import already persists initial playthrough state"); },
+        persistStateAfterBind: false,
+        getStorage: () => storage,
+        getStableAvatar: character => character?.avatar || null,
+        getChatKey: context => context.chatId,
+        rawSourceHash: null,
+        contentHash: "new-content-hash"
+    });
+
+    assert.equal(chatChangedCalls, 2);
+    assert.equal(unavailableError, null);
+    assert.equal(result.chatKey, "new-chat");
+    assert.equal(result.context.chatMetadata.functionlabScenarioBinding.chatId, "new-chat");
+    assert.equal(transitionInProgress, false);
+    await assert.rejects(
+        () => importScenarioAtomically(previousOwner, structuredClone(source), storage, { stateStore }),
+        error => error.code === "scenario-locked" && error.lock.chatId === "new-chat"
+    );
+    const verifiedNewOwner = await importScenarioAtomically(newChat, structuredClone(source), storage, { stateStore });
+    assert.equal(verifiedNewOwner.binding.chatId, "new-chat");
 });
