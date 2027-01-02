@@ -273,7 +273,12 @@ export async function bindScenarioBlueprint(context, source, storage = createBlu
     const key = blueprintKey(scenarioId, contentHash);
     const rawSourceHash = typeof options.rawSourceText === "string" ? await sha256Hex(options.rawSourceText) : (typeof options.rawSourceHash === "string" ? options.rawSourceHash : null);
     const lockStore = getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage });
-    const lockClaim = await lockStore.claim(context, scenarioId, contentHash);
+    // The atomic importer may already have performed a compare-and-swap rebind.
+    // Do not re-claim and mutate its timestamp; rollback must retain the exact
+    // ownership token returned by that CAS operation.
+    const lockClaim = options.lockAlreadyClaimed === true
+        ? { created: false, lock: null }
+        : await lockStore.claim(context, scenarioId, contentHash);
     try {
         const existing = await storage.getItem(key);
         if (!existing) await storage.setItem(key, serialized);
@@ -357,7 +362,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
     let bindCompleted = false;
     try {
         storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
-        const binding = await bindScenarioBlueprint(context, source, storage, options);
+        const binding = await bindScenarioBlueprint(context, source, storage, { ...options, lockAlreadyClaimed: Boolean(lockRebind) });
         bindCompleted = true;
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
         // If requested, initialize per-chat playthrough state within the same
@@ -400,6 +405,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
                 (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
                 (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
+            error?.lock ? { lock: error.lock } : {},
             rollbackFailures.length ? { rollbackFailures } : {},
             metadataRollbackError ? { metadataRollbackError } : {}
         );
