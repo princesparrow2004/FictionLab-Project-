@@ -147,7 +147,8 @@ export async function deleteSavedScenarioBlueprint(context, blueprintId, content
         if (!keys.includes(base)) throw new Error("Saved scenario blueprint was not found; no records were deleted.");
         for (const key of keys) snapshot.set(key, await storage.getItem(key));
         for (const key of keys) await storage.removeItem(key);
-        await lockStore.release(context, id);
+        const released = await lockStore.release(context, id, rebind?.lock || claimed?.lock || null);
+        if (!released) throw Object.assign(new Error("Scenario lock changed during deletion; saved records were restored."), { code: "scenario-lock-changed" });
         return { deleted: true, removedRecords: keys.length, blueprintId: id };
     } catch (error) {
         const storageRollbackFailures = [];
