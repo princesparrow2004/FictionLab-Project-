@@ -1,3 +1,5 @@
+import { resolvePlaythroughIdentity } from "./playthrough-store.js";
+
 function readWithFileReader(file, mode, options = {}) {
  const Reader = options.FileReaderImpl ?? globalThis.FileReader;
  if (typeof Reader !== "function") throw new Error("This browser cannot read the selected file: FileReader is unavailable.");
@@ -125,54 +127,140 @@ export async function updateHostCharacterCardFromScenario(context, character, so
  return body;
 }
 
-export async function startScenarioChatWithSource(source,deps) {
- const {getContext,findCharacter,createCharacter,writeCharacterBinding,selectCharacter,startNewChat,bindBlueprint,persistState,getStorage,getStableAvatar,getChatKey,rawSourceHash,contentHash,confirmCharacterUpdate,updateCharacterCard}=deps;
- let context=getContext();
- let characterId=await findCharacter(context,source);
- if(characterId<0)characterId=await createCharacter(context,source);
- context=getContext();
- if(!context.characters?.[characterId])throw new Error("Host Character Card could not be loaded.");
- const hostCard=context.characters[characterId];
- const oldContentHash=hostCard?.data?.extensions?.fictionlab?.contentHash ?? null;
- const newContentHash=contentHash || null;
- const cardVersionChanged=!!(oldContentHash && newContentHash && oldContentHash!==newContentHash);
- if(cardVersionChanged) {
-  const accepted=typeof confirmCharacterUpdate==="function" ? await confirmCharacterUpdate(hostCard,source,{oldContentHash,newContentHash}) : false;
-  if(accepted) {
-   if(typeof updateCharacterCard!=="function")throw new Error("Host Character Card update handler is unavailable.");
-   await updateCharacterCard(context,characterId,source);
-   context=getContext();
-   await writeCharacterBinding(context,characterId,source,{rawSourceHash});
-  }
- } else {
-  await writeCharacterBinding(context,characterId,source,{rawSourceHash});
- }
- await selectCharacter(context,characterId);
- const selected=getContext();
- // Snapshot the pre-switch binding/lock before any chat switch so a force
- // rebind can be validated against the exact previous state once the new chat
- // is active and bindScenarioBlueprint() runs.
- const previousLock = capturePreviousLock(selected);
- const currentBinding = selected.chatMetadata?.functionlabScenarioBinding;
- const rebinding = Boolean(currentBinding && currentBinding.blueprintId &&
-  currentBinding.blueprintId !== String(source.id??source.displayName??''));
- const shouldStartNewChat=cardVersionChanged || (Array.isArray(selected.chat)&&(selected.chat.length>1||selected.chat.some(message=>message.is_user)));
- // Fence CHAT_CHANGED across both /newchat and the authorized atomic import.
- // The import's forceRebind CAS snapshot restores the prior owner if binding or
- // initial playthrough-state persistence fails; the fence is always released.
- if(shouldStartNewChat && typeof deps.beginChatTransition==="function")deps.beginChatTransition();
- try {
-  if(shouldStartNewChat)await startNewChat(selected);
-  const finalContext=getContext();
-  finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
-  await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash,
-   forceRebind: rebinding, expectedPreviousLock: rebinding ? previousLock : null,
-   ...(shouldStartNewChat?{expectedRebindOwner:getChatKey(selected)}:{})});
-  if(deps.persistStateAfterBind!==false)await persistState(finalContext);
-  return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
- } finally {
-  if(shouldStartNewChat && typeof deps.endChatTransition==="function")await deps.endChatTransition();
- }
+/**
+ * Bounded poll until `resolveIdentity(getContext()).valid === true`, or until
+ * `timeoutMs` elapses, or `isCurrent()` returns false (cancellation).
+ * Returns true when a valid host identity was observed, false otherwise.
+ * Never invents or fabricates a chat ID.
+ */
+export async function waitForPlaythroughIdentity(getContext, resolveIdentity, { timeoutMs = 4000, intervalMs = 50, isCurrent = () => true } = {}) {
+    if (typeof getContext !== "function" || typeof resolveIdentity !== "function") return false;
+    const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0);
+    const delay = Math.max(1, Number(intervalMs) || 50);
+    for (;;) {
+        if (!isCurrent()) return false;
+        const identity = resolveIdentity(getContext());
+        if (identity && identity.valid === true) return true;
+        if (Date.now() >= deadline) return false;
+        await new Promise(resolve => setTimeout(resolve, delay));
+    }
+}
+
+export async function startScenarioChatWithSource(source, deps) {
+    const {
+        getContext, findCharacter, createCharacter, writeCharacterBinding,
+        selectCharacter, startNewChat, bindBlueprint, persistState, getStorage,
+        getStableAvatar, getChatKey, rawSourceHash, contentHash,
+        confirmCharacterUpdate, updateCharacterCard,
+        forceNewChat = false,
+        rawSourceText = null,
+        normalizedIndex = null,
+        ensureValidIdentity = false,
+        resolveIdentity = null,
+        waitOptions = {},
+        onAfterSelect = null,
+    } = deps;
+
+    const resolve = typeof resolveIdentity === "function" ? resolveIdentity : resolvePlaythroughIdentity;
+
+    let context = getContext();
+    let characterId = await findCharacter(context, source);
+    const createdCard = characterId < 0;
+    if (characterId < 0) characterId = await createCharacter(context, source);
+    context = getContext();
+    // Check the card loads after creation.
+    if (!context.characters?.[characterId]) throw new Error("Host Character Card could not be loaded.");
+    const hostCard = context.characters[characterId];
+    const oldContentHash = hostCard?.data?.extensions?.fictionlab?.contentHash ?? null;
+    const newContentHash = contentHash || null;
+    const cardVersionChanged = !!(oldContentHash && newContentHash && oldContentHash !== newContentHash);
+
+    if (cardVersionChanged) {
+        const accepted = typeof confirmCharacterUpdate === "function"
+            ? await confirmCharacterUpdate(hostCard, source, { oldContentHash, newContentHash })
+            : false;
+        if (accepted) {
+            if (typeof updateCharacterCard !== "function") throw new Error("Host Character Card update handler is unavailable.");
+            await updateCharacterCard(context, characterId, source);
+            context = getContext();
+            await writeCharacterBinding(context, characterId, source, { rawSourceHash });
+        }
+    } else {
+        await writeCharacterBinding(context, characterId, source, { rawSourceHash });
+    }
+
+    let transitionStarted = false;
+    const startTransition = () => {
+        if (transitionStarted) return;
+        if (typeof deps.beginChatTransition === "function") { deps.beginChatTransition(); transitionStarted = true; }
+    };
+    const releaseTransition = async () => {
+        if (!transitionStarted) return;
+        if (typeof deps.endChatTransition === "function") {
+            try { await deps.endChatTransition(); } catch { /* best-effort fence release */ }
+        }
+        transitionStarted = false;
+    };
+
+    try {
+        // Fence CHAT_CHANGED before selectCharacter when bootstrapping from no
+        // active chat; the fence is always released in the finally below.
+        if (ensureValidIdentity) startTransition();
+        await selectCharacter(context, characterId);
+        if (typeof onAfterSelect === "function") await onAfterSelect();
+
+        if (ensureValidIdentity) {
+            let identity = resolve(getContext());
+            if (!identity.valid) {
+                await waitForPlaythroughIdentity(getContext, resolve, waitOptions);
+                identity = resolve(getContext());
+            }
+            if (!identity.valid) {
+                if (typeof startNewChat === "function") await startNewChat(getContext());
+                await waitForPlaythroughIdentity(getContext, resolve, waitOptions);
+                identity = resolve(getContext());
+            }
+            if (!identity.valid) {
+                throw new Error("Cannot import scenario: no host chat identity is available after selecting the Host Character Card and starting a new chat. SillyTavern did not provide a stable chat ID; no chat ID was invented and no scenario binding was published to this chat.");
+            }
+        }
+
+        const selected = getContext();
+        // Re-verify the card still loads after any character/chat refresh.
+        if (!selected.characters?.[characterId]) throw new Error("Host Character Card could not be loaded after selection.");
+        const previousLock = capturePreviousLock(selected);
+        const currentBinding = selected.chatMetadata?.functionlabScenarioBinding;
+        const rebinding = Boolean(currentBinding && currentBinding.blueprintId &&
+            currentBinding.blueprintId !== String(source.id ?? source.displayName ?? ''));
+        const shouldStartNewChat = cardVersionChanged || forceNewChat || (Array.isArray(selected.chat) && (selected.chat.length > 1 || selected.chat.some(message => message.is_user)));
+
+        if (shouldStartNewChat) startTransition();
+        try {
+            if (shouldStartNewChat) await startNewChat(selected);
+            const finalContext = getContext();
+            finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
+            await bindBlueprint(finalContext, source, getStorage(), {
+                characterAvatar: getStableAvatar(selected.characters?.[characterId]),
+                rawSourceHash,
+                ...(typeof rawSourceText === "string" ? { rawSourceText } : {}),
+                ...(normalizedIndex != null ? { normalizedIndex } : {}),
+                forceRebind: rebinding,
+                expectedPreviousLock: rebinding ? previousLock : null,
+                ...(shouldStartNewChat ? { expectedRebindOwner: getChatKey(selected) } : {}),
+            });
+            if (deps.persistStateAfterBind !== false) await persistState(finalContext);
+            return { context: finalContext, chatKey: getChatKey(finalContext), characterId };
+        } catch (error) {
+            if (createdCard) {
+                throw new Error("Scenario import failed: the Host Character Card was created but binding the scenario to the new chat failed (" + (error?.message || String(error)) + "). On retry, the existing Host Character Card will be reused instead of creating a duplicate.");
+            }
+            throw error;
+        } finally {
+            await releaseTransition();
+        }
+    } finally {
+        await releaseTransition();
+    }
 }
 
 export function resolveScenarioCoverUrl(source) {

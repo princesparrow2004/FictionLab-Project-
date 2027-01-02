@@ -1191,8 +1191,91 @@ function mountDrawer() {
             const importContext = getContext();
             // Re-validate identity before any metadata write.
             const currentIdentity = resolveScenarioImportIdentity(importContext);
+
             if (!currentIdentity.valid) {
-                throw new Error("Cannot import scenario: chat identity is no longer available (" + currentIdentity.error + ").");
+                if (importIdentity.valid) {
+                    // Case b: an active chat existed at import start but was lost mid-import ->
+                    // genuine stale-chat race. Abort without creating a character card.
+                    throw new Error("Cannot import scenario: chat identity is no longer available (" + currentIdentity.error + ").");
+                }
+                // Case a: no active chat was open at import start -> eligible for
+                // user-confirmed bootstrap: find (or create) a Host Character Card,
+                // select it, ensure a real host chat exists, verify identity, then bind.
+                const importTitle = String(sourceToBind?.displayName ?? sourceToBind?.title ?? sourceToBind?.id ?? "scenario");
+                const accepted = globalThis.confirm(
+                    "No active SillyTavern chat is open. Create (or reuse) a FictionLab Host Character Card and start a new chat to import \"" + importTitle + "\"?"
+                );
+                if (!accepted) return;
+                if (epoch !== chatEpoch) return;
+                try {
+                    const result = await startScenarioChatWithSource(sourceToBind, {
+                        getContext,
+                        findCharacter: async (context, value) => findScenarioCharacterAfterUnshallow(context, String(value.id ?? value.displayName)),
+                        createCharacter: createHostScenarioCharacter,
+                        writeCharacterBinding: writeScenarioCharacterBinding,
+                        selectCharacter: async (context, characterId) => {
+                            const select = context.selectCharacterById || globalThis.selectCharacterById;
+                            if (typeof select !== "function") throw new Error("SillyTavern selectCharacterById API is unavailable.");
+                            await select.call(context, characterId, { switchMenu: false });
+                        },
+                        startNewChat: async (context) => {
+                            const execute = context.executeSlashCommandsWithOptions || globalThis.executeSlashCommandsWithOptions;
+                            if (typeof execute === "function") await execute.call(context, "/newchat");
+                            else {
+                                const button = document.querySelector("#option_start_new_chat");
+                                if (!button) throw new Error("SillyTavern /newchat action is unavailable.");
+                                button.click();
+                            }
+                        },
+                        bindBlueprint: (context, value, storage, options) => importScenarioAtomically(context, value, storage, {
+                            ...options, forceRebind: options.expectedRebindOwner !== undefined, initializeState: true,
+                            assertCurrentContext: () => epoch === chatEpoch
+                        }),
+                        persistState: persistChatState,
+                        persistStateAfterBind: false,
+                        getStorage: getBlueprintStorage,
+                        beginChatTransition: () => { scenarioChatTransitionInProgress = true; },
+                        endChatTransition: async () => { scenarioChatTransitionInProgress = false; await refreshChatAfterScenarioTransition?.(); },
+                        getStableAvatar: getStableCharacterAvatar,
+                        getChatKey,
+                        rawSourceHash: activeRawSourceHash,
+                        initializeState: true,
+                        forceNewChat: false,
+                        rawSourceText,
+                        normalizedIndex: suppliedIndex,
+                        ensureValidIdentity: true,
+                        resolveIdentity: () => resolveScenarioImportIdentity(getContext()),
+                        waitOptions: { timeoutMs: 4000, intervalMs: 50 },
+                    });
+                    if (epoch !== chatEpoch) return;
+                    // Re-verify before mutating module globals, now that bootstrap
+                    // resolved the real target chat key.
+                    const bootstrapContext = getContext();
+                    const bootstrapIdentity = resolveScenarioImportIdentity(bootstrapContext);
+                    if (!bootstrapIdentity.valid) {
+                        throw new Error("No active SillyTavern chat is open / available to complete the import.");
+                    }
+                    blueprint = deepFreeze(structuredClone(sourceToBind));
+                    activeRawSourceHash = typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null;
+                    blueprintChatKey = result.chatKey;
+                    activeChatKey = result.chatKey;
+                    blueprintLoadError = "";
+                    renderStatus();
+                    renderAdapterControls();
+                    renderScenarioCard();
+                    renderBlueprintViewer(drawer);
+                    renderPlaythroughSnapshots(drawer);
+                    renderScenarioView(drawer);
+                    const trace = drawer.querySelector("#fl-runtime-trace");
+                    if (trace) {
+                        trace.textContent = "Created/selected Host Character Card and imported scenario into the new chat.";
+                        trace.classList.remove("fl-runtime-error");
+                    }
+                    return;
+                } catch (error) {
+                    showImportError(error);
+                    return;
+                }
             }
             const activeBinding = importContext.chatMetadata?.functionlabScenarioBinding;
             const activeCharacter = importContext.characters?.[importContext.characterId];
