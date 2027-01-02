@@ -142,7 +142,7 @@ export async function startScenarioChatWithSource(source,deps) {
   if(shouldStartNewChat)await startNewChat(selected);
   const finalContext=getContext();
   finalContext.chatMetadata ||= {}; delete finalContext.chatMetadata.functionlabScenarioDetached;
-  await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash});
+  await bindBlueprint(finalContext,source,getStorage(),{characterAvatar:getStableAvatar(finalContext.characters?.[characterId]),rawSourceHash,...(shouldStartNewChat?{expectedRebindOwner:getChatKey(selected)}:{})});
   if(deps.persistStateAfterBind!==false)await persistState(finalContext);
   return {context:finalContext,chatKey:getChatKey(finalContext),characterId};
  } finally {

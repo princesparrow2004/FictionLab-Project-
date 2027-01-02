@@ -442,7 +442,7 @@ test("force-rebind CHAT_CHANGED during new-chat startup is fenced until atomic o
         beginChatTransition: () => { transitionInProgress = true; },
         endChatTransition: async () => { transitionInProgress = false; await chatChanged(); },
         bindBlueprint: (context, value, targetStorage, options) =>
-            importScenarioAtomically(context, value, targetStorage, { ...options, stateStore, forceRebind: true }),
+            importScenarioAtomically(context, value, targetStorage, { ...options, stateStore, forceRebind: true, expectedRebindOwner: "old-chat" }),
         persistState: async () => { throw new Error("atomic import already persists initial playthrough state"); },
         persistStateAfterBind: false,
         getStorage: () => storage,

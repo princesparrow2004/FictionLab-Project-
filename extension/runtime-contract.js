@@ -460,6 +460,9 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
             if (options.forceRebind !== true) {
                 throw Object.assign(new Error("Scenario is locked to another SillyTavern chat. Confirm a force-rebind before importing or opening it here."), { code: "scenario-locked", lock: lockStatus.lock });
             }
+            if (options.expectedRebindOwner !== undefined && String(lockStatus.lock?.chatId ?? "") !== String(options.expectedRebindOwner)) {
+                throw Object.assign(new Error("Scenario lock ownership changed during new-chat startup. The confirmed source chat no longer owns this scenario; no rebind was performed."), { code: "scenario-locked", lock: lockStatus.lock });
+            }
             lockRebind = await lockStore.rebind(context, String(source.id ?? source.displayName ?? ""), await sha256Hex(JSON.stringify(source)), lockStatus.lock);
         }
         // Capture all records this bind may create or replace before the first write.
