@@ -310,3 +310,44 @@ test("r5.atomic reports when durable metadata rollback also fails", async () => 
     assert.equal(context.chatMetadata.functionlabScenarioBinding, undefined,
         "the in-memory metadata mirror is restored even when durable rollback fails");
 });
+
+
+test("confirmed force-rebind transfers an orphaned scenario lock without transferring old playthrough state", async () => {
+    const source = { id: "orphan-import", displayName: "Orphan import", lorePieces: [{ id: "l1", type: "lore", content: "Blueprint" }] };
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const deletedOwner = makeContext({ chatId: "deleted-chat" });
+    const destination = makeContext({ chatId: "replacement-chat" });
+    const original = await importScenarioAtomically(deletedOwner, source, storage, { stateStore });
+    original.state.currentStoryDate = "2026-12-31";
+    deletedOwner.chatMetadata.functionlabPlaythroughState = original.state;
+    await assert.rejects(
+        () => importScenarioAtomically(destination, structuredClone(source), storage, { stateStore }),
+        error => error.code === "scenario-locked" && error.lock.chatId === "deleted-chat"
+    );
+    const rebound = await importScenarioAtomically(destination, structuredClone(source), storage, { stateStore, forceRebind: true });
+    assert.equal(rebound.binding.chatId, "replacement-chat");
+    assert.equal(rebound.state.chatId, "replacement-chat");
+    assert.equal(rebound.state.currentStoryDate, null, "old chat playthrough state is not transferred");
+    assert.equal((await importScenarioAtomically(deletedOwner, structuredClone(source), storage, { stateStore })).binding.chatId, "deleted-chat");
+});
+
+test("failed force-rebind restores the exact previous scenario lock", async () => {
+    const source = { id: "orphan-rollback", displayName: "Orphan rollback", lorePieces: [{ id: "l1", type: "lore", content: "Blueprint" }] };
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const owner = makeContext({ chatId: "original-owner" });
+    const destination = makeContext({ chatId: "failed-destination" });
+    await importScenarioAtomically(owner, source, storage, { stateStore: makeStateStore() });
+    const failingStore = {
+        async read() { return { status: "missing", record: null }; },
+        async write() { throw new Error("destination state persistence failed"); },
+        resolveIdentity: resolvePlaythroughIdentity
+    };
+    await assert.rejects(
+        () => importScenarioAtomically(destination, structuredClone(source), storage, { stateStore: failingStore, forceRebind: true }),
+        /destination state persistence failed/
+    );
+    const stillOwned = await importScenarioAtomically(owner, structuredClone(source), storage, { stateStore: makeStateStore() });
+    assert.equal(stillOwned.binding.chatId, "original-owner");
+    assert.equal(destination.chatMetadata.functionlabScenarioBinding, undefined);
+});
