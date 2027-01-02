@@ -464,6 +464,7 @@ test("real profile adapter and chunk worker validate and atomically publish prov
             { avatar: "celeste.png", name: "Celeste" }
         ],
         chatMetadata: { integrity: "provider-worker-branch" },
+        extensionSettings: { fictionlab: { memoryExtractGreeting: true } },
         chat: [
             { name: "Mira", mes: "Mira told Celeste the vault is open.", is_user: false,
                 extra: { fictionlabMemorySourceId: "provider-worker-source", recipient_character_id: "celeste.png" } },
