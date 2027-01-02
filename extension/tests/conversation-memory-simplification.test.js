@@ -349,7 +349,8 @@ test("R6 Gemini STOP response shape publishes five claims, an Attendant-unresolv
         chatMetadata: { integrity: "r6-live-gemini-branch" },
         extensionSettings: {
             connectionManager: { selectedProfile: "active-chat-profile", profiles: [profile] },
-            fictionlab: {}
+            // This fixture expects the opening message to be extracted; opt in explicitly.
+            fictionlab: { memoryExtractGreeting: true }
         },
         chat: [
             { mes: "Mira keeps the brass key in her coat.", is_user: false, name: "Celeste",
