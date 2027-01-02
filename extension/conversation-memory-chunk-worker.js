@@ -5,12 +5,12 @@ import { mergeStructuredChunkClaims } from "./conversation-memory-structured.js"
 
 export const MEMORY_CHUNK_PIPELINE_VERSION = "r4b-chunk-4";
 
-const DEFAULT_RUNTIME_SETTINGS = Object.freeze({ concurrency: 2, leaseMs: 240000, timeoutMs: 180000, maxPromptCharacters: 60000 });
+const DEFAULT_RUNTIME_SETTINGS = Object.freeze({ concurrency: 2, leaseMs: 240000, timeoutMs: 180000, maxPromptCharacters: 12000 });
 const PROFILE_BLOCKERS = new Set(["missing-profile", "unsupported-profile", "manager-disabled", "profile-unavailable", "unsupported-host-api", "provider-aborted"]);
 const RETRYABLE = new Set(["timeout", "network-error", "rate-limited", "provider-server-error", "provider-error", "storage-error"]);
 const PERMANENT_PROVIDER_ERRORS = new Set(["authentication-failed", "authorization-failed", "invalid-request", "unsupported-model", "provider-aborted", "post-response-validation-error"]);
 const INVALID_RESULTS = new Set(["invalid-response", "invalid-chunk-result", "evidence-source-integrity",
-    "evidence-outside-owned-range", "missing-source-snapshot"]);
+    "evidence-outside-owned-range", "missing-source-snapshot", "evidence-hash-mismatch"]);
 const ERROR_MAP = new Map([
     ["provider-error", "provider-error"], ["provider-server-error", "provider-error"], ["provider-aborted", "provider-error"],
     ["timeout", "timeout"], ["network-error", "network-error"], ["rate-limited", "rate-limited"],
@@ -28,6 +28,19 @@ function safeCode(value) {
     if (value === "post-response-validation-error") return "post-response-validation-error";
     if (INVALID_RESULTS.has(value) || PERMANENT_PROVIDER_ERRORS.has(value)) return "invalid-response";
     return ERROR_MAP.get(value) || "provider-error";
+}
+
+// An error is retried only when it is not a permanent provider error and the
+// adapter (or the raw code) explicitly permits retrying. safeCode() buckets may
+// map non-retryable codes (for example unknown-provider-error) onto
+// "provider-error", so the mapped code must not decide retryability on its own.
+function isRetryableError(rawCode, code, diagnostic) {
+    const permanent = PERMANENT_PROVIDER_ERRORS.has(rawCode) || PERMANENT_PROVIDER_ERRORS.has(code);
+    if (permanent) return false;
+    if (diagnostic && typeof diagnostic.retryable === "boolean") {
+        return diagnostic.retryable === true && RETRYABLE.has(code);
+    }
+    return RETRYABLE.has(rawCode);
 }
 function chunkSourceSubset(sources, chunk) {
     const ids = new Set(chunk.ownedRanges.map(range => range.messageId));
@@ -206,7 +219,10 @@ export function createConversationMemoryChunkWorker(options = {}) {
         } catch (error) {
             if (stopped) return null;
             const code = error?.code === "crypto-unavailable" ? "storage-error" : "invalid-response";
-            await jobs.fail(identity, job.jobId, job.leaseToken, code, { retryable: code === "storage-error" });
+            await jobs.fail(identity, job.jobId, job.leaseToken, code, {
+                retryable: code === "storage-error",
+                diagnosticMessage: sanitizeDiagnosticText(error?.message || String(error))
+            });
             report(code, identity);
             return null;
         }
@@ -447,7 +463,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                     await failSession(session, sessionCode, false, diagnostic);
                     return;
                 }
-                const retryable = RETRYABLE.has(rawCode) || (RETRYABLE.has(code) && !PROFILE_BLOCKERS.has(rawCode));
+                const retryable = isRetryableError(rawCode, code, diagnostic);
                 if (!retryable) {
                     claimSessionTerminal(session, sessionCode, false, diagnostic);
                     abortSession(session, sessionCode === "cancelled" ? "cancelled" : "generation-failed");
@@ -498,7 +514,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 (error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
                     /generation failed\s*[:：-]?\s*(?:the )?operation was aborted/i.test(String(error?.message || "")));
             const code = serverAbort ? "invalid-response" : safeCode(error?.code || "provider-error");
-            const retryable = !serverAbort && RETRYABLE.has(code);
+            const retryable = !serverAbort && isRetryableError(error?.code || "provider-error", code, error?.diagnostic);
             if (serverAbort) {
                 const abortDiagnostic = {
                     code: "provider-aborted", message: String(error?.message || "Provider request was aborted by the host server."),

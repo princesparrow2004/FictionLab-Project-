@@ -224,6 +224,7 @@ test("chunk worker retains completed chunks and retries only the incomplete chun
     let failedOnce = false;
     const h = makeHarness({
         concurrency: 2,
+        messageLength: 7000,
         provider: async () => {
             if (!failedOnce) {
                 failedOnce = true;
@@ -235,6 +236,11 @@ test("chunk worker retains completed chunks and retries only the incomplete chun
     t.after(() => h.worker.stop());
     await h.worker.wake(h.identity);
     await h.worker.flush();
+    // The failed chunk is retried asynchronously; wait for all chunks to complete.
+    for (let i = 0; i < 100; i++) {
+        if (h.chunks().every(chunk => chunk.status === "completed")) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
     assert.equal(h.chunks().length, 2);
     assert.ok(h.chunks().every(chunk => chunk.status === "completed"));
     assert.equal(h.providerCalls.length, 3);

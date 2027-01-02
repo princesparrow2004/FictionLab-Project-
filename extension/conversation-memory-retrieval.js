@@ -1,4 +1,4 @@
-import { validateConversationMemory } from "./conversation-memory.js";
+import { validateConversationMemory, preserveModelGeneratedSummaries, isModelGeneratedSummary } from "./conversation-memory.js";
 import { MEMORY_MODEL_VERSION, buildIncrementalMemorySummaries } from "./conversation-memory-structured.js";
 import { sha256Hex } from "./runtime-contract.js";
 import {
@@ -114,14 +114,21 @@ async function projectWorldMemory(memory, ledger) {
     const claims = memory.claims.filter((claim, index) =>
         !erasedClaims.has(claimHashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
     const retainedIds = new Set(claims.map(claim => claim.id));
+    const deterministicPrevious = memory.modelVersion === MEMORY_MODEL_VERSION
+        ? memory.summaries.filter(summary => !isModelGeneratedSummary(summary))
+        : memory.summaries;
+    const legacySummaries = deterministicPrevious.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION);
+    const modelGeneratedPrevious = memory.modelVersion === MEMORY_MODEL_VERSION
+        ? memory.summaries.filter(isModelGeneratedSummary) : [];
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
         ? [
-            ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
-                .map(summary => ({ ...summary, claimIds: summary.claimIds.filter(id => retainedIds.has(id)) }))
-                .filter(summary => summary.claimIds.length),
-            ...buildIncrementalMemorySummaries(memory.summaries, claims, {
+            ...legacySummaries.map(summary => ({
+                ...summary, claimIds: summary.claimIds.filter(id => retainedIds.has(id))
+            })).filter(summary => summary.claimIds.length),
+            ...buildIncrementalMemorySummaries(deterministicPrevious, claims, {
                 sourceFingerprint: memory.sourceFingerprint
-            }).summaries
+            }).summaries,
+            ...preserveModelGeneratedSummaries(modelGeneratedPrevious, claims, memory.identity)
         ]
         : memory.summaries.map(summary => ({
             ...summary, claimIds: summary.claimIds.filter(id => retainedIds.has(id))

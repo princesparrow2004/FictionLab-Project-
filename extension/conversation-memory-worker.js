@@ -139,7 +139,7 @@ export function createConversationMemoryWorker(options = {}) {
                 await failClaim(identity, job, "source-changed");
                 return;
             }
-            const captured = await collectConversationSources(initialContext.chat, identity);
+            const captured = await collectConversationSources(initialContext.chat, identity, initialContext);
             if (captured.sourceFingerprint !== job.sourceFingerprint) {
                 await jobs.invalidate(identity, captured.sourceFingerprint);
                 return;
@@ -196,7 +196,7 @@ export function createConversationMemoryWorker(options = {}) {
                 await failClaim(identity, job, "source-changed");
                 return;
             }
-            const live = await collectConversationSources(liveContext.chat, identity);
+            const live = await collectConversationSources(liveContext.chat, identity, liveContext);
             if (live.sourceFingerprint !== job.sourceFingerprint) {
                 await jobs.invalidate(identity, live.sourceFingerprint);
                 return;
@@ -223,7 +223,7 @@ export function createConversationMemoryWorker(options = {}) {
                 await failClaim(identity, job, "source-changed");
                 return;
             }
-            const finalSources = await collectConversationSources(finalContext.chat, identity);
+            const finalSources = await collectConversationSources(finalContext.chat, identity, finalContext);
             if (finalSources.sourceFingerprint !== job.sourceFingerprint) {
                 await jobs.invalidate(identity, finalSources.sourceFingerprint);
                 return;

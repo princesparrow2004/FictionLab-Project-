@@ -98,8 +98,9 @@ export function buildValidatedCompactionInput(memory, retrieved, identity, sourc
         const summaryMaterial = summaryIds.map(id => {
             const summary = summaries.get(id);
             return { summaryId: summary.id, text: summary.text, revision: summary.revision,
-                contentHash: summary.contentHash, kind: summary.kind, key: summary.key,
-                partIndex: summary.partIndex, parentId: summary.parentId ?? null,
+                contentHash: summary.contentHash, kind: summary.kind,
+                key: summary.key ?? null, partIndex: summary.partIndex ?? null,
+                parentId: summary.parentId ?? null,
                 sourceRefs: summary.sourceRanges.map(stableRef) };
         });
         if (summaryMaterial.some(item => typeof item.text !== "string" || !item.text.trim() ||

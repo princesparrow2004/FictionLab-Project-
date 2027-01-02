@@ -1288,14 +1288,23 @@ test("visibility metadata is additive, quote-grounded, and independent of audien
     assert.equal(result.accepted[2].circulationOrigin, "Dorm B");
 });
 
-test("visibility metadata is normalized from proposal without requiring evidence quote grounding", async () => {
+test("ungrounded visibility metadata is dropped rather than rejecting the claim", async () => {
     const plain = source("visibility-plain", "Mira has the silver key.", 23);
-    // Visibility is set from the proposal value even without evidence quote matching
+    // A visibility cue absent from the owned evidence is not grounded and is dropped.
     const ungrounded = await validateStructuredMemoryClaims([
         proposal(plain, { visibility: "public" })
     ], [plain], identity, [owned(plain)]);
     assert.equal(ungrounded.rejected.length, 0);
-    assert.equal(ungrounded.accepted[0].visibility, "public");
+    assert.equal(ungrounded.accepted[0].visibility, null);
+    assert.equal(ungrounded.accepted[0].circulationOrigin, undefined);
+    assert.equal(ungrounded.accepted[0].visibilityLocation, undefined);
+    // A grounded visibility cue is retained.
+    const groundedSource = source("visibility-grounded", "This is public knowledge and open to the public.", 23);
+    const grounded = await validateStructuredMemoryClaims([
+        proposal(groundedSource, { visibility: "public" })
+    ], [groundedSource], identity, [owned(groundedSource)]);
+    assert.equal(grounded.rejected.length, 0);
+    assert.equal(grounded.accepted[0].visibility, "public");
 
     const sourceWithLocation = source("visibility-location", "This private record is stored in the Locked Study.", 24);
     // Both visibility values are accepted; location metadata is normalized from the proposal
@@ -1354,7 +1363,7 @@ test("visibility metadata survives memory validation, summary hashing and retrie
     assert.equal(validateConversationMemory(tampered, identity).valid, false);
 });
 
-test("negated visibility cues still set visibility from proposal value", async () => {
+test("negated visibility cues drop visibility instead of rejecting the claim", async () => {
     const negated = source("visibility-negated", "This record is not private and is not publicly accessible.", 29);
     const privateResult = await validateStructuredMemoryClaims([
         proposal(negated, { visibility: "private" })
@@ -1364,24 +1373,34 @@ test("negated visibility cues still set visibility from proposal value", async (
     ], [negated], identity, [owned(negated)]);
     assert.equal(privateResult.rejected.length, 0);
     assert.equal(publicResult.rejected.length, 0);
-    assert.equal(privateResult.accepted[0].visibility, "private");
-    assert.equal(publicResult.accepted[0].visibility, "public");
+    // Negated cues are not grounded, so visibility is dropped rather than rejected.
+    assert.equal(privateResult.accepted[0].visibility, null);
+    assert.equal(publicResult.accepted[0].visibility, null);
 
-    const repeated = source("visibility-repeated", "A rumor from Dorm B says Dorm B saw the letter.", 30);
-    const ambiguous = await validateStructuredMemoryClaims([
+    // A grounded rumor cue is retained; circulation origin must be uniquely quote-grounded.
+    const repeated = source("visibility-repeated", "A rumor from Dorm B says the letter was taken.", 30);
+    const grounded = await validateStructuredMemoryClaims([
         proposal(repeated, { visibility: "rumor", circulationOrigin: "Dorm B" })
     ], [repeated], identity, [owned(repeated)]);
-    assert.equal(ambiguous.rejected.length, 0);
-    assert.equal(ambiguous.accepted[0].visibility, "rumor");
-    assert.equal(ambiguous.accepted[0].circulationOrigin, "Dorm B");
+    assert.equal(grounded.rejected.length, 0);
+    assert.equal(grounded.accepted[0].visibility, "rumor");
+    assert.equal(grounded.accepted[0].circulationOrigin, "Dorm B");
+    // A repeated circulation origin is not uniquely grounded and is dropped.
+    const repeatedOrigin = source("visibility-repeated-origin", "A rumor from Dorm B says Dorm B took the letter.", 30);
+    const notUnique = await validateStructuredMemoryClaims([
+        proposal(repeatedOrigin, { visibility: "rumor", circulationOrigin: "Dorm B" })
+    ], [repeatedOrigin], identity, [owned(repeatedOrigin)]);
+    assert.equal(notUnique.accepted[0].visibility, "rumor");
+    assert.equal(notUnique.accepted[0].circulationOrigin, undefined);
 });
 
-test("negated rumor wording still sets rumor visibility from proposal value", async () => {
+test("negated rumor wording drops rumor visibility instead of rejecting the claim", async () => {
     const sourceRecord = source("visibility-negated-rumor", "This is not a rumor from Dorm B.", 31);
     const result = await validateStructuredMemoryClaims([
         proposal(sourceRecord, { visibility: "rumor", circulationOrigin: "Dorm B" })
     ], [sourceRecord], identity, [owned(sourceRecord)]);
     assert.equal(result.rejected.length, 0);
-    assert.equal(result.accepted[0].visibility, "rumor");
-    assert.equal(result.accepted[0].circulationOrigin, "Dorm B");
+    // Negated cue is not grounded, so visibility and circulation origin are dropped.
+    assert.equal(result.accepted[0].visibility, null);
+    assert.equal(result.accepted[0].circulationOrigin, undefined);
 });

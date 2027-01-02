@@ -153,14 +153,23 @@ export async function planConversationMemoryChunks(sources, identity, sourceFing
     const plannerVersion = options.plannerVersion ?? PLANNER_VERSION;
     if (typeof plannerVersion !== "string" || !plannerVersion) fail("invalid-version", "Planner version is required.");
     const priorInput = Array.isArray(options.priorClaims) ? options.priorClaims : [];
-    const priorClaims = priorInput.slice(-80).map(claim => ({
+    let priorClaims = priorInput.slice(-80).map(claim => ({
         id: String(claim.id || "").slice(0, 160), kind: String(claim.kind || "fact").slice(0, 40),
         text: String(claim.text || "").slice(0, 500), sceneKey: String(claim.sceneKey || "").slice(0, 120),
         chapterKey: String(claim.chapterKey || "").slice(0, 120)
     })).filter(claim => claim.id && claim.text);
-    const priorClaimsJson = JSON.stringify(priorClaims);
     const schema = maxPromptCharacters <= 1200 ? COMPACT_STRUCTURED_SCHEMA : STRUCTURED_SCHEMA;
     const schemaHash = await sha256(schema);
+    // Cap serialized prior claims to a safe fraction of the prompt budget so chats
+    // with many retained claims cannot permanently exceed the limit. Oldest claims
+    // are trimmed first; priorClaimsJson and priorClaimsHash always reflect the
+    // exact trimmed priorClaims embedded in every chunk prompt.
+    const priorClaimsBudget = Math.floor(maxPromptCharacters / 2);
+    let priorClaimsJson = JSON.stringify(priorClaims);
+    while (priorClaims.length > 0 && priorClaimsJson.length > priorClaimsBudget) {
+        priorClaims.shift();
+        priorClaimsJson = JSON.stringify(priorClaims);
+    }
     const priorClaimsHash = await sha256(canonical(priorClaims));
     // Source text is already canonicalized and hashed at transcript capture.
     // Never sanitize a second time here: owned offsets and evidence hashes refer

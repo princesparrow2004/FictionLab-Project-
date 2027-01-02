@@ -11,7 +11,7 @@ function makeHarness(options = {}) {
             extra: { fictionlabMemorySourceId: "worker-message-1" } }]
     };
     const identity = resolveConversationMemoryIdentity(context);
-    const sourcePromise = collectConversationSources(context.chat, identity);
+    const sourcePromise = collectConversationSources(context.chat, identity, context);
     const memory = createEmptyConversationMemory(identity);
     let revision = 1, ledgerRevision = 0, writes = 0, maximumActive = 0, providerActive = 0;
     const record = { revision, memory: { ...memory, pendingGeneration: {

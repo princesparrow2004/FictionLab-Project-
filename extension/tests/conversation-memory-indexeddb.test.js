@@ -23,7 +23,7 @@ test("two workers share real job and memory stores and publish one atomic genera
     const indexedDB = new IDBFactory();
     const context = makeContext();
     const identity = resolveConversationMemoryIdentity(context);
-    const captured = await collectConversationSources(context.chat, identity);
+    const captured = await collectConversationSources(context.chat, identity, context);
     const memoryStoreA = createConversationMemoryStore({ indexedDB });
     const memoryStoreB = createConversationMemoryStore({ indexedDB });
     const jobsA = createConversationMemoryJobStore({ indexedDB });

@@ -482,7 +482,7 @@ export function renderEntryEditor({ mode = "add", record = null, types = SCENARI
             <label class="fl-field-label">Type</label>
             <select class="fl-field" id="fl-edit-type" name="fl-edit-type">${typeOptions}</select>
             <label class="fl-field-label">Description</label>
-            <textarea class="fl-field" id="fl-edit-description" name="fl-edit-description">${escapeHtml(description)}</textarea><span class="fl-field-error" id="fl-edit-description-error">${errors.description || ""}</span>
+            <textarea class="fl-field" id="fl-edit-description" name="fl-edit-description">${escapeHtml(description)}</textarea><span class="fl-field-error" id="fl-edit-description-error">${escapeHtml(errors.description || "")}</span>
             <label class="fl-field-label">Content</label>
             <textarea class="fl-field" id="fl-edit-content" name="fl-edit-content" rows="6">${escapeHtml(content)}</textarea>
             <label class="fl-field-label">Triggers / keywords <span class="fl-hint">comma-separated</span></label>
@@ -500,7 +500,7 @@ export function renderEntryEditor({ mode = "add", record = null, types = SCENARI
             </div>
             <div class="fl-modal-actions">
               <button type="button" class="fl-btn fl-btn-cancel" data-fl-action="close-editor">Cancel</button>
-              <button type="submit" class="fl-btn fl-btn-save" data-fl-action="${isEdit ? "save-edit" : "save-add"}">${isEdit ? "Save Changes" : "Add Entry"}</button>
+              <button type="submit" class="fl-btn fl-btn-save" data-fl-action="${isEdit ? "save-edit" : "save-add"}"${isEdit ? ` data-fl-record-id="${escapeHtml(id)}"` : ""}>${isEdit ? "Save Changes" : "Add Entry"}</button>
               ${isEdit ? `<button type="button" class="fl-btn fl-btn-danger" data-fl-action="confirm-delete" data-fl-record-id="${id}">Delete Entry</button>` : ""}
             </div>
           </form>
@@ -525,7 +525,7 @@ export function renderDeleteConfirm(recordTitle, recordId) {
             <button type="button" class="fl-btn fl-btn-danger" data-fl-action="execute-delete"${idAttr}>Delete</button>
           </div>
         </div>
-      </div>
+      </dialog>
     `;
 }
 
@@ -537,7 +537,7 @@ export function renderScenarioHeader(scenario) {
     return `
       <div class="fl-scenario-header">
         <h1 class="fl-scenario-title">${title}</h1>
-        ${scenario.description ? `<p class="fl-scenario-description">${renderLine(scenario.description)}</p>` : ""}
+        ${scenario.description ? `<div class="fl-scenario-description">${renderLine(scenario.description)}</div>` : ""}
         ${tags ? `<div class="fl-tag-list">${tags}</div>` : ""}
         ${customInstructions ? `<details class="fl-collapsible"><summary class="fl-section-header">Custom scenario instructions</summary><div class="fl-section-body">${customInstructions}</div></details>` : ""}
       </div>
@@ -572,7 +572,7 @@ export function renderCharacterCard(record, asset, recordsById = new Map()) {
     const controls = renderEntryControls(record);
     return `
       <article class="fl-character-card${image ? "" : " fl-card-no-image"}" data-fl-record-id="${escapeHtml(String(record.id))}" data-fl-type="${escapeHtml(type)}">
-        ${image ? `<div class="fl-character-portrait">${image}</div>` : ""}
+        ${image}
         <div class="fl-character-body">
           <h3 class="fl-character-name">${title}</h3>
           <span class="fl-character-type">${type}</span>

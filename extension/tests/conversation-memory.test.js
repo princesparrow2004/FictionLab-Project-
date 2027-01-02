@@ -5,12 +5,12 @@ import {
     createEmptyConversationMemory, validateConversationMemory, reconcileConversationMemory,
     eraseMemoryClaims, applyMemoryErasureLedger, buildMemorySummaryText, validateGroundedMemoryClaims
 } from "../conversation-memory.js";
+import { MEMORY_MODEL_VERSION, validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
 import { createConversationMemoryStore } from "../conversation-memory-store.js";
 import { createConversationMemoryJobStore } from "../conversation-memory-jobs.js";
 import { createConversationMemoryRuntime } from "../conversation-memory-runtime.js";
 import { createMemoryProfileAdapter } from "../conversation-memory-profile.js";
 import { createEmptyKnowledgePlane, validateProposedKnowledgeRecords } from "../conversation-memory-knowledge.js";
-import { validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
 import { sha256Hex } from "../runtime-contract.js";
 import { buildConversationMemoryView, createConversationMemoryController, renderConversationMemoryMarkup } from "../conversation-memory-ui.js";
 
@@ -503,7 +503,7 @@ test("summary rebuilding includes only current source-backed entries without man
         { mes: "Edited evidence.", is_user: false, extra: { fictionlabMemorySourceId: "m-edited" } }
     ] };
     const identity = resolveConversationMemoryIdentity(ctx);
-    const collected = await collectConversationSources(ctx.chat, identity);
+    const collected = await collectConversationSources(ctx.chat, identity, ctx);
     const sourceMap = new Map(collected.sources.map(source => [source.messageId, source]));
     const currentRef = {
         ...sourceRef("m-current", sourceMap.get("m-current").sourceHash, identity),
@@ -576,7 +576,7 @@ test("failed summary rebuild leaves the last committed persisted and displayed p
         { mes: "Still current.", is_user: true, extra: { fictionlabMemorySourceId: "m-current" } }
     ] };
     const identity = resolveConversationMemoryIdentity(ctx);
-    const collected = await collectConversationSources(ctx.chat, identity);
+    const collected = await collectConversationSources(ctx.chat, identity, ctx);
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push(
         { id: "current", kind: "fact", text: "Current claim.", groundingStatus: "verified",
@@ -611,7 +611,7 @@ test("memory UI edits, deletion and permanent erasure persist without manual app
         { mes: "They met yesterday.", is_user: false, extra: { fictionlabMemorySourceId: "m2" } },
         { mes: "A promise was made.", is_user: false, extra: { fictionlabMemorySourceId: "m3" } }
     ];
-    const ctx = { ...context("ui-persist"), chat }, sources = await collectConversationSources(chat, identity);
+    const ctx = { ...context("ui-persist"), chat }, sources = await collectConversationSources(chat, identity, ctx);
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push(
         { id: "edit", kind: "fact", text: "Alice lives in Oslo.", groundingStatus: "verified",
@@ -647,7 +647,7 @@ test("manual UI rejects cross-chat and stale-source edits without changing persi
     const indexedDB = new FakeIndexedDB(), store = createConversationMemoryStore({ indexedDB });
     const a = { ...context("ui-chat-a"), chat: [{ mes: "The original evidence.", is_user: true, extra: { fictionlabMemorySourceId: "m1" } }] };
     const b = { ...context("ui-chat-b"), chat: [] };
-    const identity = resolveConversationMemoryIdentity(a), source = (await collectConversationSources(a.chat, identity)).sources[0];
+    const identity = resolveConversationMemoryIdentity(a), source = (await collectConversationSources(a.chat, identity, a)).sources[0];
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "claim-a", kind: "fact", text: "Original evidence.", groundingStatus: "verified",
         supportGroups: [[{ ...sourceRef("m1", source.sourceHash, identity), evidenceQuote: "original evidence", evidenceHash: "e" }]] });
@@ -709,7 +709,7 @@ test("a delayed memory load cannot publish Chat A after switching to Chat B", as
 test("revision conflicts and failed writes preserve newer durable state and never report success", async () => {
     const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
     const ctx = { ...context("ui-conflict"), chat: [{ mes: "Committed source.", is_user: true, extra: { fictionlabMemorySourceId: "m" } }] };
-    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity)).sources[0];
+    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity, ctx)).sources[0];
     const initial = createEmptyConversationMemory(identity);
     initial.claims.push({ id: "keep", kind: "fact", text: "Committed value.", supportGroups: [[sourceRef("m", source.sourceHash, identity)]] });
     await base.write(identity, initial, 0);
@@ -744,7 +744,7 @@ test("revision conflicts and failed writes preserve newer durable state and neve
 test("duplicate pending UI mutations are serialized and cannot overwrite one another", async () => {
     const base = createConversationMemoryStore({ indexedDB: new FakeIndexedDB() });
     const ctx = { ...context("ui-busy"), chat: [{ mes: "Initial source.", is_user: true, extra: { fictionlabMemorySourceId: "m" } }] };
-    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity)).sources[0];
+    const identity = resolveConversationMemoryIdentity(ctx), source = (await collectConversationSources(ctx.chat, identity, ctx)).sources[0];
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "claim", kind: "fact", text: "Initial.", supportGroups: [[sourceRef("m", source.sourceHash, identity)]] });
     await base.write(identity, memory, 0);
@@ -794,7 +794,7 @@ test("switching chats during a pending permanent erasure cannot affect the newly
 
 async function seedVerifiedSummary(store, ctx, label = "source") {
     const identity = resolveConversationMemoryIdentity(ctx);
-    const collected = await collectConversationSources(ctx.chat, identity);
+    const collected = await collectConversationSources(ctx.chat, identity, ctx);
     const source = collected.sources[0];
     const memory = createEmptyConversationMemory(identity);
     memory.claims.push({ id: "claim-" + label, kind: "fact", text: "Claim " + label,
@@ -836,7 +836,7 @@ test("summary rebuild revalidates a source edited while the first persistence wr
     const persisted = await base.read(identity);
     assert.deepEqual(persisted.record.memory.summaries, []);
     assert.equal(persisted.record.memory.claims.length, 1, "stale evidence must not silently erase the claim");
-    assert.equal(persisted.record.memory.sourceFingerprint, (await collectConversationSources(ctx.chat, identity)).sourceFingerprint);
+    assert.equal(persisted.record.memory.sourceFingerprint, (await collectConversationSources(ctx.chat, identity, ctx)).sourceFingerprint);
 });
 
 test("summary rebuild revalidates a source deleted while the first persistence write is pending", async () => {
@@ -972,6 +972,129 @@ test("invalid profile-adapter output leaves the last valid persisted memory reco
     assert.deepEqual(after.record.memory, before.record.memory);
 });
 
+
+test("store.read preserves model-generated hierarchy summaries with no matching tombstones", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("preserve-hierarchy"));
+    const chat = [{ mes: "Mira entered the archive.", is_user: true,
+        extra: { fictionlabMemorySourceId: "preserve-source" } }];
+    const collected = await collectConversationSources(chat, identity, chat);
+    const source = collected.sources[0];
+    const grounded = await validateStructuredMemoryClaims([{
+        id: "claim-1", kind: "event", text: "Mira entered the archive.",
+        subject: null, reportedSpeaker: null,
+        certainty: "explicit", polarity: "affirmative", sceneKey: "scene-1", chapterKey: "chapter-1",
+        relation: { type: "none", targetClaimId: null },
+        supportGroups: [[{ messageId: source.messageId, evidenceQuote: source.text }]]
+    }], collected.sources, identity, collected.sources.map(s => ({
+        messageId: s.messageId, sourceHash: s.sourceHash, chatId: s.chatId,
+        branchId: s.branchId, start: 0, end: s.text.length
+    })));
+    assert.equal(grounded.rejected.length, 0, JSON.stringify(grounded.rejected));
+    const claim = { ...grounded.accepted[0], groundingStatus: "verified" };
+    const claimId = claim.id;
+    for (const group of claim.supportGroups) for (const ref of group) {
+        ref.ownerChunkId = "preserve-chunk";
+        ref.evidenceHash = await sha256Hex(ref.evidenceQuote.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase());
+    }
+    const sourceRange = {
+        messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: identity.chatId, branchId: identity.branchId,
+        start: 0, end: source.text.length, sourceOrdinal: 0
+    };
+    const summary = {
+        id: "memory-summary:scene:" + claimId, kind: "scene", claimIds: [claimId],
+        text: "Mira enters the archive.", sourceRanges: [sourceRange],
+        sourceFingerprint: collected.sourceFingerprint, modelVersion: MEMORY_MODEL_VERSION, schemaVersion: 1,
+        contentHash: JSON.stringify({ text: "Mira enters the archive.", sourceRanges: [sourceRange], parentId: null }),
+        revision: 1, createdAt: "2026-12-30T00:00:00.000Z", updatedAt: "2026-12-30T00:00:00.000Z",
+        key: undefined, partIndex: undefined
+    };
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = collected.sourceFingerprint;
+    memory.modelVersion = MEMORY_MODEL_VERSION;
+    memory.claims = [claim];
+    memory.summaries = [summary];
+    await store.write(identity, memory, 0);
+    const read = await store.read(identity);
+    assert.equal(read.status, "valid");
+    assert.equal(read.record.memory.summaries.length, 1, "model-generated summary must be preserved with no matching tombstones");
+    assert.deepEqual(read.record.memory.summaries[0].claimIds, [claimId]);
+    assert.equal(read.record.memory.summaries[0].id, "memory-summary:scene:" + claimId);
+    assert.equal(read.record.memory.summaries[0].revision, 1);
+    assert.equal(read.record.memory.summaries[0].createdAt, "2026-12-30T00:00:00.000Z");
+    assert.equal(read.record.memory.summaries[0].updatedAt, "2026-12-30T00:00:00.000Z");
+    assert.equal(read.record.memory.summaries[0].text, "Mira enters the archive.");
+    assert.equal(read.record.memory.summaries[0].contentHash, summary.contentHash);
+});
+
+test("store.read prunes a model-generated summary whose backing claim is erased", async () => {
+    const indexedDB = new FakeIndexedDB();
+    const store = createConversationMemoryStore({ indexedDB });
+    const identity = resolveConversationMemoryIdentity(context("prune-hierarchy"));
+    const chat = [{ mes: "Mira entered the archive.", is_user: true,
+        extra: { fictionlabMemorySourceId: "prune-source" } }];
+    const collected = await collectConversationSources(chat, identity, chat);
+    const source = collected.sources[0];
+    const claim = {
+        id: "claim-1", kind: "event", text: "Mira entered the archive.",
+        groundingStatus: "verified", sourceContentStatus: "source-attested-truth-not-established",
+        sceneKey: "scene-1", chapterKey: "chapter-1", arcKey: null, volumeKey: null,
+        groupingStatus: "model-proposed", certainty: "explicit", polarity: "affirmative",
+        relation: { type: "none", targetClaimId: null },
+        subject: null, subjectCandidate: null, subjectCharacterId: null,
+        subjectAttributionStatus: "unresolved", subjectAttributionEvidence: [],
+        reportedSpeaker: null, reportedSpeakerCandidate: null, reportedSpeakerCharacterId: null,
+        reportedSpeakerStatus: "unresolved", reportedSpeakerAttributionEvidence: [],
+        addresseeCharacterId: null, mentionedCharacterIds: [], participantCharacterIds: [],
+        participantAttributionStatus: "unresolved", witnessCharacterIds: [],
+        attribution: {
+            schemaVersion: 2, sourceSpeakers: [], speakerCharacterIds: [], speakerIdentityStatuses: [],
+            subject: null, subjectCharacterId: null, subjectStatus: "unresolved", subjectEvidence: [],
+            reportedSpeakerCharacterId: null, reportedSpeakerStatus: "unresolved", reportedSpeakerEvidence: [],
+            addresseeCharacterId: null, addresseeStatus: "unresolved", mentionedCharacterIds: [],
+            participantCharacterIds: [], participantStatus: "unresolved", witnessCharacterIds: []
+        },
+        eventTime: null, temporalQualifier: null,
+        firstSourceOrdinal: 0, firstSourceOffset: 0,
+        supportGroups: [[{
+            messageId: source.messageId, sourceHash: source.sourceHash,
+            chatId: identity.chatId, branchId: identity.branchId,
+            start: 0, end: source.text.length, sourceOrdinal: 0,
+            sourceRole: source.role, sourceSpeaker: source.speaker || "",
+            sourceSpeakerId: source.speakerId ?? null,
+            sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
+            recipientId: source.recipientId ?? null, evidenceQuote: source.text,
+            ownerChunkId: "prune-chunk",
+            evidenceHash: await sha256Hex(source.text.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase())
+        }]]
+    };
+    const sourceRange = {
+        messageId: source.messageId, sourceHash: source.sourceHash,
+        chatId: identity.chatId, branchId: identity.branchId,
+        start: 0, end: source.text.length, sourceOrdinal: 0
+    };
+    const summary = {
+        id: "memory-summary:scene:pruned", kind: "scene", claimIds: ["claim-1"],
+        text: "Mira enters the archive.", sourceRanges: [sourceRange],
+        sourceFingerprint: collected.sourceFingerprint, modelVersion: MEMORY_MODEL_VERSION, schemaVersion: 1,
+        contentHash: JSON.stringify({ text: "Mira enters the archive.", sourceRanges: [sourceRange], parentId: null }),
+        revision: 1, createdAt: "2026-12-30T00:00:00.000Z", updatedAt: "2026-12-30T00:00:00.000Z",
+        key: undefined, partIndex: undefined
+    };
+    const memory = createEmptyConversationMemory(identity);
+    memory.sourceFingerprint = collected.sourceFingerprint;
+    memory.modelVersion = MEMORY_MODEL_VERSION;
+    memory.claims = [claim];
+    memory.summaries = [summary];
+    await store.write(identity, memory, 0);
+    await store.eraseClaims(identity, ["claim-1"]);
+    const read = await store.read(identity);
+    assert.equal(read.status, "valid");
+    assert.deepEqual(read.record.memory.claims, []);
+    assert.deepEqual(read.record.memory.summaries, []);
+});
 
 function memoryJobIdentity(chatId = "memory-job-chat") {
     return resolveConversationMemoryIdentity(context(chatId, "memory-job-branch"));

@@ -11,6 +11,7 @@ const MAX_CLAIM_TEXT = 2000;
 const MAX_SCENE_SUMMARY_CHARACTERS = 4000;
 const MAX_CHAPTER_SUMMARY_CHARACTERS = 10000;
 const MAX_VISIBILITY_FIELD = 240;
+const MAX_EVIDENCE_QUOTE_LENGTH = 12000;
 const VISIBILITY_VALUES = new Set(["public", "private", "rumor"]);
 function visibilityCueMatches(value, quote) {
     if (typeof value !== "string" || typeof quote !== "string") return false;
@@ -41,17 +42,24 @@ function uniquelyQuoteGrounded(value, groups) {
 }
 function normalizeVisibility(proposal, groups) {
     const visibility = proposal.visibility == null ? null : proposal.visibility;
-    if (visibility !== null && !VISIBILITY_VALUES.has(visibility)) return { valid: false };
-    for (const key of ["circulationOrigin", "visibilityLocation"]) {
-        if (proposal[key] != null && !uniquelyQuoteGrounded(proposal[key], groups)) return { valid: false };
+    if (visibility !== null && !VISIBILITY_VALUES.has(visibility)) {
+        return { valid: false, visibility: null, circulationOrigin: null, visibilityLocation: null };
+    }
+    let circulationOrigin = null;
+    if (visibility === "rumor" && proposal.circulationOrigin != null && uniquelyQuoteGrounded(proposal.circulationOrigin, groups)) {
+        circulationOrigin = proposal.circulationOrigin.trim();
+    }
+    let visibilityLocation = null;
+    if (visibility === "private" && proposal.visibilityLocation != null && uniquelyQuoteGrounded(proposal.visibilityLocation, groups)) {
+        visibilityLocation = proposal.visibilityLocation.trim();
     }
     const grounded = visibility !== null && groups.flat().some(ref =>
         visibilityCueMatches(visibility, ref.evidenceQuote));
     return {
         valid: true,
         visibility: grounded ? visibility : null,
-        circulationOrigin: grounded && visibility === "rumor" ? (proposal.circulationOrigin ?? null) : null,
-        visibilityLocation: grounded && visibility === "private" ? (proposal.visibilityLocation ?? null) : null
+        circulationOrigin: grounded && visibility === "rumor" ? circulationOrigin : null,
+        visibilityLocation: grounded && visibility === "private" ? visibilityLocation : null
     };
 }
 
@@ -229,6 +237,40 @@ export function reconcileStructuredClaimAttribution(claim, sources) {
 }
 
 /**
+ * Deterministic, shared stable claim identifier. Used by
+ * validateStructuredMemoryClaims and conversation-memory-profile.js so that
+ * provider claim-reference projections stay byte-for-byte aligned with the
+ * claim IDs the structured validator emits.
+ */
+export async function computeStructuredClaimId(proposal, {
+    certainty = "uncertain", polarity = "unknown",
+    eventTime = null, temporalQualifier = null,
+    sceneKey = null, chapterKey = null, arcKey = null, volumeKey = null,
+    relation = { type: "none", targetClaimId: null },
+    visibility = null, circulationOrigin = null, visibilityLocation = null
+} = {}) {
+    const subjectRaw = proposal.subject == null ? null : String(proposal.subject).trim();
+    const subjectCandidate = subjectRaw == null ? null : subjectRaw.toLocaleLowerCase() || null;
+    const reportedSpeakerRaw = proposal.reportedSpeaker == null ? null : String(proposal.reportedSpeaker).trim();
+    const reportedSpeakerCandidate = reportedSpeakerRaw == null ? null : reportedSpeakerRaw.toLocaleLowerCase() || null;
+    const text = String(proposal.text ?? "").trim().normalize("NFKC").replace(/\s+/g, " ");
+    return "memory-claim:" + await sha256Hex(JSON.stringify({
+        kind: proposal.kind, text,
+        subjectCandidate, reportedSpeakerCandidate,
+        certainty, polarity,
+        eventTime, temporalQualifier,
+        ...(sceneKey != null ? { sceneKey } : {}),
+        ...(chapterKey != null ? { chapterKey } : {}),
+        arcKey: arcKey == null ? null : arcKey.trim(),
+        volumeKey: volumeKey == null ? null : volumeKey.trim(),
+        relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
+        ...(visibility ? { visibility } : {}),
+        ...(circulationOrigin ? { circulationOrigin } : {}),
+        ...(visibilityLocation ? { visibilityLocation } : {})
+    }));
+}
+
+/**
  * Forgiving structured-output normalization for the chunked R4B pipeline.
  * Claims are processed independently: missing or malformed optional fields are
  * normalized to safe defaults instead of rejecting the record. Only claims
@@ -287,10 +329,14 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
     }
     const priorIds = new Set((Array.isArray(priorClaims) ? priorClaims : [])
         .filter(claim => claim && typeof claim.id === "string").map(claim => claim.id));
-    // The primary source message is the first source in the current chunk's
-    // authorized snapshot. Used as provenance fallback when the provider cites
-    // no valid message. Never falls back across chats, branches or revisions.
-    const primarySource = Array.isArray(sources) && sources.length ? sources[0] : null;
+    // The primary source message is the first owned source message in this
+    // chunk with non-empty text inside an owned range. Used as provenance
+    // fallback when the provider cites no valid owned message. Never falls
+    // back across chats, branches or revisions.
+    const primarySource = Array.isArray(sources) ? sources.find(source => {
+        const ranges = ownedBySource.get(source.messageId) || [];
+        return ranges.some(range => String(source.text.slice(range.start, range.end)).trim().length > 0);
+    }) : null;
     const accepted = [], rejected = [], seen = new Set(), providerIds = new Set();
     for (let index = 0; index < proposals.length; index++) {
         const proposal = proposals[index];
@@ -320,10 +366,11 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const chapterKey = boundedString(proposal.chapterKey, 120) ? proposal.chapterKey.trim() : null;
         const arcKey = (proposal.arcKey === null || proposal.arcKey === undefined)
             ? null : (boundedString(proposal.arcKey, 120) ? proposal.arcKey.trim() : null);
-        const volumeKey = (proposal.volumeKey === null || proposal.volumeKey === undefined)
+        let volumeKey = (proposal.volumeKey === null || proposal.volumeKey === undefined)
             ? null : (boundedString(proposal.volumeKey, 120) ? proposal.volumeKey.trim() : null);
         if (volumeKey && !arcKey) {
-            // Volume requires arc; drop the orphaned volume key but keep the claim.
+            // Volume requires an arc; drop the orphaned volume key but keep the claim.
+            volumeKey = null;
         }
         const subject = (proposal.subject === null || proposal.subject === undefined)
             ? null : (boundedString(proposal.subject, 240, true) ? proposal.subject.trim() : null);
@@ -361,12 +408,6 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
             visibility = proposal.visibility;
         }
         let circulationOrigin = null, visibilityLocation = null;
-        if (visibility === "rumor" && boundedString(proposal.circulationOrigin, 240)) {
-            circulationOrigin = proposal.circulationOrigin.trim();
-        }
-        if (visibility === "private" && boundedString(proposal.visibilityLocation, 240)) {
-            visibilityLocation = proposal.visibilityLocation.trim();
-        }
 
         // Build canonical message-level provenance. supportGroups is optional
         // provider metadata; when absent or citing unrecognized messages, fall
@@ -388,7 +429,12 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                 for (const ref of group) {
                     if (!ref || typeof ref !== "object" || Array.isArray(ref)) { groupValid = false; break; }
                     const source = sourceMap.get(ref.messageId);
-                    if (!source) { groupValid = false; break; }
+                    const ownedRanges = ownedBySource.get(ref.messageId);
+                    if (!source || !ownedRanges || !ownedRanges.length) {
+                        // Unrecognized or unowned message: cannot anchor this
+                        // reference inside this chunk's owned ranges.
+                        groupValid = false; break;
+                    }
                     if (source.chatId !== identity.chatId || source.branchId !== identity.branchId) {
                         groupValid = false; break;
                     }
@@ -396,41 +442,57 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
                         groupValid = false; break;
                     }
                     // Canonical provenance: anchor within owned ranges; evidence
-                    // quotes are no longer required or verified here.
+                    // quotes are no longer required or verified here. Bound the
+                    // quoted span to the evidence-quote length limit at a UTF-16
+                    // boundary so oversized owned ranges never emit out-of-bound
+                    // or oversized quotes.
                     const { start, end } = ownedBounds(source);
                     const speaker = source.speaker || (source.role === "user" ? "user" :
                         source.role === "assistant" ? "assistant" : "system");
                     sourceSpeakers.add(speaker);
+                    const quotedEnd = Math.min(end, start + MAX_EVIDENCE_QUOTE_LENGTH);
                     refs.push({
                         messageId: source.messageId, sourceHash: source.sourceHash,
                         chatId: identity.chatId, branchId: identity.branchId,
-                        start, end, sourceOrdinal: source.sourceOrdinal,
+                        start, end: quotedEnd, sourceOrdinal: source.sourceOrdinal,
                         sourceRole: source.role || "unknown", sourceSpeaker: speaker,
                         sourceSpeakerId: source.speakerId || (source.role === "user" ? "host:user" : source.role === "system" ? "host:system" : null),
                         sourceSpeakerStatus: source.speakerStatus || "unresolved-host-identity",
                         recipientId: source.recipientId || null,
-                        evidenceQuote: source.text.slice(start, end)
+                        evidenceQuote: source.text.slice(start, quotedEnd)
                     });
                 }
                 if (groupValid && refs.length === group.length) validGroups.push(refs);
             }
         }
+        // Ground visibility, circulation origin and visibility location against
+        // the owned evidence quotes: drop ungrounded fields rather than
+        // rejecting the whole claim.
+        const normalizedVisibility = normalizeVisibility(proposal, validGroups);
+        visibility = normalizedVisibility.visibility;
+        circulationOrigin = normalizedVisibility.circulationOrigin;
+        visibilityLocation = normalizedVisibility.visibilityLocation;
         if (!validGroups.length && primarySource) {
             // Canonical provenance anchor on the primary source, bounded by
             // owned ranges when available.
             const { start, end } = ownedBounds(primarySource);
             const speaker = primarySource.speaker || (primarySource.role === "user" ? "user" :
                 primarySource.role === "assistant" ? "assistant" : "system");
+            const quotedEnd = Math.min(end, start + MAX_EVIDENCE_QUOTE_LENGTH);
             validGroups.push([{
                 messageId: primarySource.messageId, sourceHash: primarySource.sourceHash,
                 chatId: identity.chatId, branchId: identity.branchId,
-                start, end, sourceOrdinal: primarySource.sourceOrdinal,
+                start, end: quotedEnd, sourceOrdinal: primarySource.sourceOrdinal,
                 sourceRole: primarySource.role || "unknown", sourceSpeaker: speaker,
                 sourceSpeakerId: primarySource.speakerId || (primarySource.role === "user" ? "host:user" : primarySource.role === "system" ? "host:system" : null),
                 sourceSpeakerStatus: primarySource.speakerStatus || "unresolved-host-identity",
                 recipientId: primarySource.recipientId || null,
-                evidenceQuote: primarySource.text.slice(start, end)
+                evidenceQuote: primarySource.text.slice(start, quotedEnd)
             }]);
+        }
+        if (!validGroups.length) {
+            rejected.push(reject(index, proposal.id, "No owned source range available for claim provenance."));
+            continue;
         }
 
         const orderedRefs = validGroups.flat().sort((a, b) =>
@@ -444,21 +506,13 @@ export async function validateStructuredMemoryClaims(proposals, sources, identit
         const reportedResolution = resolveAcrossSupportGroups(reportedSpeaker, validGroups, sourceMap, "reported-speaker");
         const subjectCandidate = subject == null ? null : subject.trim();
         const reportedSpeakerCandidate = reportedSpeaker == null ? null : reportedSpeaker.trim();
-        const stableClaimId = "memory-claim:" + await sha256Hex(JSON.stringify({
-            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
-            subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
-            reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
+        const stableClaimId = await computeStructuredClaimId(proposal, {
             certainty, polarity,
-            eventTime: eventTime ?? null, temporalQualifier: temporalQualifier ?? null,
-            ...(sceneKey != null ? { sceneKey } : {}),
-            ...(chapterKey != null ? { chapterKey } : {}),
-            arcKey: arcKey == null ? null : arcKey.trim(),
-            volumeKey: volumeKey == null ? null : volumeKey.trim(),
-            relation: { type: relationType, targetClaimId: relationTarget ?? null },
-            ...(visibility ? { visibility } : {}),
-            ...(circulationOrigin ? { circulationOrigin } : {}),
-            ...(visibilityLocation ? { visibilityLocation } : {})
-        }));
+            eventTime, temporalQualifier,
+            sceneKey, chapterKey, arcKey, volumeKey,
+            relation: { type: relationType, targetClaimId: relationTarget },
+            visibility, circulationOrigin, visibilityLocation
+        });
         if (seen.has(stableClaimId)) {
             rejected.push(reject(index, proposal.id, "Duplicate semantic claim in one chunk."));
             continue;
@@ -787,7 +841,9 @@ export function mergeStructuredChunkClaims(chunkClaimSets) {
                         (current.subjectAttributionStatus === "ambiguous" || claim.subjectAttributionStatus === "ambiguous" ? "ambiguous" :
                             current.subjectAttributionStatus === "not-mentioned-in-evidence" || claim.subjectAttributionStatus === "not-mentioned-in-evidence"
                                 ? "not-mentioned-in-evidence" : current.subjectAttributionStatus === "not-named-in-claim" ||
-                                    claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" : "unresolved"),
+                                    claim.subjectAttributionStatus === "not-named-in-claim" ? "not-named-in-claim" :
+                                current.subjectAttributionStatus === "role-not-established" || claim.subjectAttributionStatus === "role-not-established"
+                                    ? "role-not-established" : "unresolved"),
                     reportedSpeakerCharacterId,
                     reportedSpeakerEvidence: reportedSpeakerCharacterId ? [...(current.attribution?.reportedSpeakerEvidence || []), ...(claim.attribution?.reportedSpeakerEvidence || [])] : [],
                     reportedSpeakerStatus: reportedSpeakerCharacterId ? "resolved-from-host-registry-and-role-evidence" :

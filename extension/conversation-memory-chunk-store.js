@@ -12,7 +12,10 @@ const SAFE_FAILURE_CODES = new Set([
     "timeout", "network-error", "rate-limited", "provider-error", "invalid-response",
     "source-changed", "storage-error", "cancelled", "unknown", "lease-expired",
     "parent-lease-lost", "generation-invalid", "superseded", "attempts-exhausted",
-    "post-response-validation-error"
+    "post-response-validation-error",
+    "provider-aborted", "authentication-failed", "authorization-failed",
+    "invalid-request", "unsupported-model", "missing-profile", "unsupported-profile",
+    "manager-disabled", "profile-unavailable", "unsupported-host-api"
 ]);
 
 function fail(code, message) {
@@ -1184,7 +1187,7 @@ export function createConversationMemoryChunkStore(options = {}) {
                         generation.manifest.sources.map(source => ({
                             ...source, ...(sourceTexts instanceof Map ? sourceTexts.get(source.messageId) : sourceTexts[source.messageId])
                         })));
-                    if (validatePersistedAttribution(refreshed, ordered, sourceTexts).length) continue;
+                    if (validatePersistedAttribution(refreshed, retainedGroups, sourceTexts).length) continue;
                     retained.push({ ...refreshed, firstSourceOrdinal: ordered[0].sourceOrdinal,
                         firstSourceOffset: ordered[0].start });
                 }

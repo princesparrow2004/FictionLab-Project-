@@ -392,9 +392,9 @@ test("summary rebuild keeps current source-attested claims without marking them 
         extra: { fictionlabMemorySourceId: "source-2" }
     }]);
     const identity = resolveConversationMemoryIdentity(context);
-    // Match the controller's read-only source collection, which deliberately
-    // does not inject the live character registry into provenance hashing.
-    const collected = await collectConversationSources(context.chat, identity);
+    // Match the controller's read-only source collection, which now injects the
+    // live character registry into provenance hashing via getContext().
+    const collected = await collectConversationSources(context.chat, identity, context);
     const source = collected.sources[0];
     let persisted = createEmptyConversationMemory(identity);
     persisted.claims.push({
@@ -465,4 +465,85 @@ test("deleting one claim invalidates its old narrative so deleted material is no
     assert.doesNotMatch(markup, /The secret event and public event both occurred/);
     assert.doesNotMatch(markup, /Secret event happened/);
     assert.match(markup, /Public event happened/);
+});
+
+test("generate-memories is disabled without a Memory profile even when the chat is ready", async () => {
+    const context = makeContext("ui-no-profile", [{ mes: "Source.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    const profileAdapter = { getSelection: () => "" };
+    const { controller } = makeController({ runtime: makeRuntime(), store, getContext: () => context, profileAdapter });
+    await controller.load();
+    const markup = renderConversationMemoryMarkup({ ...controller.getState(), status: "ready" });
+    assert.ok(markup.includes('data-memory-action="generate-memories" disabled'),
+        "generate-memories must be disabled without a profile: " + markup);
+});
+
+test("terminal execution status does not leak into a different chat on switch", async () => {
+    const contextA = makeContext("ui-isolate-a", [{ mes: "Chat A.", is_user: true }]);
+    const contextB = makeContext("ui-isolate-b", [{ mes: "Chat B.", is_user: true }]);
+    const identityA = resolveConversationMemoryIdentity(contextA);
+    const identityB = resolveConversationMemoryIdentity(contextB);
+    const storeA = makeStore(createEmptyConversationMemory(identityA));
+    const storeB = makeStore(createEmptyConversationMemory(identityB));
+    // Chat A reports a terminal failure; chat B reports idle.
+    const runtime = {
+        async forceGenerate() { return { status: "queued", job: { jobId: "job-1" } }; },
+        async getStatus(identity) {
+            return identity.storageKey === identityA.storageKey
+                ? { state: "failed", progress: null, error: "boom" }
+                : { state: "idle", progress: null, error: null };
+        }
+    };
+    let active = contextA;
+    const store = {
+        async read(identity) {
+            const ctx = active === contextA ? contextA : contextB;
+            const ident = resolveConversationMemoryIdentity(ctx);
+            if (identity.storageKey !== ident.storageKey) return { status: "missing" };
+            return (ctx === contextA ? storeA : storeB).read(identity);
+        },
+        async write() { return { revision: 2 }; }
+    };
+    const { controller } = makeController({ runtime, store, getContext: () => active, pollIntervalMs: 10 });
+    await controller.forceGenerateMemories();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(controller.getState().execution.state, "failed", "chat A reaches a terminal failure");
+    // Switch to chat B: load() must reset execution to idle, not leak chat A's failure.
+    active = contextB;
+    controller.onChatChange();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(controller.getState().identity.storageKey, identityB.storageKey);
+    assert.equal(controller.getState().execution.state, "idle", "switched chat starts idle, not failed");
+    assert.equal(controller.getState().execution.error, null);
+});
+
+test("deduplicated generation refreshes from a stale terminal state to live state", async () => {
+    const context = makeContext("ui-dedup-live", [{ mes: "Source.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const store = makeStore(createEmptyConversationMemory(identity));
+    let generateCalls = 0;
+    let statusCalls = 0;
+    // First force attempt fails (terminal). A later attempt is deduplicated while a
+    // terminal state is still shown; the UI must reset it and show the live state.
+    const runtime = {
+        async forceGenerate() {
+            generateCalls++;
+            return generateCalls === 1
+                ? { status: "failed", job: { jobId: "job-1" } }
+                : { status: "deduplicated", job: { jobId: "job-1" } };
+        },
+        async getStatus() {
+            statusCalls++;
+            return statusCalls === 1
+                ? { state: "failed", progress: null, error: "stale" }
+                : { state: "completed", progress: null, error: null };
+        }
+    };
+    const { controller } = makeController({ runtime, store, getContext: () => context, pollIntervalMs: 10 });
+    await controller.forceGenerateMemories();
+    await controller.forceGenerateMemories();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(controller.getState().execution.state, "completed", "refreshed to the live terminal state");
+    assert.equal(controller.getState().notice, "", "cleared notice is not overwritten by the deduplicated banner");
 });

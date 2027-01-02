@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildValidatedCompactionInput, validateCompactionProposal, AI_COMPACTED_SUMMARY_PREFIX } from "../conversation-memory-compaction.js";
+import { resolveConversationMemoryIdentity, collectConversationSources } from "../conversation-memory.js";
+import { validateStructuredMemoryClaims } from "../conversation-memory-structured.js";
+import { sha256Hex } from "../runtime-contract.js";
 
 const identity = { valid: true, chatId: "chat-a", branchId: "branch-a" };
 const ref = { messageId: "m1", sourceHash: "a".repeat(64), chatId: "chat-a", branchId: "branch-a",
@@ -172,4 +175,46 @@ test("compaction consumes erasure-projected summary prose rather than stale pers
     assert.equal(input.status, "ok", input.reason);
     assert.equal(input.segments[0].text, "Mira retains the key.");
     assert.notEqual(input.segments[0].text, memory.summaries[0].text);
+});
+
+test("compaction accepts model-generated hierarchy summaries with undefined key and partIndex", async () => {
+    // Model-generated hierarchy summaries carry key: undefined and partIndex:
+    // undefined; they must be consumable by compaction without throwing on the
+    // prompt fence serialization.
+    const context = { chatId: "compact-test", characterId: 0, characters: [{ avatar: "a.png" }], chatMetadata: { integrity: "b" }, chat: [{ mes: "Mira holds the silver key.", is_user: true, extra: { fictionlabMemorySourceId: "compact-source" } }] };
+    const ident = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(context.chat, ident, context);
+    const source = collected.sources[0];
+    const grounded = await validateStructuredMemoryClaims([{
+        id: "claim-1", kind: "event", text: "Mira holds the silver key.", subject: null, reportedSpeaker: null,
+        certainty: "explicit", polarity: "affirmative", sceneKey: "scene-1", chapterKey: "chapter-1",
+        relation: { type: "none", targetClaimId: null },
+        supportGroups: [[{ messageId: source.messageId, evidenceQuote: source.text }]]
+    }], collected.sources, ident, collected.sources.map(s => ({
+        messageId: s.messageId, sourceHash: s.sourceHash, chatId: s.chatId, branchId: s.branchId, start: 0, end: s.text.length
+    })));
+    assert.equal(grounded.rejected.length, 0, JSON.stringify(grounded.rejected));
+    const claim = { ...grounded.accepted[0], groundingStatus: "verified" };
+    for (const group of claim.supportGroups) for (const ref of group) {
+        ref.ownerChunkId = "compact-chunk";
+        ref.evidenceHash = await sha256Hex(ref.evidenceQuote.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase());
+    }
+    const sourceRange = { messageId: source.messageId, sourceHash: source.sourceHash, chatId: ident.chatId, branchId: ident.branchId, start: 0, end: source.text.length, sourceOrdinal: 0 };
+    const modelSummary = {
+        id: "memory-summary:scene:" + claim.id, sourceFingerprint: collected.sourceFingerprint,
+        claimIds: [claim.id], sourceRanges: [sourceRange], revision: 1,
+        kind: "scene", key: undefined, partIndex: undefined, parentId: null,
+        text: "Mira holds the silver key.",
+        contentHash: JSON.stringify({ text: "Mira holds the silver key.", sourceRanges: [sourceRange], parentId: null }),
+        createdAt: "2026-12-30T00:00:00.000Z", updatedAt: "2026-12-30T00:00:00.000Z",
+        modelVersion: 2, schemaVersion: 1
+    };
+    const modelMemory = { ...memory, identity: ident, claims: [claim], summaries: [modelSummary], sourceFingerprint: collected.sourceFingerprint, modelVersion: 2 };
+    const modelRetrieved = { ...retrieved, claims: [{ claimId: claim.id, summaryIds: [modelSummary.id] }], summaries: [modelSummary] };
+    const input = buildValidatedCompactionInput(modelMemory, modelRetrieved, ident, collected.sourceFingerprint);
+    assert.equal(input.status, "ok", input.reason);
+    assert.equal(input.segments[0].summaryMaterial[0].key, null);
+    assert.equal(input.segments[0].summaryMaterial[0].partIndex, null);
+    assert.equal(input.segments[0].summaryMaterial[0].summaryId, modelSummary.id);
+    assert.equal(input.segments[0].summaryMaterial[0].text, "Mira holds the silver key.");
 });

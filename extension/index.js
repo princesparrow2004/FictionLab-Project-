@@ -423,7 +423,7 @@ async function startScenarioChat(){const source=blueprint;if(!source)throw new E
             if (!character) throw new Error("Host Character Card is unavailable for updating.");
             await updateHostCharacterCardFromScenario(context, character, value, { fetchImpl: fetch });
         },
-        selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprint,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
+        selectCharacter:async(context,characterId)=>{const select=context.selectCharacterById||globalThis.selectCharacterById;if(typeof select!=="function")throw new Error("SillyTavern selectCharacterById API is unavailable.");await select.call(context,characterId,{switchMenu:false});},startNewChat:async(context)=>{const execute=context.executeSlashCommandsWithOptions||globalThis.executeSlashCommandsWithOptions;if(typeof execute==="function")await execute.call(context,"/newchat");else{const button=document.querySelector("#option_start_new_chat");if(!button)throw new Error("SillyTavern /newchat action is unavailable.");button.click();}},bindBlueprint:bindScenarioBlueprintAtomically,persistState:persistChatState,getStorage:getBlueprintStorage,getStableAvatar:getStableCharacterAvatar,getChatKey,rawSourceHash:activeRawSourceHash,initializeState:true});blueprint=deepFreeze(source);activeChatKey=result.chatKey;blueprintChatKey=result.chatKey;renderStatus();renderScenarioCard();renderBlueprintViewer();const trace=document.getElementById("fl-runtime-trace");if(trace)trace.textContent="Host Character Card selected. SillyTavern loaded its opening greeting.";}
 
 function renderAdapterControls() {
     const pattern = document.getElementById("fl-date-pattern");
@@ -530,8 +530,13 @@ export async function applyScenarioViewAction({
         case "toggle-hide":
         case "toggle-smart": {
             if (!recordId) throw new Error("No record ID.");
-            const existing = state.scenarioEdits?.overrides?.[recordId] ||
-                (source.lorePieces || []).find(p => String(p.id) === recordId);
+            // Merge the base record (blueprint or a previously added custom
+            // entry) with any per-chat override so toggles read the true
+            // current value even when the override is partial.
+            const basePiece = (source.lorePieces || []).find(p => String(p.id) === recordId) ||
+                (state.scenarioEdits?.added || []).find(p => String(p.id) === recordId);
+            if (!basePiece) throw new Error("Unknown record ID: " + recordId);
+            const existing = { ...basePiece, ...(state.scenarioEdits?.overrides?.[recordId] || {}) };
             let changes = {};
             if (action === "toggle-pin") changes = { pinned: !(existing && existing.pinned === true) };
             else if (action === "toggle-hide") changes = { hidden: !(existing && existing.hidden === true) };
@@ -575,7 +580,7 @@ export function parseScenarioViewEntry(formData, isEdit = false) {
     const linkedRaw = formData.get("fl-edit-linked-pieces");
     const pinned = formData.get("fl-edit-pinned") === "on";
     const hidden = formData.get("fl-edit-hidden") === "on";
-    const smart = formData.get("fl-edit-smart") !== "off";
+    const smart = formData.get("fl-edit-smart") === "on";
     const triggers = String(triggersRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
     const weight = Number(weightRaw);
     const linkedPieces = String(linkedRaw || "").split(/[,;]+/).map(t => t.trim()).filter(Boolean);
@@ -864,11 +869,30 @@ export function renderScenarioViewInto(container, source, context, store) {
                     }
                     return;
                 }
+                if (action === "confirm-delete") {
+                    if (!recordId) throw new Error("No record ID.");
+                    const editor = container.querySelector("#fl-entry-editor");
+                    if (editor) editor.close();
+                    const fresh = buildFreshViewData(activeSource, activeContext);
+                    const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
+                    container.insertAdjacentHTML("beforeend", renderDeleteConfirm(record ? record.title : recordId, recordId));
+                    const confirm = container.querySelector("#fl-delete-confirm");
+                    if (confirm) {
+                        if (typeof confirm.showModal === "function") confirm.showModal();
+                        confirm.addEventListener("close", () => confirm.remove(), { once: true });
+                    }
+                    return;
+                }
                 if (action === "delete-entry") {
                     if (!recordId) throw new Error("No record ID.");
                     const fresh = buildFreshViewData(activeSource, activeContext);
                     const record = fresh ? fresh.records.find(r => String(r.id) === recordId) : null;
                     container.insertAdjacentHTML("beforeend", renderDeleteConfirm(record ? record.title : recordId, recordId));
+                    const confirm = container.querySelector("#fl-delete-confirm");
+                    if (confirm) {
+                        if (typeof confirm.showModal === "function") confirm.showModal();
+                        confirm.addEventListener("close", () => confirm.remove(), { once: true });
+                    }
                     return;
                 }
                 if (action === "execute-delete") {

@@ -662,15 +662,19 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
     const sourceChanged = options.sourceFingerprint !== undefined && options.sourceFingerprint !== memory.sourceFingerprint;
     if (memory.modelVersion === MEMORY_MODEL_VERSION) {
         const legacySummaries = summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION);
-        const rebuilt = buildIncrementalMemorySummaries(memory.summaries, nextClaims, {
-            sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, now: options.now
-        });
+        const deterministicPrevious = summaries.filter(summary => !isModelGeneratedSummary(summary));
+        const preservedModelGenerated = preserveModelGeneratedSummaries(memory.summaries, nextClaims, identity);
+        const rebuilt = preservedModelGenerated.length
+            ? { summaries: [], changedIds: [], removedIds: [] }
+            : buildIncrementalMemorySummaries(deterministicPrevious, nextClaims, {
+                sourceFingerprint: options.sourceFingerprint ?? memory.sourceFingerprint, now: options.now
+            });
         const retainedLegacy = legacySummaries.map(summary => {
             const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
             return { ...summary, claimIds,
                 ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
         }).filter(summary => summary.claimIds.length);
-        summaries = [...retainedLegacy, ...rebuilt.summaries];
+        summaries = [...retainedLegacy, ...rebuilt.summaries, ...preservedModelGenerated];
         summariesToRegenerate.push(...new Set([...rebuilt.changedIds, ...rebuilt.removedIds]));
     }
     return {
@@ -684,6 +688,76 @@ export function reconcileConversationMemory(memory, currentSources, options = {}
         removedClaimIds, changedClaimIds, summariesToRegenerate, sourceChanged,
         needsRegeneration: sourceChanged || removedClaimIds.length > 0 || changedClaimIds.length > 0 || summariesToRegenerate.length > 0
     };
+}
+
+export function isModelGeneratedSummary(summary) {
+    return Boolean(summary && typeof summary.id === "string" && summary.id.startsWith("memory-summary:") &&
+        summary.modelVersion === MEMORY_MODEL_VERSION && summary.key === undefined);
+}
+
+function summaryRangeKey(range) {
+    return JSON.stringify([range.messageId, range.sourceHash, range.chatId, range.branchId, range.start, range.end]);
+}
+
+/**
+ * Preserves model-generated hierarchy summaries (id "memory-summary:*" with no
+ * deterministic key/partIndex) whose claims all survive erasure or
+ * reconciliation and whose source ranges, parent links and content hashes
+ * remain valid. Prunes any summary whose claims or ancestors were removed and
+ * cascade-removes orphaned children. Deterministic summaries (with a key and
+ * partIndex) are intentionally left to buildIncrementalMemorySummaries.
+ */
+export function preserveModelGeneratedSummaries(summaries, survivingClaims, identity) {
+    const survivingIds = new Set((Array.isArray(survivingClaims) ? survivingClaims : [])
+        .map(claim => claim.id).filter(Boolean));
+    const claimRefs = [];
+    for (const claim of Array.isArray(survivingClaims) ? survivingClaims : []) {
+        for (const group of claim.supportGroups || []) for (const ref of group) claimRefs.push(ref);
+    }
+    const validRefKeys = new Set(claimRefs.map(summaryRangeKey));
+    const modelGenerated = [];
+    for (const summary of Array.isArray(summaries) ? summaries : []) {
+        if (isModelGeneratedSummary(summary)) modelGenerated.push(summary);
+    }
+    const byId = new Map(modelGenerated.map(summary => [summary.id, summary]));
+    const expectedParent = { scene: "chapter", chapter: "arc", arc: "volume" };
+    const selfValid = new Set();
+    for (const summary of modelGenerated) {
+        if (!Array.isArray(summary.claimIds) || !summary.claimIds.length ||
+            !summary.claimIds.every(id => survivingIds.has(id))) continue;
+        if (!Array.isArray(summary.sourceRanges) || !summary.sourceRanges.length) continue;
+        let rangesValid = true;
+        for (const range of summary.sourceRanges) {
+            if (!range || typeof range.messageId !== "string" || !range.messageId ||
+                typeof range.sourceHash !== "string" || !range.sourceHash ||
+                range.chatId !== identity.chatId || range.branchId !== identity.branchId ||
+                !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+                range.start < 0 || range.end <= range.start || !Number.isSafeInteger(range.sourceOrdinal) ||
+                !validRefKeys.has(summaryRangeKey(range))) {
+                rangesValid = false; break;
+            }
+        }
+        if (!rangesValid) continue;
+        const expectedHash = JSON.stringify({ text: summary.text, sourceRanges: summary.sourceRanges, parentId: summary.parentId || null });
+        if (typeof summary.contentHash !== "string" || summary.contentHash !== expectedHash) continue;
+        selfValid.add(summary.id);
+    }
+    const preserved = new Set(selfValid);
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const id of [...preserved]) {
+            const summary = byId.get(id);
+            if (!summary || !summary.parentId) continue;
+            const parent = byId.get(summary.parentId);
+            if (!parent || !preserved.has(parent.id)) { preserved.delete(id); changed = true; continue; }
+            if (expectedParent[summary.kind] !== parent.kind ||
+                !summary.claimIds.every(childId => parent.claimIds.includes(childId))) {
+                preserved.delete(id); changed = true;
+            }
+        }
+    }
+    return modelGenerated.filter(summary => preserved.has(summary.id));
 }
 
 function normalizeEvidenceQuote(quote) {
@@ -820,18 +894,22 @@ export async function eraseMemoryClaims(memory, claimIds, options = {}) {
     const knowledgeErasure = memory.knowledgePlane
         ? await eraseKnowledgeRecords(memory.knowledgePlane, { claimIds: [...selected] }) : null;
     const survivingIds = new Set(retained.map(claim => claim.id));
+    const deterministicPrevious = memory.summaries.filter(summary => !isModelGeneratedSummary(summary));
+    const legacySummaries = deterministicPrevious.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION);
+    const preservedModelGenerated = preserveModelGeneratedSummaries(memory.summaries, retained, memory.identity);
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
         ? [
-            ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
-                .map(summary => {
-                    const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
-                    return { ...summary, claimIds,
-                        ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
-                })
-                .filter(summary => summary.claimIds.length),
-            ...buildIncrementalMemorySummaries(memory.summaries, retained, {
+            ...legacySummaries.map(summary => {
+                const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
+                return { ...summary, claimIds,
+                    ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+            }).filter(summary => summary.claimIds.length),
+            // When model-generated hierarchy summaries survive, they are preserved
+            // as-is and deterministic summaries are not regenerated on top of them.
+            ...(preservedModelGenerated.length ? [] : buildIncrementalMemorySummaries(deterministicPrevious, retained, {
                 sourceFingerprint: memory.sourceFingerprint, now: options.now
-            }).summaries
+            }).summaries),
+            ...preservedModelGenerated
         ]
         : memory.summaries.map(summary => {
             const claimIds = summary.claimIds.filter(id => survivingIds.has(id));
@@ -860,18 +938,20 @@ export async function applyMemoryErasureLedger(memory, ledger) {
     const retained = memory.claims.filter((claim, index) =>
         !erased.has(hashes[index]) && !evidenceHashes[index].some(hash => erasedEvidence.has(hash)));
     const ids = new Set(retained.map(claim => claim.id));
+    const deterministicPrevious = memory.summaries.filter(summary => !isModelGeneratedSummary(summary));
+    const legacySummaries = deterministicPrevious.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION);
+    const preservedModelGenerated = preserveModelGeneratedSummaries(memory.summaries, retained, memory.identity);
     const summaries = memory.modelVersion === MEMORY_MODEL_VERSION
         ? [
-            ...memory.summaries.filter(summary => summary.modelVersion !== MEMORY_MODEL_VERSION)
-                .map(summary => {
-                    const claimIds = summary.claimIds.filter(id => ids.has(id));
-                    return { ...summary, claimIds,
-                        ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
-                })
-                .filter(summary => summary.claimIds.length),
-            ...buildIncrementalMemorySummaries(memory.summaries, retained, {
+            ...legacySummaries.map(summary => {
+                const claimIds = summary.claimIds.filter(id => ids.has(id));
+                return { ...summary, claimIds,
+                    ...(claimIds.length !== summary.claimIds.length ? { projectionMode: "claims" } : {}) };
+            }).filter(summary => summary.claimIds.length),
+            ...(preservedModelGenerated.length ? [] : buildIncrementalMemorySummaries(deterministicPrevious, retained, {
                 sourceFingerprint: memory.sourceFingerprint
-            }).summaries
+            }).summaries),
+            ...preservedModelGenerated
         ]
         : memory.summaries.map(summary => {
             const claimIds = summary.claimIds.filter(id => ids.has(id));

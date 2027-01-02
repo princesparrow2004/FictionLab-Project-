@@ -165,7 +165,7 @@ export function renderConversationMemoryMarkup(state) {
 
     const execution = state.execution || { state: "idle", progress: null, error: null };
     const automaticEnabled = state.automaticGeneration !== false;
-    const canGenerate = state.identity?.valid && Boolean(state.profileSupported);
+    const canGenerate = state.identity?.valid && Boolean(state.profileSupported) && state.status === "ready";
     const busy = state.status === "loading" || state.busy === true;
 
     let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' memory entries · ' +
@@ -230,6 +230,10 @@ export function createConversationMemoryController({ getContext, store, onStatus
     let state = { status: "loading", identity: null, memory: null, sources: [], error: "", notice: "", execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: false, busy: false };
     let busy = false, render = () => {}, refreshEpoch = 0, operationEpoch = 0;
     let pollTimer = null, pollEpoch = 0, statusEpoch = 0, selectionEpoch = 0;
+    // The identity this controller last loaded for. Used to detect chat switches
+    // in load() even when state.identity has not yet been published (for example
+    // after a direct forceGenerateMemories() call without a preceding load()).
+    let lastIdentity = resolveConversationMemoryIdentity(getContext() || {});
     const resolvedPollIntervalMs = Number.isFinite(Number(pollIntervalMs)) && Number(pollIntervalMs) > 0
         ? Number(pollIntervalMs) : 1000;
     const identityNow = () => resolveConversationMemoryIdentity(getContext() || {});
@@ -247,7 +251,7 @@ export function createConversationMemoryController({ getContext, store, onStatus
         return state;
     };
     async function collectReadOnlySources(identity) {
-        return collectConversationSources(structuredClone(getContext().chat || []), identity);
+        return collectConversationSources(structuredClone(getContext().chat || []), identity, getContext());
     }
     async function readCurrent(identity) {
         const result = await store.read(identity);
@@ -325,8 +329,17 @@ export function createConversationMemoryController({ getContext, store, onStatus
         // stale load restore the previous profile's supported state.
         const selectionAtStart = selectionEpoch;
         if (!identity.valid) return publish({ status: "identity-unavailable", identity, error: identity.error });
+        // Detect a chat switch using the last loaded identity (state.identity may
+        // still be null when forceGenerateMemories() is called without load()).
+        const previousIdentity = lastIdentity;
+        lastIdentity = identity;
+        // Switching to a different chat must not leak a terminal execution state
+        // (failed/completed) from the previous chat into the new chat's UI.
+        const execution = previousIdentity && previousIdentity.valid && previousIdentity.storageKey !== identity.storageKey
+            ? { state: "idle", progress: null, error: null, diagnostic: null }
+            : state.execution;
         publish({ status: "loading", identity, memory: null, sources: [], error: "", notice: "",
-            execution: state.execution, automaticGeneration: state.automaticGeneration, profileSupported: profileSupportedNow() });
+            execution, automaticGeneration: state.automaticGeneration, profileSupported: profileSupportedNow() });
         try {
             const [loaded, collected] = await Promise.all([readCurrent(identity), collectReadOnlySources(identity)]);
             if (epoch !== refreshEpoch || selectionEpoch !== selectionAtStart || !isCurrent(identity)) return { status: "stale-chat" };
@@ -519,16 +532,25 @@ export function createConversationMemoryController({ getContext, store, onStatus
                 publish({ ...state, busy: false, notice: "Memory generation queued. Check the generation status above for progress.",
                     execution: { state: "queued", progress: null, error: null } });
             } else if (result.status === "deduplicated") {
+                // A stale terminal state from a previous attempt must not block
+                // refreshExecutionStatus from observing the live in-progress job.
+                const execution = TERMINAL_EXECUTION_STATES.has(state.execution.state)
+                    ? { state: "idle", progress: null, error: null, diagnostic: null }
+                    : state.execution;
                 publish({ ...state, busy: false, notice: "A memory generation is already in progress for this conversation.",
-                    execution: state.execution });
+                    execution });
             }
             await refreshExecutionStatus(identity);
-            publish({ ...state, busy: false, notice: result.status === "queued"
-                ? "Memory generation queued. Check the generation status above for progress."
-                : result.status === "deduplicated"
-                ? "A memory generation is already in progress for this conversation."
-                : "Memory generation request completed: " + result.status,
-                execution: state.execution });
+            // If the refreshed status is already terminal, preserve the cleared
+            // notice instead of re-publishing the in-progress banner.
+            const refreshedTerminal = TERMINAL_EXECUTION_STATES.has(state.execution.state);
+            const notice = refreshedTerminal ? "" :
+                result.status === "queued"
+                    ? "Memory generation queued. Check the generation status above for progress."
+                    : result.status === "deduplicated"
+                    ? "A memory generation is already in progress for this conversation."
+                    : "Memory generation request completed: " + result.status;
+            publish({ ...state, busy: false, notice, execution: state.execution });
             startStatusPolling(identity);
             return result;
         } catch (error) {

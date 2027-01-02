@@ -180,13 +180,14 @@ function validateRecordType(value) {
     }
     return value;
 }
-function normalizeEditableRecord(raw, blueprint, isNew = false) {
+function normalizeEditableRecord(raw, blueprint, isNew = false, validIds = null) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         throw new Error("scenario record must be an object.");
     }
     checkUnsafeKeys(raw, "record");
     const ids = blueprintIds(blueprint);
-    const allIds = new Set(ids);
+    const allIds = new Set(ids.keys());
+    if (validIds) for (const id of validIds) allIds.add(id);
     // For new records, the ID is generated; for edits, the ID must exist.
     const id = isNew ? String(raw.id ?? crypto.randomUUID?.() ?? fallbackUuid()).trim()
         : String(raw.id ?? "").trim();
@@ -254,17 +255,25 @@ function validateScenarioEdits(edits, blueprint) {
         throw new Error("unsupported scenarioEdits schema version: " + edits.schemaVersion);
     }
     const ids = blueprintIds(blueprint);
+    const addedIds = new Set((edits.added || []).map(item => String(item?.id ?? "")).filter(Boolean));
     const out = { schemaVersion: SCENARIO_EDITS_SCHEMA_VERSION, overrides: {}, added: [], deleted: [], metadata: {} };
+
+    // Overrides: keyed by original record ID, partial modifications. Added
+    // (custom) records may also carry overrides while they remain in `added`.
+    const validOverrideIds = new Set([...ids.keys(), ...addedIds]);
 
     // Overrides: keyed by original record ID, partial modifications.
     if (edits.overrides !== undefined) {
         if (!isObject(edits.overrides)) throw new Error("scenarioEdits.overrides must be an object.");
         for (const [recordId, patch] of Object.entries(edits.overrides)) {
-            if (!ids.has(recordId)) throw new Error("scenarioEdits override references unknown record ID: " + recordId);
+            if (!validOverrideIds.has(recordId)) throw new Error("scenarioEdits override references unknown record ID: " + recordId);
             if (patch && typeof patch === "object" && !Array.isArray(patch)) {
                 const normalized = {};
                 if (Object.hasOwn(patch, "title")) normalized.title = String(patch.title).trim();
-                if (Object.hasOwn(patch, "type")) validateRecordType(patch.type);
+                if (Object.hasOwn(patch, "type")) {
+                    validateRecordType(patch.type);
+                    normalized.type = patch.type;
+                }
                 if (Object.hasOwn(patch, "description")) normalized.description = String(patch.description);
                 if (Object.hasOwn(patch, "content")) normalized.content = String(patch.content);
                 if (Object.hasOwn(patch, "triggers")) normalized.triggers = normalizeTriggers(patch.triggers);
@@ -295,7 +304,7 @@ function validateScenarioEdits(edits, blueprint) {
         if (!Array.isArray(edits.added)) throw new Error("scenarioEdits.added must be an array.");
         const newIds = new Set();
         for (const raw of edits.added) {
-            const record = normalizeEditableRecord(raw, blueprint, true);
+            const record = normalizeEditableRecord(raw, blueprint, true, addedIds);
             if (newIds.has(record.id)) throw new Error("scenarioEdits contains duplicate added record ID: " + record.id);
             newIds.add(record.id);
             out.added.push(record);
@@ -309,7 +318,7 @@ function validateScenarioEdits(edits, blueprint) {
         for (const rawId of edits.deleted) {
             const id = String(rawId).trim();
             if (!id) continue;
-            if (!ids.has(id)) throw new Error("scenarioEdits deleted references unknown record ID: " + id);
+            if (!ids.has(id) && !addedIds.has(id)) throw new Error("scenarioEdits deleted references unknown record ID: " + id);
             if (deletedSet.has(id)) continue;
             deletedSet.add(id);
             out.deleted.push(id);
@@ -407,6 +416,20 @@ export function editScenarioEntry(state, recordId, changes, blueprint) {
     if (!id) throw new Error("A record ID is required.");
     const edits = getScenarioEdits(state, blueprint);
     const ids = blueprintIds(blueprint);
+    const addedIds = new Set((edits.added || []).map(p => String(p.id)).filter(Boolean));
+    const validIds = new Set([...ids.keys(), ...addedIds]);
+    // Added (custom) records are maintained directly in scenarioEdits.added.
+    const addedIndex = (edits.added || []).findIndex(p => String(p.id) === id);
+    if (addedIndex >= 0) {
+        checkUnsafeKeys(changes, "edit changes");
+        const merged = { ...edits.added[addedIndex], ...changes };
+        if (merged.id && String(merged.id) !== id) throw new Error("Record ID is immutable and cannot be changed.");
+        const normalized = normalizeEditableRecord(merged, blueprint, false, validIds);
+        const next = { ...clone(state), scenarioEdits: clone(edits) };
+        next.scenarioEdits.added = clone(next.scenarioEdits.added);
+        next.scenarioEdits.added[addedIndex] = normalized;
+        return applyPlaythroughStatePatch(next, { scenarioEdits: next.scenarioEdits }, blueprint).state;
+    }
     if (!ids.has(id)) throw new Error("Unknown record ID: " + id);
     // If the record was deleted, un-delete it first.
     next: for (let i = 0; i < (edits.deleted || []).length; i++) {
@@ -431,7 +454,8 @@ export function deleteScenarioEntry(state, recordId, blueprint) {
     if (!id) throw new Error("A record ID is required.");
     const edits = getScenarioEdits(state, blueprint);
     const ids = blueprintIds(blueprint);
-    if (!ids.has(id)) throw new Error("Unknown record ID: " + id);
+    const addedIds = new Set((edits.added || []).map(p => String(p.id)).filter(Boolean));
+    if (!ids.has(id) && !addedIds.has(id)) throw new Error("Unknown record ID: " + id);
     const next = { ...clone(state), scenarioEdits: clone(edits) };
     next.scenarioEdits.overrides = clone(next.scenarioEdits.overrides);
     next.scenarioEdits.added = clone(next.scenarioEdits.added);

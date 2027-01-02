@@ -138,6 +138,7 @@ function mergeTombstones(identity, ledgers, revision, now) {
             const current = merged.get(item.claimHash) || { claimHash: item.claimHash, sourceHashes: [] };
             current.sourceHashes = [...new Set([...current.sourceHashes, ...(item.sourceHashes || [])])];
             current.evidenceHashes = [...new Set([...(current.evidenceHashes || []), ...(item.evidenceHashes || [])])];
+            if (item.knowledgeScope !== undefined) current.knowledgeScope = item.knowledgeScope;
             merged.set(item.claimHash, current);
         }
     }

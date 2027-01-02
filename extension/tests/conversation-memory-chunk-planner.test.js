@@ -238,3 +238,24 @@ test("unpaired UTF-16 surrogates and a code point larger than the bound fail exp
     await assert.rejects(planConversationMemoryChunks([source("bad", "\uD800")], identity, "fp"), error => error.code === "invalid-unicode");
     await assert.rejects(planConversationMemoryChunks([source("large", "😀")], identity, "fp", { maxPromptCharacters: 180 }), error => error.code === "message-too-large");
 });
+
+test("eighty long prior claims fit the default 12000-character budget and are trimmed", async () => {
+    const longText = "x".repeat(400);
+    const priorClaims = Array.from({ length: 80 }, (_, index) => ({
+        id: "prior-" + index, kind: "fact",
+        text: "Prior claim " + index + ": " + longText,
+        sceneKey: "scene-" + index, chapterKey: "chapter-" + index
+    }));
+    const sources = [source("m1", "Mira holds the silver key.")];
+    // 80 long claims far exceed the default budget; planning must still succeed
+    // by trimming the oldest claims rather than throwing message-too-large.
+    const planned = await planConversationMemoryChunks(sources, identity, "fp", { priorClaims });
+    assert.ok(planned.manifest.chunks.length >= 1, "planning must succeed with many prior claims");
+    assert.equal(planned.manifest.limits.maxPromptCharacters, 12000);
+    assert.equal(typeof planned.manifest.priorClaimsHash, "string");
+    // Re-planning the same input is deterministic: the manifest hashes the exact
+    // trimmed priorClaims embedded in every chunk prompt.
+    const repeated = await planConversationMemoryChunks(sources, identity, "fp", { priorClaims });
+    assert.equal(repeated.manifest.priorClaimsHash, planned.manifest.priorClaimsHash);
+    assert.ok(JSON.stringify(priorClaims).length > 6000, "fixture exercises the prior-claims budget");
+});

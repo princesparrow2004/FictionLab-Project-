@@ -7,7 +7,7 @@ import { MEMORY_CHUNK_PIPELINE_VERSION } from "./conversation-memory-chunk-worke
 import { reconcileDialogueSources } from "./conversation-memory-dialogue.js";
 
 const MEMORY_EVENTS = [
-    "CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED",
+    "CHAT_CHANGED", "GROUP_CHAT_CHANGED", "CHAT_CREATED", "CHAT_LOADED",
     "MESSAGE_SENT", "MESSAGE_RECEIVED", "MESSAGE_EDITED", "MESSAGE_UPDATED",
     "MESSAGE_DELETED", "MESSAGE_SWIPED", "MESSAGE_SWIPE_DELETED"
 ];
@@ -169,6 +169,17 @@ export function createConversationMemoryRuntime(options = {}) {
         if (!identity.valid) throw new Error(identity.error || "A valid chat and branch identity is required.");
         if (!Array.isArray(context.chat)) throw new Error("Chat transcript is unavailable.");
         const collected = await collectConversationSources(context.chat, identity, context);
+        // Persist newly assigned fictionlabMemorySourceIds when message provenance
+        // changed, mirroring processCurrentChat so source IDs survive across hosts.
+        if (collected.provenanceChanged && typeof context.saveChat === "function") {
+            const persistContext = getContext();
+            const persistIdentity = currentIdentity(persistContext);
+            if (!persistIdentity.valid || persistIdentity.storageKey !== identity.storageKey ||
+                !Array.isArray(persistContext.chat)) {
+                throw new Error(persistIdentity?.error || "Chat identity unavailable before persisting provenance.");
+            }
+            await persistContext.saveChat();
+        }
         if (!jobs) throw new Error("Memory job store is unavailable.");
         // Invalidate any terminal jobs for this fingerprint so a forced
         // regeneration can enqueue a fresh pending job. Active in-flight work

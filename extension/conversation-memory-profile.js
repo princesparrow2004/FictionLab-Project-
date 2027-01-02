@@ -1,5 +1,5 @@
 import { validateGroundedMemoryClaims } from "./conversation-memory.js";
-import { validateStructuredMemoryClaims } from "./conversation-memory-structured.js";
+import { validateStructuredMemoryClaims, computeStructuredClaimId } from "./conversation-memory-structured.js";
 import { validateProposedKnowledgeRecords, KNOWLEDGE_LIMITS } from "./conversation-memory-knowledge.js";
 import { sha256Hex } from "./runtime-contract.js";
 
@@ -84,7 +84,7 @@ function normalizeGenerationSettings(input = {}) {
         repetitionPenalty: number("repetitionPenalty", 1, 0, 3),
         frequencyPenalty: number("frequencyPenalty", 0, -2, 2),
         presencePenalty: number("presencePenalty", 0, -2, 2),
-        maxTokens: number("maxTokens", 600, 16, 1000000, true),
+        maxTokens: number("maxTokens", DEFAULT_MEMORY_GENERATION_SETTINGS.maxTokens, 16, 1000000, true),
         reasoningMode: ["auto", "none", "low", "medium", "high"].includes(String(source.reasoningMode).toLowerCase())
             ? String(source.reasoningMode).toLowerCase() : "auto",
         geminiSafetyMode: ["default", "block-none", "off"].includes(String(source.geminiSafetyMode).toLowerCase())
@@ -352,41 +352,53 @@ Knowledge transition proposal shape:
 Every claimId must identify a claim in this same response. The acquisition descriptor may cite source evidence from any message in the canonical source snapshot, including earlier chunks; it only identifies a persisted candidate and does not prove acquisition or grant knowledge. Support groups are optional provider metadata listing source message IDs; the adapter derives all identity and provenance fields, including canonical message-level provenance anchors. Do not emit provider IDs, character IDs, record IDs, hashes, chronology, ordinals, statuses, verification flags, receipts, permission flags or delivery/read assertions. Optional hierarchy grouping may be proposed on claims with bounded arcKey and volumeKey strings (maximum 120 characters each). A volumeKey requires an arcKey. These are model-proposed organizational boundaries, not facts; do not infer them from timestamps, chapter names, message counts or arbitrary grouping rules. Omit both keys when no explicit grouping proposal is supported.
 `;
 
-// Keep this stable-ID projection byte-for-byte aligned with validateStructuredMemoryClaims.
+// Keep this stable-ID projection byte-for-byte aligned with
+// validateStructuredMemoryClaims via the shared computeStructuredClaimId helper.
 async function mapProviderKnowledgeClaimReferences(knowledge, proposals, acceptedClaims) {
     const providerToStable = new Map();
     const acceptedIds = new Set(acceptedClaims.map(claim => claim.id));
     for (const proposal of proposals) {
+        // Safely skip malformed or rejected proposals instead of throwing a
+        // TypeError and aborting the whole chunk.
+        if (!proposal || typeof proposal !== "object" || Array.isArray(proposal)) continue;
+        if (typeof proposal.id !== "string" || !proposal.id) continue;
+        if (typeof proposal.text !== "string") continue;
+        if (proposal.subject != null && typeof proposal.subject !== "string") continue;
+        if (proposal.reportedSpeaker != null && typeof proposal.reportedSpeaker !== "string") continue;
+        if (proposal.arcKey != null && typeof proposal.arcKey !== "string") continue;
+        if (proposal.volumeKey != null && typeof proposal.volumeKey !== "string") continue;
+        if (proposal.sceneKey != null && typeof proposal.sceneKey !== "string") continue;
+        if (proposal.chapterKey != null && typeof proposal.chapterKey !== "string") continue;
         const relation = proposal.relation == null ||
             (typeof proposal.relation === "string" && !proposal.relation.trim())
             ? { type: "none", targetClaimId: null }
             : (typeof proposal.relation === "string"
                 ? { type: proposal.relation, targetClaimId: proposal.targetClaimId ?? null }
                 : proposal.relation);
-        const subjectCandidate = proposal.subject == null ? null : proposal.subject.trim();
-        const reportedSpeakerCandidate = proposal.reportedSpeaker == null ? null : proposal.reportedSpeaker.trim();
-        const sceneKeyVal = typeof proposal.sceneKey === "string" && proposal.sceneKey.length <= 120
-            ? proposal.sceneKey.trim() : "";
-        const chapterKeyVal = typeof proposal.chapterKey === "string" && proposal.chapterKey.length <= 120
-            ? proposal.chapterKey.trim() : "";
-        const stableId = "memory-claim:" + await sha256Hex(JSON.stringify({
-            kind: proposal.kind, text: proposal.text.trim().normalize("NFKC").replace(/\s+/g, " "),
-            subjectCandidate: subjectCandidate?.toLocaleLowerCase() || null,
-            reportedSpeakerCandidate: reportedSpeakerCandidate?.toLocaleLowerCase() || null,
-            certainty: ["explicit", "reported", "inferred", "uncertain"].includes(proposal.certainty)
-                ? proposal.certainty : "uncertain",
-            polarity: ["affirmative", "negative", "mixed", "unknown"].includes(proposal.polarity)
-                ? proposal.polarity : "unknown",
-            eventTime: proposal.eventTime ?? null, temporalQualifier: proposal.temporalQualifier ?? null,
-            sceneKey: sceneKeyVal, chapterKey: chapterKeyVal,
-            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
-            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
-            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null }
-        }));
+        const certainty = ["explicit", "reported", "inferred", "uncertain"].includes(proposal.certainty)
+            ? proposal.certainty : "uncertain";
+        const polarity = ["affirmative", "negative", "mixed", "unknown"].includes(proposal.polarity)
+            ? proposal.polarity : "unknown";
         // Skip rejected proposals: their stable IDs are not in acceptedIds, and
         // knowledge records referencing them will resolve to null claimId.
+        const stableId = await computeStructuredClaimId(proposal, {
+            certainty, polarity,
+            eventTime: proposal.eventTime ?? null,
+            temporalQualifier: proposal.temporalQualifier ?? null,
+            sceneKey: typeof proposal.sceneKey === "string" && proposal.sceneKey.length <= 120
+                ? proposal.sceneKey.trim() : null,
+            chapterKey: typeof proposal.chapterKey === "string" && proposal.chapterKey.length <= 120
+                ? proposal.chapterKey.trim() : null,
+            arcKey: proposal.arcKey == null ? null : proposal.arcKey.trim(),
+            volumeKey: proposal.volumeKey == null ? null : proposal.volumeKey.trim(),
+            relation: { type: relation.type, targetClaimId: relation.targetClaimId ?? null },
+            visibility: proposal.visibility === "public" || proposal.visibility === "private" ||
+                proposal.visibility === "rumor" ? proposal.visibility : null,
+            circulationOrigin: typeof proposal.circulationOrigin === "string" ? proposal.circulationOrigin : null,
+            visibilityLocation: typeof proposal.visibilityLocation === "string" ? proposal.visibilityLocation : null
+        });
         if (!acceptedIds.has(stableId)) continue;
-        if (typeof proposal.id !== "string" || providerToStable.has(proposal.id) ||
+        if (providerToStable.has(proposal.id) ||
             (acceptedIds.has(proposal.id) && proposal.id !== stableId)) {
             throw Object.assign(new Error("Provider claim reference mapping is ambiguous or inconsistent."), { code: "invalid-response" });
         }
@@ -1045,7 +1057,7 @@ export function createMemoryProfileAdapter({
                 const prompt = [
                     "Compact only the supplied validated claim segments. Return JSON only with a segments array.",
                     "Return exactly one segment for each input claim, in the same order. Do not add, omit, merge, split or reorder claims.",
-                    "Each output segment must echo claimId, summaryIds, summaryMaterial, sourceRefs, chronology, certainty, polarity, sourceContentStatus, relation, attribution, visibility, circulationOrigin and visibilityLocation exactly.",
+                    "Each output segment must echo claimId, summaryIds, summaryMaterial, sourceRefs, chronology, certainty, polarity, eventTime, temporalQualifier, threadId, sourceContentStatus, relation, attribution, visibility, circulationOrigin and visibilityLocation exactly.",
                     "Only shorten the text field. Do not add facts, causality, chronology, participants, locations, origins, certainty or awareness.",
                     "Do not rewrite verbatim dialogue. No source transcript or evidence quote is supplied.",
                     "Fence: " + fenceHash + " | generation: " + generation,
