@@ -175,7 +175,9 @@
 .fl-memory-claim-head{display:grid;gap:.25rem}
 .fl-memory-status{font-size:.75rem;font-weight:600}
 .fl-memory-status.verified{color:var(--SmartThemeEmColor,#8c8)}
+.fl-memory-status.source-linked{color:var(--SmartThemeEmColor,#8c8)}
 .fl-memory-status.manual{color:var(--SmartThemeQuoteColor,#da9)}
+.fl-memory-status.source-unavailable{color:var(--SmartThemeQuoteColor,#f88)}
 .fl-memory-status.unverified{color:var(--SmartThemeWarningColor,#da9)}
 .fl-memory-claim small{opacity:.8;font-size:.72rem}
 .fl-memory-claim details{margin:.45rem 0}
@@ -191,6 +193,38 @@
 .fl-memory-summaries p{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){.fl-memory-actions{grid-template-columns:minmax(0,1fr)}#fl-memory-content{padding:.4rem}}
 
+/* Story hierarchy summary cards (nested Chapter -> Scene cards) */
+.fl-summary-card{border:1px solid var(--SmartThemeBorderColor,#555);border-radius:.5rem;margin:.5rem 0;min-width:0;overflow-wrap:anywhere;background:var(--SmartThemeBlurTintColor,rgba(0,0,0,0.06))}
+.fl-summary-card > summary{padding:.5rem .65rem;cursor:pointer;font-weight:700;font-size:.82rem;list-style:none;display:flex;align-items:center;gap:.5rem;overflow-wrap:anywhere}
+.fl-summary-card[open]{border-color:var(--SmartThemeBorderColor,#777)}
+.fl-summary-pill{display:inline-block;font-size:.7rem;font-weight:700;padding:.1rem .5rem;border-radius:1rem;border:1px solid var(--SmartThemeBorderColor,#777);background:#141519;color:var(--SmartThemeBodyColor,#eee);white-space:nowrap;flex-shrink:0}
+.fl-summary-title{font-size:.82rem;opacity:.9;flex:1;min-width:0;overflow-wrap:anywhere}
+.fl-summary-badge{font-size:.7rem;opacity:.8;padding:.05rem .4rem;border-radius:.3rem;background:rgba(0,0,0,0.25);flex-shrink:0}
+.fl-summary-children{margin:.4rem 0 0;padding-left:.75rem;border-left:2px solid var(--SmartThemeBorderColor,#444);min-width:0}
+.fl-summary-threads{margin:.35rem 0 0}
+.fl-summary-threads strong{display:block;font-size:.7rem;opacity:.75;margin-bottom:.15rem;text-transform:uppercase;letter-spacing:.05em}
+.fl-summary-threads ul{margin:0;padding-left:1.1rem;font-size:.78rem;overflow-wrap:anywhere}
+.fl-summary-threads li{margin:.1rem 0}
+
+/* Structured summary chips (location, cast, open threads) */
+.fl-memory-chips{display:flex;flex-wrap:wrap;gap:.3rem;margin:.35rem 0 0}
+.fl-memory-chip{display:inline-flex;align-items:center;gap:.3rem;font-size:.72rem;padding:.12rem .5rem;border-radius:1rem;border:1px solid var(--SmartThemeBorderColor,#555);background:#141519;color:var(--SmartThemeBodyColor,#eee);white-space:nowrap;overflow-wrap:anywhere;flex-shrink:0}
+.fl-chip-location,.fl-chip-cast,.fl-chip-threads{border-color:var(--SmartThemeBorderColor,#777)}
+
+/* Claim kind filter bar */
+.fl-memory-filter-bar{display:flex;flex-wrap:wrap;gap:.3rem;margin:.5rem 0 0}
+.fl-memory-filter-chip{display:inline-flex;align-items:center;justify-content:center;gap:.3rem;min-height:2rem;padding:.15rem .65rem;font-size:.78rem;border:1px solid var(--SmartThemeBorderColor,#555);border-radius:1rem;background:#141519;color:var(--SmartThemeBodyColor,#eee);cursor:pointer;white-space:nowrap;overflow-wrap:anywhere}
+.fl-memory-filter-chip.fl-memory-filter-active{background:var(--SmartThemeEmColor,#8c8);color:#000;border-color:var(--SmartThemeEmColor,#8c8)}
+.fl-memory-filter-chip:disabled{opacity:.6;cursor:not-allowed}
+
+/* About details and claim edit details */
+.fl-memory-about{margin:.65rem 0;padding:.55rem;border:1px solid var(--SmartThemeBorderColor,#555);border-radius:.45rem;background:rgba(0,0,0,0.25);font-size:.74rem;opacity:.85}
+.fl-memory-about summary{padding:.35rem .65rem;cursor:pointer;font-weight:700;list-style:none;font-size:.8rem}
+.fl-memory-about p{margin:.3rem 0 0;overflow-wrap:anywhere}
+.fl-memory-claim-edit{margin:.4rem 0 0;padding:.45rem .55rem;border-top:1px solid var(--SmartThemeBorderColor,#555);background:rgba(0,0,0,0.15)}
+.fl-memory-claim-edit summary{cursor:pointer;padding:.3rem 0;font-size:.78rem;list-style:none}
+.fl-memory-claim-edit ul{margin:.25rem 0 0;padding-left:1.2rem;font-size:.74rem;overflow-wrap:anywhere}
+.fl-memory-claim-edit ul li{margin:.15rem 0}
 
 /* Independent Conversation Memory profile controls */
 .fl-memory-profile {
@@ -308,7 +342,6 @@
 .fl-character-card:focus-within { outline: 2px solid var(--SmartThemeEmColor, #8c8); outline-offset: -2px; }
 
 .fl-lore-grid { display: flex; flex-direction: column; gap: 0.4rem; padding: 0.5rem; min-width: 0; }
-.fl-lore-card { border: 1px solid var(--SmartThemeBorderColor, #555); border-radius: 0.45rem; overflow: hidden; min-width: 0; }
 .fl-lore-summary { padding: 0.5rem 0.65rem; cursor: pointer; font-weight: 700; font-size: 0.85rem; list-style: none; overflow-wrap: anywhere; }
 .fl-lore-summary::-webkit-details-marker { display: none; }
 .fl-lore-body { padding: 0.55rem 0.65rem; font-size: 0.8rem; overflow-wrap: anywhere; border-top: 1px solid var(--SmartThemeBorderColor, #555); }

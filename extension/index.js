@@ -2027,8 +2027,33 @@ if (typeof globalThis.jQuery === "function") {
             }
         });
         conversationMemoryProfileAdapter = profileAdapter;
+        const INJECTION_SETTING_DEFAULTS = { memoryMaxPromptTokens: 1200, memoryRecentWindow: 8, memoryExtractGreeting: false, memoryCompactionEnabled: false };
+        const injectionSettingsAdapter = Object.freeze({
+            ...profileAdapter,
+            getInjectionSettings() {
+                const s = getExtensionSettings();
+                return {
+                    memoryMaxPromptTokens: Number.isFinite(Number(s.memoryMaxPromptTokens)) ? Math.min(8000, Math.max(0, Number(s.memoryMaxPromptTokens))) : INJECTION_SETTING_DEFAULTS.memoryMaxPromptTokens,
+                    memoryRecentWindow: Number.isFinite(Number(s.memoryRecentWindow)) ? Math.min(40, Math.max(2, Number(s.memoryRecentWindow))) : INJECTION_SETTING_DEFAULTS.memoryRecentWindow,
+                    memoryExtractGreeting: s.memoryExtractGreeting === true,
+                    memoryCompactionEnabled: s.memoryCompactionEnabled === true
+                };
+            },
+            saveInjectionSettings(values = {}) {
+                const s = getExtensionSettings();
+                if (Number.isFinite(values.memoryMaxPromptTokens)) s.memoryMaxPromptTokens = Math.min(8000, Math.max(0, Number(values.memoryMaxPromptTokens)));
+                if (Number.isFinite(values.memoryRecentWindow)) s.memoryRecentWindow = Math.min(40, Math.max(2, Number(values.memoryRecentWindow)));
+                if (typeof values.memoryExtractGreeting === "boolean") s.memoryExtractGreeting = values.memoryExtractGreeting === true;
+                if (typeof values.memoryCompactionEnabled === "boolean") s.memoryCompactionEnabled = values.memoryCompactionEnabled === true;
+                const ctx = getContext();
+                const save = ctx.saveSettingsDebounced || globalThis.saveSettingsDebounced;
+                if (typeof save === "function") save.call(ctx);
+                return injectionSettingsAdapter.getInjectionSettings();
+            }
+        });
+        conversationMemoryProfileAdapter = injectionSettingsAdapter;
         const memoryWorker = createConversationMemoryWorker({
-            getContext, store: memoryStore, jobs: memoryJobs, chunkStore: memoryChunks, profileAdapter,
+            getContext, store: memoryStore, jobs: memoryJobs, chunkStore: memoryChunks, profileAdapter: injectionSettingsAdapter,
             getRuntimeSettings: () => profileAdapter.getRuntimeSettings(),
             onError: (_error, detail) => console.warn("[FictionLab] Memory extraction worker:", detail?.code || "worker-error")
         });
@@ -2047,10 +2072,10 @@ if (typeof globalThis.jQuery === "function") {
         memoryRuntime.start();
         const memoryPanel = document.getElementById("fl-memory-panel");
         if (memoryPanel) {
-            mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), profileAdapter);
+            mountMemoryProfileUI(document.getElementById("fl-memory-profile-settings"), injectionSettingsAdapter);
             memoryController = mountConversationMemoryUI({
                 root: memoryPanel, getContext, store: memoryStore, runtime: memoryRuntime,
-                profileAdapter,
+                profileAdapter: injectionSettingsAdapter,
                 onAutomaticGenerationChange: (enabled) => {
                     memoryRuntime.setAutomaticGenerationSetting(enabled);
                 }

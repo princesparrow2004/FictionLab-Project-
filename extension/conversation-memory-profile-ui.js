@@ -13,6 +13,15 @@ const FIELDS = [
     ["maxTokens", "Maximum response tokens", 16, 1000000, 16]
 ];
 
+const INJECTION_DEFAULTS = {
+    memoryMaxPromptTokens: 1200,
+    memoryRecentWindow: 8,
+    memoryExtractGreeting: false,
+    memoryCompactionEnabled: false
+};
+
+let injectionValues = { ...INJECTION_DEFAULTS };
+
 export function mountMemoryProfileUI(root, adapter) {
     if (!root || !adapter) throw new Error("Memory profile UI requires a root element and adapter.");
     root.innerHTML = `
@@ -62,6 +71,17 @@ export function mountMemoryProfileUI(root, adapter) {
                 <p>Lease duration must exceed the provider timeout. Limits are persisted independently from Memory sampler settings and are applied to new extraction generations.</p>
                 <button type="button" class="menu_button" data-memory-save-runtime>Save Memory Runtime Settings</button>
             </details>
+            <details>
+                <summary>Memory prompt injection settings</summary>
+                <div class="fl-memory-sampler-grid">
+                    <label>Max memory prompt tokens <input type="number" data-memory-injection="memoryMaxPromptTokens" min="0" max="8000" step="100" /></label>
+                    <label>Recent verbatim turns kept <input type="number" data-memory-injection="memoryRecentWindow" min="2" max="40" step="1" /></label>
+                    <label>Extract opening greeting (advanced) <input type="checkbox" data-memory-injection="memoryExtractGreeting" /></label>
+                </div>
+                <label>Experimental prompt compaction <input type="checkbox" data-memory-injection="memoryCompactionEnabled" /></label>
+                <p class="fl-memory-injection-note">Only applies on hosts supporting raw-turn replacement. Off by default on stock SillyTavern.</p>
+                <button type="button" class="menu_button" data-memory-save-injection>Save Memory Injection Settings</button>
+            </details>
         </section>`;
     const select = root.querySelector("[data-memory-profile]");
     const status = root.querySelector("[data-memory-profile-status]");
@@ -72,6 +92,8 @@ export function mountMemoryProfileUI(root, adapter) {
     const saveButton = root.querySelector("[data-memory-save-settings]");
     const runtimeControls = [...root.querySelectorAll("[data-memory-runtime]")];
     const saveRuntimeButton = root.querySelector("[data-memory-save-runtime]");
+    const injectionControls = [...root.querySelectorAll("[data-memory-injection]")];
+    const saveInjectionButton = root.querySelector("[data-memory-save-injection]");
 
 
     function showStatus(message) { status.textContent = String(message || ""); }
@@ -102,6 +124,42 @@ export function mountMemoryProfileUI(root, adapter) {
         for (const control of runtimeControls) control.value = String(runtime[control.dataset.memoryRuntime]);
         const enabled = values.useGenerationParameters !== false;
         for (const control of [...controls, ...settingControls, ...quickModeButtons]) control.disabled = !enabled;
+        renderInjectionSettings();
+    }
+
+    function readInjectionValues() {
+        try {
+            const fetched = adapter.getInjectionSettings?.();
+            if (fetched && typeof fetched === "object") injectionValues = { ...INJECTION_DEFAULTS, ...fetched };
+        } catch { /* fall back to the defaults above */ }
+    }
+
+    function renderInjectionSettings() {
+        readInjectionValues();
+        for (const control of injectionControls) {
+            const key = control.dataset.memoryInjection;
+            if (control.type === "checkbox") control.checked = injectionValues[key] === true;
+            else control.value = String(injectionValues[key] ?? INJECTION_DEFAULTS[key]);
+        }
+    }
+
+    function saveInjectionSettings() {
+        const next = { ...INJECTION_DEFAULTS };
+        for (const control of injectionControls) {
+            const key = control.dataset.memoryInjection;
+            if (control.type === "checkbox") next[key] = control.checked === true;
+            else next[key] = Math.min(8000, Math.max(0, Number(control.value) || INJECTION_DEFAULTS[key]));
+        }
+        next.memoryRecentWindow = Math.min(40, Math.max(2, next.memoryRecentWindow));
+        if (typeof adapter.saveInjectionSettings === "function") adapter.saveInjectionSettings(next);
+        else {
+            // Safe fallback: the plain host adapter does not expose injection
+            // settings persistence. Values are kept in-memory for this session
+            // and will be persisted when the adapter supports saveInjectionSettings.
+        }
+        injectionValues = next;
+        renderInjectionSettings();
+        showStatus("Memory injection settings saved.");
     }
 
     async function refresh() {
@@ -181,6 +239,10 @@ export function mountMemoryProfileUI(root, adapter) {
             for (const control of runtimeControls) control.value = String(settings[control.dataset.memoryRuntime]);
             showStatus("Memory runtime settings saved. New extraction generations will use these values.");
         } catch (error) { showStatus(error?.message || String(error)); }
+    });
+
+    saveInjectionButton?.addEventListener("click", () => {
+        try { saveInjectionSettings(); } catch (error) { showStatus(error?.message || String(error)); }
     });
 
     for (const control of runtimeControls) {

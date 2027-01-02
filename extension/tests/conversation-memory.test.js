@@ -488,7 +488,7 @@ test("manual memory UI renders empty/populated states, grounding labels, summari
     memory.summaries.push({ id: "scene", kind: "scene", claimIds: ["verified", "manual", "unknown"] });
     const html = renderConversationMemoryMarkup({ status: "ready", identity, memory, sources: [] });
     assert.doesNotMatch(html, /Verified evidence span|Manually reviewed|Unverified/); assert.match(html, /Source evidence unavailable/);
-    assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /Scene 1/); assert.doesNotMatch(html, /Scene · scene/);
+    assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img src=x/); assert.match(html, /SCENE 1/); assert.doesNotMatch(html, /Scene · scene/);
     assert.match(html, /public but undocumented ConnectionManagerRequestService/);
     const view = buildConversationMemoryView(memory, identity, []);
     assert.equal(view.groups.fact[0].sourceLabel, "Source deleted — memory entry no longer linked");
@@ -626,11 +626,11 @@ test("memory UI edits, deletion and permanent erasure persist without manual app
     const controller = createConversationMemoryController({ getContext: () => ctx, store });
     await controller.load(); await controller.editClaim("edit", "Alice moved to Oslo.", "relationship");
     let persisted = await store.read(identity);
-    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, undefined);
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "manual");
     assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").kind, "relationship");
     assert.equal(controller.reviewClaim, undefined, "manual review is not part of the memory workflow");
     persisted = await store.read(identity);
-    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, undefined);
+    assert.equal(persisted.record.memory.claims.find(x => x.id === "edit").groundingStatus, "manual");
     await controller.deleteClaim("delete"); persisted = await store.read(identity);
     assert.deepEqual(persisted.record.memory.summaries[0].claimIds, ["edit", "erase"]);
     assert.equal((await store.readLedger(identity)).record.tombstones.length, 0);

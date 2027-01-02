@@ -380,7 +380,7 @@ test("source-attested claims remain distinct from manual verification and retain
     assert.doesNotMatch(markup, /unverified|manually review/i);
     assert.doesNotMatch(markup, /Unverified — source evidence is stale or unavailable/);
     assert.match(markup, /Mira enters the archive, where she discovers a sealed ledger\./);
-    assert.match(markup, /Scene 1/);
+    assert.match(markup, /SCENE 1/);
     assert.doesNotMatch(markup, /memory-summary:scene:/);
     assert.match(markup, /Show full source excerpt \(926 characters\)/);
     assert.match(markup, /Mira entered the archive\. A{900}/);
@@ -546,4 +546,106 @@ test("deduplicated generation refreshes from a stale terminal state to live stat
     await new Promise(resolve => setTimeout(resolve, 150));
     assert.equal(controller.getState().execution.state, "completed", "refreshed to the live terminal state");
     assert.equal(controller.getState().notice, "", "cleared notice is not overwritten by the deduplicated banner");
+});
+
+test("goal and unresolved_thread render in their own kind sections, not Other schema categories", () => {
+    const context = makeContext("kinds", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const support = [{ messageId: "m1", sourceHash: "h1", chatId: identity.chatId, branchId: identity.branchId }];
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "g1", kind: "goal", text: "Reach the tower.", supportGroups: [support] });
+    memory.claims.push({ id: "u1", kind: "unresolved_thread", text: "Who left the key?", supportGroups: [support] });
+    const markup = renderConversationMemoryMarkup({ status: "ready", identity, sources: [], memory,
+        execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: true });
+    assert.match(markup, /Goals \(1\)/);
+    assert.match(markup, /Open threads \(1\)/);
+    assert.match(markup, /Reach the tower\./);
+    assert.match(markup, /Who left the key\?/);
+    assert.doesNotMatch(markup, /Other schema categories/);
+});
+
+test("editClaim sets groundingStatus manual and the edit survives a reload", async () => {
+    const context = makeContext("edit-survive", [{ mes: "Original text.", is_user: true, extra: { fictionlabMemorySourceId: "source-edit" } }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(context.chat, identity, context);
+    const source = collected.sources[0];
+    const support = [{ messageId: source.messageId, sourceHash: source.sourceHash, chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: source.text }];
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "claim-1", kind: "fact", text: "Original text.", groundingStatus: "verified", supportGroups: [support] });
+    let persisted = structuredClone(memory);
+    const store = {
+        async read() { return { status: "valid", record: { revision: 1, memory: structuredClone(persisted) } }; },
+        async write(_id, memory) { persisted = structuredClone(memory); return { revision: 2 }; }
+    };
+    const controller = createConversationMemoryController({ getContext: () => context, store });
+    await controller.load();
+    await controller.editClaim("claim-1", "Edited text.", "fact");
+    assert.equal(persisted.claims[0].groundingStatus, "manual", "groundingStatus must be manual, not deleted");
+    assert.equal(persisted.claims[0].text, "Edited text.");
+    assert.ok(typeof persisted.claims[0].reviewedAt === "string", "reviewedAt must be set");
+    await controller.load();
+    assert.equal(controller.getState().memory.claims[0].groundingStatus, "manual", "manual groundingStatus survives reload");
+});
+
+test("summary card renders location, cast and open-thread chips and escapes HTML in all fields", async () => {
+    const context = makeContext("chips", [{ mes: "x.", is_user: true, extra: { fictionlabMemorySourceId: "chip-src" } }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(context.chat, identity, context);
+    const source = collected.sources[0];
+    const ref = { messageId: source.messageId, sourceHash: source.sourceHash, chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: source.text };
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "c1", kind: "fact", text: "A fact.", supportGroups: [[ref]] });
+    memory.summaries.push({
+        id: "scene-1", kind: "scene", claimIds: ["c1"],
+        title: "The Archive <script>alert(1)</script>",
+        location: "The Vault <script>bad()</script>",
+        namedCharacters: ["Mira", "Kael", "Rona", "Tess", "Jin"],
+        unresolvedThreads: ["Where is the key?", "Who betrayed her?"],
+        text: "A scene summary with <b>markup</b>.",
+        parentId: null
+    });
+    const markup = renderConversationMemoryMarkup({ status: "ready", identity, sources: collected.sources, memory,
+        execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: true });
+    assert.match(markup, /fl-chip-location/);
+    assert.match(markup, /📍 The Vault &lt;script&gt;bad\(\)&lt;\/script&gt;/);
+    assert.match(markup, /fl-chip-cast/);
+    assert.match(markup, /👥 Mira, Kael, Rona, Tess \+ 1/);
+    assert.match(markup, /fl-chip-threads/);
+    assert.match(markup, /⚡ 2 open/);
+    assert.match(markup, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.match(markup, /A scene summary with &lt;b&gt;markup&lt;\/b&gt;\./);
+    assert.doesNotMatch(markup, /<script>/);
+    assert.doesNotMatch(markup, /<b>/);
+});
+
+test("chapter summary nests child Scene cards inside .fl-summary-children", async () => {
+    const context = makeContext("nest", [{ mes: "x.", is_user: true, extra: { fictionlabMemorySourceId: "nest-src" } }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const collected = await collectConversationSources(context.chat, identity, context);
+    const source = collected.sources[0];
+    const ref = { messageId: source.messageId, sourceHash: source.sourceHash, chatId: identity.chatId, branchId: identity.branchId, evidenceQuote: source.text };
+    const memory = createEmptyConversationMemory(identity);
+    memory.claims.push({ id: "c1", kind: "fact", text: "A fact.", supportGroups: [[ref]] });
+    memory.summaries.push({ id: "chapter-1", kind: "chapter", claimIds: ["c1"], title: "Chapter One", text: "chap", parentId: null });
+    memory.summaries.push({ id: "scene-1", kind: "scene", claimIds: ["c1"], title: "Scene One", text: "scene", parentId: "chapter-1" });
+    const markup = renderConversationMemoryMarkup({ status: "ready", identity, sources: collected.sources, memory,
+        execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: true });
+    assert.match(markup, /fl-summary-chapter/);
+    assert.match(markup, /fl-summary-scene/);
+    assert.match(markup, /<div class="fl-summary-children">[\s\S]*?fl-summary-scene/);
+    assert.match(markup, /SCENE 1/);
+    assert.match(markup, /CHAPTER 1/);
+});
+
+test("developer notes are inside a collapsed fl-memory-about details without open attribute", () => {
+    const context = makeContext("about", [{ mes: "x.", is_user: true }]);
+    const identity = resolveConversationMemoryIdentity(context);
+    const markup = renderConversationMemoryMarkup({ status: "ready", identity, sources: [], memory: createEmptyConversationMemory(identity),
+        execution: { state: "idle", progress: null, error: null }, automaticGeneration: true, profileSupported: true });
+    assert.match(markup, /<details class="fl-memory-about">/);
+    assert.doesNotMatch(markup, /<details class="fl-memory-about"[^>]*\bopen\b/);
+    assert.match(markup, /ConnectionManagerRequestService/);
+    assert.match(markup, /About independent memory generation/);
+    assert.doesNotMatch(markup, /<section class="fl-memory-api"/);
+    assert.doesNotMatch(markup, /<p class="fl-memory-explanation"/);
 });

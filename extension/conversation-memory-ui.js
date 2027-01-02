@@ -3,8 +3,16 @@ import {
     resolveConversationMemoryIdentity, validateConversationMemory
 } from "./conversation-memory.js";
 
-const CLAIM_KINDS = ["fact", "event", "promise", "decision", "relationship"];
-const KIND_LABELS = { fact: "Facts", event: "Events", promise: "Promises", decision: "Decisions", relationship: "Relationship changes" };
+const CLAIM_KINDS = ["unresolved_thread", "promise", "decision", "event", "relationship", "goal", "fact"];
+const KIND_LABELS = {
+    unresolved_thread: "Open threads",
+    promise: "Promises",
+    decision: "Decisions",
+    event: "Events",
+    relationship: "Relationship changes",
+    goal: "Goals",
+    fact: "Facts"
+};
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[char]);
@@ -59,23 +67,23 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
         claims,
         groups: Object.fromEntries(CLAIM_KINDS.map(kind => [kind, claims.filter(claim => claim.kind === kind)])),
         unsupported: claims.filter(claim => !CLAIM_KINDS.includes(claim.kind)),
-        summaries: (() => {
+        ...(() => {
             const eligible = new Map(claims.filter(claim => claim.hasCurrentSupportGroup)
                 .map(claim => [claim.id, claim]));
-            const chronological = [...memory.summaries].sort((a, b) => {
-                const ordinal = item => Number.isSafeInteger(item.chronology?.startOrdinal) ? item.chronology.startOrdinal :
-                    Math.min(...(item.sourceRanges || []).map(range => Number.isSafeInteger(range.sourceOrdinal) ? range.sourceOrdinal : 0));
-                return ordinal(a) - ordinal(b) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
-            });
-            const counters = new Map(), labels = new Map();
+            const ordinalOf = item => Number.isSafeInteger(item.chronology?.startOrdinal) ? item.chronology.startOrdinal :
+                Math.min(...(item.sourceRanges || []).map(range => Number.isSafeInteger(range.sourceOrdinal) ? range.sourceOrdinal : 0));
+            const chronological = [...memory.summaries].sort((a, b) =>
+                ordinalOf(a) - ordinalOf(b) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+            const counters = new Map(), ordinals = new Map(), typePills = new Map();
             for (const summary of chronological) {
                 const kind = ["scene", "chapter", "arc", "volume"].includes(summary.kind) ? summary.kind : "summary";
                 const ordinal = (counters.get(kind) || 0) + 1;
                 counters.set(kind, ordinal);
-                labels.set(summary.id, kind[0].toUpperCase() + kind.slice(1) + " " + ordinal +
-                    (Number.isSafeInteger(summary.partIndex) && summary.partIndex > 0 ? " · Part " + (summary.partIndex + 1) : ""));
+                const part = Number.isSafeInteger(summary.partIndex) && summary.partIndex > 0 ? " · Part " + (summary.partIndex + 1) : "";
+                ordinals.set(summary.id, ordinal);
+                typePills.set(summary.id, kind.toUpperCase() + " " + ordinal + part);
             }
-            return memory.summaries.map(summary => {
+            const buildView = summary => {
                 const claimIds = summary.claimIds.filter(id => eligible.has(id));
                 const allNarrativeClaimsEligible = summary.projectionMode !== "claims" &&
                     claimIds.length === summary.claimIds.length && claimIds.length > 0;
@@ -83,10 +91,40 @@ export function buildConversationMemoryView(memory, identity, sources = []) {
                     const claim = eligible.get(id);
                     return claim.text || "";
                 }).filter(Boolean).join("\n");
-                return { ...summary, claimIds, displayTitle: labels.get(summary.id) || "Summary",
+                const kind = ["scene", "chapter", "arc", "volume"].includes(summary.kind) ? summary.kind : "summary";
+                return {
+                    ...summary,
+                    kind,
+                    ordinal: ordinals.get(summary.id) || 0,
+                    claimIds,
+                    typePill: typePills.get(summary.id) || "",
+                    displayTitle: summary.title || typePills.get(summary.id) || "Summary",
                     text: allNarrativeClaimsEligible && typeof summary.text === "string" && summary.text.trim()
-                        ? summary.text : projection };
-            });
+                        ? summary.text : projection
+                };
+            };
+            const views = memory.summaries.map(buildView);
+            const viewById = new Map(views.map(view => [view.id, view]));
+            const childrenByParent = new Map();
+            const topLevel = [];
+            for (const view of views) {
+                if (view.parentId && viewById.has(view.parentId)) {
+                    const kids = childrenByParent.get(view.parentId);
+                    if (kids) kids.push(view);
+                    else childrenByParent.set(view.parentId, [view]);
+                } else {
+                    topLevel.push(view);
+                }
+            }
+            const chronoOrder = (a, b) => ordinalOf(a) - ordinalOf(b) || a.id.localeCompare(b.id);
+            topLevel.sort(chronoOrder);
+            for (const children of childrenByParent.values()) children.sort(chronoOrder);
+            const attachChildren = view => {
+                const kids = childrenByParent.get(view.id) || [];
+                return { ...view, children: kids.map(attachChildren) };
+            };
+            const summaryTree = topLevel.map(attachChildren);
+            return { summaries: views, summaryTree };
         })()
     };
 }
@@ -155,6 +193,57 @@ function renderAutomaticToggle(enabled, onChange) {
     </section>`;
 }
 
+function renderSummaryBadge(summary) {
+    if (summary.compressionWarning === true) return "Compressed";
+    if (summary.origin === "manual") return "Manual";
+    if (typeof summary.text === "string" && summary.text.length > 1500) return "Long";
+    return "Fallback";
+}
+
+function renderSummaryChipRow(summary) {
+    const chips = [];
+    if (typeof summary.location === "string" && summary.location.trim()) {
+        chips.push('<span class="fl-memory-chip fl-chip-location">📍 ' + escapeHtml(summary.location.trim()) + '</span>');
+    }
+    if (Array.isArray(summary.namedCharacters)) {
+        const names = summary.namedCharacters.filter(value => typeof value === "string" && value.trim()).map(value => value.trim());
+        if (names.length) {
+            const shown = names.slice(0, 4);
+            const more = names.length > 4 ? " + " + (names.length - 4) : "";
+            chips.push('<span class="fl-memory-chip fl-chip-cast">👥 ' + escapeHtml(shown.join(", ")) + escapeHtml(more) + '</span>');
+        }
+    }
+    if (Array.isArray(summary.unresolvedThreads) && summary.unresolvedThreads.length) {
+        chips.push('<span class="fl-memory-chip fl-chip-threads">⚡ ' + summary.unresolvedThreads.length + ' open</span>');
+    }
+    return chips.length ? '<div class="fl-memory-chips">' + chips.join("") + '</div>' : "";
+}
+
+function renderUnresolvedThreads(summary) {
+    if (!Array.isArray(summary.unresolvedThreads) || !summary.unresolvedThreads.length) return "";
+    const items = summary.unresolvedThreads.map(thread => '<li>' + escapeHtml(String(thread)) + '</li>').join("");
+    return '<div class="fl-summary-threads"><strong>Open threads</strong><ul>' + items + '</ul></div>';
+}
+
+function renderSummaryCard(summary, open) {
+    const kind = summary.kind || "summary";
+    const title = typeof summary.title === "string" && summary.title.trim() ? summary.title.trim() : "";
+    const badge = renderSummaryBadge(summary);
+    const childrenHtml = Array.isArray(summary.children) && summary.children.length
+        ? '<div class="fl-summary-children">' + summary.children.map(child => renderSummaryCard(child, false)).join("") + '</div>'
+        : "";
+    const text = typeof summary.text === "string" && summary.text.trim() ? summary.text : "No narrative summary is available for the current source messages.";
+    return '<details class="fl-summary-card fl-summary-' + escapeHtml(kind) + '"' + (open ? " open" : "") + '>' +
+        '<summary><span class="fl-summary-pill">' + escapeHtml(summary.typePill || "Summary") + '</span>' +
+        (title ? '<span class="fl-summary-title">' + escapeHtml(title) + '</span>' : '') +
+        '<span class="fl-summary-badge">' + escapeHtml(badge) + '</span></summary>' +
+        renderSummaryChipRow(summary) +
+        '<p class="fl-summary-text">' + escapeHtml(text) + '</p>' +
+        renderUnresolvedThreads(summary) +
+        childrenHtml +
+        '</details>';
+}
+
 export function renderConversationMemoryMarkup(state) {
     if (state.status === "loading") return '<p role="status">Loading current chat memory…</p>';
     if (state.status === "identity-unavailable") return '<p class="fl-memory-error" role="alert">A stable chat and branch identity is unavailable. Memory management is disabled.</p>';
@@ -167,6 +256,7 @@ export function renderConversationMemoryMarkup(state) {
     const automaticEnabled = state.automaticGeneration !== false;
     const canGenerate = state.identity?.valid && Boolean(state.profileSupported) && state.status === "ready";
     const busy = state.status === "loading" || state.busy === true;
+    const currentFilter = state.currentFilter || "all";
 
     let html = '<div class="fl-memory-toolbar"><span>' + state.memory.claims.length + ' memory entries · ' +
         state.memory.summaries.length + ' summaries</span>';
@@ -175,12 +265,41 @@ export function renderConversationMemoryMarkup(state) {
     html += '<button type="button" data-memory-action="generate-memories"' +
         (canGenerate && !busy ? "" : " disabled") +
         ' class="menu_button">Generate Memories</button>';
+    if (state.profileSupported && state.status === "ready" && !busy) {
+        html += '<button type="button" data-memory-action="regenerate-summaries" class="menu_button">Regenerate summaries</button>';
+    }
     html += '<span role="status" aria-live="polite">' + escapeHtml(state.notice || "") + '</span></div>';
-    html += '<p class="fl-memory-explanation">Independent Memory generation uses the selected saved Memory profile and never changes the active chat connection. Narrative summaries preserve what happened and what characters said or believed. Source references are retained internally for traceability and safe invalidation. Scene boundaries and participants are inferred automatically. Manual generation processes the recent conversation history, not merely the last message.</p>';
-    html += '<section class="fl-memory-api" aria-label="Memory API status"><strong>Automatic memory generation is connected.</strong><p>FictionLab uses SillyTavern\u2019s public but undocumented ConnectionManagerRequestService to send generation requests to an independently selected saved profile. The active chat connection, credentials and sampler settings are never switched. Provider-enforced JSON schema support is not assumed; returned structure, source identity, owned ranges and attribution constraints are validated. Source linkage is internal provenance, not a reader-facing status label.</p></section>';
+
+    // Story hierarchy summaries section: nested Chapter -> Scene cards placed above raw claims.
+    const summaryTree = Array.isArray(view.summaryTree) ? view.summaryTree : [];
+    html += '<section class="fl-memory-summaries"><h4>Story hierarchy summaries</h4>';
+    if (!summaryTree.length) html += '<p class="fl-memory-empty">No story hierarchy summaries saved.</p>';
+    else {
+        for (let index = 0; index < summaryTree.length; index++) {
+            // Keep only the latest top-level summary expanded so mobile stays compact.
+            html += renderSummaryCard(summaryTree[index], index === 0);
+        }
+    }
+    html += '<button type="button" data-memory-action="rebuild">Re-verify & prune summary links</button></section>';
+
+    // Claims section: compact filter chip bar, then one collapsible kind group per claim kind.
+    html += '<section class="fl-memory-claims"><h4>Memory entries</h4>';
+    html += '<div class="fl-memory-filter-bar">';
+    html += '<button type="button" data-memory-filter="all" class="fl-memory-filter-chip' + (currentFilter === "all" ? " fl-memory-filter-active" : "") + '">All</button>';
     for (const kind of CLAIM_KINDS) {
         const group = view.groups[kind];
-        html += '<section class="fl-memory-kind"><h4>' + KIND_LABELS[kind] + ' (' + group.length + ')</h4>';
+        if (!group.length) continue;
+        html += '<button type="button" data-memory-filter="' + escapeHtml(kind) + '" class="fl-memory-filter-chip' + (currentFilter === kind ? " fl-memory-filter-active" : "") + '">' +
+            escapeHtml(KIND_LABELS[kind]) + ' (' + group.length + ')</button>';
+    }
+    html += '</div>';
+    const openByDefault = new Set(["unresolved_thread", "promise", "event"]);
+    for (const kind of CLAIM_KINDS) {
+        const group = view.groups[kind];
+        if (currentFilter !== "all" && currentFilter !== kind) continue;
+        const isOpen = group.length > 0 && (currentFilter === kind || openByDefault.has(kind));
+        html += '<details class="fl-memory-kind"' + (isOpen ? " open" : "") + '><summary>' +
+            escapeHtml(KIND_LABELS[kind]) + ' (' + group.length + ')</summary>';
         if (!group.length) html += '<p class="fl-memory-empty">No ' + KIND_LABELS[kind].toLowerCase() + ' saved.</p>';
         for (const claim of group) {
             const statusClass = claim.hasCurrentSupportGroup ? "source-linked" : "source-unavailable";
@@ -195,32 +314,30 @@ export function renderConversationMemoryMarkup(state) {
                     escapeHtml(ref.messageId) + ' · revision ' + escapeHtml(ref.sourceHash) +
                     (excerpt ? '<blockquote>' + escapeHtml(preview) + '</blockquote>' + fullExcerpt : "") + '</li>';
             }).join("");
+            const kindOptions = CLAIM_KINDS.map(value => '<option value="' + escapeHtml(value) + '"' + (claim.kind === value ? " selected" : "") + '>' + escapeHtml(KIND_LABELS[value]) + '</option>').join("");
             html += '<article class="fl-memory-claim" data-claim-id="' + escapeHtml(claim.id) + '">' +
                 '<div class="fl-memory-claim-head"><strong>' + escapeHtml(claim.text) + '</strong>' +
-                '<span class="fl-memory-status ' + statusClass + '">' + claim.groundingLabel + '</span>' +
+                '<span class="fl-memory-status ' + statusClass + '">' + escapeHtml(claim.groundingLabel) + '</span>' +
                 '<small>' + escapeHtml(claim.sourceLabel) + '</small></div>' +
-                '<details><summary>Source provenance and source excerpt (' + claim.sourceStates.length + ')</summary><ul>' + provenance + '</ul></details>' +
+                '<details class="fl-memory-claim-edit"><summary>Edit / provenance</summary><ul>' + provenance + '</ul>' +
                 '<label>Memory entry<textarea data-memory-text="' + escapeHtml(claim.id) + '">' + escapeHtml(claim.text) + '</textarea></label>' +
-                '<label>Entry type<select data-memory-kind="' + escapeHtml(claim.id) + '">' +
-                CLAIM_KINDS.map(value => '<option value="' + value + '"' + (claim.kind === value ? " selected" : "") + '>' + escapeHtml(KIND_LABELS[value]) + '</option>').join("") +
-                '</select></label><div class="fl-memory-actions">' +
+                '<label>Entry type<select data-memory-kind="' + escapeHtml(claim.id) + '">' + kindOptions + '</select></label>' +
+                '<div class="fl-memory-actions">' +
                 '<button type="button" data-memory-action="save" data-claim-id="' + escapeHtml(claim.id) + '">Save changes</button>' +
-                "" +
                 '<button type="button" data-memory-action="delete" data-claim-id="' + escapeHtml(claim.id) + '">Delete entry</button>' +
-                '<button type="button" class="danger" data-memory-action="erase" data-claim-id="' + escapeHtml(claim.id) + '">Erase entry permanently</button></div></article>';
+                '<button type="button" class="danger" data-memory-action="erase" data-claim-id="' + escapeHtml(claim.id) + '">Erase entry permanently</button></div>' +
+                '</details></article>';
         }
-        html += "</section>";
+        html += '</details>';
     }
-    if (view.unsupported.length) {
-        html += '<details class="fl-memory-kind"><summary>Other schema categories (' + view.unsupported.length + ')</summary>';
-        for (const claim of view.unsupported) html += '<p>' + escapeHtml(claim.kind) + ': ' + escapeHtml(claim.text) + '</p>';
-        html += "</details>";
-    }
-    html += '<section class="fl-memory-summaries"><h4>Story hierarchy summaries</h4>';
-    if (!view.summaries.length) html += '<p class="fl-memory-empty">No story hierarchy summaries saved.</p>';
-    for (const summary of view.summaries) html += '<article><strong>' + escapeHtml(summary.displayTitle) +
-        '</strong><p>' + escapeHtml(summary.text || "No narrative summary is available for the current source messages.") + '</p></article>';
-    html += '<button type="button" data-memory-action="rebuild">Rebuild summaries from current source-linked entries</button></section>';
+    html += '</section>';
+
+    // Developer-facing API notes moved into one collapsed details block at the bottom.
+    html += '<details class="fl-memory-about"><summary>About independent memory generation</summary>' +
+        '<p>Independent Memory generation uses the selected saved Memory profile and never changes the active chat connection. Narrative summaries preserve what happened and what characters said or believed. Source references are retained internally for traceability and safe invalidation. Scene boundaries and participants are inferred automatically. Manual generation processes the recent conversation history, not merely the last message.</p>' +
+        '<p>FictionLab uses SillyTavern\u2019s public but undocumented ConnectionManagerRequestService to send generation requests to an independently selected saved profile. The active chat connection, credentials and sampler settings are never switched. Provider-enforced JSON schema support is not assumed; returned structure, source identity, owned ranges and attribution constraints are validated. Source linkage is internal provenance, not a reader-facing status label.</p>' +
+        '</details>';
+
     html += '<p class="fl-memory-error" role="alert" data-memory-error>' + escapeHtml(state.error || "") + '</p>';
     return html;
 }
@@ -424,8 +541,8 @@ export function createConversationMemoryController({ getContext, store, onStatus
             const changed = replacement !== claim.text || kind !== claim.kind;
             claim.text = replacement; claim.kind = kind;
             if (changed) {
-                delete claim.groundingStatus;
-                delete claim.reviewedAt;
+                claim.groundingStatus = "manual";
+                claim.reviewedAt = new Date().toISOString();
             }
         }, "Changes saved to this chat's memory.");
     }
@@ -577,21 +694,38 @@ export function createConversationMemoryController({ getContext, store, onStatus
         publish({ ...state, profileSupported: profileSupportedNow() });
     }
     function bind(root) {
+        let currentFilter = "all";
+        const openByDefault = new Set(["unresolved_thread", "promise", "event"]);
         render = next => {
             const content = root.querySelector("#fl-memory-content");
-            if (content) content.innerHTML = renderConversationMemoryMarkup({ ...next, busy });
-            root.querySelectorAll("[data-memory-action], [data-memory-text], [data-memory-kind], [data-memory-toggle]").forEach(control => {
-                control.disabled = busy || next.status !== "ready";
+            if (content) content.innerHTML = renderConversationMemoryMarkup({ ...next, busy, currentFilter });
+            root.querySelectorAll("[data-memory-action], [data-memory-text], [data-memory-kind], [data-memory-toggle], [data-memory-filter]").forEach(control => {
+                if (control.dataset.memoryAction === "generate-memories") {
+                    // Keep Generate Memories disabled when there is no selectable Memory profile,
+                    // instead of unconditionally re-enabling it whenever the chat is ready.
+                    control.disabled = busy || next.status !== "ready" || !next.profileSupported;
+                } else if (control.dataset.memoryFilter) {
+                    control.disabled = busy || next.status !== "ready";
+                    control.classList.toggle("fl-memory-filter-active", control.dataset.memoryFilter === currentFilter);
+                } else {
+                    control.disabled = busy || next.status !== "ready";
+                }
             });
             const toggle = root.querySelector("[data-memory-toggle=\"automatic-generation\"]");
             if (toggle) toggle.disabled = busy || next.status !== "ready";
         };
         root.addEventListener("click", async event => {
+            const chip = event.target.closest?.("[data-memory-filter]");
+            if (chip) {
+                currentFilter = chip.dataset.memoryFilter;
+                render(state);
+                return;
+            }
             const button = event.target.closest?.("[data-memory-action]");
             if (!button) return;
             const action = button.dataset.memoryAction, id = button.dataset.claimId;
             try {
-                if (action === "generate-memories") {
+                if (action === "generate-memories" || action === "regenerate-summaries") {
                     await forceGenerateMemories();
                 } else if (action === "save") {
                     const text = root.querySelector('[data-memory-text="' + CSS.escape(id) + '"]')?.value;
