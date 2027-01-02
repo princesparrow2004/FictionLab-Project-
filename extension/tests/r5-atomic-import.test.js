@@ -407,7 +407,7 @@ test("force-rebind CHAT_CHANGED during new-chat startup is fenced until atomic o
     const source = { id: "chat-change-force-rebind", displayName: "Chat change race", lorePieces: [{ id: "l1", type: "lore", content: "Blueprint" }] };
     const storage = createBlueprintStorage({ memoryOnly: true });
     const stateStore = makeStateStore();
-    const previousOwner = makeContext({ chatId: "old-chat" });
+    const previousOwner = makeContext({ chatId: "old-chat", chat: [{ is_user: true, mes: "Existing conversation" }] });
     await importScenarioAtomically(previousOwner, source, storage, { stateStore });
 
     const newChat = makeContext({
