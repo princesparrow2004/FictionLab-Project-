@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createPlaythroughStateStore, resolvePlaythroughIdentity } from "../playthrough-store.js";
-import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, detachScenarioFromChat, createBlueprintStorage, sha256Hex } from "../runtime-contract.js";
+import { importScenarioAtomically, bindScenarioBlueprint, bindScenarioBlueprintAtomically, detachScenarioFromChat, createBlueprintStorage, sha256Hex, listSavedScenarioBlueprints, deleteSavedScenarioBlueprint } from "../runtime-contract.js";
 import { parseAndPreserveFictionLabExport } from "../scenario-compatibility.js";
 import fakeIDB from "fake-indexeddb";
 
@@ -350,4 +350,34 @@ test("failed force-rebind restores the exact previous scenario lock", async () =
     const stillOwned = await importScenarioAtomically(owner, structuredClone(source), storage, { stateStore: makeStateStore() });
     assert.equal(stillOwned.binding.chatId, "original-owner");
     assert.equal(destination.chatMetadata.functionlabScenarioBinding, undefined);
+});
+
+
+test("unbound chat can enumerate, rebind, and delete an orphaned saved scenario", async () => {
+    const source = { id: "saved-orphan", displayName: "Saved orphan", lorePieces: [{ id: "l1", type: "lore", content: "Stored blueprint" }] };
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const deletedOwner = makeContext({ chatId: "gone-chat" });
+    const current = makeContext({ chatId: "current-chat" });
+    await importScenarioAtomically(deletedOwner, source, storage, { stateStore });
+    const listed = await listSavedScenarioBlueprints(current, storage);
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].blueprintId, "saved-orphan");
+    assert.equal(listed[0].lockedElsewhere, true);
+    await assert.rejects(
+        () => deleteSavedScenarioBlueprint(current, listed[0].blueprintId, listed[0].contentHash, storage),
+        /explicit confirmation/
+    );
+    const deleted = await deleteSavedScenarioBlueprint(current, listed[0].blueprintId, listed[0].contentHash, storage, { confirmed: true });
+    assert.equal(deleted.deleted, true);
+    assert.ok(deleted.removedRecords >= 1);
+    assert.deepEqual(await listSavedScenarioBlueprints(current, storage), []);
+});
+
+test("saved scenario enumeration ignores malformed keys and content-hash mismatches", async () => {
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    await storage.setItem("functionlab.blueprints.v2:broken:not-a-hash", JSON.stringify({ id: "broken", lorePieces: [] }));
+    await storage.setItem("functionlab.blueprints.v2:tampered:" + "0".repeat(64), JSON.stringify({ id: "tampered", lorePieces: [] }));
+    const listed = await listSavedScenarioBlueprints(makeContext(), storage);
+    assert.deepEqual(listed, []);
 });
