@@ -78,6 +78,78 @@ export function createScenarioLockStore(options = {}) {
             tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario lock transaction failed."));
         });
     }
+    async function rebind(context, scenarioId, contentHash, expectedLock) {
+        const owner = ownerFor(context), db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("scenarioLocks", "readwrite");
+            const store = tx.objectStore("scenarioLocks");
+            let result, failure;
+            const request = store.get(String(scenarioId));
+            request.onsuccess = () => {
+                const current = request.result || null;
+                const matches = current && expectedLock &&
+                    current.ownerKey === expectedLock.ownerKey &&
+                    current.updatedAt === expectedLock.updatedAt &&
+                    current.contentHash === expectedLock.contentHash;
+                if (!matches) {
+                    failure = Object.assign(new Error("Scenario ownership changed while rebinding. Refresh the saved-scenario list and try again."), { code: "scenario-lock-changed", lock: current });
+                    tx.abort(); return;
+                }
+                const next = { scenarioId: String(scenarioId), ...owner, contentHash: String(contentHash || ""),
+                    acquiredAt: now(), updatedAt: now(), schemaVersion: 1 };
+                store.put(next);
+                result = { previous: current, lock: next };
+            };
+            request.onerror = () => { failure = request.error; };
+            tx.oncomplete = () => resolve(result);
+            tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario rebind transaction failed."));
+        });
+    }
+    async function restoreRebind(context, scenarioId, expectedCurrent, previousLock) {
+        const owner = ownerFor(context), db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("scenarioLocks", "readwrite");
+            const store = tx.objectStore("scenarioLocks");
+            let restored = false, failure;
+            const request = store.get(String(scenarioId));
+            request.onsuccess = () => {
+                const current = request.result || null;
+                if (!sameOwner(current, owner) || !expectedCurrent ||
+                    current.updatedAt !== expectedCurrent.updatedAt ||
+                    current.contentHash !== expectedCurrent.contentHash) {
+                    failure = Object.assign(new Error("Scenario lock changed during rollback; refusing to overwrite a newer owner."), { code: "scenario-lock-changed" });
+                    tx.abort(); return;
+                }
+                store.put(previousLock);
+                restored = true;
+            };
+            request.onerror = () => { failure = request.error; };
+            tx.oncomplete = () => resolve(restored);
+            tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario rebind rollback failed."));
+        });
+    }
+    async function removeOrphan(scenarioId, expectedLock) {
+        const db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("scenarioLocks", "readwrite");
+            const store = tx.objectStore("scenarioLocks");
+            let removed = false, failure;
+            const request = store.get(String(scenarioId));
+            request.onsuccess = () => {
+                const current = request.result || null;
+                if (!current) return;
+                if (!expectedLock || current.ownerKey !== expectedLock.ownerKey ||
+                    current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash) {
+                    failure = Object.assign(new Error("Scenario lock changed; refusing to delete a newer lock."), { code: "scenario-lock-changed" });
+                    tx.abort(); return;
+                }
+                store.delete(String(scenarioId)); removed = true;
+            };
+            request.onerror = () => { failure = request.error; };
+            tx.oncomplete = () => resolve(removed);
+            tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error("Scenario lock deletion failed."));
+        });
+    }
     async function release(context, scenarioId) {
         const owner = ownerFor(context), db = await open();
         return new Promise((resolve, reject) => {
@@ -126,7 +198,7 @@ export function createScenarioLockStore(options = {}) {
             request.onerror = () => reject(request.error || new Error("Could not verify scenario lock."));
         });
     }
-    return Object.freeze({ claim, release, releaseAll, verify });
+    return Object.freeze({ claim, rebind, restoreRebind, removeOrphan, release, releaseAll, verify });
 }
 
 let defaultStore;
@@ -140,6 +212,31 @@ return Object.freeze({
         const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), updatedAt: new Date().toISOString() };
         volatileLocks.set(key, lock);
         return { lock, created: !current };
+    },
+    async rebind(context, scenarioId, contentHash, expectedLock) {
+        const owner = ownerFor(context), key = String(scenarioId), current = volatileLocks.get(key) || null;
+        if (!current || !expectedLock || current.ownerKey !== expectedLock.ownerKey ||
+            current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash) {
+            throw Object.assign(new Error("Scenario ownership changed while rebinding. Refresh the saved-scenario list and try again."), { code: "scenario-lock-changed", lock: current });
+        }
+        const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), acquiredAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        volatileLocks.set(key, lock);
+        return { previous: current, lock };
+    },
+    async restoreRebind(context, scenarioId, expectedCurrent, previousLock) {
+        const owner = ownerFor(context), key = String(scenarioId), current = volatileLocks.get(key) || null;
+        if (!sameOwner(current, owner) || !expectedCurrent || current.updatedAt !== expectedCurrent.updatedAt || current.contentHash !== expectedCurrent.contentHash) {
+            throw Object.assign(new Error("Scenario lock changed during rollback; refusing to overwrite a newer owner."), { code: "scenario-lock-changed" });
+        }
+        volatileLocks.set(key, previousLock); return true;
+    },
+    async removeOrphan(scenarioId, expectedLock) {
+        const key = String(scenarioId), current = volatileLocks.get(key) || null;
+        if (!current) return false;
+        if (!expectedLock || current.ownerKey !== expectedLock.ownerKey || current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash) {
+            throw Object.assign(new Error("Scenario lock changed; refusing to delete a newer lock."), { code: "scenario-lock-changed" });
+        }
+        volatileLocks.delete(key); return true;
     },
     async release(context, scenarioId) {
         const owner = ownerFor(context), current = volatileLocks.get(String(scenarioId));
