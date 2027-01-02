@@ -329,7 +329,7 @@ test("confirmed force-rebind transfers an orphaned scenario lock without transfe
     assert.equal(rebound.binding.chatId, "replacement-chat");
     assert.equal(rebound.state.chatId, "replacement-chat");
     assert.equal(rebound.state.currentStoryDate, null, "old chat playthrough state is not transferred");
-    assert.equal((await importScenarioAtomically(deletedOwner, structuredClone(source), storage, { stateStore })).binding.chatId, "deleted-chat");
+    await assert.rejects(() => importScenarioAtomically(deletedOwner, structuredClone(source), storage, { stateStore }), { code: "scenario-locked" });
 });
 
 test("failed force-rebind restores the exact previous scenario lock", async () => {
