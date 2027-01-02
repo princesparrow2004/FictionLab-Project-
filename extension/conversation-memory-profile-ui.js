@@ -141,14 +141,27 @@ export function mountMemoryProfileUI(root, adapter) {
             if (control.type === "checkbox") control.checked = injectionValues[key] === true;
             else control.value = String(injectionValues[key] ?? INJECTION_DEFAULTS[key]);
         }
+        const compaction = root.querySelector('[data-memory-injection="memoryCompactionEnabled"]');
+        const availability = adapter.getCompactionAvailability?.();
+        if (compaction && availability && availability.available !== true) {
+            compaction.disabled = true;
+            const note = root.querySelector(".fl-memory-injection-note");
+            if (note) note.textContent = "Unavailable on this host: request-isolated raw-turn replacement is not supported. The setting is preserved, but stock SillyTavern continues using additive memory injection and keeps the original transcript prompt.";
+        } else if (compaction) {
+            compaction.disabled = false;
+            const note = root.querySelector(".fl-memory-injection-note");
+            if (note) note.textContent = "Requires a host with request-isolated raw-turn replacement. Original chat history remains visible and unchanged.";
+        }
     }
 
     function saveInjectionSettings() {
         const next = { ...INJECTION_DEFAULTS };
         for (const control of injectionControls) {
             const key = control.dataset.memoryInjection;
-            if (control.type === "checkbox") next[key] = control.checked === true;
-            else next[key] = Math.min(8000, Math.max(0, Number(control.value) || INJECTION_DEFAULTS[key]));
+            if (control.type === "checkbox") {
+                // Preserve a saved preference while its host capability is unavailable.
+                next[key] = control.disabled ? injectionValues[key] === true : control.checked === true;
+            } else next[key] = Math.min(8000, Math.max(0, Number(control.value) || INJECTION_DEFAULTS[key]));
         }
         next.memoryRecentWindow = Math.min(40, Math.max(2, next.memoryRecentWindow));
         if (typeof adapter.saveInjectionSettings === "function") adapter.saveInjectionSettings(next);
