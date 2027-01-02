@@ -3,7 +3,7 @@ import { resolvePlaythroughIdentity } from "./playthrough-store.js";
 import { buildEffectiveScenario, getScenarioEdits, editScenarioEntry, addScenarioEntry, deleteScenarioEntry, pinScenarioEntry, resetScenarioEdits } from "./playthrough-state.js";
 import { assemblePrompt } from "./prompt-assembler.js";
 import { buildDynamicPlaythroughPromptSource } from "./playthrough-runtime.js";
-import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, importScenarioAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, replaceChatState, getVisibleBlueprintRecords, detachScenarioFromChat, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
+import { getChatKey, readChatState, persistChatState, loadChatState, bindScenarioBlueprint, bindScenarioBlueprintAtomically, importScenarioAtomically, resolveScenarioBlueprint, createBlueprintStorage, unwrapScenarioExport, sha256Hex, validateCanonicalPackage, assertUniqueLoreIds, createScenarioBackup, restoreScenarioBackup, createChatSnapshot, restoreChatSnapshot, resetChatState, replaceChatState, getVisibleBlueprintRecords, detachScenarioFromChat, listSavedScenarioBlueprints, deleteSavedScenarioBlueprint, FICTIONLAB_RECORD_TYPES } from "./runtime-contract.js";
 import { createFictionLabGenerateInterceptor } from "./generation-guard.js";
 import { createConversationMemoryStore } from "./conversation-memory-store.js";
 import { resolveConversationMemoryIdentity, collectConversationSources } from "./conversation-memory.js";
@@ -35,7 +35,7 @@ import { mountMemoryProfileUI } from "./conversation-memory-profile-ui.js";
 import { formatBudgetUsage, showInspectPopup, injectStructuredPromptSections, buildPromptPreviewReport, redactPromptAssembly, applyProviderTokenBudget, injectStructuredPromptSectionsAtomic, getPromptOverflowNotice } from "./inspect-ui.js";
 import { selectScenarioImportFiles, readScenarioFileText, extractCanonicalZip, findScenarioCharacterAfterUnshallow, getStableCharacterAvatar, getUniqueScenarioAvatarFilename, startScenarioChatWithSource, resolveScenarioCoverUrl, setScenarioCoverForCharacter, fetchScenarioImageBlob, refreshScenarioAvatarImages, mergeDateExtractorConfig, readFictionLabSettings, writeFictionLabSettings, updateHostCharacterCardFromScenario, buildScenarioImportConfirmation } from "./scenario-helpers.js";
 import { parseAndPreserveFictionLabExport, resolveAssetReference, summarizeAccounting, resolveRecordImageAssets } from "./scenario-compatibility.js";
-import { renderFictionLabScenarioView, renderEntryEditor, renderDeleteConfirm, renderErrorState, TABS } from "./fictionlab-ui.js";
+import { renderFictionLabScenarioView, renderSavedScenarioList, renderEntryEditor, renderDeleteConfirm, renderErrorState, TABS } from "./fictionlab-ui.js";
 
 const EXTENSION_NAME = "FictionLab";
 const ADAPTER_CONFIG_PREFIX = "functionlab.adapters.v1:";
@@ -664,6 +664,7 @@ function buildFreshViewData(source, context) {
  *  state store override (used by tests; production uses the module store).
  *  */
 const scenarioViewBindings = new WeakMap();
+const savedScenarioViewStates = new WeakMap();
 
 // ---------------------------------------------------------------------------
 // Entry editor: native dialog (HTMLDialogElement.showModal) placement helpers
@@ -952,10 +953,66 @@ export function renderScenarioViewInto(container, source, context, store) {
     }
 }
 
+async function renderUnboundSavedScenarios(container, context) {
+    const epoch = chatEpoch;
+    const chatKey = getChatKey(context);
+    const storage = getBlueprintStorage();
+    container.innerHTML = '<div class="fl-empty-state"><p class="fl-empty">Loading saved FictionLab scenarios…</p></div>';
+    try {
+        const items = await listSavedScenarioBlueprints(context, storage);
+        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext()) || context !== getContext()) return;
+        savedScenarioViewStates.set(container, { context, chatKey, items });
+        container.innerHTML = renderSavedScenarioList(items);
+        if (container.dataset.flSavedScenarioActionsWired !== "true") {
+            container.addEventListener("click", async event => {
+                const button = event.target.closest("[data-fl-saved-action]");
+                if (!button) return;
+                const state = savedScenarioViewStates.get(container);
+                if (!state || state.context !== getContext() || state.chatKey !== getChatKey(getContext())) return;
+                const row = button.closest("[data-fl-saved-scenario][data-fl-saved-hash]");
+                const item = state.items.find(entry => entry.blueprintId === row?.getAttribute("data-fl-saved-scenario") &&
+                    entry.contentHash === row?.getAttribute("data-fl-saved-hash"));
+                if (!item) return;
+                const action = button.getAttribute("data-fl-saved-action");
+                try {
+                    if (action === "bind") {
+                        if (item.lockedElsewhere) {
+                            const ownerChatId = String(item.lock?.chatId || "unknown chat");
+                            if (!globalThis.confirm("This scenario is currently locked to another SillyTavern chat (" + ownerChatId +
+                                "). Rebind and import it into the current chat? The previous chat's playthrough state will not be transferred.")) return;
+                        }
+                        await setBlueprint(item.source, null, null, { forceRebind: item.lockedElsewhere });
+                        renderScenarioView();
+                        return;
+                    }
+                    if (action === "delete") {
+                        const owner = item.lockedElsewhere ? " Its existing lock belongs to chat " + String(item.lock?.chatId || "unknown") + "." : "";
+                        if (!globalThis.confirm("Permanently delete the saved scenario “" + item.displayName + "” and its stored source, index and assets?" + owner + " This cannot be undone.")) return;
+                        await deleteSavedScenarioBlueprint(state.context, item.blueprintId, item.contentHash, storage, { confirmed: true });
+                        await renderUnboundSavedScenarios(container, state.context);
+                    }
+                } catch (error) {
+                    console.error("[FictionLab] Saved scenario action failed:", error);
+                    globalThis.toastr?.error?.(error?.message || String(error), "FictionLab");
+                    container.insertAdjacentHTML("afterbegin", renderErrorState(String(error?.message || error)));
+                }
+            });
+            container.dataset.flSavedScenarioActionsWired = "true";
+        }
+    } catch (error) {
+        if (epoch !== chatEpoch || chatKey !== getChatKey(getContext())) return;
+        container.innerHTML = renderErrorState("Saved scenarios could not be loaded: " + (error?.message || error));
+    }
+}
+
 function renderScenarioView(drawer = document) {
     const container = drawer.querySelector("#fl-scenario-view-container");
     if (!container) return;
     const context = getContext();
+    if (!blueprint || blueprintChatKey !== getChatKey(context)) {
+        void renderUnboundSavedScenarios(container, context);
+        return;
+    }
     renderScenarioViewInto(container, blueprint, context);
 }
 
