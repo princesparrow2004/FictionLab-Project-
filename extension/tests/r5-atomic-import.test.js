@@ -381,3 +381,23 @@ test("saved scenario enumeration ignores malformed keys and content-hash mismatc
     const listed = await listSavedScenarioBlueprints(makeContext(), storage);
     assert.deepEqual(listed, []);
 });
+
+
+test("deleting an older saved version does not release a lock for a different active version", async () => {
+    const activeSource = { id: "versioned-scenario", displayName: "Versioned scenario", lorePieces: [{ id: "active", type: "lore", content: "active version" }] };
+    const oldSource = { id: "versioned-scenario", displayName: "Versioned scenario", lorePieces: [{ id: "old", type: "lore", content: "older version" }] };
+    const storage = createBlueprintStorage({ memoryOnly: true });
+    const stateStore = makeStateStore();
+    const owner = makeContext({ chatId: "version-owner" });
+    const contender = makeContext({ chatId: "version-contender" });
+    await importScenarioAtomically(owner, activeSource, storage, { stateStore });
+    const oldHash = await sha256Hex(JSON.stringify(oldSource));
+    const oldKey = "functionlab.blueprints.v2:" + encodeURIComponent(oldSource.id) + ":" + oldHash;
+    await storage.setItem(oldKey, JSON.stringify(oldSource));
+    const deleted = await deleteSavedScenarioBlueprint(contender, oldSource.id, oldHash, storage, { confirmed: true });
+    assert.equal(deleted.deleted, true);
+    await assert.rejects(
+        () => importScenarioAtomically(contender, structuredClone(activeSource), storage, { stateStore }),
+        { code: "scenario-locked" }
+    );
+});
