@@ -192,7 +192,7 @@ function deepFreeze(value) {
 
 async function hashFile(file) { return sha256Hex(new Uint8Array(await file.arrayBuffer())); }
 
-async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) {
+async function setBlueprint(source, rawSourceText = null, suppliedIndex = null, importOptions = {}) {
     if (!source || typeof source !== "object" || !Array.isArray(source.lorePieces)) {
         throw new Error("Expected a FictionLab source object with a lorePieces array.");
     }
@@ -208,7 +208,8 @@ async function setBlueprint(source, rawSourceText = null, suppliedIndex = null) 
     const result = await importScenarioAtomically(context, source, getBlueprintStorage(), {
         rawSourceText,
         normalizedIndex: suppliedIndex,
-        initializeState: true
+        initializeState: true,
+        forceRebind: importOptions.forceRebind === true
     });
     const nextRawSourceHash = result.binding.rawSourceHash || (typeof rawSourceText === "string" ? await sha256Hex(rawSourceText) : null);
     if (expectedEpoch !== chatEpoch || expectedChatKey !== getChatKey(getContext())) {
@@ -1137,7 +1138,19 @@ function mountDrawer() {
                 if (!accepted) return;
             }
             if (!fenceStillCurrent()) return;
-            await setBlueprint(sourceToBind, rawSourceText, suppliedIndex);
+            try {
+                await setBlueprint(sourceToBind, rawSourceText, suppliedIndex);
+            } catch (error) {
+                if (error?.code !== "scenario-locked" || !error?.lock) throw error;
+                const ownerChatId = String(error.lock.chatId || "unknown chat");
+                const accepted = globalThis.confirm(
+                    "This scenario is currently locked to another SillyTavern chat (" + ownerChatId +
+                    "). Rebind and import it into the current chat? The previous chat's playthrough state will not be transferred."
+                );
+                if (!accepted) return;
+                if (!fenceStillCurrent()) return;
+                await setBlueprint(sourceToBind, rawSourceText, suppliedIndex, { forceRebind: true });
+            }
             if (!fenceStillCurrent()) return;
             renderScenarioView(drawer);
             drawer.querySelector("#fl-runtime-trace").textContent = "Scenario imported and bound to this chat. Use Start New Scenario Chat to begin with its custom greeting.";
