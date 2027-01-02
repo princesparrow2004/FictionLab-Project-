@@ -508,6 +508,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
                 (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
                 (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
+            error?.lock ? { lock: error.lock } : {},
             rollbackFailures.length ? { rollbackFailures } : {},
             metadataRollbackError ? { metadataRollbackError } : {}
         );
