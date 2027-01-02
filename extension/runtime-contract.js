@@ -362,7 +362,7 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
     let bindCompleted = false;
     try {
         storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
-        const binding = await bindScenarioBlueprint(context, source, storage, { ...options, lockAlreadyClaimed: Boolean(lockRebind) });
+        const binding = await bindScenarioBlueprint(context, source, storage, options);
         bindCompleted = true;
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
         // If requested, initialize per-chat playthrough state within the same
@@ -460,7 +460,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         if (context.chatMetadata?.functionlabScenarioDetached === true) {
             throw new Error("Cannot import scenario: this chat was detached while the import was being prepared.");
         }
-        const binding = await bindScenarioBlueprint(context, source, storage, options);
+        const binding = await bindScenarioBlueprint(context, source, storage, { ...options, lockAlreadyClaimed: Boolean(lockRebind) });
         bindCompleted = true;
         // Re-check detached after the async blueprint bind: a stale async
         // import must not republish into a chat that was detached while it
