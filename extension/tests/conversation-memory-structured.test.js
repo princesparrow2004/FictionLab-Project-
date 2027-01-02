@@ -596,6 +596,7 @@ test("cross-chunk structured claims remain invisible until all owner chunks vali
         chatId: "cross-chunk-atomic-chat", characterId: 0,
         characters: [{ avatar: "mira.png", name: "Mira" }],
         chatMetadata: { integrity: "cross-chunk-atomic-branch" },
+        extensionSettings: { fictionlab: { memoryExtractGreeting: true } },
         chat: [
             { mes: "Mira holds the silver key. ".repeat(25), name: "Mira", is_user: false,
                 extra: { fictionlabMemorySourceId: "cross-chunk-source-a" } },
@@ -1051,6 +1052,7 @@ test("persisted chunk validation rejects a role borrowed from one reference by a
         chatId: "persisted-conjunctive-chat", characterId: 0,
         characters: [{ avatar: "persisted-mira.png", name: "Mira" }],
         chatMetadata: { integrity: "persisted-conjunctive-branch" },
+        extensionSettings: { fictionlab: { memoryExtractGreeting: true } },
         chat: [{ mes: "Mira promises to return the silver key tomorrow. Mira waited outside. Mira was asked to say the key is missing.",
             name: "Mira", is_user: false, extra: { fictionlabMemorySourceId: "persisted-conjunctive-message" } }]
     };
