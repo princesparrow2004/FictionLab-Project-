@@ -409,13 +409,11 @@ export async function bindScenarioBlueprintAtomically(context, source, storage, 
         const wrappedError = Object.assign(
             new Error("Scenario re-import failed; the previous chat binding and playthrough state were preserved in memory: " + (error?.message || error) +
                 (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
-                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "") +
-                (lockRollbackError ? " Scenario lock rollback failed: " + lockRollbackError.message : "")),
+                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
             error?.lock ? { lock: error.lock } : {},
             rollbackFailures.length ? { rollbackFailures } : {},
-            metadataRollbackError ? { metadataRollbackError } : {},
-            lockRollbackError ? { lockRollbackError } : {}
+            metadataRollbackError ? { metadataRollbackError } : {}
         );
         throw wrappedError;
     }
@@ -532,11 +530,13 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         const wrappedError = Object.assign(
             new Error("Scenario import failed; the previous chat binding and playthrough state were preserved in memory: " + (error?.message || error) +
                 (rollbackFailures.length ? " Storage rollback was incomplete (" + rollbackFailures.length + " record(s))." : "") +
-                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "")),
+                (metadataRollbackError ? " Durable metadata rollback failed: " + metadataRollbackError.message : "") +
+                (lockRollbackError ? " Scenario lock rollback failed: " + lockRollbackError.message : "")),
             error?.code ? { code: error.code } : {},
             error?.lock ? { lock: error.lock } : {},
             rollbackFailures.length ? { rollbackFailures } : {},
-            metadataRollbackError ? { metadataRollbackError } : {}
+            metadataRollbackError ? { metadataRollbackError } : {},
+            lockRollbackError ? { lockRollbackError } : {}
         );
         throw wrappedError;
     }

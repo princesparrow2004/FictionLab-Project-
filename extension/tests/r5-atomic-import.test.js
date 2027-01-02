@@ -432,7 +432,7 @@ test("force-rebind CHAT_CHANGED during new-chat startup is fenced until atomic o
 
     const result = await startScenarioChatWithSource(structuredClone(source), {
         getContext: () => currentContext,
-        findCharacter: async () => 0,
+        findCharacter: async () => "c1",
         writeCharacterBinding: async () => {},
         selectCharacter: async () => {},
         startNewChat: async () => {
