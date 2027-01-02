@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderFictionLabScenarioView, renderTabNav, renderSection, TABS, escapeHtml, renderEntryEditor, renderDeleteConfirm, renderMacros, SCENARIO_RECORD_TYPES } from "../fictionlab-ui.js";
+import { renderFictionLabScenarioView, renderSavedScenarioList, renderTabNav, renderSection, TABS, escapeHtml, renderEntryEditor, renderDeleteConfirm, renderMacros, SCENARIO_RECORD_TYPES } from "../fictionlab-ui.js";
 
 const records = [
     { id: "c1", title: "Seraphine Rothwell", type: "character", source: { description: "Lunar Hall fourth-year and student council president.", content: "profile content", triggers: ["seraphine", "rothwell"], linkedPieces: ["lp-2"], pinned: false, hidden: false }, asset: { status: "valid", url: "https://fictionlab.ai/image-cdn/characters/c1.webp", kind: "portrait" } },
@@ -322,4 +322,21 @@ test("r5.ui renderMacros substitutes {{user}} at display time only", () => {
     const source = "Hi {{user}}";
     assert.equal(renderMacros(source, "A"), "Hi A");
     assert.equal(renderMacros(source, "B"), "Hi B");
+});
+
+test("r5.ui renders saved scenarios with bind and delete actions using escaped labels", () => {
+    const html = renderSavedScenarioList([{
+        blueprintId: 'scenario" onclick="alert(1)',
+        contentHash: "a".repeat(64),
+        displayName: "<img src=x onerror=alert(1)>",
+        recordCount: 3,
+        lockedElsewhere: true,
+        lock: { chatId: "deleted-chat" }
+    }]);
+    assert.ok(html.includes('data-fl-saved-action="bind"'));
+    assert.ok(html.includes('data-fl-saved-action="delete"'));
+    assert.ok(html.includes("Currently locked to chat: deleted-chat"));
+    assert.ok(html.includes("&lt;img"));
+    assert.ok(!html.includes('<img src=x'));
+    assert.ok(!html.includes('onclick="alert(1)"'));
 });
