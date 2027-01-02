@@ -454,8 +454,15 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
     let lockRebind = null;
     let lockRollbackError = null;
     const lockStore = getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage });
+    const assertImportTargetCurrent = () => {
+        if (typeof options.assertCurrentContext === "function" && options.assertCurrentContext() !== true) {
+            throw new Error("Scenario import target chat changed while the import was pending; the stale chat was not rebound.");
+        }
+    };
     try {
+        assertImportTargetCurrent();
         const lockStatus = await lockStore.verify(context, String(source.id ?? source.displayName ?? ""));
+        assertImportTargetCurrent();
         if (!lockStatus.ok) {
             if (options.forceRebind !== true) {
                 throw Object.assign(new Error("Scenario is locked to another SillyTavern chat. Confirm a force-rebind before importing or opening it here."), { code: "scenario-locked", lock: lockStatus.lock });
@@ -483,6 +490,7 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         }
         if (typeof context.saveMetadata === "function") await context.saveMetadata();
         const stateLoad = await loadChatState(context, source, { allowBlueprintReplacement: true, store: options.stateStore });
+        assertImportTargetCurrent();
         if (!stateLoad.state || stateLoad.status === "storage-unavailable-readonly") {
             throw new Error("Per-chat playthrough state could not be safely persisted: " + (stateLoad.error || stateLoad.status));
         }
