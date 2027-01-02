@@ -339,10 +339,12 @@ export async function collectConversationSources(chat, identity, options = {}) {
         }
         const sourceHash = await sha256Hex(JSON.stringify(sourceHashPayload));
         const dialogueSourceHash = await sha256Hex(JSON.stringify({ role, text }));
-        const extractionText = sourceKind === "greeting" && !extractionEligible ? "" : text;
+        // Keep canonical transcript text intact for dialogue, reconciliation and
+        // publication evidence. Extraction eligibility is a separate policy field;
+        // the chunk worker projects only eligible sources into provider prompts.
         sources.push({
             messageId: id, sourceHash, dialogueSourceHash, role, speaker, speakerId: hostSpeaker.id,
-            speakerStatus: hostSpeaker.status, recipientId, characterRegistry, characterRegistryTrusted, text: extractionText,
+            speakerStatus: hostSpeaker.status, recipientId, characterRegistry, characterRegistryTrusted, text,
             sourceKind, extractionEligible,
             chatId: identity.chatId, branchId: identity.branchId,
             messageIndex: index, sourceOrdinal: sources.length
