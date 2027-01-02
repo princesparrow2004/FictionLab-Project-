@@ -615,7 +615,7 @@ export function createConversationMemoryChunkWorker(options = {}) {
                 ? await buildModelGeneratedHierarchy({claims:combined.claims,identity:session.identity,
                     sourceFingerprint:finalSources.sourceFingerprint,profileAdapter,
                     previousSummaries:session.previousSummaries,
-                    pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy-narrative-v2"})
+                    pipelineVersion:MEMORY_CHUNK_PIPELINE_VERSION+"-hierarchy-narrative-v3-no-participant-inventory"})
                 : {status:"success",summaries:[]};
             if (stopped || session.lost || hierarchy.status !== "success") {
                 const hierarchyDiagnostic = hierarchy.error ? {
