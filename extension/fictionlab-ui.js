@@ -796,6 +796,23 @@ export function renderTabPreservedNotice(tab) {
  * @param {Object} data.editsSummary - { added, modified, deleted } counts for Settings tab
  * @returns {string} HTML string
  */
+export function renderSavedScenarioList(scenarios = []) {
+    const rows = (Array.isArray(scenarios) ? scenarios : []).map(item => {
+        const id = escapeHtml(item.blueprintId);
+        const hash = escapeHtml(item.contentHash);
+        const name = escapeHtml(item.displayName || item.blueprintId);
+        const lock = item.lockedElsewhere
+            ? '<p class="fl-muted">Currently locked to chat: ' + escapeHtml(item.lock?.chatId || "unknown") + '</p>'
+            : '<p class="fl-muted">Available to bind</p>';
+        return '<article class="fl-saved-scenario" data-fl-saved-scenario="' + id + '" data-fl-saved-hash="' + hash + '">' +
+            '<div><strong>' + name + '</strong><span class="fl-muted"> ' + Number(item.recordCount || 0) + ' records</span>' + lock + '</div>' +
+            '<div class="fl-saved-scenario-actions"><button type="button" class="menu_button" data-fl-saved-action="bind">Bind to this chat</button>' +
+            '<button type="button" class="menu_button" data-fl-saved-action="delete">Delete saved scenario</button></div></article>';
+    }).join("");
+    return '<div class="fl-saved-scenarios"><h3>Saved scenarios</h3>' +
+        (rows || '<p class="fl-empty">No saved FictionLab scenarios were found in this browser storage.</p>') + '</div>';
+}
+
 export function renderFictionLabScenarioView({ scenario = {}, records = [], images = [], tabsData = {}, activeTab = "Details", personaName = null, editsSummary = null } = {}) {
     const characters = records.filter(r => r.type === "character");
     const monsters = records.filter(r => r.type === "monster");
