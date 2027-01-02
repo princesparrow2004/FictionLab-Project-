@@ -355,7 +355,16 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
     const previousRawHash = metadata.functionlabRawSourceHash;
     let storageSnapshot = null;
     let bindCompleted = false;
+    let lockRebind = null;
+    const lockStore = getScenarioLockStore({ volatileStorage: isVolatileStorage(storage), volatileKey: storage });
     try {
+        const lockStatus = await lockStore.verify(context, String(source.id ?? source.displayName ?? ""));
+        if (!lockStatus.ok) {
+            if (options.forceRebind !== true) {
+                throw Object.assign(new Error("Scenario is locked to another SillyTavern chat. Confirm a force-rebind before importing or opening it here."), { code: "scenario-locked", lock: lockStatus.lock });
+            }
+            lockRebind = await lockStore.rebind(context, String(source.id ?? source.displayName ?? ""), await sha256Hex(JSON.stringify(source)), lockStatus.lock);
+        }
         // Capture all records this bind may create or replace before the first write.
         storageSnapshot = await captureBlueprintStorageSnapshot(source, storage, options);
         // Snapshotting is asynchronous. Do not let bindScenarioBlueprint's
@@ -384,8 +393,11 @@ async function importScenarioAtomicallyUnlocked(context, source, storage, option
         return { binding, state: stateLoad.state, status: stateLoad.status };
     } catch (error) {
         const attemptedScenarioId = String(source?.id ?? source?.displayName ?? "");
-        if (bindCompleted && attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
-            try { await getScenarioLockStore({ ...options, volatileStorage: isVolatileStorage(storage), volatileKey: storage }).release(context, attemptedScenarioId); } catch {}
+        if (lockRebind) {
+            try { await lockStore.restoreRebind(context, attemptedScenarioId, lockRebind.lock, lockRebind.previous); }
+            catch (rollbackError) { console.error("[FictionLab] Previous scenario lock could not be restored:", rollbackError); }
+        } else if (bindCompleted && attemptedScenarioId && previousBinding?.blueprintId !== attemptedScenarioId) {
+            try { await lockStore.release(context, attemptedScenarioId); } catch {}
         }
         // Restore every blueprint record touched by the attempted bind, including
         // raw-source and derived records, without deleting pre-existing data.
