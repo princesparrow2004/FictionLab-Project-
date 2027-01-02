@@ -5,6 +5,10 @@ function sameOwner(current, owner) {
     return Boolean(current && current.ownerKey === owner.ownerKey &&
         current.scopeKind === owner.scopeKind && current.scopeId === owner.scopeId);
 }
+function createLockToken() {
+    try { if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID(); } catch {}
+    return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 14);
+}
 
 function ownerFor(context) {
     const identity = resolvePlaythroughIdentity(context);
@@ -69,7 +73,7 @@ export function createScenarioLockStore(options = {}) {
                     tx.abort(); return;
                 }
                 const created = !current;
-                result = { scenarioId: String(scenarioId), ...owner, contentHash: String(contentHash || ""), acquiredAt: current?.acquiredAt || now(), updatedAt: now(), schemaVersion: 1 };
+                result = { scenarioId: String(scenarioId), ...owner, contentHash: String(contentHash || ""), acquiredAt: current?.acquiredAt || now(), updatedAt: now(), lockToken: createLockToken(), schemaVersion: 1 };
                 store.put(result);
                 result = { lock: result, created };
             };
@@ -90,13 +94,14 @@ export function createScenarioLockStore(options = {}) {
                 const matches = current && expectedLock &&
                     current.ownerKey === expectedLock.ownerKey &&
                     current.updatedAt === expectedLock.updatedAt &&
-                    current.contentHash === expectedLock.contentHash;
+                    current.contentHash === expectedLock.contentHash &&
+                    (!expectedLock.lockToken || current.lockToken === expectedLock.lockToken);
                 if (!matches) {
                     failure = Object.assign(new Error("Scenario ownership changed while rebinding. Refresh the saved-scenario list and try again."), { code: "scenario-lock-changed", lock: current });
                     tx.abort(); return;
                 }
                 const next = { scenarioId: String(scenarioId), ...owner, contentHash: String(contentHash || ""),
-                    acquiredAt: now(), updatedAt: now(), schemaVersion: 1 };
+                    acquiredAt: now(), updatedAt: now(), lockToken: createLockToken(), schemaVersion: 1 };
                 store.put(next);
                 result = { previous: current, lock: next };
             };
@@ -116,7 +121,8 @@ export function createScenarioLockStore(options = {}) {
                 const current = request.result || null;
                 if (!sameOwner(current, owner) || !expectedCurrent ||
                     current.updatedAt !== expectedCurrent.updatedAt ||
-                    current.contentHash !== expectedCurrent.contentHash) {
+                    current.contentHash !== expectedCurrent.contentHash ||
+                    (expectedCurrent.lockToken && current.lockToken !== expectedCurrent.lockToken)) {
                     failure = Object.assign(new Error("Scenario lock changed during rollback; refusing to overwrite a newer owner."), { code: "scenario-lock-changed" });
                     tx.abort(); return;
                 }
@@ -139,7 +145,8 @@ export function createScenarioLockStore(options = {}) {
                 const current = request.result || null;
                 if (!current) return;
                 if (!expectedLock || current.ownerKey !== expectedLock.ownerKey ||
-                    current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash) {
+                    current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash ||
+                    (expectedLock.lockToken && current.lockToken !== expectedLock.lockToken)) {
                     failure = Object.assign(new Error("Scenario lock changed; refusing to delete a newer lock."), { code: "scenario-lock-changed" });
                     tx.abort(); return;
                 }
@@ -209,7 +216,7 @@ return Object.freeze({
     async claim(context, scenarioId, contentHash) {
         const owner = ownerFor(context), key = String(scenarioId), current = volatileLocks.get(key);
         if (current && !sameOwner(current, owner)) throw Object.assign(new Error("Scenario is locked to another chat."), { code: "scenario-locked", lock: current });
-        const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), updatedAt: new Date().toISOString() };
+        const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), updatedAt: new Date().toISOString(), lockToken: createLockToken() };
         volatileLocks.set(key, lock);
         return { lock, created: !current };
     },
@@ -219,13 +226,14 @@ return Object.freeze({
             current.updatedAt !== expectedLock.updatedAt || current.contentHash !== expectedLock.contentHash) {
             throw Object.assign(new Error("Scenario ownership changed while rebinding. Refresh the saved-scenario list and try again."), { code: "scenario-lock-changed", lock: current });
         }
-        const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), acquiredAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        const lock = { scenarioId: key, ...owner, contentHash: String(contentHash || ""), acquiredAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lockToken: createLockToken() };
         volatileLocks.set(key, lock);
         return { previous: current, lock };
     },
     async restoreRebind(context, scenarioId, expectedCurrent, previousLock) {
         const owner = ownerFor(context), key = String(scenarioId), current = volatileLocks.get(key) || null;
-        if (!sameOwner(current, owner) || !expectedCurrent || current.updatedAt !== expectedCurrent.updatedAt || current.contentHash !== expectedCurrent.contentHash) {
+        if (!sameOwner(current, owner) || !expectedCurrent || current.updatedAt !== expectedCurrent.updatedAt || current.contentHash !== expectedCurrent.contentHash ||
+            (expectedCurrent.lockToken && current.lockToken !== expectedCurrent.lockToken)) {
             throw Object.assign(new Error("Scenario lock changed during rollback; refusing to overwrite a newer owner."), { code: "scenario-lock-changed" });
         }
         volatileLocks.set(key, previousLock); return true;
