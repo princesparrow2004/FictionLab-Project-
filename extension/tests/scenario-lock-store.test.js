@@ -81,3 +81,40 @@ test("same chat ID in a different character scope is not the same lock owner", a
     assert.equal(await locks.releaseAll(characterB), 0);
     assert.equal((await locks.verify(characterA, "scenario-scope-collision")).ok, true);
 });
+
+
+test("confirmed rebind atomically transfers ownership and rollback restores the exact previous lock", async () => {
+    const indexedDB = new IDBFactory();
+    const locks = createScenarioLockStore({ indexedDB, now: (() => {
+        let tick = 0;
+        return () => "2027-01-02T00:00:0" + (++tick) + ".000Z";
+    })() });
+    const oldOwner = context("deleted-chat");
+    const newOwner = context("replacement-chat");
+    const original = (await locks.claim(oldOwner, "orphaned-scenario", "old-hash")).lock;
+    const moved = await locks.rebind(newOwner, "orphaned-scenario", "new-hash", original);
+    assert.equal(moved.previous.ownerKey, original.ownerKey);
+    assert.equal(moved.lock.chatId, "replacement-chat");
+    assert.equal((await locks.verify(oldOwner, "orphaned-scenario")).ok, false);
+    assert.equal((await locks.verify(newOwner, "orphaned-scenario")).ok, true);
+    assert.equal(await locks.restoreRebind(newOwner, "orphaned-scenario", moved.lock, moved.previous), true);
+    assert.deepEqual((await locks.verify(newOwner, "orphaned-scenario")).lock, original);
+    await assert.rejects(
+        locks.rebind(newOwner, "orphaned-scenario", "new-hash", { ...original, updatedAt: "stale" }),
+        { code: "scenario-lock-changed" }
+    );
+});
+
+test("orphan lock removal uses compare-and-swap and cannot delete a newer owner", async () => {
+    const indexedDB = new IDBFactory();
+    const locks = createScenarioLockStore({ indexedDB });
+    const owner = context("orphan-owner");
+    const original = (await locks.claim(owner, "orphan-to-delete", "hash")).lock;
+    await assert.rejects(
+        locks.removeOrphan("orphan-to-delete", { ...original, contentHash: "stale" }),
+        { code: "scenario-lock-changed" }
+    );
+    assert.equal((await locks.verify(owner, "orphan-to-delete")).ok, true);
+    assert.equal(await locks.removeOrphan("orphan-to-delete", original), true);
+    assert.equal((await locks.verify(owner, "orphan-to-delete")).lock, null);
+});
