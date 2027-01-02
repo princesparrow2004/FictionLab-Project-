@@ -1726,3 +1726,12 @@ Reviewed SillyTavern release source: 1.20.2, commit ee4bd4fd7bcafc58e35bbad0df2a
 - `extension/tests/r5-atomic-import.test.js` — simulates `CHAT_CHANGED` firing inside `startNewChat`, verifies no transient locked/unavailable error, and checks that only the new chat owns the lock.
 
 **Verification:** GitHub Actions run #1925 (`53267485547`) checked out exact SHA `f1a9181bcef886e8320ff6e3515f4b60404ef8aa` and passed. The complete extension suite passed **1,196/1,196 tests, zero failures**; all focused regression suites and configured `node --check` syntax checks passed.
+
+
+## Scene-summary participant inventory removal — 2027-01-02
+
+- Removed the automatically appended `Present in scene:` speaker list and the fallback “Scene participants are not identified…” sentence from hierarchy summary publication. Speaker metadata remains available internally for source attribution; it is no longer projected as a participant inventory.
+- Updated hierarchy generation instructions to prohibit `Present in scene`, `Other explicitly present`, attendance lists and presence labels. Character names/actions may appear only as naturally grounded narrative prose; speaker metadata, mentions and source ranges alone do not establish presence.
+- Bumped the hierarchy pipeline version to `r4b-chunk-4-hierarchy-narrative-v3-no-participant-inventory`, forcing regeneration of old hierarchy summaries rather than reusing persisted summaries containing the removed fields.
+- Added regressions asserting the forbidden identification lines are absent from all generated hierarchy levels while narrative prose remains intact.
+- **Verification:** pending exact-SHA CI.
