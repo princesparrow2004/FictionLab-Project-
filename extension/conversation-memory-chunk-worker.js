@@ -202,7 +202,10 @@ export function createConversationMemoryChunkWorker(options = {}) {
         })).filter(claim => claim.id && claim.text);
         let planned;
         try {
-            planned = await planConversationMemoryChunks(captured.sources, identity, captured.sourceFingerprint, {
+            // Canonical sources retain complete transcript text for reconciliation
+            // and evidence validation. Only eligible sources may be sent to the AI.
+            const extractionSources = captured.sources.filter(source => source.extractionEligible !== false);
+            planned = await planConversationMemoryChunks(extractionSources, identity, captured.sourceFingerprint, {
                 priorClaims,
                 maxPromptCharacters: runtimeSettings.maxPromptCharacters,
                 reusedRanges: memoryRead.status === "valid" ? memoryRead.record.memory.extractionCoverage || [] : [],
