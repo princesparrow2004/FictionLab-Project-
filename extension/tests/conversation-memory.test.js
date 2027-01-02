@@ -172,6 +172,41 @@ test("source revisions change on edit while stable message provenance remains", 
     assert.notEqual(first.sourceFingerprint, second.sourceFingerprint);
 });
 
+test("opening greeting extraction setting controls eligibility, prompt text and source revision", async () => {
+    const identity = resolveConversationMemoryIdentity(context("greeting-setting"));
+    const chat = [
+        { mes: "The heir's identity is a closely guarded secret.", name: "Hero" },
+        { mes: "I will keep your secret.", is_user: true },
+        { mes: "Nobody else knows.", name: "Hero" }
+    ];
+    const disabledContext = {
+        ...context("greeting-setting"),
+        extensionSettings: { fictionlab: { memoryExtractGreeting: false } }
+    };
+    const enabledContext = {
+        ...context("greeting-setting"),
+        extensionSettings: { fictionlab: { memoryExtractGreeting: true } }
+    };
+
+    const disabled = await collectConversationSources(chat, identity, disabledContext);
+    const enabled = await collectConversationSources(chat, identity, enabledContext);
+
+    assert.equal(disabled.sources[0].sourceKind, "greeting");
+    assert.equal(disabled.sources[0].extractionEligible, false);
+    assert.equal(disabled.sources[0].text, "", "disabled greeting text must not enter extraction prompts");
+    assert.equal(enabled.sources[0].sourceKind, "greeting");
+    assert.equal(enabled.sources[0].extractionEligible, true);
+    assert.equal(enabled.sources[0].text, "The heir's identity is a closely guarded secret.");
+    assert.notEqual(disabled.sources[0].sourceHash, enabled.sources[0].sourceHash,
+        "toggling greeting extraction must invalidate prior greeting evidence");
+    assert.notEqual(disabled.sourceFingerprint, enabled.sourceFingerprint,
+        "toggling greeting extraction must enqueue a new extraction generation");
+    assert.equal(disabled.sources[1].sourceHash, enabled.sources[1].sourceHash,
+        "the setting must not invalidate unrelated transcript messages");
+    assert.equal(disabled.sources[2].sourceHash, enabled.sources[2].sourceHash,
+        "the setting must not invalidate unrelated transcript messages");
+});
+
 test("sole-source deletion removes a claim and its dependent summary reference", () => {
     const identity = resolveConversationMemoryIdentity(context("delete-source"));
     const memory = createEmptyConversationMemory(identity);
